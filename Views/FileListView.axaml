@@ -163,7 +163,7 @@
                         Background="#263B82F6" BorderBrush="{DynamicResource ColorAccent}"
                         BorderThickness="1" CornerRadius="2"/>
         </Grid>
-        <Popup x:Name="ColumnVisibilityPopup" PlacementTarget="{Binding #ListColumnsButton}"
+        <Popup x:Name="ColumnVisibilityPopup" PlacementTarget="{Binding #ListColumnsButton}" Closed="OnColumnVisibilityPopupClosed"
                Placement="BottomEdgeAlignedRight" HorizontalOffset="12" VerticalOffset="-6"
                IsLightDismissEnabled="True" ShouldUseOverlayLayer="True" WindowManagerAddShadowHint="False">
             <Border Classes="context-submenu-surface" MinWidth="160" KeyDown="OnColumnVisibilityKeyDown"

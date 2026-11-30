@@ -594,12 +594,13 @@ public partial class FileListView : UserControl
             _columnLayoutService?.SetVisible(column, check.IsChecked == true);
     }
 
+    private void OnColumnVisibilityPopupClosed(object? sender, EventArgs e) => RequestFileListFocus();
+
     private void OnColumnVisibilityKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Key == Key.Escape)
         {
             ColumnVisibilityPopup.IsOpen = false;
-            ListColumnsButton.Focus();
         }
         e.Handled = e.Key != Key.Tab;
     }
@@ -1477,10 +1478,12 @@ public partial class FileListView : UserControl
     public void DismissContextMenu()
     {
         _menuRequestVersion++;
+        var hadMenu = _openMenu != null;
         CloseCurrentMenu();
         ViewModel?.CloseContextMenu();
         _rightPressedEntry = null;
         _rightPressedAnchor = null;
+        if (hadMenu) RequestFileListFocus();
     }
 
     public bool TryDismissContextMenu()
@@ -1488,7 +1491,6 @@ public partial class FileListView : UserControl
         if (_openMenu == null && ViewModel?.IsContextMenuVisible != true)
             return false;
         DismissContextMenu();
-        Focus();
         return true;
     }
 
@@ -1517,6 +1519,7 @@ public partial class FileListView : UserControl
         DisposeOwnedMenuBitmaps();
         ViewModel?.CloseContextMenu();
         _rightPressedEntry = null;
+        RequestFileListFocus();
     }
 
     private void DisposeOwnedMenuBitmaps()

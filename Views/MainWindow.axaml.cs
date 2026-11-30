@@ -74,6 +74,9 @@ public partial class MainWindow : AppWindow
     private readonly IGlobalSearchScopeService _globalSearchScopeService;
     private bool _changingGlobalSearchScope;
     private bool _dialogSyncRunning;
+    private readonly Queue<FileListViewModel> _pendingDialogSources = new();
+    private long _fileListFocusRequest;
+    private bool _restoreFileListOnActivation;
     private bool _initialized;
     private int _modalBlockDepth;
     private IServiceScope? _scope;
@@ -165,6 +168,16 @@ public partial class MainWindow : AppWindow
         AddHandler(KeyDownEvent, OnWindowKeyDown, RoutingStrategies.Tunnel, handledEventsToo: true);
 
         SuperPreviewControl.RequestClose += OnSuperPreviewClosed;
+        CopilotPanel.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == IsVisibleProperty && !CopilotPanel.IsVisible) RequestFileListFocus();
+        };
+        Activated += (_, _) =>
+        {
+            if (_restoreFileListOnActivation || FocusManager?.GetFocusedElement() is not Control { IsEffectivelyVisible: true } focused
+                || ReferenceEquals(focused, this))
+                RequestFileListFocus();
+        };
         PositionChanged += (_, _) => ActiveWorkspace?.CloseTransientUi(null);
         Deactivated += (_, _) =>
         {
@@ -252,7 +265,7 @@ public partial class MainWindow : AppWindow
         if (FocusManager?.GetFocusedElement() is TextBox textBox)
         {
             textBox.ClearSelection();
-            Focus(NavigationMethod.Pointer, KeyModifiers.None);
+            RequestFileListFocus();
         }
     }
 
@@ -318,7 +331,7 @@ public partial class MainWindow : AppWindow
         if (e.Key == Key.Escape && PaneLayoutPopup.IsOpen)
         {
             PaneLayoutPopup.IsOpen = false;
-            (_isVerticalTabsEnabled ? (Control)VerticalTabBarControl.PaneLayoutButton : PaneLayoutButton).Focus();
+            RequestFileListFocus();
             e.Handled = true;
             return;
         }
@@ -452,6 +465,36 @@ public partial class MainWindow : AppWindow
         if (_modalBlockDepth > 0)
             _modalBlockDepth--;
         UpdateModalInteractionBlock();
+        if (_modalBlockDepth == 0) RequestFileListFocus();
+    }
+
+    internal void RequestFileListFocus(FileListView? source = null)
+    {
+        if (_shutdownStarted || source != null && !ReferenceEquals(source, ActiveWorkspace?.FileListView))
+            return;
+        var request = ++_fileListFocusRequest;
+        var previousFocus = FocusManager?.GetFocusedElement();
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (request != _fileListFocusRequest || _shutdownStarted)
+                return;
+            if (IsModalInteractionBlocked || IsUpgradeOpen || IsMarkdownEditorOpen || SuperPreviewControl.IsVisible
+                || GlobalSearchOverlay.IsVisible || PaneLayoutPopup.IsOpen || _homeFolderTransition != null)
+                return;
+            var list = ActiveWorkspace?.FileListView;
+            if (list == null || source != null && !ReferenceEquals(list, source))
+                return;
+            if (!IsActive)
+            {
+                _restoreFileListOnActivation = true;
+                return;
+            }
+            _restoreFileListOnActivation = false;
+            if (FocusManager?.GetFocusedElement() is Control { IsEffectivelyVisible: true } focused
+                && !ReferenceEquals(focused, previousFocus) && IsInsideTextInput(focused))
+                return;
+            list.TryFocusFileItems();
+        }, DispatcherPriority.Input);
     }
 
     private void UpdateModalInteractionBlock()
@@ -602,7 +645,12 @@ public partial class MainWindow : AppWindow
                  or nameof(MainWindowViewModel.ActivePaneSlotIndex))
         {
             if (e.PropertyName == nameof(MainWindowViewModel.SelectedTab))
+            {
                 MemoryDiagnostics.Operation(DiagnosticAction.TabSelected, DiagnosticId, _vm.SelectedTab?.DiagnosticId ?? 0);
+                var focused = FocusManager?.GetFocusedElement() as Visual;
+                if (!IsInsideTextInput(focused) || !IsInsideVisual(focused, ActiveWorkspace))
+                    RequestFileListFocus();
+            }
             CloseHomeFolderImmediately();
             TouchSelectedWorkspace();
             _ = ActivateSelectedWorkspaceAsync();
@@ -624,6 +672,7 @@ public partial class MainWindow : AppWindow
         UpdateTaskButton();
         WireCommandPaletteEvents(fileList);
         _dragDropBridge.SetActive(fileList);
+        QueuePendingDialogs(fileList);
     }
 
     private void DeactivateFileList()
@@ -638,12 +687,12 @@ public partial class MainWindow : AppWindow
 
     private void OnFileListPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (_vm == null) return;
-        if (e.PropertyName is nameof(FileListViewModel.IsDeleteConfirmDialogVisible)
-            or nameof(FileListViewModel.IsTagDeleteConfirmDialogVisible)
-            or nameof(FileListViewModel.IsCompressDialogVisible))
+        if (sender is FileListViewModel vm
+            && e.PropertyName is nameof(FileListViewModel.IsDeleteConfirmDialogVisible)
+                or nameof(FileListViewModel.IsTagDeleteConfirmDialogVisible)
+                or nameof(FileListViewModel.IsCompressDialogVisible))
         {
-            Dispatcher.UIThread.Post(() => _ = SyncDialogsAsync());
+            Dispatcher.UIThread.Post(() => QueuePendingDialogs(vm));
         }
     }
 
@@ -906,6 +955,7 @@ public partial class MainWindow : AppWindow
         if (SuperPreviewControl.IsVisible)
             return;
         ClearSuperPreviewContext();
+        RequestFileListFocus();
     }
 
     private void ClearSuperPreviewContext()
@@ -915,40 +965,51 @@ public partial class MainWindow : AppWindow
         SuperPreviewControl.AttachFileListContext(null);
     }
 
+    private void QueuePendingDialogs(FileListViewModel vm)
+    {
+        if (_shutdownStarted || !(vm.IsDeleteConfirmDialogVisible || vm.IsTagDeleteConfirmDialogVisible || vm.IsCompressDialogVisible))
+            return;
+        if (!_pendingDialogSources.Contains(vm)) _pendingDialogSources.Enqueue(vm);
+        _ = SyncDialogsAsync();
+    }
+
     private async Task SyncDialogsAsync()
     {
         if (_dialogSyncRunning || _vm == null) return;
         _dialogSyncRunning = true;
         try
         {
-            var vm = _vm.FileList;
-            if (vm.IsDeleteConfirmDialogVisible)
+            while (!_shutdownStarted && _pendingDialogSources.TryDequeue(out var vm))
             {
-                var label = vm.DeleteConfirmItemCount == 1
-                    ? Services.Impl.LocalizationText.Get("confirm.item_quote", vm.DeleteConfirmFirstItemName)
-                    : Services.Impl.LocalizationText.Get("confirm.selected_items", vm.DeleteConfirmItemCount);
-                var message = vm.DeleteConfirmIncludesArchiveEntries
-                    ? Services.Impl.LocalizationText.Get("archive.delete_entries_confirm", label)
-                    : vm.DeleteConfirmIncludesRemoteFiles
-                    ? Services.Impl.LocalizationText.Get("confirm.trash_remote_message", label)
-                    : Services.Impl.LocalizationText.Get("confirm.trash_message", label);
-                var confirmed = await ShowConfirmationAsync("ui.374", message, "ui.006", isDanger: true);
-                if (confirmed) await vm.ConfirmDeleteSelectedAsync();
-                else vm.CancelDeleteConfirmDialog();
-            }
-            else if (vm.IsTagDeleteConfirmDialogVisible)
-            {
-                var confirmed = await ShowConfirmationAsync("confirm.delete_tag_title", vm.TagDeleteConfirmation, "ui.006", isDanger: true);
-                if (confirmed) await vm.ConfirmDeleteTagAsync();
-                else vm.CancelTagDeleteConfirmDialog();
-            }
-            else if (vm.IsCompressDialogVisible && vm.PendingCompressOptions != null)
-            {
-                var dialog = new CompressDialog();
-                using var modalBlock = BlockModalParentInteraction();
-                var result = await dialog.ShowDialogAsync(this, vm.PendingCompressOptions);
-                if (result != null) vm.ConfirmCompress(result);
-                else vm.CancelCompressDialog();
+                if (_vm?.Tabs.Any(tab => ReferenceEquals(tab.FileList, vm)) != true) continue;
+                if (vm.IsDeleteConfirmDialogVisible)
+                {
+                    var label = vm.DeleteConfirmItemCount == 1
+                        ? Services.Impl.LocalizationText.Get("confirm.item_quote", vm.DeleteConfirmFirstItemName)
+                        : Services.Impl.LocalizationText.Get("confirm.selected_items", vm.DeleteConfirmItemCount);
+                    var message = vm.DeleteConfirmIncludesArchiveEntries
+                        ? Services.Impl.LocalizationText.Get("archive.delete_entries_confirm", label)
+                        : vm.DeleteConfirmIncludesRemoteFiles
+                        ? Services.Impl.LocalizationText.Get("confirm.trash_remote_message", label)
+                        : Services.Impl.LocalizationText.Get("confirm.trash_message", label);
+                    var confirmed = await ShowConfirmationAsync("ui.374", message, "ui.006", isDanger: true);
+                    if (confirmed) await vm.ConfirmDeleteSelectedAsync();
+                    else vm.CancelDeleteConfirmDialog();
+                }
+                if (vm.IsTagDeleteConfirmDialogVisible)
+                {
+                    var confirmed = await ShowConfirmationAsync("confirm.delete_tag_title", vm.TagDeleteConfirmation, "ui.006", isDanger: true);
+                    if (confirmed) await vm.ConfirmDeleteTagAsync();
+                    else vm.CancelTagDeleteConfirmDialog();
+                }
+                if (vm.IsCompressDialogVisible && vm.PendingCompressOptions != null)
+                {
+                    var dialog = new CompressDialog();
+                    using var modalBlock = BlockModalParentInteraction();
+                    var result = await dialog.ShowDialogAsync(this, vm.PendingCompressOptions);
+                    if (result != null) vm.ConfirmCompress(result);
+                    else vm.CancelCompressDialog();
+                }
             }
         }
         finally
@@ -1595,7 +1656,10 @@ public partial class MainWindow : AppWindow
         GlobalSearchEmptyHint.IsVisible = true;
         CloseGlobalSearchPreview();
         GlobalSearchResultCount.Text = MacExplorer.Services.Impl.LocalizationText.Get("范围：{0}", GetGlobalSearchScopeDisplay());
-        Dispatcher.UIThread.Post(() => GlobalSearchBox.Focus());
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (GlobalSearchOverlay.IsVisible) GlobalSearchBox.Focus();
+        });
     }
 
     private void CloseGlobalSearch()
@@ -1613,7 +1677,7 @@ public partial class MainWindow : AppWindow
         GlobalSearchOverlay.IsVisible = false;
         _globalSearchSuggestions.Clear();
         GlobalSearchResults.SelectedIndex = -1;
-        Focus(NavigationMethod.Unspecified, KeyModifiers.None);
+        if (wasVisible) RequestFileListFocus();
     }
 
     private void OnGlobalSearchTextChanged(object? sender, TextChangedEventArgs e)

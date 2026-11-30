@@ -58,7 +58,8 @@ feat: 优化文件夹恢复
 - 通用按钮使用 `primary`、`secondary`、`ghost`，紧凑操作追加 `compact`；对话框复用 `DialogWindow` / `AppWindow`。
 - 有窗口关闭入口的预览、说明及只读弹窗不再单独添加底部“关闭”按钮或占位，正文铺满可用区域，保留标题栏关闭与 Escape；底部仅保留保存、取消、重试等实际操作，无操作时整组收起并移除分隔线与间距。
 - 关于页产品信息使用透明的 `settings-about-card`，更新、隐私与反馈入口复用 `settings-group` / `settings-row` 和 `secondary compact`；反馈下方“给个好评”按渠道显示“跳转商店”或“github star”，分别打开 App Store 评分页或项目 GitHub 首页。反馈群文字与二维码并排，二维码通过 `CroppedBitmap` 展示原图码面与白色边距，不缩放整张海报。
-- 隐私与主机信任确认复用 `ConfirmDialog` / `DialogWindow`、紧凑全局按钮与设置文字样式；标题栏透明，正文只显示数据接收方、用途或需要核对的指纹，默认聚焦取消。
+- 隐私与主机信任确认复用 `ConfirmDialog` / `DialogWindow`、紧凑全局按钮与设置文字样式；标题栏透明，正文只显示数据接收方、用途或需要核对的指纹。
+- 应用内确认弹窗打开时默认聚焦确认按钮，回车确认，Escape 取消；同名冲突默认聚焦「保留两者」。
 - Copilot 对话与输入框复用 `ComponentStyles.axaml` 的 `copilot-*` 样式：助手气泡靠左、用户气泡靠右，过程用左侧细线，工具与确认用轻边框卡片；输入框和卡片使用全局 `RadiusLg`，发送按钮使用全局 `RadiusFull`。
 - Copilot 同轮工具调用收在可展开的 `copilot-tool-card`，思考过程使用 `copilot-thinking-card` 和 Fluent Brain 图标；两者标题复用内容宽度的 `ghost compact copilot-tool-toggle`，展开明细沿左侧细线紧凑缩进，执行时展开，完成后自动收起。用户消息只显示右侧气泡，不显示“你”。
 - Copilot 历史列表复用全局 `copilot-history-row` / `copilot-history-title` / `copilot-history-more` 样式；悬停、聚焦和当前会话统一使用主题选中色。默认收起，展开按钮使用 `copilot-history-toggle`，关闭按钮使用居中的 `copilot-close`。

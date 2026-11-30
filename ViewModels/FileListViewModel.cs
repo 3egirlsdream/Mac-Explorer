@@ -1883,7 +1883,8 @@ public partial class FileListViewModel : ObservableObject, IDisposable
                 _sftpFileService,
                 remotePath,
                 work,
-                selectionState);
+                selectionState,
+                restoreInitialSelection: true);
             if (!IsCurrentDirectoryWork(work)) return;
             RefreshLocationStatus();
             _navigation.UpdateHistoryForSentinelPath(sentinelPath);
@@ -1936,7 +1937,8 @@ public partial class FileListViewModel : ObservableObject, IDisposable
                 _sftpFileService,
                 remotePath,
                 work,
-                selectionState);
+                selectionState,
+                restoreInitialSelection: false);
             if (IsCurrentDirectoryWork(work))
                 RefreshLocationStatus();
         }
@@ -4777,7 +4779,8 @@ public partial class FileListViewModel : ObservableObject, IDisposable
                 _fileService,
                 path,
                 work,
-                selectionState);
+                selectionState,
+                restoreInitialSelection: showPlaceholder);
         }
         catch (OperationCanceledException)
         {
@@ -4887,14 +4890,13 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         _ = ResolveIconsInBackgroundAsync(entries, work);
     }
 
-    private async Task<IReadOnlyList<FileSystemEntry>> StreamDirectoryEntriesAsync(
+    private Task<IReadOnlyList<FileSystemEntry>> StreamDirectoryEntriesAsync(
         IFileService service,
         string path,
         DirectoryWork work,
-        EntryLoadSelectionState selectionState)
-    {
-        return await StreamDirectorySnapshotsAsync(service, path, work, selectionState);
-    }
+        EntryLoadSelectionState selectionState,
+        bool restoreInitialSelection)
+        => StreamDirectorySnapshotsAsync(service, path, work, selectionState, restoreInitialSelection);
 
     private void ApplyEntries(IReadOnlyList<FileSystemEntry> entries)
     {

@@ -70,7 +70,7 @@ public partial class MainWindow
         if (editor.Parent is Panel panel) panel.Children.Remove(editor);
         _markdownEditor = null;
         if (_shutdownStarted) return;
-        Focus();
+        RequestFileListFocus();
         _ = RestoreMarkdownWorkspaceAsync();
     }
 

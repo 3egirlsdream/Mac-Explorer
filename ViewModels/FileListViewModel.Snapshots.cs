@@ -14,7 +14,7 @@ public partial class FileListViewModel
     internal event Action? SnapshotApplied;
 
     private async Task<IReadOnlyList<FileSystemEntry>> StreamDirectorySnapshotsAsync(
-        IFileService service, string path, DirectoryWork work, EntryLoadSelectionState initialSelection)
+        IFileService service, string path, DirectoryWork work, EntryLoadSelectionState initialSelection, bool restoreInitialSelection)
     {
         var query = await Dispatcher.UIThread.InvokeAsync(() =>
         {
@@ -43,14 +43,17 @@ public partial class FileListViewModel
                 {
                     EnsureSnapshotWorkIsCurrent(work);
                     if (_sortFilter.CaptureQuery() != candidate.Query) return false;
-                    var selection = hasPublished ? CaptureEntryLoadSelectionState() : initialSelection;
+                    // The existing rows remain interactive during a refresh. Capture the
+                    // selection at commit time unless navigation cleared it for a placeholder.
+                    var selection = !hasPublished && restoreInitialSelection
+                        ? initialSelection : CaptureEntryLoadSelectionState();
                     var membershipChanged = lastApplied == null
                         || lastApplied.Version != candidate.Version
                         || lastApplied.Query != candidate.Query;
                     if (membershipChanged)
                     {
                         if (!hasPublished)
-                            ScrollBehaviorAfterLoad = initialSelection.ScrollBehavior;
+                            ScrollBehaviorAfterLoad = selection.ScrollBehavior;
                         else if (ScrollBehaviorAfterLoad is not ScrollMode.RestoreNavigation and not ScrollMode.ScrollToSelected)
                             ScrollBehaviorAfterLoad = ScrollMode.PreservePosition;
 
@@ -69,8 +72,6 @@ public partial class FileListViewModel
                         // Completion with unchanged membership must not reset containers again.
                         FinalizeEntriesLoad(selection, completed: true);
                     }
-                    // Subsequent batches restore the *current* selection, not the selection
-                    // captured when navigation began. Clicks made during loading survive.
                     hasPublished = true;
                     lastApplied = candidate;
                     raw = candidate.RawEntries;

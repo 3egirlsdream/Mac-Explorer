@@ -49,7 +49,7 @@
         </ListBox>
         <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
             <controls:AppButton Classes="secondary compact" Content="{loc:Loc ui.094}" IsCancel="True" Click="OnCancel"/>
-            <controls:AppButton Classes="primary compact" Content="{loc:Loc ui.506}" IsDefault="True" Click="OnAccept"/>
+            <controls:AppButton x:Name="AcceptButton" Classes="primary compact" Content="{loc:Loc ui.506}" IsDefault="True" Click="OnAccept"/>
         </StackPanel>
     </Grid>
 </controls:DialogWindow>

@@ -122,12 +122,7 @@ internal static class VideoPreviewSmoke
                 var video = Send(NativeView(host), Selector("video"));
                 var window = Send(video, Selector("window"));
                 Require(SendPointerBool(window, Selector("makeFirstResponder:"), video), "Native player could not receive focus.");
-                var eventClass = GetClass("NSEvent");
-                var text = SendString(GetClass("NSString"), Selector("stringWithUTF8String:"), key == 49 ? " " : "\u001b");
-                var keyEvent = CreateKeyEvent(eventClass,
-                    Selector("keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:"),
-                    10, default, 0, 0, SendInt(window, Selector("windowNumber")), IntPtr.Zero, text, text, false, key);
-                SendPointer(Send(GetClass("NSApplication"), Selector("sharedApplication")), Selector("sendEvent:"), keyEvent);
+                SendNativeKeyDown(window, key, key == 49 ? " " : "\u001b");
                 try { await WaitAsync(() => !preview.IsVisible); }
                 catch (TimeoutException ex) { throw new InvalidOperationException($"Native key {key} did not close preview (effective={host.IsEffectivelyVisible}, native={NativeView(host)}).", ex); }
                 try { await WaitAsync(() => NativeView(host) == IntPtr.Zero); }
@@ -253,12 +248,24 @@ internal static class VideoPreviewSmoke
         Require(process.ExitCode == 0, await output + await error);
     }
 
+    internal static void SendNativeKeyDown(IntPtr window, ushort keyCode, string characters, bool queue = false, nuint modifiers = 0)
+    {
+        var text = SendString(GetClass("NSString"), Selector("stringWithUTF8String:"), characters);
+        var keyEvent = CreateKeyEvent(GetClass("NSEvent"),
+            Selector("keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:"),
+            10, default, modifiers, 0, SendInt(window, Selector("windowNumber")), IntPtr.Zero, text, text, false, keyCode);
+        var app = Send(GetClass("NSApplication"), Selector("sharedApplication"));
+        if (queue) PostEvent(app, Selector("postEvent:atStart:"), keyEvent, false);
+        else SendPointer(app, Selector("sendEvent:"), keyEvent);
+    }
+
     [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_getClass")] private static extern IntPtr GetClass(string name);
     [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "sel_registerName")] private static extern IntPtr Selector(string name);
     [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")] private static extern IntPtr Send(IntPtr target, IntPtr selector);
     [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")] private static extern IntPtr SendString(IntPtr target, IntPtr selector, [MarshalAs(UnmanagedType.LPUTF8Str)] string text);
     [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")] private static extern void SendVoid(IntPtr target, IntPtr selector);
     [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")] private static extern void SendPointer(IntPtr target, IntPtr selector, IntPtr argument);
+    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")] private static extern void PostEvent(IntPtr target, IntPtr selector, IntPtr argument, [MarshalAs(UnmanagedType.I1)] bool front);
     [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")] private static extern nint SendInt(IntPtr target, IntPtr selector);
     [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")] private static extern float SendFloat(IntPtr target, IntPtr selector);
     [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]

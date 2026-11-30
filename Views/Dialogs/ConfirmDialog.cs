@@ -21,8 +21,8 @@ internal sealed class ConfirmDialog : DialogWindow
         ToolTip.SetTip(TitleBarContent, title);
         Width = 440; MinWidth = 340; SizeToContent = SizeToContent.Height;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        var cancel = new AppButton { Content = cancelText, Classes = { "secondary", "compact" } };
-        var confirm = new AppButton { Content = accept, Classes = { isDanger ? "danger" : "primary", "compact" } };
+        var cancel = new AppButton { Content = cancelText, Classes = { "secondary", "compact" }, IsCancel = true };
+        var confirm = new AppButton { Content = accept, Classes = { isDanger ? "danger" : "primary", "compact" }, IsDefault = true };
         cancel.Click += (_, _) => Close(false);
         confirm.Click += (_, _) => Close(true);
         Content = new StackPanel { Margin = new Thickness(16), Spacing = 12, Children =
@@ -31,6 +31,6 @@ internal sealed class ConfirmDialog : DialogWindow
             new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
                 Spacing = 8, Children = { cancel, confirm } }
         } };
-        Opened += (_, _) => cancel.Focus();
+        Opened += (_, _) => confirm.Focus();
     }
 }

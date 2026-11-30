@@ -24,6 +24,7 @@ public partial class LocalSendReceiveDialog : DialogWindow
         _directory = request.DefaultDirectory;
         UpdateDirectory();
         Height = Math.Clamp(228 + request.Files.Count * 24, 290, 530);
+        Opened += (_, _) => AcceptButton.Focus();
         Closed += (_, _) => _unownedResult.TrySetResult(new LocalSendReceiveDecision(false, _directory));
     }
 

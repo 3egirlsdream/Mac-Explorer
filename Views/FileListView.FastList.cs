@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using MacExplorer.Models;
 using MacExplorer.Services;
@@ -87,6 +88,31 @@ public partial class FileListView
             }
             e.Handled = true;
         };
+    }
+
+    internal void RequestFileListFocus()
+    {
+        if (TopLevel.GetTopLevel(this) is MainWindow owner)
+            owner.RequestFileListFocus(this);
+        else
+            Dispatcher.UIThread.Post(() => TryFocusFileItems(), DispatcherPriority.Input);
+    }
+
+    internal bool TryFocusFileItems()
+    {
+        if (VisualRoot == null || !IsEffectivelyVisible || !IsEffectivelyEnabled
+            || HasOpenHeaderPopup || _openMenu?.IsOpen == true || _renameEditor != null)
+            return false;
+        if (IsGalleryVisible && GalleryStrip.IsEffectivelyVisible)
+            return GalleryStrip.Focus();
+        if (FastListActive && FastList.IsEffectivelyVisible)
+        {
+            if (ViewModel?.SelectedEntries.LastOrDefault() is { } selected
+                && !ViewModel.SelectedEntries.Any(entry => entry.FullPath == _fastFocusedPath))
+                _fastFocusedPath = FastList.KeyboardFocusPath = selected.FullPath;
+            return FastList.Focus();
+        }
+        return Focus();
     }
 
     private int CurrentFastRowIndex()

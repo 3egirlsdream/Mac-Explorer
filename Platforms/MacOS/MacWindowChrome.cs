@@ -61,7 +61,7 @@ internal static class MacWindowChrome
     }
 
     private static bool RespondsToSelector(IntPtr receiver, string selectorName)
-        => receiver != IntPtr.Zero && objc_msgSend_respondsToSelector(
+        => receiver != IntPtr.Zero && objc_msgSend_getBool_intptr(
             receiver, GetSelector("respondsToSelector:"), GetSelector(selectorName));
 
     public static void PrepareToShow(TopLevel topLevel)
@@ -125,6 +125,11 @@ internal static class MacWindowChrome
 
             ApplyDialogBackground(topLevel, nsView);
             SendVoid(nsWindow, "invalidateShadow");
+
+            // Changing the native window style can leave AppKit's keyboard focus on the window itself.
+            if (topLevel is Controls.AppWindow { IsActive: true }
+                && SendIntPtr(nsWindow, "firstResponder") == nsWindow)
+                objc_msgSend_getBool_intptr(nsWindow, GetSelector("makeFirstResponder:"), nsView);
         }
         catch (DllNotFoundException)
         {
@@ -511,7 +516,7 @@ internal static class MacWindowChrome
 
     [DllImport(LibObjC, EntryPoint = "objc_msgSend")]
     [return: MarshalAs(UnmanagedType.I1)]
-    private static extern bool objc_msgSend_respondsToSelector(IntPtr receiver, IntPtr selector, IntPtr testedSelector);
+    private static extern bool objc_msgSend_getBool_intptr(IntPtr receiver, IntPtr selector, IntPtr argument);
 
     [DllImport(LibObjC, EntryPoint = "objc_msgSend")]
     private static extern void objc_msgSend_void(IntPtr receiver, IntPtr selector);

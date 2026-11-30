@@ -127,17 +127,20 @@ public partial class FileListView
     private void OnColumnFilterDone(object? sender, RoutedEventArgs e)
     {
         ColumnFilterPopup.IsOpen = false;
-        _filterAnchor?.Focus();
     }
 
-    private void OnColumnFilterClosed(object? sender, EventArgs e) => _filterAnchor?.Classes.Set("filter-open", false);
+    private void OnColumnFilterClosed(object? sender, EventArgs e)
+    {
+        _filterAnchor?.Classes.Set("filter-open", false);
+        _filterAnchor = null;
+        RequestFileListFocus();
+    }
 
     private void OnColumnFilterKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Key == Key.Escape)
         {
             ColumnFilterPopup.IsOpen = false;
-            _filterAnchor?.Focus();
         }
         // Keep file operations and FastList navigation out of the checkbox popup.
         e.Handled = e.Key != Key.Tab;

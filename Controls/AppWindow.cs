@@ -10,6 +10,7 @@ using Avalonia.Interactivity;
 using MacExplorer.Services.Subscriptions;
 using Avalonia.Threading;
 using Avalonia.Platform;
+using Avalonia.VisualTree;
 
 namespace MacExplorer.Controls;
 
@@ -368,9 +369,21 @@ public class DialogWindow : AppWindow
         KeyDown += (_, e) =>
         {
             if (e.Key != Key.Escape || e.Handled) return;
+            // Avalonia routes Escape to a visible cancel button after this window handler.
+            if (this.GetVisualDescendants().OfType<Button>().Any(button =>
+                    button.IsCancel && button.IsEffectivelyVisible && button.IsEffectivelyEnabled))
+                return;
+
             e.Handled = true;
             Close();
         };
+    }
+
+    protected override void OnClosing(WindowClosingEventArgs e)
+    {
+        var owner = IsActive ? Owner as Views.MainWindow : null;
+        base.OnClosing(e);
+        if (!e.Cancel) owner?.RequestFileListFocus();
     }
 
     protected override Type StyleKeyOverride => typeof(AppWindow);

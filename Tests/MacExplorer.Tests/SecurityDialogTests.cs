@@ -38,8 +38,13 @@ public sealed class SecurityDialogTests
             Dispatcher.UIThread.RunJobs();
             Assert.Empty(otherOwner.OwnedWindows);
             var dialog = owner.OwnedWindows.Single();
-            dialog.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, allow ? "允许发送" : "取消"))
-                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            AssertConfirmationFocused(dialog, "允许发送");
+            if (allow)
+                dialog.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            else
+                dialog.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "取消"))
+                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.False(dialog.IsVisible);
             Assert.Equal(allow, await first);
             Assert.Equal(allow, await second);
             Assert.Equal(allow, settings.HasMetadataConsent());
@@ -65,24 +70,66 @@ public sealed class SecurityDialogTests
         }
     }
 
-    [AvaloniaFact(Explicit = true)]
-    public async Task ConfirmationRequiresAcceptAndEscapeOrCancelReturnFalse()
+    [AvaloniaTheory(Explicit = true)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ConfirmationFocusesAcceptAndHandlesEnterEscapeAndCancel(bool isDanger)
     {
         var owner = InputAppearanceTests.CreateWindow(new TextBlock(), false);
         try
         {
-            foreach (var choice in new[] { "取消", "Escape", "允许" })
+            foreach (var key in new[] { Key.None, Key.Escape, Key.Enter })
             {
-                var dialog = new ConfirmDialog("授权确认", "GPS 经纬度会发给 Apple，用于转换地点名称。", "允许");
-                var pending = dialog.ShowDialog<bool>(owner); Dispatcher.UIThread.RunJobs();
-                if (choice == "Escape") dialog.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
-                else dialog.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, choice))
-                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Assert.Equal(choice == "允许", await pending);
-                Assert.True(owner.IsVisible);
+                var dialog = new ConfirmDialog("确认", "继续执行此操作？", "继续", isDanger: isDanger);
+                try
+                {
+                    var pending = dialog.ShowDialog<bool>(owner);
+                    Dispatcher.UIThread.RunJobs();
+                    AssertConfirmationFocused(dialog, "继续");
+                    var cancel = dialog.GetVisualDescendants().OfType<Button>().Single(button => button.IsCancel);
+                    var cancelClicks = 0;
+                    cancel.Click += (_, _) => cancelClicks++;
+                    if (key == Key.None)
+                        cancel.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    else
+                        dialog.KeyPress(key, RawInputModifiers.None, key == Key.Enter ? PhysicalKey.Enter : PhysicalKey.Escape, null);
+                    Assert.False(dialog.IsVisible);
+                    Assert.Equal(key == Key.Enter, await pending);
+                    Assert.Equal(key == Key.Enter ? 0 : 1, cancelClicks);
+                    Assert.True(owner.IsVisible);
+                }
+                finally { if (dialog.IsVisible) dialog.Close(); }
             }
         }
         finally { owner.Close(); }
+    }
+
+    [AvaloniaFact(Explicit = true)]
+    public async Task SftpHostTrustFocusesAcceptAndEnterReturnsTrue()
+    {
+        var owner = InputAppearanceTests.CreateWindow(new TextBlock(), false);
+        try
+        {
+            var pending = SftpHostKeyConsent.ShowAsync(owner, new SftpHostKey("example.test", 22, "ssh-ed25519", "SHA256:fixture"),
+                TestContext.Current.CancellationToken);
+            Dispatcher.UIThread.RunJobs();
+            var dialog = Assert.Single(owner.OwnedWindows);
+            AssertConfirmationFocused(dialog, "信任并连接");
+            dialog.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            Assert.False(dialog.IsVisible);
+            Assert.True(await pending);
+        }
+        finally
+        {
+            foreach (var dialog in owner.OwnedWindows.ToArray()) dialog.Close(false);
+            owner.Close();
+        }
+    }
+
+    private static void AssertConfirmationFocused(Window dialog, string content)
+    {
+        var button = Assert.IsAssignableFrom<Button>(dialog.FocusManager?.GetFocusedElement());
+        Assert.Equal(content, button.Content);
     }
 
     [AvaloniaFact(Explicit = true)]

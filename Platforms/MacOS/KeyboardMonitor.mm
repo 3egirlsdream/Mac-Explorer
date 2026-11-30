@@ -4,6 +4,7 @@ typedef int (*KeyboardCallback)(int kind, unsigned short keyCode, int modifiers,
 
 @interface MacExplorerKeyboardMonitor : NSObject
 @property(nonatomic, weak) NSWindow* window;
+@property(nonatomic, weak) NSView* view;
 @property(nonatomic, strong) id monitor;
 @property(nonatomic, strong) id windowObserver;
 @property(nonatomic, strong) id appObserver;
@@ -34,13 +35,22 @@ void* MacExplorerKeyboardCreate(void* viewHandle, KeyboardCallback callback)
     if (!view.window) return nullptr;
     MacExplorerKeyboardMonitor* observer = [MacExplorerKeyboardMonitor new];
     observer.window = view.window;
+    observer.view = view;
     observer.callback = callback;
     __weak MacExplorerKeyboardMonitor* weakObserver = observer;
     NSEventMask mask = NSEventMaskFlagsChanged | NSEventMaskKeyDown | NSEventMaskKeyUp
         | NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown | NSEventMaskOtherMouseDown;
     observer.monitor = [NSEvent addLocalMonitorForEventsMatchingMask:mask handler:^NSEvent*(NSEvent* event) {
         MacExplorerKeyboardMonitor* current = weakObserver;
-        if (!current.callback || !NSApp.active || NSApp.keyWindow != current.window) return event;
+        NSWindow* window = current.window;
+        if (!current.callback || !NSApp.active || NSApp.keyWindow != window) return event;
+        if (event.type == NSEventTypeKeyDown && window.firstResponder == window)
+        {
+            // An active window may lose its content responder after the initial activation.
+            // Restore it before AppKit dispatches the actual key to the window.
+            NSView* target = current.view;
+            if (target.window == window) [window makeFirstResponder:target];
+        }
         int kind = event.type == NSEventTypeFlagsChanged ? 0 : event.type == NSEventTypeKeyDown ? 1
             : event.type == NSEventTypeKeyUp ? 4 : 2;
         int handled = current.callback(kind, kind == 2 ? 0 : event.keyCode, Modifiers(event.modifierFlags),

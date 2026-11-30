@@ -127,7 +127,7 @@ public sealed class FileListViewLayoutViewModelTests : FileListViewModelTestBase
             window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
             Settle(window);
             Assert.False(popup.IsOpen);
-            Assert.Same(button, window.FocusManager.GetFocusedElement());
+            Assert.Same(list, window.FocusManager.GetFocusedElement());
             var sizeHandle = view.FindControl<Border>("SizeResizeHandle")!;
             Drag(window, sizeHandle, 20);
             Assert.Equal(130, list.ColumnWidths.Size);

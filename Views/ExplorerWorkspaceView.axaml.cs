@@ -495,16 +495,19 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
             return true;
         if (BreadcrumbControl.TryCloseTransientUi())
         {
-            FileListControl.Focus();
+            FileListControl.RequestFileListFocus();
             return true;
         }
         if (ToolbarControl.TryCloseDropdown())
+        {
+            FileListControl.RequestFileListFocus();
             return true;
-        if (_isPageSearchExpanded)
+        }
+        if (_isPageSearchExpanded && !SearchBox.IsKeyboardFocusWithin)
         {
             _isPageSearchExpanded = false;
             UpdatePageSearchPresentation();
-            FileListControl.Focus();
+            FileListControl.RequestFileListFocus();
             return true;
         }
         if (FileListControl.TryExitGallery()) return true;
@@ -517,7 +520,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         if (IsCompact && InfoDrawer.IsPaneOpen && _tab?.FileList != null)
         {
             _tab.FileList.IsInfoPanelVisible = false;
-            FileListControl.Focus();
+            FileListControl.RequestFileListFocus();
             return true;
         }
         return false;
@@ -773,15 +776,15 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         }
         else if (e.Key == Key.Escape)
         {
+            e.Handled = true;
             SearchBox.Text = string.Empty;
-            await RestoreSearchOriginAsync();
             if (IsCompact)
             {
                 _isPageSearchExpanded = false;
                 UpdatePageSearchPresentation();
-                FileListControl.Focus();
             }
-            e.Handled = true;
+            FileListControl.RequestFileListFocus();
+            await RestoreSearchOriginAsync();
         }
     }
 
@@ -797,6 +800,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
     {
         SearchBox.Text = string.Empty;
         SearchClearButton.IsVisible = false;
+        FileListControl.RequestFileListFocus();
         await RestoreSearchOriginAsync();
     }
 

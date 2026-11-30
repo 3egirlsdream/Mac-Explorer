@@ -27,8 +27,8 @@ internal static class CopilotPrivacyConsent
             SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner };
         dialog.Resources["TitleBarBackgroundBrush"] = Brushes.Transparent;
         dialog.Styles.Add(new DialogSettingsStyles());
-        var cancel = new AppButton { Content = MacExplorer.Services.Impl.LocalizationText.Get("取消"), Classes = { "secondary", "compact" } };
-        var allow = new AppButton { Content = MacExplorer.Services.Impl.LocalizationText.Get("允许发送"), Classes = { "primary", "compact" } };
+        var cancel = new AppButton { Content = MacExplorer.Services.Impl.LocalizationText.Get("取消"), Classes = { "secondary", "compact" }, IsCancel = true };
+        var allow = new AppButton { Content = MacExplorer.Services.Impl.LocalizationText.Get("允许发送"), Classes = { "primary", "compact" }, IsDefault = true };
         cancel.Click += (_, _) => dialog.Close(false);
         allow.Click += (_, _) => dialog.Close(true);
         var recipient = new TextBlock { Text = MacExplorer.Services.Impl.LocalizationText.Get("接收服务：{0}\n模型：{1}", endpoint, model), TextWrapping = TextWrapping.Wrap };
@@ -44,7 +44,7 @@ internal static class CopilotPrivacyConsent
             new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
                 Spacing = 8, Children = { cancel, allow } }
         } };
-        dialog.Opened += (_, _) => cancel.Focus();
+        dialog.Opened += (_, _) => allow.Focus();
         if (!await dialog.ShowDialog<bool>(owner)) return false;
         settings.AllowMetadataSharing();
         return true;

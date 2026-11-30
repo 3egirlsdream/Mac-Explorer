@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Platform;
 using Avalonia.Rendering.Composition;
 using Avalonia.VisualTree;
 using MacExplorer.Controls;
@@ -28,11 +29,14 @@ internal static class WindowOpenSmoke
         string? error = null;
         try
         {
-            if (auditButtons) await ButtonComponentsSmoke.CaptureGalleryAsync(owner, buttonOutput);
             var docsDir = Path.Combine(root, "Documents");
             var script = Path.Combine(docsDir, "window-smoke.sh");
             var sampleNote = Path.Combine(docsDir, "report-draft.md");
             Directory.CreateDirectory(docsDir);
+            if (Environment.GetEnvironmentVariable("MACEXPLORER_FILE_LIST_FOCUS_SMOKE") == "1")
+                await FileListFocusSmoke.RunAsync(owner, docsDir, results);
+            FolderTabRestoreSmoke.ActivateApplication();
+            if (auditButtons) await ButtonComponentsSmoke.CaptureGalleryAsync(owner, buttonOutput);
             await File.WriteAllTextAsync(script, "#!/bin/sh\n");
             await File.WriteAllTextAsync(sampleNote, "# Sample\n");
             var renameEntries = new[]
@@ -104,7 +108,8 @@ internal static class WindowOpenSmoke
                     using var modal = owner.BlockModalParentInteraction();
                     try
                     {
-                        var closed = window.ShowDialog(owner);
+                        var confirmResult = window is ConfirmDialog confirmation ? confirmation.ShowDialog<bool>(owner) : null;
+                        var closed = confirmResult ?? window.ShowDialog(owner);
                         var showMs = timer.Elapsed.TotalMilliseconds;
                         var filled = FrameFillsWindow(window);
                         await CommitAsync(window);
@@ -134,7 +139,25 @@ internal static class WindowOpenSmoke
                                 if (auditButtons) await ButtonComponentsSmoke.CaptureAsync(settings, Path.Combine(buttonOutput, $"settings-{page.PageKey}.png"));
                             }
                         }
-                        if (window is FileOperationWindow op) op.DismissAndClose(); else window.Close();
+                        if (confirmResult != null)
+                        {
+                            var accept = iteration == 0;
+                            var key = accept ? "Return" : "Escape";
+                            window.Activate();
+                            var activationTimeout = Stopwatch.StartNew();
+                            while (!window.IsActive && activationTimeout.Elapsed < TimeSpan.FromSeconds(2))
+                                await Task.Delay(20);
+                            if (!window.IsActive) throw new InvalidOperationException("Confirmation did not become the active window.");
+                            var native = (IMacOSTopLevelPlatformHandle)window.TryGetPlatformHandle()!;
+                            VideoPreviewSmoke.SendNativeKeyDown(native.NSWindow, accept ? (ushort)36 : (ushort)53, accept ? "\r" : "\u001b", queue: true);
+                            bool confirmed;
+                            try { confirmed = await confirmResult.WaitAsync(TimeSpan.FromSeconds(2)); }
+                            catch (TimeoutException ex) { throw new InvalidOperationException($"{key} did not dismiss the confirmation.", ex); }
+                            if (confirmed != accept) throw new InvalidOperationException($"{key} returned confirmation result {confirmed}.");
+                            results.Add(new { name, key, confirmed });
+                        }
+                        else if (window is FileOperationWindow op) op.DismissAndClose();
+                        else window.Close();
                         await closed;
                     }
                     finally { if (window is FileOperationWindow op) op.DismissAndClose(); else window.Close(); }

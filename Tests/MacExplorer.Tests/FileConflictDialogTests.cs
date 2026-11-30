@@ -40,6 +40,8 @@ public sealed class FileConflictDialogTests : FileListViewModelTestBase
             var footer = Assert.IsType<Grid>(root.Children[1]);
             var cancel = Assert.Single(footer.Children.OfType<AppButton>());
             var actions = Assert.Single(footer.Children.OfType<WrapPanel>());
+            var keepBoth = Assert.Single(actions.Children.OfType<AppButton>(), button => button.IsDefault);
+            Assert.Same(keepBoth, dialog.FocusManager?.GetFocusedElement());
             foreach (var width in new[] { 900d, 616, 487, 440, 400, 900 })
             {
                 dialog.Width = width;

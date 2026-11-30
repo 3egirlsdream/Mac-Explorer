@@ -110,6 +110,25 @@ public sealed class DistributionCommonTests : IDisposable
 
     [Fact]
     [Trait("Kind", "Unit")]
+    public void RestoredFilesystemRootGrantIncludesDescendants()
+    {
+        var root = Path.GetPathRoot(_root)!;
+        var store = Path.Combine(_root, "root-bookmarks.json");
+        File.WriteAllText(store, JsonSerializer.Serialize(new Dictionary<string, string> { [root] = "root-bookmark" }));
+        var native = new FakeBookmarks();
+        native.Bookmarks["root-bookmark"] = root;
+        using var access = new DirectoryAccess(store, true, native, []);
+
+        Assert.True(access.CanAccess(root));
+        Assert.True(access.CanAccess(_root));
+        Assert.True(access.CanAccess(Path.Combine(_root, "new-file.txt")));
+
+        access.Revoke(root);
+        Assert.False(access.CanAccess(_root));
+    }
+
+    [Fact]
+    [Trait("Kind", "Unit")]
     public void FolderPickerTrailingSlashDoesNotRedirectDesktopAfterSelectionOrRestart()
     {
         var selected = Directory.CreateDirectory(Path.Combine(_root, "picker-home")).FullName;

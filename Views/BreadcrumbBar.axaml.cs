@@ -524,6 +524,12 @@ public partial class BreadcrumbBar : UserControl
             ApplyDirectoryFilter();
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (UnauthorizedAccessException) when (Path.IsPathFullyQualified(segment.FullPath)
+            && !DirectoryAccess.Current.CanAccess(segment.FullPath))
+        {
+            if (!token.IsCancellationRequested)
+                DirectoryDropdownStatus.Text = LocalizationText.Get("此位置需要通过系统选择器授权。");
+        }
         catch (Exception)
         {
             if (!token.IsCancellationRequested)

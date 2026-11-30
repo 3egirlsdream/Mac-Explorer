@@ -14,9 +14,7 @@ public partial class FileListView
     internal bool DismissBrowsePopup()
     {
         if (!HasOpenHeaderPopup) return false;
-        var returnFocusToColumns = IsColumnVisibilityPopupOpen;
         CloseHeaderPopups();
-        if (returnFocusToColumns) ListColumnsButton.Focus();
         return true;
     }
     public event Action<FileDragSessionEvent>? DragSessionChanged;

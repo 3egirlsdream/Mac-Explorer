@@ -74,6 +74,8 @@ MACEXPLORER_WINDOW_OPEN_SMOKE=1 bash Tools/Testing/run-isolated.sh \
 
 `constructMs` 是构造耗时，`showMs` 包括构造和同步显示，`commitMs` 记录首轮合成提交在渲染线程应用后的时间，不等同于显示器实际呈现时间。首次与再次打开分别记录，不以单机毫秒阈值作为跨机器单元测试断言；配合保留四周外沿的原生录屏，检查没有白边或中心扩散。浅／深色和窄窗口通过 UI 检查补充覆盖。
 
+在签名的隔离 Debug 应用上同时设置 `MACEXPLORER_FILE_LIST_FOCUS_SMOKE=1`，检查取消删除、进度窗关闭、两种搜索、编辑器、空格预览、右键菜单、列筛选、Copilot 和页签切换。删除覆盖原生 Del、Cmd+Delete、工具栏和右键菜单，并在隔离 ZIP 中验证回车。测试还会模拟确认弹窗显示后丢失 macOS 原生键盘焦点。每次返回先核对选中文件，再用原生方向键验证列表可操作。结果写入同一报告。
+
 ## 标签与剪贴板原生验证
 
 ```bash

@@ -72,7 +72,7 @@ internal sealed class FileConflictDialog : DialogWindow
         body.Children.Add(all);
 
         void Choose(FileConflictAction action) => Close(new FileConflictDecision(action, all.IsChecked == true));
-        var cancel = new AppButton { Content = LocalizationText.Get("conflict.cancel"), Classes = { "ghost" } };
+        var cancel = new AppButton { Content = LocalizationText.Get("conflict.cancel"), Classes = { "ghost" }, IsCancel = true };
         AutomationProperties.SetName(cancel, LocalizationText.Get("conflict.cancel"));
         cancel.Click += (_, _) => Close();
         var skip = new AppButton { Content = LocalizationText.Get("conflict.Skip"), Classes = { "secondary" } };
@@ -81,6 +81,7 @@ internal sealed class FileConflictDialog : DialogWindow
         var keep = new AppButton { Content = LocalizationText.Get("conflict.KeepBoth"), Classes = { "primary" }, IsDefault = true };
         AutomationProperties.SetName(keep, LocalizationText.Get("conflict.KeepBoth"));
         keep.Click += (_, _) => Choose(FileConflictAction.KeepBoth);
+        Opened += (_, _) => keep.Focus();
         var older = new MenuItem
         {
             Header = LocalizationText.Get("conflict.ReplaceOlder"),

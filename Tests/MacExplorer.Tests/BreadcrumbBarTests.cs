@@ -14,6 +14,8 @@ using Avalonia.Themes.Fluent;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using MacExplorer.Models;
+using MacExplorer.Services;
+using MacExplorer.Services.Impl;
 using MacExplorer.ViewModels;
 using MacExplorer.Views;
 using Xunit;
@@ -50,6 +52,29 @@ public sealed class BreadcrumbBarViewModelTests : FileListViewModelTestBase
         Assert.Equal(host.Root + "/Alpha", host.ViewModel.CurrentPath);
         Assert.False(host.Popup.IsOpen);
         Assert.DoesNotContain("open", arrow.Classes);
+    }
+
+    [AvaloniaFact(Explicit = true)]
+    public async Task RootBreadcrumbShowsAuthorizationGuidanceWhenAccessIsDenied()
+    {
+        var store = Path.Combine(RuntimePaths.TestRoot ?? Path.GetTempPath(), $"breadcrumb-{Guid.NewGuid():N}.json");
+        using var access = new DirectoryAccess(store, restricted: true, internalRoots: []);
+        using var scope = DirectoryAccess.UseForTests(access);
+        using var host = new BreadcrumbTestHost();
+        host.Service.BeforeEnumerate = (path, _) =>
+        {
+            access.EnsureAccess(path);
+            return Task.CompletedTask;
+        };
+
+        host.Click(host.Arrow("/"));
+        var status = host.Bar.FindControl<TextBlock>("DirectoryDropdownStatus")!;
+        await host.WaitUntil(() => status.Text == LocalizationText.Get("此位置需要通过系统选择器授权。"));
+
+        Assert.True(host.Popup.IsOpen);
+        Assert.True(status.IsVisible);
+        Assert.False(host.List.IsVisible);
+        Assert.Equal(host.Root, host.ViewModel.CurrentPath);
     }
 
     [AvaloniaFact(Explicit = true)]
