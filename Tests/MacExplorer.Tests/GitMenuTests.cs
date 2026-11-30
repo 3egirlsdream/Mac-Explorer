@@ -1,6 +1,7 @@
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
-using Avalonia.Interactivity;
+using Avalonia.Input;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -89,9 +90,11 @@ public sealed class GitMenuTests : FileListViewModelTestBase
             var pending = commands[6].Execute!();
             await Until(() => owner.OwnedWindows.OfType<ConfirmDialog>().Any());
             var confirm = owner.OwnedWindows.OfType<ConfirmDialog>().Single();
-            var cancel = confirm.GetVisualDescendants().OfType<AppButton>().Single(b => b.Content?.ToString() == LocalizationText.Get("取消"));
-            Assert.True(cancel.IsFocused);
-            cancel.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await pending;
+            var accept = Assert.Single(confirm.GetVisualDescendants().OfType<AppButton>(), button => button.IsDefault);
+            Assert.Same(accept, confirm.FocusManager?.GetFocusedElement());
+            confirm.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+            Assert.False(confirm.IsVisible);
+            await pending;
             Assert.Equal(0, git.Mutations);
             git.Changes = [new("a.txt", 'U', 'U')];
             var conflict = await menu.LoadSubItemsAsync!(CancellationToken.None, _ => { });
