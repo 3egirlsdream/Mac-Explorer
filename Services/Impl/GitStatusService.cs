@@ -173,12 +173,12 @@ public partial class GitStatusService : IGitStatusService, IDisposable, IIdleMem
             return installation?.Version;
         }
 
-        // The system Git launcher can prompt to install developer tools when none are configured.
-        var developerDirectory = ReadProcessOutput(new ProcessStartInfo("/usr/bin/xcode-select", "--print-path"), 1000)?.Trim();
-        if (string.IsNullOrEmpty(developerDirectory) || !File.Exists(Path.Combine(developerDirectory, "usr/bin/git")))
-            return null;
+        // Probe the selected development tools directly so the system launcher cannot show an installation prompt.
+        var developerDirectory = ReadProcessOutput(new ProcessStartInfo("/usr/bin/xcode-select", "--print-path"), 5000)?.Trim();
+        if (string.IsNullOrEmpty(developerDirectory)) return null;
 
-        return FindAvailableGit([SystemGit], path => RunGitProcess(path, null, "version"))?.Version;
+        var executable = Path.Combine(developerDirectory, "usr/bin/git");
+        return FindAvailableGit([executable], path => RunGitProcess(path, null, "version"))?.Version;
     });
 
     private static (string Path, string Version)? FindStoreGit() => FindAvailableGit(
@@ -256,7 +256,8 @@ public partial class GitStatusService : IGitStatusService, IDisposable, IIdleMem
                 foreach (var argument in arguments) psi.ArgumentList.Add(argument);
             }
 
-            return ReadProcessOutput(psi, repoRoot == null ? 1000 : 5000, allowExitCodeOne: operation == "filters");
+            return ReadProcessOutput(psi, DistributionChannel.IsAppStore && repoRoot == null ? 1000 : 5000,
+                allowExitCodeOne: operation == "filters");
         }
         catch { return null; }
     }
