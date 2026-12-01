@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Diagnostics;
 using MacExplorer.Copilot;
 using MacExplorer.Models;
+using MacExplorer.Platforms.MacCatalyst.Services;
 using MacExplorer.PluginSdk;
 using MacExplorer.Services;
 using MacExplorer.Services.Impl;
@@ -125,6 +126,54 @@ public sealed class DistributionCommonTests : IDisposable
 
         access.Revoke(root);
         Assert.False(access.CanAccess(_root));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Kind", "Unit")]
+    public async Task SearchingWithFilesystemRootGrantReturnsIndexedResults(bool snapshots)
+    {
+        Assert.SkipWhen(RuntimePaths.TestRoot is null, "Requires an isolated search root");
+
+        using var features = new GrantedFeatureAccess();
+        var store = Path.Combine(_root, "root-bookmarks.json");
+        File.WriteAllText(store, JsonSerializer.Serialize(new Dictionary<string, string> { ["/"] = "/" }));
+        var bookmarks = new FakeBookmarks();
+        bookmarks.Bookmarks["/"] = "/";
+        using var access = new DirectoryAccess(store, true, bookmarks, []);
+        using var scope = DirectoryAccess.UseForTests(access);
+        Assert.Equal("/", Assert.Single(access.AuthorizedRoots));
+
+        var file = Path.Combine(_root, "root-grant-report.txt");
+        File.WriteAllText(file, "");
+        var database = Path.Combine(_root, "index.db");
+        var catalog = new SearchCatalog(new DatabaseConnectionFactory(database));
+        var changes = new RecordingChanges();
+        var pinyin = new TestPinyin();
+        await using var indexer = new SearchIndexer(catalog, new() { DatabasePath = database }, pinyin, changes);
+        var search = new MacSearchService(catalog, indexer, new MacFileService(), pinyin);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(10));
+
+        if (snapshots)
+        {
+            SearchSnapshot? final = null;
+            await foreach (var snapshot in search.SearchSnapshotsAsync("/", "root-grant-report", cancellationToken: deadline.Token))
+                final = snapshot;
+            Assert.NotNull(final);
+            Assert.Equal(SearchIndexPhase.Ready, final.Status.Phase);
+            Assert.Equal(file, Assert.Single(final.Entries).FullPath);
+        }
+        else
+        {
+            var results = new List<string>();
+            await foreach (var entry in search.SearchGlobalAsync("/", "root-grant-report", cancellationToken: deadline.Token))
+                results.Add(entry.FullPath);
+            Assert.Equal(file, Assert.Single(results));
+        }
+
+        Assert.Equal(1, changes.Starts);
     }
 
     [Fact]

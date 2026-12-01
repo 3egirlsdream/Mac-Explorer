@@ -32,6 +32,9 @@ public sealed class MacSearchService : ISearchService, IGlobalSearchService, ISe
         _settings?.Get("HideDotFolders", true) ?? true,
         _settings?.Get("SearchPinyinEnabled", true) ?? true);
 
+    private static IReadOnlyList<string>? GetAuthorizedSearchRoots(string directory) =>
+        DistributionChannel.IsAppStore && directory == "/" ? DirectoryAccess.Current.AuthorizedRoots : null;
+
     public IAsyncEnumerable<FileSystemEntry> SearchAsync(string directory, string pattern, int maxResults = 500,
         CancellationToken cancellationToken = default) => SearchOnceAsync(directory, pattern, maxResults, cancellationToken);
 
@@ -57,25 +60,28 @@ public sealed class MacSearchService : ISearchService, IGlobalSearchService, ISe
                     foreach (var entry in snapshot.Entries) { cancellationToken.ThrowIfCancellationRequested(); yield return entry; }
             yield break;
         }
-        if (DistributionChannel.IsAppStore && directory == "/")
-        {
-            var remaining = maxResults;
-            foreach (var authorized in DirectoryAccess.Current.AuthorizedRoots)
-                await foreach (var entry in SearchOnceAsync(authorized, pattern, remaining, cancellationToken))
-                { yield return entry; if (--remaining <= 0) yield break; }
-            yield break;
-        }
-        var root = SearchPath.Normalize(RuntimePaths.ResolveSearchRoot(directory));
-        var coverageChanged = await Task.Run(() => _indexer.EnsureRoot(root, includeHiddenFolders: !options.HideDotFolders),
-            cancellationToken).ConfigureAwait(false);
-        while (coverageChanged && _indexer.Observe(root) is var observation && observation.Status.IsBusy)
-            await observation.Changed.WaitAsync(cancellationToken).ConfigureAwait(false);
-        var entries = await _catalog.SearchAsync(root, query, options, maxResults,
-            (FeatureAccess.CanUse(PremiumFeature.ContentSearch) && (_settings?.Get("SearchIncludeAiTags", true) ?? true)), cancellationToken).ConfigureAwait(false);
-        foreach (var entry in await MaterializeAsync(entries, maxResults, cancellationToken))
+        var authorizedRoots = GetAuthorizedSearchRoots(directory);
+        var rootCount = authorizedRoots?.Count ?? 1;
+        var remaining = maxResults;
+        for (var i = 0; i < rootCount; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            yield return entry;
+            var root = SearchPath.Normalize(RuntimePaths.ResolveSearchRoot(authorizedRoots?[i] ?? directory));
+            var coverageChanged = await Task.Run(() => _indexer.EnsureRoot(root, includeHiddenFolders: !options.HideDotFolders),
+                cancellationToken).ConfigureAwait(false);
+            while (coverageChanged && _indexer.Observe(root) is var observation && observation.Status.IsBusy)
+                await observation.Changed.WaitAsync(cancellationToken).ConfigureAwait(false);
+            var entries = await _catalog.SearchAsync(root, query, options, remaining,
+                FeatureAccess.CanUse(PremiumFeature.ContentSearch) && (_settings?.Get("SearchIncludeAiTags", true) ?? true),
+                cancellationToken).ConfigureAwait(false);
+            var results = await MaterializeAsync(entries, remaining, cancellationToken);
+            foreach (var entry in results)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                yield return entry;
+            }
+            remaining -= results.Length;
+            if (remaining == 0) yield break;
         }
     }
 
@@ -96,36 +102,38 @@ public sealed class MacSearchService : ISearchService, IGlobalSearchService, ISe
             await foreach (var snapshot in SearchLiveAsync(directory, query, options, limit, cancellationToken)) yield return snapshot;
             yield break;
         }
-        if (DistributionChannel.IsAppStore && directory == "/")
-        {
-            var combined = new Dictionary<string, FileSystemEntry>(StringComparer.Ordinal);
-            foreach (var authorized in DirectoryAccess.Current.AuthorizedRoots)
-                await foreach (var snapshot in SearchSnapshotsAsync(authorized, input, limit, cancellationToken))
-                {
-                    foreach (var entry in snapshot.Entries) combined[entry.FullPath] = entry;
-                    yield return snapshot with { Entries = combined.Values.Take(limit).ToArray() };
-                }
-            yield return new(combined.Values.Take(limit).ToArray(), new("/", SearchIndexPhase.Ready), false);
-            yield break;
-        }
-        var root = SearchPath.Normalize(RuntimePaths.ResolveSearchRoot(directory));
-        var includeAi = (FeatureAccess.CanUse(PremiumFeature.ContentSearch) && (_settings?.Get("SearchIncludeAiTags", true) ?? true));
-        await Task.Run(() => _indexer.EnsureRoot(root, includeHiddenFolders: !options.HideDotFolders),
-            cancellationToken).ConfigureAwait(false);
-        while (true)
+        var authorizedRoots = GetAuthorizedSearchRoots(directory);
+        var rootCount = authorizedRoots?.Count ?? 1;
+        var combined = authorizedRoots is null ? null : new Dictionary<string, FileSystemEntry>(StringComparer.Ordinal);
+        for (var i = 0; i < rootCount; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            // Capture the notification BEFORE reading the database, avoiding missed updates.
-            var observation = _indexer.Observe(root);
-            var entries = await _catalog.SearchAsync(root, query, options, checked(limit + 1), includeAi,
+            var root = SearchPath.Normalize(RuntimePaths.ResolveSearchRoot(authorizedRoots?[i] ?? directory));
+            var includeAi = FeatureAccess.CanUse(PremiumFeature.ContentSearch) && (_settings?.Get("SearchIncludeAiTags", true) ?? true);
+            await Task.Run(() => _indexer.EnsureRoot(root, includeHiddenFolders: !options.HideDotFolders),
                 cancellationToken).ConfigureAwait(false);
-            cancellationToken.ThrowIfCancellationRequested();
-            yield return new(await MaterializeAsync(entries, limit, cancellationToken),
-                observation.Status, entries.Count > limit);
-            if (!observation.Status.IsBusy && !observation.Changed.IsCompleted) yield break;
-            await observation.Changed.WaitAsync(cancellationToken).ConfigureAwait(false);
-            await Task.Delay(150, cancellationToken).ConfigureAwait(false);
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                // Capture the notification BEFORE reading the database, avoiding missed updates.
+                var observation = _indexer.Observe(root);
+                var entries = await _catalog.SearchAsync(root, query, options, checked(limit + 1), includeAi,
+                    cancellationToken).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                IReadOnlyList<FileSystemEntry> results = await MaterializeAsync(entries, limit, cancellationToken);
+                if (combined is not null)
+                {
+                    foreach (var entry in results) combined[entry.FullPath] = entry;
+                    results = combined.Values.Take(limit).ToArray();
+                }
+                yield return new(results, observation.Status, entries.Count > limit);
+                if (!observation.Status.IsBusy && !observation.Changed.IsCompleted) break;
+                await observation.Changed.WaitAsync(cancellationToken).ConfigureAwait(false);
+                await Task.Delay(150, cancellationToken).ConfigureAwait(false);
+            }
         }
+        if (combined is not null)
+            yield return new(combined.Values.Take(limit).ToArray(), new(directory, SearchIndexPhase.Ready), false);
     }
 
     private static Task<FileSystemEntry[]> MaterializeAsync(IEnumerable<SearchEntry> entries, int limit, CancellationToken token)
