@@ -16,12 +16,12 @@ public sealed class GitStatusServiceTests : IDisposable
     public void AvailabilityRequiresASuccessfulGitVersionAndFallsBackToAnotherCandidate()
     {
         var attempts = new List<string>();
-        var executable = GitStatusService.FindAvailableGit(["missing", "denied", "usable", "unused"], path =>
+        var installation = GitStatusService.FindAvailableGit(["missing", "denied", "usable", "unused"], path =>
         {
             attempts.Add(path);
-            return path switch { "denied" => "Operation not permitted", "usable" => "git version 2.50.1", _ => null };
+            return path switch { "denied" => "Operation not permitted", "usable" => "git version 2.50.1\n", _ => null };
         });
-        Assert.Equal("usable", executable);
+        Assert.Equal(("usable", "2.50.1"), installation);
         Assert.Equal(new[] { "missing", "denied", "usable" }, attempts);
         Assert.Null(GitStatusService.FindAvailableGit(["missing"], _ => null));
         Assert.DoesNotContain("/usr/bin/git", GitStatusService.StoreGitCandidates);
@@ -30,6 +30,7 @@ public sealed class GitStatusServiceTests : IDisposable
     [Fact(Explicit = true)]
     public async Task AvailableGitReportsChangesAndFailedReadsAreNotCachedAsClean()
     {
+        Assert.False(string.IsNullOrWhiteSpace(await GitStatusService.CheckAvailabilityAsync()));
         var git = GitStatusService.StoreGitCandidates.First(File.Exists);
         await InitializeRepositoryAsync(git);
         await File.WriteAllTextAsync(Path.Combine(_root, ".gitignore"), "ignored.txt\n");

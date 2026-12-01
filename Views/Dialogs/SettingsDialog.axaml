@@ -843,6 +843,37 @@
             </controls:LazyTabItem.PageTemplate>
         </controls:LazyTabItem>
 
+        <controls:LazyTabItem AutomationProperties.Name="{loc:Loc settings.version_control}" PageKey="version-control">
+            <TabItem.Header>
+                <StackPanel Orientation="Horizontal" Spacing="9">
+                    <PathIcon Classes="settings-nav-icon" Data="{x:Static icons:Icons.GitBranch}"/>
+                    <TextBlock Text="{loc:Loc settings.version_control}" VerticalAlignment="Center"/>
+                </StackPanel>
+            </TabItem.Header>
+            <controls:LazyTabItem.PageTemplate>
+                <ControlTemplate>
+                    <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Classes="settings-page">
+                            <TextBlock Classes="settings-title" Text="{loc:Loc settings.version_control}"/>
+                            <Border Classes="settings-group settings-row">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Classes="settings-label" Text="{loc:Loc git.menu}"/>
+                                        <TextBlock x:Name="GitAvailabilityStatus" Classes="settings-description"
+                                                   TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                                        <TextBlock x:Name="GitInstallHint" Classes="settings-description" IsVisible="False"
+                                                   TextWrapping="Wrap" Text="{loc:Loc settings.git.install_hint}"/>
+                                    </StackPanel>
+                                    <controls:AppButton Grid.Column="1" x:Name="CheckGitButton" Classes="secondary compact"
+                                                        VerticalAlignment="Center" Content="{loc:Loc settings.git.check}" Click="OnCheckGit"/>
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </ControlTemplate>
+            </controls:LazyTabItem.PageTemplate>
+        </controls:LazyTabItem>
+
         <controls:LazyTabItem AutomationProperties.Name="Copilot" PageKey="copilot">
             <TabItem.Header>
                 <StackPanel Orientation="Horizontal" Spacing="9">

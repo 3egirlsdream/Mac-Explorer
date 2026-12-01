@@ -22,35 +22,53 @@ public sealed partial class SearchIndexer
     private async Task UpdateEntriesAsync(RootState state, Generation generation, List<string> paths, CancellationToken ct)
     {
         var entries = new List<SearchEntry>(paths.Count);
+        var missing = new List<string>();
         var parentKeys = new Dictionary<string, string>(StringComparer.Ordinal);
         var reconcile = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string>? distinctPaths = null;
         foreach (var path in paths)
         {
             ct.ThrowIfCancellationRequested();
             var parent = Path.GetDirectoryName(path);
-            if (parent == null || !CanDescend(state, parent) || IsIndexArtifact(path)) continue;
+            if (parent == null || IsExcludedUserLibrary(state, path) || !CanDescend(state, parent) || IsIndexArtifact(path)) continue;
             try
             {
                 _access.EnsureAccess(path);
                 var attributes = File.GetAttributes(path);
-                FileSystemInfo info = attributes.HasFlag(FileAttributes.Directory) ? new DirectoryInfo(path) : new FileInfo(path);
+                var entryPath = path;
+                // A case-only rename can still resolve under its old spelling on macOS.
+                if (OperatingSystem.IsMacOS() && Platforms.MacOS.MacSandboxNative.DirectoryEntryName(path) is { } name
+                    && !Path.GetFileName(path.AsSpan()).SequenceEqual(name))
+                {
+                    missing.Add(path);
+                    entryPath = Path.Combine(parent, name);
+                    distinctPaths ??= new HashSet<string>(paths, StringComparer.Ordinal);
+                    if (!distinctPaths.Add(entryPath) || IsIndexArtifact(entryPath)
+                        || entryPath.EndsWith(".fkfinder-tmp", StringComparison.OrdinalIgnoreCase)) continue;
+                }
+                FileSystemInfo info = attributes.HasFlag(FileAttributes.Directory) ? new DirectoryInfo(entryPath) : new FileInfo(entryPath);
                 if (!parentKeys.TryGetValue(parent, out var key)) parentKeys[parent] = key = SearchQuery.Fold(parent);
                 var entry = ReadEntry(info, parent, key); entries.Add(entry);
-                lock (_gate) if (state.DirectoryErrors.ContainsKey(parent)) reconcile.Add(parent);
-                if (entry.IsDirectory && !entry.IsSymbolicLink && CanDescend(state, path)) reconcile.Add(path);
+                if (entry.IsDirectory && !entry.IsSymbolicLink && CanDescend(state, entryPath)) reconcile.Add(entryPath);
             }
-            catch (Exception ex) when (ex is DirectoryNotFoundException or FileNotFoundException) { reconcile.Add(parent); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { SetError(state, parent, path, ex); }
+            catch (Exception ex) when (ex is DirectoryNotFoundException or FileNotFoundException) { missing.Add(path); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            { SetError(state, parent, path, ex); continue; }
+            lock (_gate) if (state.DirectoryErrors.GetValueOrDefault(parent)?.Entry == path) reconcile.Add(parent);
         }
-        if (entries.Count > 0)
+        if (entries.Count > 0 || missing.Count > 0)
         {
             try
             {
                 foreach (var entry in entries) _access.EnsureAccess(entry.Path);
-                RecordWrites(await _catalog.ApplyEntriesAsync(entries, ct).ConfigureAwait(false));
+                foreach (var path in missing) _access.EnsureAccess(path);
+                RecordWrites(await _catalog.ApplyEntryChangesAsync(entries, missing, ct).ConfigureAwait(false));
             }
             catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or UnauthorizedAccessException)
-            { foreach (var parent in entries.Select(entry => entry.ParentPath).Distinct(StringComparer.Ordinal)) SetError(state, parent, null, ex); }
+            {
+                foreach (var parent in entries.Select(entry => entry.ParentPath).Concat(missing.Select(path => Path.GetDirectoryName(path)!))
+                    .Distinct(StringComparer.Ordinal)) SetError(state, parent, null, ex);
+            }
         }
         foreach (var parent in reconcile) generation.Work.Enqueue(new(parent, SearchWorkKind.Directory));
     }
@@ -64,7 +82,12 @@ public sealed partial class SearchIndexer
         var complete = true;
         var checkedInDir = 0;
         var progressPending = 0;
-        lock (_gate) _directoryScans++;
+        lock (_gate)
+        {
+            _directoryScans++;
+            if (state.DirectoryErrors.TryGetValue(current, out var failure) && IsRetryablePermissionFailure(state, failure))
+                recursive = true;
+        }
         try
         {
             _access.EnsureAccess(current);
@@ -138,14 +161,15 @@ public sealed partial class SearchIndexer
             if (complete)
             {
                 RecordWrites(await scan.CompleteAsync(ct).ConfigureAwait(false));
-                lock (_gate) state.DirectoryErrors.Remove(current);
+                lock (_gate)
+                    if (state.DirectoryErrors.Remove(current)) state.DirectoryErrorsRevision++;
             }
         }
         catch (Exception ex) when (current != state.Root && ex is DirectoryNotFoundException or FileNotFoundException)
         {
             lock (_gate)
                 foreach (var path in state.DirectoryErrors.Keys.Where(path => IsWithinNoAlloc(path, current)).ToArray())
-                    state.DirectoryErrors.Remove(path);
+                    if (state.DirectoryErrors.Remove(path)) state.DirectoryErrorsRevision++;
             var parent = Path.GetDirectoryName(current);
             if (parent != null && CanDescend(state, parent)) generation.Work.Enqueue(new(parent, SearchWorkKind.Directory));
         }

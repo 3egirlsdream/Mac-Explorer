@@ -49,6 +49,15 @@ public static class SearchSchema
             phase TEXT NOT NULL DEFAULT 'Building',
             updated_ticks INTEGER NOT NULL DEFAULT 0
         );
+        CREATE TABLE IF NOT EXISTS search_directory_failures (
+            root TEXT NOT NULL COLLATE BINARY REFERENCES search_roots(path) ON DELETE CASCADE,
+            directory TEXT NOT NULL COLLATE BINARY,
+            entry TEXT,
+            exception_type TEXT NOT NULL,
+            hresult INTEGER NOT NULL,
+            message TEXT NOT NULL,
+            PRIMARY KEY (root, directory)
+        ) WITHOUT ROWID;
         """;
 
     public const string FtsSql = """

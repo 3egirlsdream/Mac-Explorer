@@ -84,6 +84,7 @@ public partial class SettingsDialog
                     TypographyPresetCombo.SelectedIndex = _typographyService.CurrentPreset switch { FontSizePreset.Small => 0, FontSizePreset.Large => 2, _ => 1 };
                     break;
                 case "copilot": LoadCopilotSettings(); RefreshCopilotConsent(); break;
+                case "version-control": _ = CheckGitAsync(); break;
                 case "about":
                     AboutVersion.Text = _localizationService.Get("settings.version", _appUpdateService.CurrentVersion);
                     PrivacyPolicyStatus.Text = PrivacyPolicy.Status;

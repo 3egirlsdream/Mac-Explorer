@@ -1664,11 +1664,11 @@
         <Setter Property="ClipToBounds" Value="False"/>
         <Setter Property="controls:PopupGlass.IsEnabled" Value="True"/>
         <Setter Property="controls:PopupGlass.IsFloating" Value="True"/>
-        <Setter Property="Opacity" Value="0"/>
+        <Setter Property="IsVisible" Value="False"/>
     </Style>
     <Style Selector="Border.preview-step-zone:pointerover Border.preview-step-glass,
                      Button.preview-step-button:focus-visible Border.preview-step-glass">
-        <Setter Property="Opacity" Value="1"/>
+        <Setter Property="IsVisible" Value="True"/>
     </Style>
 
     <!-- Vertical tab bar button styles -->

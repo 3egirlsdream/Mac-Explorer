@@ -57,30 +57,33 @@ namespace LiquidGlassAvaloniaUI
                 transform = Matrix.CreateTranslation(bounds.Position);
             }
 
+            Matrix totalTransform = transform * parentTransform;
+            Matrix mirror = visual.HasMirrorTransform ? new Matrix(-1.0, 0.0, 0.0, 1.0, rect.Width, 0) : Matrix.Identity;
+            totalTransform = mirror * totalTransform;
+            Rect visualBounds = rect.TransformToAABB(totalTransform);
+
+            // Keep the requested snapshot region in root coordinates. A clipped ancestor
+            // can only narrow it, even when that ancestor fills the entire window.
+            if (visual.ClipToBounds)
+            {
+                clipRect = clipRect.Intersect(visualBounds);
+                if (clipRect.Width <= 0 || clipRect.Height <= 0)
+                    return;
+            }
+
             using (context.PushTransform(transform))
             using (visual.HasMirrorTransform
-                ? context.PushTransform(new Matrix(-1.0, 0.0, 0.0, 1.0, visual.Bounds.Width, 0))
+                ? context.PushTransform(mirror)
                 : default(DrawingContext.PushedState?))
             using (context.PushOpacity(visual.Opacity))
             using (PushClipToBounds(context, visual, rect))
             using (visual.Clip is { } clip ? context.PushGeometryClip(clip) : default(DrawingContext.PushedState?))
             using (visual.OpacityMask is { } opacityMask ? context.PushOpacityMask(opacityMask, rect) : default(DrawingContext.PushedState?))
             {
-                Matrix totalTransform = transform * parentTransform;
-                Rect visualBounds = rect.TransformToAABB(totalTransform);
-
                 if (visualBounds.Intersects(clipRect))
                     visual.Render(context);
 
-                IEnumerable<Visual> children = GetOrderedChildren(visual);
-
-                if (visual.ClipToBounds)
-                {
-                    totalTransform = Matrix.Identity;
-                    clipRect = rect;
-                }
-
-                foreach (Visual? child in children)
+                foreach (Visual child in GetOrderedChildren(visual))
                 {
                     Render(context, child, child.Bounds, totalTransform, clipRect, excludedRoots, captureForeground);
                 }

@@ -1,7 +1,7 @@
 namespace MacExplorer.Services.Search;
 
 internal enum SearchWorkKind { Entry, Directory, Recursive }
-internal enum SearchWorkReason { Change, Initial, Coverage, WatcherRecovery, AccessRecovery, JournalRecovery, Refresh, OverflowFallback }
+internal enum SearchWorkReason { Change, Initial, Coverage, WatcherRecovery, AccessRecovery, JournalRecovery, Refresh, OverflowFallback, PermissionRetry }
 
 internal sealed record SearchWork(string Path, SearchWorkKind Kind, SearchWorkReason Reason = SearchWorkReason.Change)
 {

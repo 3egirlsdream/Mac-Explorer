@@ -50,6 +50,9 @@ public sealed partial class SearchCatalog
     internal Task<SearchWriteResult> ApplyEntriesAsync(IReadOnlyList<SearchEntry> entries, CancellationToken ct = default) =>
         RunAsync(true, (connection, _) => ApplyEntries(connection, entries, ct), ct);
 
+    internal Task<SearchWriteResult> ApplyEntryChangesAsync(IReadOnlyList<SearchEntry> entries, IReadOnlyList<string> missing, CancellationToken ct) =>
+        RunAsync(true, (connection, _) => ApplyEntries(connection, entries, ct, missing: missing), ct);
+
     internal async Task<DirectoryScan> BeginDirectoryScanAsync(string directory, CancellationToken ct = default)
     {
         await _initialized.Value.WaitAsync(ct).ConfigureAwait(false);
@@ -64,11 +67,12 @@ public sealed partial class SearchCatalog
     }
 
     private static SearchWriteResult ApplyEntries(SqliteConnection connection, IReadOnlyList<SearchEntry> entries, CancellationToken ct,
-        bool newDirectory = false)
+        bool newDirectory = false, IReadOnlyList<string>? missing = null)
     {
-        if (entries.Count == 0) return default;
+        var hasMissing = missing is { Count: > 0 };
+        if (entries.Count == 0 && !hasMissing) return default;
         Dictionary<string, SearchEntry>? existing = null;
-        if (!newDirectory)
+        if (!newDirectory && entries.Count > 0)
         {
             existing = new Dictionary<string, SearchEntry>(entries.Count, StringComparer.Ordinal);
             using var lookup = connection.CreateCommand();
@@ -102,9 +106,29 @@ public sealed partial class SearchCatalog
                     break;
                 }
             }
-            if (allSame) return default;
+            if (allSame && !hasMissing) return default;
         }
         using var transaction = connection.BeginTransaction();
+        var result = new SearchWriteResult();
+        if (missing is { Count: > 0 })
+        {
+            using var delete = connection.CreateCommand();
+            delete.Transaction = transaction;
+            delete.CommandText = "DELETE FROM search_entries WHERE path=@path COLLATE BINARY AND (is_directory=0 OR is_symbolic_link=1)";
+            var path = delete.Parameters.Add("@path", SqliteType.Text);
+            foreach (var absent in missing)
+            {
+                ct.ThrowIfCancellationRequested();
+                path.Value = absent;
+                result += new SearchWriteResult(Deleted: delete.ExecuteNonQuery());
+            }
+        }
+        if (entries.Count == 0)
+        {
+            ct.ThrowIfCancellationRequested();
+            transaction.Commit();
+            return result;
+        }
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = UpsertSql;
@@ -134,7 +158,6 @@ public sealed partial class SearchCatalog
         var pParentKey = parent.Parameters.Add("@key", SqliteType.Text);
         var parents = new Dictionary<string, long>(StringComparer.Ordinal);
         existing ??= new Dictionary<string, SearchEntry>(entries.Count, StringComparer.Ordinal);
-        var result = new SearchWriteResult();
         for (var i = 0; i < entries.Count; i++)
         {
             var entry = entries[i];

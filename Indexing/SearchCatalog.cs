@@ -86,11 +86,15 @@ public sealed partial class SearchCatalog
     {
         if (query.IsEmpty || limit <= 0) return (IReadOnlyList<SearchEntry>)Array.Empty<SearchEntry>();
         root = SearchPath.Normalize(root);
+        var userLibrary = SearchPath.UserLibrary;
+        var excludeUserLibrary = SearchPath.ExcludesUserLibrary(root, userLibrary);
+        var userLibraryPrefix = SearchPath.Prefix(userLibrary);
         connection.CreateFunction<string, string, long, bool>("search_visible",
             (path, name, directory) =>
             {
                 ct.ThrowIfCancellationRequested();
-                return Services.DirectoryAccess.Current.CanAccess(path) && options.IsVisible(path, name, directory != 0, root);
+                return (!excludeUserLibrary || path != userLibrary && !path.StartsWith(userLibraryPrefix, StringComparison.Ordinal))
+                    && Services.DirectoryAccess.Current.CanAccess(path) && options.IsVisible(path, name, directory != 0, root);
             });
         connection.CreateFunction<string, string>("search_fold", SearchQuery.Fold, isDeterministic: true);
         var results = new List<SearchEntry>();
@@ -184,7 +188,8 @@ public sealed partial class SearchCatalog
         }
     }, ct);
 
-    internal readonly record struct SearchRootState(ulong Checkpoint, SearchIndexPhase Phase, bool HasEntries);
+    internal readonly record struct SearchRootState(ulong Checkpoint, SearchIndexPhase Phase, bool HasEntries,
+        SearchIndexer.DirectoryError[] Failures);
 
     public Task<ulong> GetCheckpointAsync(string root, CancellationToken ct = default) => RunAsync(false, (connection, _) =>
     {
@@ -196,29 +201,35 @@ public sealed partial class SearchCatalog
 
     internal Task<SearchRootState> GetRootStateAsync(string root, CancellationToken ct = default) => RunAsync(false, (connection, _) =>
     {
+        using var transaction = connection.BeginTransaction(deferred: true);
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.Parameters.AddWithValue("@root", root);
+        command.CommandText = "SELECT checkpoint, phase FROM search_roots WHERE path=@root COLLATE BINARY";
         ulong checkpoint = 0;
         var phase = SearchIndexPhase.Building;
-        var found = false;
-        using (var command = connection.CreateCommand())
+        using (var reader = command.ExecuteReader())
         {
-            command.CommandText = "SELECT checkpoint, phase FROM search_roots WHERE path=@root COLLATE BINARY";
-            command.Parameters.AddWithValue("@root", root);
-            using var reader = command.ExecuteReader();
             if (reader.Read())
             {
-                found = true;
                 if (!ulong.TryParse(reader.GetString(0), NumberStyles.None, CultureInfo.InvariantCulture, out checkpoint))
                     checkpoint = 0;
                 phase = ParsePhase(reader.GetString(1));
             }
         }
-        if (!found || checkpoint == 0 || phase != SearchIndexPhase.Ready)
-            return new SearchRootState(checkpoint, phase, false);
-        using var exists = connection.CreateCommand();
-        exists.CommandText = $"SELECT EXISTS(SELECT 1 FROM search_entries WHERE {SqlitePathScope.Descendants("path")} LIMIT 1)";
-        SqlitePathScope.Bind(exists, root);
-        var hasEntries = Convert.ToInt64(exists.ExecuteScalar()) != 0;
-        return new SearchRootState(checkpoint, phase, hasEntries);
+        if (checkpoint == 0 || phase is not (SearchIndexPhase.Ready or SearchIndexPhase.Partial))
+            return new SearchRootState(checkpoint, phase, false, []);
+        command.CommandText = "SELECT directory, entry, exception_type, hresult, message FROM search_directory_failures WHERE root=@root";
+        var failures = new List<SearchIndexer.DirectoryError>();
+        using (var reader = command.ExecuteReader())
+            while (reader.Read())
+                failures.Add(new(reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1),
+                    reader.GetString(2), reader.GetInt32(3), reader.GetString(4)));
+        command.Parameters.Clear();
+        command.CommandText = $"SELECT EXISTS(SELECT 1 FROM search_entries WHERE {SqlitePathScope.Descendants("path")} LIMIT 1)";
+        SqlitePathScope.Bind(command, root);
+        var hasEntries = Convert.ToInt64(command.ExecuteScalar()) != 0;
+        return new SearchRootState(checkpoint, phase, hasEntries, failures.ToArray());
     }, ct);
 
     private static SearchIndexPhase ParsePhase(string value) => value switch
@@ -230,9 +241,15 @@ public sealed partial class SearchCatalog
     };
 
     public Task SaveCheckpointAsync(string root, ulong checkpoint, SearchIndexPhase phase, CancellationToken ct = default) =>
+        SaveRootStateAsync(root, checkpoint, phase, null, ct);
+
+    internal Task SaveRootStateAsync(string root, ulong checkpoint, SearchIndexPhase phase,
+        SearchIndexer.DirectoryError[]? failures, CancellationToken ct) =>
         RunAsync(true, (connection, _) =>
         {
+            using var transaction = failures == null ? null : connection.BeginTransaction();
             using var command = connection.CreateCommand();
+            command.Transaction = transaction;
             command.CommandText = """
                 INSERT INTO search_roots(path,checkpoint,phase,updated_ticks) VALUES(@root,@checkpoint,@phase,@now)
                 ON CONFLICT(path) DO UPDATE SET checkpoint=excluded.checkpoint,phase=excluded.phase,updated_ticks=excluded.updated_ticks
@@ -243,8 +260,44 @@ public sealed partial class SearchCatalog
             command.Parameters.AddWithValue("@phase", phase.ToString());
             command.Parameters.AddWithValue("@now", DateTime.UtcNow.Ticks);
             command.ExecuteNonQuery();
+            if (failures != null)
+            {
+                SaveDirectoryFailures(connection, transaction!, root, failures, ct);
+                transaction!.Commit();
+            }
             return true;
         }, ct);
+
+    private static void SaveDirectoryFailures(SqliteConnection connection, SqliteTransaction transaction, string root,
+        SearchIndexer.DirectoryError[] failures, CancellationToken ct)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.Parameters.AddWithValue("@root", root);
+        command.CommandText = "DELETE FROM search_directory_failures WHERE root=@root";
+        command.ExecuteNonQuery();
+        if (failures.Length == 0) return;
+        command.CommandText = """
+            INSERT INTO search_directory_failures(root,directory,entry,exception_type,hresult,message)
+            VALUES(@root,@directory,@entry,@type,@hresult,@message)
+            """;
+        var directory = command.Parameters.Add("@directory", SqliteType.Text);
+        var entry = command.Parameters.Add("@entry", SqliteType.Text);
+        var type = command.Parameters.Add("@type", SqliteType.Text);
+        var hresult = command.Parameters.Add("@hresult", SqliteType.Integer);
+        var message = command.Parameters.Add("@message", SqliteType.Text);
+        command.Prepare();
+        foreach (var failure in failures)
+        {
+            ct.ThrowIfCancellationRequested();
+            directory.Value = failure.Directory;
+            entry.Value = (object?)failure.Entry ?? DBNull.Value;
+            type.Value = failure.ExceptionType;
+            hresult.Value = failure.HResult;
+            message.Value = failure.Message;
+            command.ExecuteNonQuery();
+        }
+    }
 
     public static string ScopePredicate(string column) => SqlitePathScope.Match(column);
 

@@ -69,7 +69,8 @@ public sealed partial class SearchIndexer : IAsyncDisposable
         _diagnosticsDirectory = Path.Combine(Path.GetDirectoryName(_databasePath)!, "Logs");
         _diagnosticsDirectoryPrefix = SearchPath.Prefix(_diagnosticsDirectory);
         _diagnosticsStatusPath = Path.Combine(_diagnosticsDirectory, "search-index-status.json");
-        _userLibraryPath = SearchPath.Normalize(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library"));
+        _userLibraryPath = SearchPath.UserLibrary;
+        if (_traceToStderr) RequestDiagnostics();
         _access.GrantsChanged += OnGrantsChanged;
         _diagnosticWorker = Task.Run(DiagnosticsAsync);
         _worker = Task.Run(WorkAsync);
@@ -104,6 +105,8 @@ public sealed partial class SearchIndexer : IAsyncDisposable
         public readonly Dictionary<string, DirectoryError> DirectoryErrors = new(StringComparer.Ordinal);
         public readonly Queue<SearchRecoveryEvent> RecentRecoveries = new(MaxRecentRecoveryEvents);
         public string? WatcherError;
+        public SearchIndexStartupReport? Startup;
+        public SearchWork? ActiveWork;
         public TaskCompletionSource<bool> Changed = NewSignal();
         public IDisposable? Watcher;
         public bool Queued, PriorityQueued, Running, Started, RestartWatcher, IncludeHiddenFolders, Deferred, RequireReconciliation;
@@ -112,10 +115,12 @@ public sealed partial class SearchIndexer : IAsyncDisposable
         public ulong ObservedId, Checkpoint, RetiredObserved;
         public long? LastAttemptTick;
         public long NextGeneration, LastProgressTick, CoalescedRecoveries;
+        public long DirectoryErrorsRevision, PersistedDirectoryErrorsRevision;
         public long? LastFullScanTick, LastJournalRecoveryTick;
         public (string Path, uint RawFlags, ulong EventId)? PendingRecoverySignal;
         public CancellationTokenSource? Cooldown;
         public Task? CooldownTask;
+        public Task? PermissionRetryTask;
     }
 
     private static TaskCompletionSource<bool> NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -339,7 +344,15 @@ public sealed partial class SearchIndexer : IAsyncDisposable
         lock (_gate)
         {
             _receivedEvents++;
-            if (_disposed || !_access.CanAccess(state.Root) || !_access.CanAccess(change.Path) || IsIndexArtifact(change.Path))
+            if (_disposed || IsIndexArtifact(change.Path))
+            { _filteredEvents++; return; }
+            if (IsExcludedUserLibrary(state, change.Path))
+            {
+                state.ObservedId = Math.Max(state.ObservedId, change.EventId);
+                _filteredEvents++;
+                return;
+            }
+            if (!_access.CanAccess(state.Root) || !_access.CanAccess(change.Path))
             { _filteredEvents++; return; }
             state.ObservedId = change.RestartWatcher ? change.EventId : Math.Max(state.ObservedId, change.EventId);
             if (change.MustRescan)
@@ -374,7 +387,7 @@ public sealed partial class SearchIndexer : IAsyncDisposable
             { AddWork(state, new(state.Root, SearchWorkKind.Directory)); return; }
             if (parent == null || !CanDescend(state, parent) || change.Path.EndsWith(".fkfinder-tmp", StringComparison.OrdinalIgnoreCase))
             { _filteredEvents++; return; }
-            if (change.Kind == SearchChangeKind.Modified)
+            if (change.Kind == SearchChangeKind.Modified || !change.IsDirectory && change.Kind != SearchChangeKind.Unknown)
             {
                 AddWork(state, new(change.Path, SearchWorkKind.Entry));
                 return;
@@ -454,19 +467,27 @@ public sealed partial class SearchIndexer : IAsyncDisposable
                 state.LastAttemptTick = _timeProvider.GetTimestamp();
                 state.Started = true;
                 var hasQueuedFullScan = state.RestartWatcher || state.Pending.HasUrgentRoot;
+                var hasResumableCoverage = persisted.Phase == SearchIndexPhase.Ready && persisted.Failures.Length == 0
+                    || persisted.Phase == SearchIndexPhase.Partial && persisted.Failures.Length > 0
+                       && persisted.Failures.All(error => IsRetryablePermissionFailure(state, error));
                 canResume = !hasQueuedFullScan
                     && !state.IncludeHiddenFolders
                     && persisted.Checkpoint > 0
-                    && persisted.Phase == SearchIndexPhase.Ready
+                    && hasResumableCoverage
                     && persisted.HasEntries
                     && Directory.Exists(state.Root);
+                state.Startup = new(persisted.Phase.ToString(), persisted.Checkpoint, persisted.HasEntries,
+                    canResume ? "Resume" : hasQueuedFullScan ? "QueuedFullScan" : "InitialScan");
                 if (canResume)
                 {
                     state.Checkpoint = state.RetiredObserved = state.ObservedId = persisted.Checkpoint;
+                    foreach (var failure in persisted.Failures)
+                        if (IsExcludedUserLibrary(state, failure.Directory)) state.DirectoryErrorsRevision++;
+                        else state.DirectoryErrors.Add(failure.Directory, failure);
                 }
                 else
                 {
-                    state.Checkpoint = state.RetiredObserved = persisted.Phase == SearchIndexPhase.Ready && persisted.HasEntries
+                    state.Checkpoint = state.RetiredObserved = hasResumableCoverage && persisted.HasEntries
                         ? persisted.Checkpoint : 0;
                     if (!hasQueuedFullScan)
                         AddWork(state, new(state.Root, SearchWorkKind.Recursive, SearchWorkReason.Initial));
@@ -494,6 +515,7 @@ public sealed partial class SearchIndexer : IAsyncDisposable
                         retained = true;
                         if (requiresFullScan)
                         {
+                            state.Startup = state.Startup! with { Decision = "StartupFallback" };
                             state.Checkpoint = state.RetiredObserved = 0;
                             state.ObservedId = baselineEventId;
                             RecordRecoveryEventLocked(state, state.Root, 0x8u, baselineEventId, "StartupFallback");
@@ -512,6 +534,7 @@ public sealed partial class SearchIndexer : IAsyncDisposable
             lock (_gate)
             {
                 state.Status = CompletedStatus(state);
+                StartPermissionRetriesLocked(state);
                 if (state.Pending.Count != 0 || state.Generations.Count != 0 || state.Deferred || state.TrailingRecovery)
                     state.Status = state.Status with { Phase = SearchIndexPhase.Building };
                 Pulse(state);
@@ -571,6 +594,7 @@ public sealed partial class SearchIndexer : IAsyncDisposable
                         || (active == null || active.FullScan) && state.Pending.HasUrgent)) Capture(state);
                     generation = state.Generations.OrderByDescending(g => g.Urgent).ThenBy(g => g.FullScan).ThenBy(g => g.Number).FirstOrDefault();
                     item = generation?.Work.Dequeue();
+                    state.ActiveWork = item;
                 }
                 if (generation != null && item != null)
                 {
@@ -610,6 +634,7 @@ public sealed partial class SearchIndexer : IAsyncDisposable
                 }
                 lock (_gate)
                 {
+                    state.ActiveWork = null;
                     state.Running = false;
                     if (state.Pending.Count != 0 || state.Generations.Count != 0) Queue(state);
                 }
@@ -636,7 +661,9 @@ public sealed partial class SearchIndexer : IAsyncDisposable
         {
             lock (_gate)
             {
-                state.DirectoryErrors.Clear(); state.Status = state.Status with { IndexedEntries = 0 };
+                state.DirectoryErrors.Clear();
+                state.DirectoryErrorsRevision++;
+                state.Status = state.Status with { IndexedEntries = 0 };
                 _fullScans++; _scanReasons[first.Reason] = _scanReasons.GetValueOrDefault(first.Reason) + 1;
             }
         }
@@ -671,6 +698,8 @@ public sealed partial class SearchIndexer : IAsyncDisposable
     {
         ulong checkpoint;
         SearchIndexPhase phase;
+        DirectoryError[]? failures;
+        long failureRevision;
         lock (_gate)
         {
             if (generation.Work.Count != 0 || !state.Generations.Contains(generation)) return;
@@ -694,16 +723,28 @@ public sealed partial class SearchIndexer : IAsyncDisposable
                 state.RequireReconciliation = state.Deferred || state.TrailingRecovery || state.Pending.HasUrgentRoot;
             }
             var completed = CompletedStatus(state);
-            if (completed.Phase == SearchIndexPhase.Ready && !state.RequireReconciliation && state.Generations.Count == 0)
+            var canPersistCheckpoint = state.Watcher != null && !state.RequireReconciliation
+                && !state.RestartWatcher && !state.Pending.HasUrgentRoot && state.Generations.Count == 0
+                && (completed.Phase == SearchIndexPhase.Ready
+                    || completed.Phase == SearchIndexPhase.Partial && state.WatcherError == null
+                       && state.DirectoryErrors.Count > 0
+                       && state.DirectoryErrors.Values.All(error => IsRetryablePermissionFailure(state, error)));
+            if (canPersistCheckpoint)
                 state.Checkpoint = Math.Max(state.Checkpoint, state.RetiredObserved);
-            if (state.Pending.Count != 0 || state.Generations.Count != 0 || state.Deferred || state.TrailingRecovery)
-                completed = completed with { Phase = SearchIndexPhase.Building };
-            checkpoint = state.Checkpoint; phase = completed.Phase;
+            // An unfinished traversal or a failed watcher cannot authorize replay from a checkpoint.
+            // Ordinary events still queued beyond this checkpoint will be replayed on the next launch.
+            var workOutstanding = state.Pending.Count != 0 || state.Generations.Count != 0 || state.Deferred || state.TrailingRecovery;
+            checkpoint = canPersistCheckpoint || workOutstanding ? state.Checkpoint : 0;
+            phase = !canPersistCheckpoint && workOutstanding ? SearchIndexPhase.Building : completed.Phase;
+            failureRevision = state.DirectoryErrorsRevision;
+            failures = failureRevision != state.PersistedDirectoryErrorsRevision ? state.DirectoryErrors.Values.ToArray() : null;
         }
-        await _catalog.SaveCheckpointAsync(state.Root, checkpoint, phase, ct).ConfigureAwait(false);
+        await _catalog.SaveRootStateAsync(state.Root, checkpoint, phase, failures, ct).ConfigureAwait(false);
         lock (_gate)
         {
+            state.PersistedDirectoryErrorsRevision = failureRevision;
             state.Status = CompletedStatus(state);
+            StartPermissionRetriesLocked(state);
             if (state.Pending.Count != 0 || state.Generations.Count != 0 || state.Deferred || state.TrailingRecovery)
                 state.Status = state.Status with { Phase = SearchIndexPhase.Building };
             else state.Running = false;
@@ -723,7 +764,54 @@ public sealed partial class SearchIndexer : IAsyncDisposable
     }
 
     private void SetError(RootState state, string directory, string? entry, Exception ex)
-    { lock (_gate) state.DirectoryErrors[directory] = new(directory, entry, ex.GetType().Name, ex.HResult, ex.Message); }
+    {
+        var error = new DirectoryError(directory, entry, ex.GetType().Name, ex.HResult, ex.Message);
+        lock (_gate)
+        {
+            if (state.DirectoryErrors.GetValueOrDefault(directory) == error) return;
+            state.DirectoryErrors[directory] = error;
+            state.DirectoryErrorsRevision++;
+        }
+    }
+
+    private static bool IsRetryablePermissionFailure(RootState state, DirectoryError failure) =>
+        failure.ExceptionType == nameof(UnauthorizedAccessException) && failure.Directory != state.Root
+        && IsWithinNoAlloc(failure.Directory, state.Root);
+
+    private void StartPermissionRetriesLocked(RootState state)
+    {
+        if (state.PermissionRetryTask == null && state.Watcher != null
+            && state.DirectoryErrors.Values.Any(error => IsRetryablePermissionFailure(state, error)))
+            state.PermissionRetryTask = RetryPermissionFailuresAsync(state, _lifetime.Token);
+    }
+
+    private async Task RetryPermissionFailuresAsync(RootState state, CancellationToken ct)
+    {
+        string? last = null;
+        try
+        {
+            while (true)
+            {
+                await Task.Delay(_configuration.PermissionRetryInterval, _timeProvider, ct).ConfigureAwait(false);
+                lock (_gate)
+                {
+                    if (_disposed || state.Watcher == null) break;
+                    var candidates = state.DirectoryErrors.Values.Where(error => IsRetryablePermissionFailure(state, error))
+                        .Select(error => error.Directory).Order(StringComparer.Ordinal).ToArray();
+                    if (candidates.Length == 0) break;
+                    if (state.Running || state.Pending.Count != 0 || state.Generations.Count != 0) continue;
+                    last = candidates.FirstOrDefault(directory => string.CompareOrdinal(directory, last) > 0) ?? candidates[0];
+                    var work = new SearchWork(last, SearchWorkKind.Recursive, SearchWorkReason.PermissionRetry);
+                    state.Generations.Add(new Generation(++state.NextGeneration, state.Checkpoint, [work], restart: false));
+                    state.Status = state.Status with { Phase = SearchIndexPhase.Building };
+                    Pulse(state);
+                    Queue(state);
+                }
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        finally { lock (_gate) state.PermissionRetryTask = null; }
+    }
 
     private void RecordWrites(SearchWriteResult result)
     { lock (_gate) { _inserted += result.Inserted; _updated += result.Updated; _deleted += result.Deleted; } }
@@ -742,6 +830,9 @@ public sealed partial class SearchIndexer : IAsyncDisposable
     private bool CanDescend(RootState state, string directory)
         => CanDescend(state.Root, directory, state.IncludeHiddenFolders);
 
+    private bool IsExcludedUserLibrary(RootState state, string path) =>
+        IsWithinNoAlloc(path, _userLibraryPath) && SearchPath.ExcludesUserLibrary(state.Root, _userLibraryPath);
+
     private static bool IsWithinNoAlloc(string path, string root)
     {
         if (string.Equals(path, root, StringComparison.Ordinal)) return true;
@@ -757,8 +848,7 @@ public sealed partial class SearchIndexer : IAsyncDisposable
         foreach (var excluded in _configuration.ExcludedPaths)
             if (!string.Equals(excluded, root, StringComparison.Ordinal)
                 && IsWithinNoAlloc(excluded, root) && IsWithinNoAlloc(directory, excluded)) return false;
-        if (!string.Equals(_userLibraryPath, root, StringComparison.Ordinal)
-            && IsWithinNoAlloc(_userLibraryPath, root) && IsWithinNoAlloc(directory, _userLibraryPath)) return false;
+        if (IsWithinNoAlloc(directory, _userLibraryPath) && SearchPath.ExcludesUserLibrary(root, _userLibraryPath)) return false;
         var sep = Path.DirectorySeparatorChar;
         var pos = root.Length;
         if (pos > 0 && root[^1] != sep) pos++;
@@ -814,6 +904,7 @@ public sealed partial class SearchIndexer : IAsyncDisposable
             _lifetime.Cancel(); _work.Writer.TryComplete();
             await _worker.ConfigureAwait(false);
             await Task.WhenAll(_roots.Values.Select(state => state.CooldownTask ?? Task.CompletedTask)).ConfigureAwait(false);
+            await Task.WhenAll(_roots.Values.Select(state => state.PermissionRetryTask ?? Task.CompletedTask)).ConfigureAwait(false);
         }
         finally
         {

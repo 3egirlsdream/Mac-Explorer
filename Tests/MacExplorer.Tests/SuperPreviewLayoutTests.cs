@@ -367,7 +367,7 @@ public sealed class SuperPreviewLayoutViewModelTests : FileListViewModelTestBase
             Assert.Equal(first.FullPath, tree.SelectedPath);
             Assert.False(previous.IsEffectivelyVisible);
             var glass = Assert.IsType<Border>(next.Content);
-            Assert.Equal(0, glass.Opacity);
+            Assert.False(glass.IsVisible);
             Assert.True(PopupGlass.GetIsFloating(glass));
 
             HoverAndClick(next);
@@ -392,7 +392,7 @@ public sealed class SuperPreviewLayoutViewModelTests : FileListViewModelTestBase
                 RenderIssue11(fixture.Window);
                 var position = button.TranslatePoint(new Point(button.Bounds.Width / 2, button.Bounds.Height / 2), fixture.Window)!.Value;
                 fixture.Window.MouseMove(position);
-                Assert.Equal(1, Assert.IsType<Border>(button.Content).Opacity);
+                Assert.True(Assert.IsType<Border>(button.Content).IsVisible);
                 Assert.Equal(Avalonia.Media.Colors.Transparent, Assert.IsAssignableFrom<Avalonia.Media.ISolidColorBrush>(button.Background).Color);
                 fixture.Window.MouseDown(position, MouseButton.Left, RawInputModifiers.LeftMouseButton);
                 fixture.Window.MouseUp(position, MouseButton.Left);

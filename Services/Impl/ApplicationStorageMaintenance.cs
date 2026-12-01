@@ -101,6 +101,7 @@ internal sealed class ApplicationStorageMaintenance : IAsyncDisposable
                     DROP TABLE IF EXISTS search_paths;
                     DROP TABLE IF EXISTS search_entries;
                     DROP TABLE IF EXISTS search_directories;
+                    DROP TABLE IF EXISTS search_directory_failures;
                     DROP TABLE IF EXISTS search_roots;
                     DROP TABLE IF EXISTS files_fts;
                     DROP TABLE IF EXISTS files;

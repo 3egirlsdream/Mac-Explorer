@@ -175,7 +175,7 @@ public partial class GitStatusService
     {
         DirectoryAccess.Current.EnsureAccess(root);
         DirectoryAccess.Current.EnsureAccess(Path.Combine(root, ".git"));
-        var executable = DistributionChannel.IsAppStore ? StoreGit.Value : "/usr/bin/git";
+        var executable = DistributionChannel.IsAppStore ? _storeGit.Value?.Path : SystemGit;
         if (executable == null) throw new IOException(LocalizationText.Get("git.unavailable"));
         if (DistributionChannel.IsAppStore && HasExternalGitConfiguration(await Task.Run(() => RunGitProcess(executable, root, "filters"), token)))
             throw new IOException(LocalizationText.Get("git.external-filter"));

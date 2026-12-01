@@ -86,6 +86,11 @@ public sealed record SearchQuery(
 
 public static class SearchPath
 {
+    internal static string UserLibrary => Normalize(Path.Combine(RuntimePaths.HomeDirectory, "Library"));
+
+    internal static bool ExcludesUserLibrary(string root, string userLibrary) =>
+        root != userLibrary && IsWithin(userLibrary, root);
+
     public static string Normalize(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
     public static string Prefix(string root) => root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
 

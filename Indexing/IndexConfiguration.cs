@@ -31,6 +31,7 @@ public class IndexConfiguration
 
     public TimeSpan DiagnosticWriteInterval { get; set; } = TimeSpan.FromSeconds(10);
     public TimeSpan OverflowFullScanCooldown { get; set; } = TimeSpan.FromMinutes(10);
+    internal TimeSpan PermissionRetryInterval { get; set; } = TimeSpan.FromMinutes(10);
     internal TimeSpan EventMergeDelay { get; set; } = TimeSpan.FromMilliseconds(200);
     internal int PendingLimit { get; set; } = 4096;
     internal long PendingBytesLimit { get; set; } = 8 * 1024 * 1024;

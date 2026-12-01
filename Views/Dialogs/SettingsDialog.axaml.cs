@@ -37,6 +37,7 @@ public partial class SettingsDialog : DialogWindow
     private readonly Avalonia.Platform.Storage.ILauncher? _launcher;
     private readonly IGlobalSearchScopeService _globalSearchScopeService;
     private readonly ILocalSendService? _localSendService;
+    private readonly Func<Task<string?>> _checkGitAvailability;
     private readonly Dictionary<string, ToggleSwitch> _sidebarToggles = new(StringComparer.Ordinal);
     private List<OpenWithApp> _openWithApps = [];
     private List<AppListItem> _installedApps = [];
@@ -80,7 +81,8 @@ public partial class SettingsDialog : DialogWindow
         ILocalSendService? localSendService = null,
         ILocalizationService? localizationService = null,
         Avalonia.Platform.Storage.ILauncher? launcher = null,
-        IPinnedFolderService? pinnedFolderService = null)
+        IPinnedFolderService? pinnedFolderService = null,
+        Func<Task<string?>>? checkGitAvailability = null)
     {
         _ownsLocalizationService = localizationService == null;
         _localizationService = localizationService ?? new Services.Impl.LocalizationService(settingsService);
@@ -98,6 +100,7 @@ public partial class SettingsDialog : DialogWindow
         _globalSearchScopeService = globalSearchScopeService
             ?? new Services.Impl.GlobalSearchScopeService(settingsService);
         _localSendService = localSendService;
+        _checkGitAvailability = checkGitAvailability ?? Services.Impl.GitStatusService.CheckAvailabilityAsync;
         _localizationService.LanguageChanged += RefreshLanguage;
         SettingsTabs.SelectionChanged += OnSettingsPageChanged;
         SettingsTabs.SelectedIndex = 0;
@@ -221,6 +224,7 @@ public partial class SettingsDialog : DialogWindow
                 RefreshReviewButton();
             }
             if (IsPageLoaded("copilot")) RefreshCopilotConsent();
+            if (IsPageLoaded("version-control")) RefreshGitStatus();
             if (IsPageLoaded("send")) UpdateLocalSendStatus();
             if (IsPageLoaded("appearance"))
                 InteractionSelectedTokenText.Text = Services.Impl.LocalizationText.Get("正在设置：{0}（{1}）", GetInteractionTokenName(_selectedInteractionToken), GetInteractionThemeName(_editingInteractionTheme));

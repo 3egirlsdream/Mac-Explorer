@@ -50,6 +50,30 @@ public sealed class PopupGlassTests
         Assert.Equal(new Rect(0, 0, 80, 60), group.GetBounds());
     }
 
+    [AvaloniaFact(Explicit = true)]
+    [Trait("Kind", "UI")]
+    public void SmallBackdropClipSkipsOffscreenContentInsideClippedPanels()
+    {
+        var outside = new CaptureProbe { Width = 40, Height = 40 };
+        var inside = new CaptureProbe { Width = 40, Height = 40 };
+        Canvas.SetLeft(inside, 185);
+        Canvas.SetTop(inside, 85);
+        var translated = new Canvas { Width = 300, Height = 200, ClipToBounds = true, Children = { outside, inside } };
+        Canvas.SetLeft(translated, 100);
+        Canvas.SetTop(translated, 50);
+        var root = new Canvas { ClipToBounds = true, Children = { translated } };
+        root.Measure(new Size(500, 400));
+        root.Arrange(new Rect(0, 0, 500, 400));
+
+        var render = typeof(LiquidGlassSurface).Assembly.GetType("LiquidGlassAvaloniaUI.LiquidGlassVisualRenderer")!
+            .GetMethod("Render", BindingFlags.Public | BindingFlags.Static)!;
+        using var drawing = new DrawingGroup().Open();
+        render.Invoke(null, [drawing, root, new Rect(290, 140, 20, 20), null, true]);
+
+        Assert.Equal(0, outside.RenderCount);
+        Assert.Equal(1, inside.RenderCount);
+    }
+
     private sealed class OffsetCaptureProbe : Control
     {
         public override void Render(DrawingContext context) => context.DrawRectangle(Brushes.CornflowerBlue, null, new Rect(200, 100, 80, 60));

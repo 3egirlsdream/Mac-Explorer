@@ -319,7 +319,7 @@ public sealed class AppUpdateTests
         Avalonia.Application.Current!.Styles.Insert(0, theme);
         var tabs = dialog.FindControl<TabControl>("SettingsTabs")!;
         var pages = tabs.Items.OfType<LazyTabItem>().ToArray();
-        Assert.Equal(11, pages.Length);
+        Assert.Equal(12, pages.Length);
         Assert.All(pages, page => Assert.False(page.IsContentLoaded));
         Assert.Null(dialog.FindControl<ContentControl>("ShortcutSettingsHost"));
         dialog.Show();
@@ -344,6 +344,55 @@ public sealed class AppUpdateTests
             Assert.InRange(origin.Y + body.Bounds.Height, 1, dialog.ClientSize.Height);
             var lastHeader = pages[^1];
             Assert.True(lastHeader.TranslatePoint(default, dialog)!.Value.Y + lastHeader.Bounds.Height <= dialog.ClientSize.Height);
+        }
+        finally { dialog.Close(); Avalonia.Application.Current!.Styles.Remove(theme); }
+    }
+
+    [AvaloniaFact(Explicit = true)]
+    [Trait("Kind", "UI")]
+    [Trait("Area", "Git")]
+    public async Task VersionControlDetectsMissingGitAndCanCheckAgainAfterInstallation()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var settings = new SettingsServiceStub();
+        using var services = new SettingsTestServices(settings);
+        using var language = new LocalizationService(settings, () => AppLanguage.ChineseSimplified);
+        var probe = new TaskCompletionSource<string?>();
+        var checks = 0;
+        var dialog = new SettingsDialog(new DefaultAppServiceStub(), settings, new ThemeServiceStub(),
+            new TypographyServiceStub(), new OpenWithAppServiceStub(), new FailingUpdateService(),
+            localizationService: language, checkGitAvailability: () => ++checks == 1 ? probe.Task : Task.FromResult<string?>("2.50.1"))
+            { Width = 780, Height = 540 };
+        var theme = new Avalonia.Themes.Fluent.FluentTheme();
+        Avalonia.Application.Current!.Styles.Insert(0, theme);
+        dialog.Show();
+        try
+        {
+            Assert.Equal(0, checks);
+            SelectPage(dialog, "version-control");
+            var status = dialog.FindControl<TextBlock>("GitAvailabilityStatus")!;
+            var hint = dialog.FindControl<TextBlock>("GitInstallHint")!;
+            var button = dialog.FindControl<Button>("CheckGitButton")!;
+            Assert.Equal(1, checks);
+            Assert.False(button.IsEnabled);
+            Assert.Equal(language["settings.git.checking"], status.Text);
+            Assert.False(hint.IsVisible);
+
+            probe.SetResult(null);
+            await probe.Task.WaitAsync(token);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(language["git.unavailable"], status.Text);
+            Assert.True(hint.IsVisible);
+            Assert.Contains("xcode-select --install", hint.Text);
+            Assert.True(button.IsEnabled);
+
+            language.SetLanguage(AppLanguage.English);
+            Assert.Equal("Git is unavailable.", status.Text);
+            Assert.Equal(1, checks);
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.Equal("Git available (version 2.50.1)", status.Text);
+            Assert.False(hint.IsVisible);
+            Assert.Equal(2, checks);
         }
         finally { dialog.Close(); Avalonia.Application.Current!.Styles.Remove(theme); }
     }

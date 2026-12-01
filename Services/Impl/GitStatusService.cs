@@ -38,8 +38,8 @@ public partial class GitStatusService : IGitStatusService, IDisposable, IIdleMem
         "/opt/homebrew/bin/git",
         "/usr/local/bin/git"
     ];
-    private static readonly Lazy<string?> StoreGit = new(() => FindAvailableGit(
-        StoreGitCandidates.Where(File.Exists), path => RunGitProcess(path, null, "version")));
+    private const string SystemGit = "/usr/bin/git";
+    private static volatile Lazy<(string Path, string Version)?> _storeGit = new(FindStoreGit);
     private readonly ConcurrentDictionary<string, GitRepoStatus> _cache = new(StringComparer.Ordinal);
     private readonly ILogger<GitStatusService>? _logger;
     private FileSystemWatcher? _watcher;
@@ -164,8 +164,37 @@ public partial class GitStatusService : IGitStatusService, IDisposable, IIdleMem
         return untracked;
     }
 
-    internal static string? FindAvailableGit(IEnumerable<string> candidates, Func<string, string?> getVersion)
-        => candidates.FirstOrDefault(path => getVersion(path)?.StartsWith("git version ", StringComparison.Ordinal) == true);
+    internal static Task<string?> CheckAvailabilityAsync() => Task.Run(() =>
+    {
+        if (DistributionChannel.IsAppStore)
+        {
+            var installation = FindStoreGit();
+            _storeGit = new(() => installation);
+            return installation?.Version;
+        }
+
+        // The system Git launcher can prompt to install developer tools when none are configured.
+        var developerDirectory = ReadProcessOutput(new ProcessStartInfo("/usr/bin/xcode-select", "--print-path"), 1000)?.Trim();
+        if (string.IsNullOrEmpty(developerDirectory) || !File.Exists(Path.Combine(developerDirectory, "usr/bin/git")))
+            return null;
+
+        return FindAvailableGit([SystemGit], path => RunGitProcess(path, null, "version"))?.Version;
+    });
+
+    private static (string Path, string Version)? FindStoreGit() => FindAvailableGit(
+        StoreGitCandidates.Where(File.Exists), path => RunGitProcess(path, null, "version"));
+
+    internal static (string Path, string Version)? FindAvailableGit(IEnumerable<string> candidates, Func<string, string?> getVersion)
+    {
+        const string prefix = "git version ";
+        foreach (var path in candidates)
+        {
+            var output = getVersion(path)?.Trim();
+            if (output?.StartsWith(prefix, StringComparison.Ordinal) == true)
+                return (path, output[prefix.Length..]);
+        }
+        return null;
+    }
 
     internal static bool HasExternalGitConfiguration(string? output)
     {
@@ -187,7 +216,7 @@ public partial class GitStatusService : IGitStatusService, IDisposable, IIdleMem
         {
             if (DistributionChannel.IsAppStore &&
                 (!DirectoryAccess.Current.CanAccess(repoRoot) || !DirectoryAccess.Current.CanAccess(Path.Combine(repoRoot, ".git")))) return null;
-            var executable = DistributionChannel.IsAppStore ? StoreGit.Value : "/usr/bin/git";
+            var executable = DistributionChannel.IsAppStore ? _storeGit.Value?.Path : SystemGit;
             // Filters and partial clones may start external programs or fetch
             // missing objects. They cannot supply a passive Store decoration.
             if (DistributionChannel.IsAppStore && executable != null && operation == "status"
@@ -204,11 +233,7 @@ public partial class GitStatusService : IGitStatusService, IDisposable, IIdleMem
             var psi = new ProcessStartInfo
             {
                 FileName = DistributionChannel.IsAppStore
-                    ? Path.Combine(RuntimePaths.BundleExecutableDirectory, "MacExplorer.Git") : executable,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true
+                    ? Path.Combine(RuntimePaths.BundleExecutableDirectory, "MacExplorer.Git") : executable
             };
             // The Store helper enters the repository after resolving its bookmarks.
             if (repoRoot != null && !DistributionChannel.IsAppStore) psi.WorkingDirectory = repoRoot;
@@ -231,13 +256,26 @@ public partial class GitStatusService : IGitStatusService, IDisposable, IIdleMem
                 foreach (var argument in arguments) psi.ArgumentList.Add(argument);
             }
 
-            using var proc = Process.Start(psi);
+            return ReadProcessOutput(psi, repoRoot == null ? 1000 : 5000, allowExitCodeOne: operation == "filters");
+        }
+        catch { return null; }
+    }
+
+    private static string? ReadProcessOutput(ProcessStartInfo start, int timeoutMs, bool allowExitCodeOne = false)
+    {
+        start.RedirectStandardOutput = true;
+        start.RedirectStandardError = true;
+        start.UseShellExecute = false;
+        start.CreateNoWindow = true;
+        try
+        {
+            using var proc = Process.Start(start);
             if (proc == null) return null;
 
             var outputTask = proc.StandardOutput.ReadToEndAsync();
             var errorTask = proc.StandardError.ReadToEndAsync();
 
-            if (!proc.WaitForExit(repoRoot == null ? 1000 : 5000))
+            if (!proc.WaitForExit(timeoutMs))
             {
                 try { proc.Kill(entireProcessTree: true); }
                 catch { }
@@ -245,7 +283,7 @@ public partial class GitStatusService : IGitStatusService, IDisposable, IIdleMem
             }
 
             if (!Task.WaitAll([outputTask, errorTask], 1000)) return null;
-            return proc.ExitCode == 0 || operation == "filters" && proc.ExitCode == 1 ? outputTask.Result : null;
+            return proc.ExitCode == 0 || allowExitCodeOne && proc.ExitCode == 1 ? outputTask.Result : null;
         }
         catch { return null; }
     }

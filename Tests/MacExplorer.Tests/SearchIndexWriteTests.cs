@@ -391,6 +391,27 @@ public sealed class SearchIndexWriteTests : IDisposable
         }
     }
 
+    [Fact]
+    [Trait("Kind", "Unit")]
+    public async Task DefaultSearchExcludesExistingUserLibraryRowsAndAllowsExplicitScope()
+    {
+        var home = RuntimePaths.HomeDirectory;
+        var library = Path.Combine(home, "Library");
+        var cached = Path.Combine(library, "Caches", "probe-report.txt");
+        var ordinary = Path.Combine(home, "Library-notes", "probe-report.txt");
+        var catalog = Catalog();
+        using var access = new DirectoryAccess(Path.Combine(_folder, "home.json"), true, new Bookmarks(), [home]);
+        using var scope = DirectoryAccess.UseForTests(access);
+        await using var indexer = new SearchIndexer(catalog, new() { DatabasePath = Database }, new Pinyin(), new Changes());
+        await catalog.ApplyEntriesAsync([Entry(cached), Entry(ordinary)], _cancellation);
+        Assert.False(indexer.CanDescend("/", Path.GetDirectoryName(cached)!));
+        Assert.True(indexer.CanDescend(library, Path.GetDirectoryName(cached)!));
+        Assert.True(indexer.CanDescend(home, Path.GetDirectoryName(ordinary)!));
+        var query = SearchQuery.Parse("probe-report");
+        Assert.Equal(ordinary, Assert.Single(await catalog.SearchAsync("/", query, new(), 10, false, _cancellation)).Path);
+        Assert.Equal(cached, Assert.Single(await catalog.SearchAsync(library, query, new(), 10, false, _cancellation)).Path);
+    }
+
     [Fact(Explicit = true)]
     [Trait("Kind", "Integration")]
     public async Task KnownFileModificationChecksAndUpdatesOnlyOneEntry()
@@ -408,6 +429,67 @@ public sealed class SearchIndexWriteTests : IDisposable
         Assert.Equal(1, after.UpdatedEntries - before.UpdatedEntries);
         Assert.Equal(before.DirectoryScans, after.DirectoryScans);
         Assert.Equal(changes.Id, await catalog.GetCheckpointAsync(Root, _cancellation));
+    }
+
+    [Fact(Explicit = true)]
+    [Trait("Kind", "Integration")]
+    public async Task StructuralFileEventsUpdateAndRemoveOnlyTheNamedEntries()
+    {
+        var previous = Path.Combine(Root, "old-report.txt");
+        var destination = Path.Combine(Directory.CreateDirectory(Path.Combine(Root, "nested")).FullName, "new-report.txt");
+        File.WriteAllText(previous, "old");
+        File.WriteAllText(Path.Combine(Root, "unrelated.txt"), "unchanged");
+        var changes = new Changes();
+        var catalog = Catalog();
+        await using var indexer = new SearchIndexer(catalog, new() { DatabasePath = Database }, new Pinyin(), changes);
+        indexer.EnsureRoot(Root); await Ready(indexer, Root);
+        var before = indexer.GetStatistics();
+
+        File.Move(previous, destination);
+        changes.Emit(previous, kind: SearchChangeKind.Removed | SearchChangeKind.Renamed | SearchChangeKind.Modified);
+        changes.Emit(destination, kind: SearchChangeKind.Created | SearchChangeKind.Renamed | SearchChangeKind.Modified);
+        await Ready(indexer, Root);
+        var query = SearchQuery.Parse("report");
+        Assert.Equal(destination, Assert.Single(await catalog.SearchAsync(Root, query, new(), 10, false, _cancellation)).Path);
+
+        File.Delete(destination);
+        File.WriteAllText(destination, "replacement");
+        changes.Emit(destination, kind: SearchChangeKind.Created | SearchChangeKind.Removed | SearchChangeKind.Modified);
+        await Ready(indexer, Root);
+        Assert.Equal(11, Assert.Single(await catalog.SearchAsync(Root, query, new(), 10, false, _cancellation)).Size);
+
+        File.Delete(destination);
+        changes.Emit(destination, kind: SearchChangeKind.Removed);
+        await Ready(indexer, Root);
+        Assert.Empty(await catalog.SearchAsync(Root, query, new(), 10, false, _cancellation));
+        var after = indexer.GetStatistics();
+        Assert.Equal(2, after.CheckedEntries - before.CheckedEntries);
+        Assert.Equal(2, after.DeletedEntries - before.DeletedEntries);
+        Assert.Equal(before.DirectoryScans, after.DirectoryScans);
+        Assert.Equal(changes.Id, await catalog.GetCheckpointAsync(Root, _cancellation));
+    }
+
+    [Fact(Explicit = true)]
+    [Trait("Kind", "Integration")]
+    public async Task CaseOnlyFileRenameUsesTheActualNameAndRemovesTheOldSpelling()
+    {
+        Assert.SkipWhen(!OperatingSystem.IsMacOS(), "Requires macOS");
+        var previous = Path.Combine(Root, "Case-report.txt");
+        var destination = Path.Combine(Root, "case-report.txt");
+        var temporary = Path.Combine(Root, "renaming");
+        File.WriteAllText(previous, "file");
+        Assert.SkipUnless(File.Exists(destination), "Requires a case-insensitive volume");
+        var changes = new Changes();
+        var catalog = Catalog();
+        await using var indexer = new SearchIndexer(catalog, new() { DatabasePath = Database }, new Pinyin(), changes);
+        indexer.EnsureRoot(Root); await Ready(indexer, Root);
+        var before = indexer.GetStatistics();
+        File.Move(previous, temporary);
+        File.Move(temporary, destination);
+        changes.Emit(previous, kind: SearchChangeKind.Renamed | SearchChangeKind.Modified);
+        await Ready(indexer, Root);
+        Assert.Equal(destination, Assert.Single(await catalog.SearchAsync(Root, SearchQuery.Parse("report"), new(), 10, false, _cancellation)).Path);
+        Assert.Equal(before.DirectoryScans, indexer.GetStatistics().DirectoryScans);
     }
 
     [Theory(Explicit = true)]
@@ -785,6 +867,60 @@ public sealed class SearchIndexWriteTests : IDisposable
         Assert.Equal(0, resumed.GetStatistics().FullScans);
         Assert.Equal(43ul, await catalog.GetCheckpointAsync(Root, _cancellation));
         Assert.Single(await catalog.SearchAsync(Root, SearchQuery.Parse("replayed-missed"), new(), 10, false, _cancellation));
+    }
+
+    [Fact]
+    [Trait("Kind", "Unit")]
+    public async Task DeniedSubdirectoryKeepsItsEntriesAndResumesAcrossTwoStarts()
+    {
+        var denied = Path.Combine(Root, "denied");
+        Directory.CreateDirectory(denied);
+        File.WriteAllText(Path.Combine(denied, "denied-new.txt"), "new");
+        File.WriteAllText(Path.Combine(Root, "readable.txt"), "readable");
+        var oldPath = Path.Combine(denied, "denied-old.txt");
+        var settings = new IndexConfiguration { DatabasePath = Database, EventMergeDelay = TimeSpan.Zero };
+        var catalog = Catalog();
+        await catalog.ApplyEntriesAsync([Entry(oldPath)], _cancellation);
+
+        var changes = new Changes { NextInitialEventId = 42 };
+        var pinyin = new Pinyin { Inspect = name =>
+        {
+            if (name == "denied-new.txt") throw new UnauthorizedAccessException("test permission denied");
+        } };
+        await using (var indexer = new SearchIndexer(catalog, settings, pinyin, changes))
+        {
+            indexer.EnsureRoot(Root);
+            await Eventually(() => Task.FromResult(indexer.Observe(Root).Status.Phase == SearchIndexPhase.Partial));
+            Assert.Equal(1, indexer.GetStatistics().FullScans);
+            var persisted = await catalog.GetRootStateAsync(Root, _cancellation);
+            Assert.Equal(42ul, persisted.Checkpoint);
+            Assert.Equal(denied, Assert.Single(persisted.Failures).Directory);
+        }
+
+        for (var start = 0; start < 2; start++)
+        {
+            var reopened = Catalog();
+            changes = new Changes { Id = 42 };
+            var clock = new FakeTimeProvider();
+            await using var resumed = new SearchIndexer(reopened, settings, new Pinyin(), changes, clock);
+            resumed.EnsureRoot(Root);
+            await Eventually(() => Task.FromResult(resumed.Observe(Root).Status.Phase == SearchIndexPhase.Partial));
+            Assert.Equal(1, resumed.Observe(Root).Status.FailedDirectories);
+            Assert.Equal(42ul, changes.LastSinceEventId);
+            Assert.False(changes.LastFullScanFollows);
+            Assert.Equal(0, resumed.GetStatistics().FullScans);
+            Assert.Equal(0, resumed.GetStatistics().DirectoryScans);
+            Assert.Equal(oldPath, Assert.Single(await reopened.SearchAsync(Root, SearchQuery.Parse("denied-old"),
+                new(), 10, false, _cancellation)).Path);
+
+            if (start == 0) continue;
+            clock.Advance(settings.PermissionRetryInterval);
+            await Eventually(() => Task.FromResult(resumed.Observe(Root).Status.Phase == SearchIndexPhase.Ready));
+            Assert.Equal(1, resumed.GetStatistics().DirectoryScans);
+            Assert.Empty((await reopened.GetRootStateAsync(Root, _cancellation)).Failures);
+            Assert.Empty(await reopened.SearchAsync(Root, SearchQuery.Parse("denied-old"), new(), 10, false, _cancellation));
+            Assert.Single(await reopened.SearchAsync(Root, SearchQuery.Parse("denied-new"), new(), 10, false, _cancellation));
+        }
     }
 
     [Fact]

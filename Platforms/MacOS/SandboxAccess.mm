@@ -5,6 +5,7 @@
 #import <Quartz/Quartz.h>
 #import <CoreServices/CoreServices.h>
 #include <sys/xattr.h>
+#include <sys/attr.h>
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <errno.h>
@@ -51,6 +52,20 @@ static NSString *MERealPath(NSString *path, int depth = 0) {
 }
 extern "C" {
 char *me_user_home() { return strdup(getpwuid(getuid())->pw_dir); }
+char *me_directory_entry_name(const char *path) {
+    struct attrlist attributes = {};
+    attributes.bitmapcount = ATTR_BIT_MAP_COUNT;
+    attributes.commonattr = ATTR_CMN_NAME;
+    struct {
+        uint32_t size;
+        attrreference_t name;
+        char storage[NAME_MAX * 4 + 1];
+    } result = {};
+    if (getattrlist(path, &attributes, &result, sizeof(result), FSOPT_NOFOLLOW) != 0
+        || result.name.attr_length <= 1) return nullptr;
+    const char *name = reinterpret_cast<const char *>(&result.name) + result.name.attr_dataoffset;
+    return strdup(name);
+}
 char *me_temporary_directory() { @autoreleasepool { return MEString(NSTemporaryDirectory()); } }
 char *me_plist_value(const char *path, const char *key) {
     @autoreleasepool {

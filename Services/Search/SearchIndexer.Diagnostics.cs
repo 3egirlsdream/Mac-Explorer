@@ -8,6 +8,7 @@ namespace MacExplorer.Services.Search;
 public sealed partial class SearchIndexer
 {
     private const int MaxRecentRecoveryEvents = 8;
+    private readonly bool _traceToStderr = Environment.GetEnvironmentVariable("MACEXPLORER_SEARCH_INDEX_TRACE") == "1";
     private readonly Channel<byte> _diagnosticRequests = Channel.CreateBounded<byte>(new BoundedChannelOptions(1)
     { SingleReader = true, FullMode = BoundedChannelFullMode.DropWrite });
     private readonly CancellationTokenSource _diagnosticStop = new();
@@ -78,7 +79,7 @@ public sealed partial class SearchIndexer
         var path = _diagnosticsStatusPath;
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         long version;
-        string json;
+        SearchIndexReport report;
         lock (_gate)
         {
             version = _diagnosticVersion;
@@ -89,13 +90,16 @@ public sealed partial class SearchIndexer
                     state.Status.FailedDirectories, state.Status.Error, state.Watcher != null, state.WatcherError,
                     state.DirectoryErrors.Values.OrderBy(error => error.Directory, StringComparer.Ordinal).ToArray(),
                     state.Checkpoint, state.Deferred, state.DeferredReason?.ToString(),
-                    state.CoalescedRecoveries, state.RecentRecoveries.ToArray())).ToArray();
-            var report = new SearchIndexReport(_timeProvider.GetUtcNow(), Environment.ProcessId, GetStatistics(), roots);
-            json = JsonSerializer.Serialize(report, SearchDiagnosticsJsonContext.Default.SearchIndexReport);
+                    state.CoalescedRecoveries, state.RecentRecoveries.ToArray(), state.Startup,
+                    state.ActiveWork?.Kind.ToString(), state.ActiveWork?.Reason.ToString(),
+                    state.Pending.Count, state.Generations.Sum(generation => generation.Work.Count))).ToArray();
+            report = new SearchIndexReport(_timeProvider.GetUtcNow(), Environment.ProcessId, GetStatistics(), roots);
         }
+        if (_traceToStderr) WriteTrace(report);
         try
         {
             Directory.CreateDirectory(_diagnosticsDirectory);
+            var json = JsonSerializer.Serialize(report, SearchDiagnosticsJsonContext.Default.SearchIndexReport);
             File.WriteAllText(temporary, json); File.Move(temporary, path, overwrite: true);
             lock (_gate) { _writtenVersion = version; _diagnosticsWrites++; }
             return true;
@@ -112,13 +116,37 @@ public sealed partial class SearchIndexer
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
     }
+
+    private static void WriteTrace(SearchIndexReport report)
+    {
+        // Keep stderr useful outside the sandbox without emitting individual file paths or error messages.
+        try
+        {
+            var summary = report with
+            {
+                Roots = report.Roots.Select((root, index) => root with
+                {
+                    Root = $"{index + 1}", Error = null, WatcherError = null, Failures = [],
+                    RecentRecoveries = root.RecentRecoveries.Select(recovery => recovery with
+                    {
+                        Scope = recovery.Scope == root.Root ? "Root" : "Subtree"
+                    }).ToArray()
+                }).ToArray()
+            };
+            var json = JsonSerializer.Serialize(summary, SearchDiagnosticsJsonContext.Default.SearchIndexReport);
+            Console.Error.WriteLine("search-index.trace " + json.Replace("\n", string.Empty, StringComparison.Ordinal));
+        }
+        catch (IOException) { }
+    }
 }
 
 internal sealed record SearchIndexReport(DateTimeOffset UpdatedUtc, int ProcessId, SearchIndexStatistics Statistics,
     SearchRootReport[] Roots);
 internal sealed record SearchRootReport(string Root, string Phase, long IndexedEntries, int FailedDirectories,
     string? Error, bool WatcherActive, string? WatcherError, SearchIndexer.DirectoryError[] Failures,
-    ulong Checkpoint, bool Deferred, string? DeferredReason, long CoalescedRecoveries, SearchRecoveryEvent[] RecentRecoveries);
+    ulong Checkpoint, bool Deferred, string? DeferredReason, long CoalescedRecoveries, SearchRecoveryEvent[] RecentRecoveries,
+    SearchIndexStartupReport? Startup, string? ActiveWorkKind, string? ActiveWorkReason, int PendingWork, int TraversalWork);
+internal sealed record SearchIndexStartupReport(string PersistedPhase, ulong PersistedCheckpoint, bool HadEntries, string Decision);
 internal sealed record SearchRecoveryEvent(DateTimeOffset TimestampUtc, string Scope, uint RawFlags,
     string Flags, ulong EventId, string Disposition);
 

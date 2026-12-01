@@ -1,0 +1,38 @@
+using Avalonia.Controls;
+using Avalonia.Interactivity;
+
+namespace MacExplorer.Views.Dialogs;
+
+public partial class SettingsDialog
+{
+    private Button CheckGitButton => GetPageControl<Button>("version-control", "CheckGitButton");
+    private string? _gitVersion;
+    private bool _checkingGit;
+
+    private async void OnCheckGit(object? sender, RoutedEventArgs e) => await CheckGitAsync();
+
+    private async Task CheckGitAsync()
+    {
+        if (_checkingGit || Design.IsDesignMode || _updateCancellation.IsCancellationRequested) return;
+
+        _checkingGit = true;
+        CheckGitButton.IsEnabled = false;
+        RefreshGitStatus();
+        _gitVersion = await _checkGitAvailability();
+        if (_updateCancellation.IsCancellationRequested) return;
+
+        _checkingGit = false;
+        CheckGitButton.IsEnabled = true;
+        RefreshGitStatus();
+    }
+
+    private void RefreshGitStatus()
+    {
+        GetPageControl<TextBlock>("version-control", "GitAvailabilityStatus").Text = _checkingGit
+            ? _localizationService["settings.git.checking"]
+            : _gitVersion is { } version
+                ? _localizationService.Get("settings.git.available", version)
+                : _localizationService["git.unavailable"];
+        GetPageControl<TextBlock>("version-control", "GitInstallHint").IsVisible = !_checkingGit && _gitVersion == null;
+    }
+}
