@@ -38,7 +38,7 @@ public sealed class AirDropMenuTests : FileListViewModelTestBase
         Assert.NotNull(airDrop.IconImage);
         localSend.IsEnabled = true;
         send = Assert.Single(await vm.LoadCompleteFileContextMenuAsync(entry), a => a.Label == "发送");
-        Assert.Equal(["隔空投送", "LocalSend"], send.SubItems!.Select(a => a.Label));
+        Assert.Equal(["airdrop-send", "localsend-manual"], send.SubItems!.Select(a => a.Tag));
         using var noLocalSend = CreateViewModel(files, airDropService: new FakeAirDrop());
         Assert.NotNull(await AirDropAction(noLocalSend, entry));
     }
@@ -52,7 +52,7 @@ public sealed class AirDropMenuTests : FileListViewModelTestBase
         using var vm = CreateViewModel(files, localSendService: localSend,
             airDropService: new FakeAirDrop { IsSupported = false });
         var send = Assert.Single(await vm.LoadCompleteFileContextMenuAsync(entry), a => a.Label == "发送");
-        Assert.Equal("LocalSend", Assert.Single(send.SubItems!).Label);
+        Assert.Equal("localsend-manual", Assert.Single(send.SubItems!).Tag);
         localSend.IsEnabled = false;
         Assert.DoesNotContain(await vm.LoadCompleteFileContextMenuAsync(entry), a => a.Label == "发送");
     }
