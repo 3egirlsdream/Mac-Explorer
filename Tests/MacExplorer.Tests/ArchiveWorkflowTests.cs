@@ -172,6 +172,26 @@ public sealed class ArchiveWorkflowTests : IDisposable
         Assert.Equal("note", File.ReadAllText(Path.Combine(parent, "客户备注.txt")));
     }
 
+    [Theory]
+    [InlineData(ArchiveExtractionMode.Smart, "one.txt", "two.txt", "项目 2")]
+    [InlineData(ArchiveExtractionMode.CurrentFolder, "项目/one.txt", null, "项目 2")]
+    [InlineData(ArchiveExtractionMode.Smart, "项目/", null, "项目 2")]
+    [InlineData(ArchiveExtractionMode.Smart, "项目", null, null)]
+    [InlineData(ArchiveExtractionMode.CurrentFolder, "项目/one.txt", "two.txt", "项目 2")]
+    [InlineData(ArchiveExtractionMode.Smart, "其他/one.txt", null, null)]
+    public async Task ReturnsTheActualMatchingOutputFolder(ArchiveExtractionMode mode, string first, string? second, string? expected)
+    {
+        var path = InRoot("项目.zip");
+        Directory.CreateDirectory(InRoot("项目"));
+        var entries = new List<(string, string)> { (first, first.EndsWith('/') ? "" : "first") };
+        if (second != null) entries.Add((second, "second"));
+        await CreateZip(path, entries.ToArray());
+
+        var folder = await new ArchiveService().ExtractAsync(path, new ArchiveExtractionOptions(_root.FullName, mode));
+        Assert.Equal(expected == null ? null : InRoot(expected), folder);
+        if (folder != null) Assert.True(Directory.Exists(folder));
+    }
+
     [Fact]
     public async Task AutomaticThumbnailSourceIsRestrictedToSmallPlainZipEntries()
     {

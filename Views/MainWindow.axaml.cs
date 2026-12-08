@@ -66,7 +66,6 @@ public partial class MainWindow : AppWindow
     private readonly Dictionary<ExplorerWorkspaceView, Task> _workspaceDetachTasks = [];
     private readonly LinkedList<ExplorerTabViewModel> _workspaceRecency = [];
     private const int BackgroundWorkspaceLimit = 3;
-    private PaneLayout? _renderedPaneLayout;
     private readonly LivePreviewCoordinator _livePreviewCoordinator;
     private readonly IDragDropBridge _dragDropBridge;
     private readonly IBackgroundTaskManager _taskManager;
@@ -1431,7 +1430,7 @@ public partial class MainWindow : AppWindow
         }
 
         var definition = MainWindowViewModel.GetPaneLayoutDefinition(_vm.PaneLayout);
-        var layoutChanged = _renderedPaneLayout != _vm.PaneLayout;
+        var layoutChanged = PaneLayoutRoot.RenderedLayout != _vm.PaneLayout;
         Dictionary<ExplorerTabViewModel, Rect>? previousPaneRects = null;
         if (layoutChanged && ViewMotion.ShouldAnimate(PaneLayoutRoot))
         {
@@ -1446,18 +1445,7 @@ public partial class MainWindow : AppWindow
                 }
             }
         }
-        if (layoutChanged)
-        {
-            _renderedPaneLayout = _vm.PaneLayout;
-            PaneLayoutRoot.RowDefinitions.Clear();
-            PaneLayoutRoot.ColumnDefinitions.Clear();
-            for (var row = 0; row < definition.Rows; row++)
-                PaneLayoutRoot.RowDefinitions.Add(new RowDefinition(new GridLength(
-                    definition.RowWeights?[row] ?? 1, GridUnitType.Star)));
-            for (var column = 0; column < definition.Columns; column++)
-                PaneLayoutRoot.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(
-                    definition.ColumnWeights?[column] ?? 1, GridUnitType.Star)));
-        }
+        PaneLayoutRoot.ApplyLayout(_vm.PaneLayout, definition, _vm.SelectedTab?.Group);
 
         for (var index = 0; index < Math.Min(visible.Length, definition.Slots.Count); index++)
         {

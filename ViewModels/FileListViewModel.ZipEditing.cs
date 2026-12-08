@@ -129,14 +129,19 @@ public partial class FileListViewModel
         IsQuickAction = true, IsEnabled = HasPasteableContent, Execute = PasteAsync
     };
 
-    internal async Task<bool> AddFilesToZipAsync(string path, string directory, IReadOnlyList<string> paths)
+    internal async Task<bool> AddFilesToZipAsync(string path, string directory, IReadOnlyList<string> paths, bool pasted = false)
     {
         try
         {
             var conflicts = App.Services?.GetService<IFileConflictResolver>();
-            if (await _archive.RunZipMutationAsync(path,
-                    (ct, progress) => ZipMutationService.AddAsync(path, directory, paths, conflicts, ct, progress), sources: paths))
+            var destination = CurrentPath;
+            var added = await _archive.RunZipMutationAsync(path,
+                (ct, progress) => ZipMutationService.AddAsync(path, directory, paths, conflicts, ct, progress), sources: paths);
+            if (added.Count > 0)
+            {
+                if (pasted && IsPasteDestinationVisible(destination)) QueuePastedSelection(added);
                 await RefreshAfterZipUpdateAsync(path);
+            }
             return true;
         }
         catch (OperationCanceledException) { return false; }
@@ -155,7 +160,7 @@ public partial class FileListViewModel
         if (kind == ClipboardPasteKind.Image)
         {
             if (_clipboardService.ReadExternalImage() is { } image)
-                await CreateZipItemAsync(path, directory, $"{LocalizationText.Get("archive.new_image_name")} {DateTime.Now:yyyy-MM-dd HH.mm.ss}{image.Extension}", image.Bytes, folder: false);
+                await CreateZipItemAsync(path, directory, $"{LocalizationText.Get("archive.new_image_name")} {DateTime.Now:yyyy-MM-dd HH.mm.ss}{image.Extension}", image.Bytes, folder: false, pasted: true);
             else StatusText = LocalizationText.Get("无法读取剪贴板中的图片");
             return;
         }
@@ -165,7 +170,7 @@ public partial class FileListViewModel
             return;
         }
         if (_clipboardService.GetClipboardEntry() is { IsEmpty: false } clipboard)
-            await AddFilesToZipAsync(path, directory, clipboard.SourcePaths.ToArray());
+            await AddFilesToZipAsync(path, directory, clipboard.SourcePaths.ToArray(), pasted: true);
     }
 
     private Task CreateZipItemAsync(string? extension, bool folder)
@@ -176,13 +181,22 @@ public partial class FileListViewModel
         return CreateZipItemAsync(path, directory, name, folder ? null : FileTemplateProvider.GetTemplate(ext), folder);
     }
 
-    private async Task CreateZipItemAsync(string path, string directory, string name, byte[]? data, bool folder)
+    private async Task CreateZipItemAsync(string path, string directory, string name, byte[]? data, bool folder, bool pasted = false)
     {
+        var destination = CurrentPath;
         try
         {
             var key = await _archive.RunZipMutationAsync(path,
                 (ct, progress) => ZipMutationService.CreateAsync(path, directory, name, data, folder, ct, progress));
-            await RefreshAfterZipUpdateAsync(path, ArchivePathHelper.Build(path, folder ? key + "/" : key), rename: true);
+            var createdPath = ArchivePathHelper.Build(path, folder ? key + "/" : key);
+            if (pasted)
+            {
+                if (IsPasteDestinationVisible(destination)) QueuePastedSelection([createdPath]);
+                await RefreshAfterZipUpdateAsync(path);
+                if (IsPasteDestinationVisible(destination) && SelectedEntries is [var image] && image.FullPath == createdPath)
+                    _fileOps.RaiseRequestRename(image);
+            }
+            else await RefreshAfterZipUpdateAsync(path, createdPath, rename: true);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { StatusText = LocalizationText.Get("archive.edit_write_error", ex.Message); }

@@ -114,73 +114,79 @@ internal static partial class ZipMutationService
         return key;
     }, token, progress);
 
-    internal static Task<bool> AddAsync(string path, string directory, IReadOnlyList<string> paths, IFileConflictResolver? conflicts,
-        CancellationToken token, Action<double>? progress) => UpdateAsync(path, (archive, ct) =>
+    internal static async Task<IReadOnlyList<string>> AddAsync(string path, string directory, IReadOnlyList<string> paths, IFileConflictResolver? conflicts,
+        CancellationToken token, Action<double>? progress)
     {
-        archive.EnsureDirectory(directory);
-        FileConflictDecision? remaining = null;
-        var changed = false;
-        foreach (var sourcePath in paths.Distinct(StringComparer.Ordinal))
+        var added = new List<string>();
+        await UpdateAsync(path, (archive, ct) =>
         {
-            if (!Path.IsPathFullyQualified(sourcePath)) continue;
-            DirectoryAccess.Current.EnsureAccess(sourcePath);
-            var attributes = File.GetAttributes(sourcePath);
-            var source = (attributes & FileAttributes.Directory) != 0
-                ? (FileSystemInfo)new DirectoryInfo(sourcePath) : new FileInfo(sourcePath);
-            if (source.Name.Length == 0 || string.Equals(source.FullName, path, StringComparison.OrdinalIgnoreCase))
-                throw new IOException(LocalizationText.Get("archive.edit_unsupported"));
-            Add(source, directory + source.Name);
-        }
-        return changed;
-
-        void Add(FileSystemInfo source, string key)
-        {
-            ct.ThrowIfCancellationRequested();
-            FileTaskContext.Checkpoint();
-            if (source.LinkTarget != null || !SafeKey(key))
-                throw new IOException(LocalizationText.Get("archive.edit_unsupported"));
-
-            var folder = source is DirectoryInfo;
-            var existing = archive.Kind(key);
-            if (existing != null)
+            archive.EnsureDirectory(directory);
+            FileConflictDecision? remaining = null;
+            foreach (var sourcePath in paths.Distinct(StringComparer.Ordinal))
             {
-                var destination = ArchivePathHelper.Build(path, key + (existing.Value ? "/" : ""));
-                var canReplace = folder == existing.Value && (folder || archive.Entries[key].Regular);
-                var conflict = new FileConflict(
-                    new FileSystemEntry { Name = source.Name, FullPath = source.FullName, IsDirectory = folder, LastModified = source.LastWriteTime },
-                    new FileSystemEntry { Name = Path.GetFileName(key), FullPath = destination, IsDirectory = existing.Value,
-                        LastModified = archive.Entries.GetValueOrDefault(key)?.Modified.LocalDateTime ?? DateTime.MinValue },
-                    false, false) { CanReplace = canReplace };
-                var decision = remaining ?? ResolveConflict(conflicts, conflict, ct);
-                if (decision.ApplyToRemaining) remaining = decision;
-                switch (decision.Action)
+                if (!Path.IsPathFullyQualified(sourcePath)) continue;
+                DirectoryAccess.Current.EnsureAccess(sourcePath);
+                var attributes = File.GetAttributes(sourcePath);
+                var source = (attributes & FileAttributes.Directory) != 0
+                    ? (FileSystemInfo)new DirectoryInfo(sourcePath) : new FileInfo(sourcePath);
+                if (source.Name.Length == 0 || string.Equals(source.FullName, path, StringComparison.OrdinalIgnoreCase))
+                    throw new IOException(LocalizationText.Get("archive.edit_unsupported"));
+                if (Add(source, directory + source.Name) is { } key) added.Add(ArchivePathHelper.Build(path, key));
+            }
+            return added.Count > 0;
+
+            string? Add(FileSystemInfo source, string key)
+            {
+                ct.ThrowIfCancellationRequested();
+                FileTaskContext.Checkpoint();
+                if (source.LinkTarget != null || !SafeKey(key))
+                    throw new IOException(LocalizationText.Get("archive.edit_unsupported"));
+
+                var folder = source is DirectoryInfo;
+                var existing = archive.Kind(key);
+                if (existing != null)
                 {
-                    case FileConflictAction.Skip: return;
-                    case FileConflictAction.KeepBoth: key = archive.UniqueName(key, folder); existing = null; break;
-                    case FileConflictAction.ReplaceOlder when !folder &&
-                        source.LastWriteTimeUtc <= archive.Entries.GetValueOrDefault(key)?.Modified.UtcDateTime: return;
-                    case FileConflictAction.Replace:
-                    case FileConflictAction.ReplaceOlder:
-                        if (!canReplace) return;
-                        break;
+                    var destination = ArchivePathHelper.Build(path, key + (existing.Value ? "/" : ""));
+                    var canReplace = folder == existing.Value && (folder || archive.Entries[key].Regular);
+                    var conflict = new FileConflict(
+                        new FileSystemEntry { Name = source.Name, FullPath = source.FullName, IsDirectory = folder, LastModified = source.LastWriteTime },
+                        new FileSystemEntry { Name = Path.GetFileName(key), FullPath = destination, IsDirectory = existing.Value,
+                            LastModified = archive.Entries.GetValueOrDefault(key)?.Modified.LocalDateTime ?? DateTime.MinValue },
+                        false, false) { CanReplace = canReplace };
+                    var decision = remaining ?? ResolveConflict(conflicts, conflict, ct);
+                    if (decision.ApplyToRemaining) remaining = decision;
+                    switch (decision.Action)
+                    {
+                        case FileConflictAction.Skip: return null;
+                        case FileConflictAction.KeepBoth: key = archive.UniqueName(key, folder); existing = null; break;
+                        case FileConflictAction.ReplaceOlder when !folder &&
+                            source.LastWriteTimeUtc <= archive.Entries.GetValueOrDefault(key)?.Modified.UtcDateTime: return null;
+                        case FileConflictAction.Replace:
+                        case FileConflictAction.ReplaceOlder:
+                            if (!canReplace) return null;
+                            break;
+                    }
+                }
+
+                if (source is DirectoryInfo info)
+                {
+                    var changed = existing == null;
+                    if (changed) archive.AddDirectory(key + "/");
+                    foreach (var child in info.EnumerateFileSystemInfos())
+                        changed |= Add(child, key + "/" + child.Name) != null;
+                    return changed ? key + "/" : null;
+                }
+                else
+                {
+                    if (string.Equals(source.FullName, path, StringComparison.OrdinalIgnoreCase))
+                        throw new IOException(LocalizationText.Get("archive.edit_unsupported"));
+                    archive.AddFile(key, source, replace: existing != null);
+                    return key;
                 }
             }
-
-            if (source is DirectoryInfo info)
-            {
-                if (existing == null) { archive.AddDirectory(key + "/"); changed = true; }
-                foreach (var child in info.EnumerateFileSystemInfos())
-                    Add(child, key + "/" + child.Name);
-            }
-            else
-            {
-                if (string.Equals(source.FullName, path, StringComparison.OrdinalIgnoreCase))
-                    throw new IOException(LocalizationText.Get("archive.edit_unsupported"));
-                archive.AddFile(key, source, replace: existing != null);
-                changed = true;
-            }
-        }
-    }, token, progress);
+        }, token, progress);
+        return added;
+    }
 
     private static FileConflictDecision ResolveConflict(IFileConflictResolver? resolver, FileConflict conflict, CancellationToken token)
     {

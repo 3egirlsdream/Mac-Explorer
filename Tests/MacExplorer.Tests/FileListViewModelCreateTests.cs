@@ -1199,7 +1199,7 @@ public abstract partial class FileListViewModelTestBase
             navigation,
             fileOps,
             new SearchViewModel(searchService),
-            new ArchiveViewModel(archiveService: archiveService, fileService: fileService),
+            new ArchiveViewModel(archiveService: archiveService, taskManager: backgroundTaskManager, fileService: fileService),
             new AiViewModel(fileIndex: index),
             pinnedFolders ?? new PinnedFoldersViewModel(pinnedFolderService),
             sortFilter ?? new SortFilterViewModel(),

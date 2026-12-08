@@ -4,6 +4,9 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Input.Raw;
+using Avalonia.Markup.Xaml;
+using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using MacExplorer.Controls;
@@ -263,6 +266,71 @@ public sealed class TabWorkspaceCacheViewModelTests : FileListViewModelTestBase
         Assert.True(sidebar.IsRailMode);
         Assert.False(header.IsVisible);
         Assert.Equal(0, Grid.GetColumn(toggle));
+    }
+
+    [AvaloniaTheory(Explicit = true)]
+    [InlineData(PaneLayout.TwoColumns, true)]
+    [InlineData(PaneLayout.ThreeColumns, true)]
+    [InlineData(PaneLayout.FourGrid, true)]
+    [InlineData(PaneLayout.FourRows, false)]
+    [InlineData(PaneLayout.MainRightTwoRowsLeft, false)]
+    public async Task DraggingWorkspaceGapResizesNeighborsAndRestoresGroupProportions(PaneLayout layout, bool columns)
+    {
+        using var theme = new FastListTestTheme();
+        await using var fixture = await TabCacheFixture.CreateAsync();
+        var window = fixture.Window;
+        window.Styles.Add((Styles)AvaloniaXamlLoader.Load(new Uri("avares://MacExplorer/Assets/ComponentStyles.axaml")));
+        var model = fixture.Model;
+        var paneCount = MainWindowViewModel.GetPaneCount(layout);
+        while (model.Tabs.Count < paneCount) fixture.AddTab();
+        model.SetPaneLayout(layout);
+        var active = model.SelectedTab!;
+        var root = window.FindControl<Grid>("PaneLayoutRoot")!;
+        RenderIssue11(window);
+
+        double[] Sizes() => columns
+            ? root.ColumnDefinitions.Select(column => column.ActualWidth).ToArray()
+            : root.RowDefinitions.Select(row => row.ActualHeight).ToArray();
+        var before = Sizes();
+        var origin = root.TranslatePoint(default, window)!.Value;
+        // Start near the far edge of the visible gap, away from the exact grid boundary.
+        var start = origin + (columns ? new Vector(before[0] - 10, root.RowDefinitions[0].ActualHeight / 2)
+            : new Vector(root.ColumnDefinitions[0].ActualWidth / 2, before[0] - 10));
+        var splitter = Assert.Single(((Visual)window.InputHitTest(start)!).GetSelfAndVisualAncestors().OfType<GridSplitter>());
+        Assert.Equal(columns ? GridResizeDirection.Columns : GridResizeDirection.Rows, splitter.ResizeDirection);
+        if (layout == PaneLayout.MainRightTwoRowsLeft)
+        {
+            var insideTallPane = start + new Vector(root.Bounds.Width / 2, 0);
+            Assert.Empty(((Visual)window.InputHitTest(insideTallPane)!).GetSelfAndVisualAncestors().OfType<GridSplitter>());
+        }
+        var end = start + (columns ? new Vector(48, 0) : new Vector(0, 48));
+        window.MouseDown(start, MouseButton.Left);
+        window.MouseMove(end, RawInputModifiers.LeftMouseButton);
+        RenderIssue11(window);
+        var resized = Sizes();
+        Assert.Equal(before[0] + 48, resized[0], 1);
+        Assert.Equal(before[1] - 48, resized[1], 1);
+        Assert.Equal(before.Skip(2), resized.Skip(2));
+        window.MouseUp(end, MouseButton.Left);
+        Assert.Same(active, model.SelectedTab);
+
+        var other = fixture.AddTab();
+        model.SelectedTab = other;
+        for (var i = 1; i < paneCount; i++) fixture.AddTab();
+        model.SetPaneLayout(layout);
+        RenderIssue11(window);
+        Assert.Equal(before, Sizes());
+        model.SelectedTab = active;
+        RenderIssue11(window);
+        Assert.Equal(resized, Sizes());
+        if (columns) window.Width -= 160;
+        else window.Height -= 100;
+        RenderIssue11(window);
+        var smaller = Sizes();
+        Assert.True(smaller.Sum() < resized.Sum());
+        Assert.InRange(Math.Abs(smaller[0] - resized[0] * smaller.Sum() / resized.Sum()), 0, 1);
+        model.SetPaneLayout(PaneLayout.Single);
+        Assert.Empty(root.Children.OfType<GridSplitter>());
     }
 
     [AvaloniaTheory(Explicit = true)]

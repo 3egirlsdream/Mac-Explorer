@@ -51,7 +51,8 @@ public sealed class ZipEditingTests : FileListViewModelTestBase
             var source = Directory.CreateDirectory(Path.Combine(root.FullName, "导入"));
             await File.WriteAllTextAsync(Path.Combine(source.FullName, "数据.json"), "{}");
             Directory.CreateDirectory(Path.Combine(source.FullName, "空目录"));
-            Assert.True(await ZipMutationService.AddAsync(path, "docs/", [source.FullName], null, default, null));
+            Assert.Equal([ArchivePathHelper.Build(path, "docs/导入/")],
+                await ZipMutationService.AddAsync(path, "docs/", [source.FullName], null, default, null));
             Assert.Equal("docs/new.txt", await ZipMutationService.CreateAsync(path, "docs/", "new.txt", null, false, default, null));
             Assert.Equal("docs/new 2.txt", await ZipMutationService.CreateAsync(path, "docs/", "new.txt", null, false, default, null));
             var renamed = await ZipMutationService.RenameAsync(path, "docs/导入/", "附件",
@@ -205,6 +206,7 @@ public sealed class ZipEditingTests : FileListViewModelTestBase
 
             await vm.OpenEntryAsync(Assert.Single(vm.Entries, entry => entry.Name == "destination"));
             await vm.PasteAsync();
+            Assert.Equal(staged.Select(Path.GetFileName), vm.SelectedEntries.Select(item => item.Name));
             using (var zip = ZipFile.OpenRead(path))
             {
                 Assert.NotNull(zip.GetEntry("note.txt"));
@@ -222,6 +224,40 @@ public sealed class ZipEditingTests : FileListViewModelTestBase
             if (staging != null) Directory.Delete(staging, recursive: true);
             root.Delete(recursive: true);
         }
+    }
+
+    [AvaloniaFact(Explicit = true)]
+    [Trait("Kind", "UI")]
+    public async Task ZipImagePasteHonorsSelectionPreferenceAndKeepsInlineNaming()
+    {
+        Assert.SkipWhen(!OperatingSystem.IsMacOS(), "Requires the macOS ZIP writer.");
+        var root = Directory.CreateTempSubdirectory("fkfinder-zip-image-paste-");
+        try
+        {
+            var path = Path.Combine(root.FullName, "archive.zip");
+            using (var zip = ZipFile.Open(path, ZipArchiveMode.Create)) zip.CreateEntry("original.txt");
+            var settings = new InMemorySettingsService();
+            settings.Set(FileListViewModel.SelectAfterPasteSettingKey, false);
+            using var vm = CreateViewModel(new FakeFileService(root.FullName), archiveService: new ArchiveService(),
+                settingsService: settings, clipboardService: new ImageClipboardService(new ClipboardImageData([1, 2], ".png")));
+            await vm.OpenEntryAsync(new FileSystemEntry { Name = "archive.zip", FullPath = path });
+            vm.SelectEntry(Assert.Single(vm.Entries));
+            var renamed = new List<FileSystemEntry>();
+            vm.RenameRequested += renamed.Add;
+
+            await vm.PasteAsync();
+            Assert.Equal("original.txt", Assert.Single(vm.SelectedEntries).Name);
+            Assert.Empty(renamed);
+            var firstImage = Assert.Single(vm.Entries, entry => entry.Extension == ".png");
+
+            settings.Set(FileListViewModel.SelectAfterPasteSettingKey, true);
+            await vm.PasteAsync();
+            var selected = Assert.Single(vm.SelectedEntries);
+            Assert.Equal(".png", selected.Extension);
+            Assert.NotEqual(firstImage.FullPath, selected.FullPath);
+            Assert.Same(selected, Assert.Single(renamed));
+        }
+        finally { root.Delete(true); }
     }
 
     [AvaloniaFact(Explicit = true)]

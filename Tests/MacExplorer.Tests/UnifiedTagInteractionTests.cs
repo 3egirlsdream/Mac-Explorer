@@ -119,6 +119,7 @@ public sealed class UnifiedTagInteractionViewModelTests : FileListViewModelTestB
             clipboard.CutFiles([path, folder]);
             await vm.NavigateToTagAsync(tag);
             await vm.PasteAsync();
+            Assert.Equal([path, folder], vm.SelectedEntries.Select(item => item.FullPath));
             Assert.Equal(0, files.MoveCalls);
             Assert.Equal(0, files.CopyCalls);
             Assert.False(clipboard.HasClipboardFiles);

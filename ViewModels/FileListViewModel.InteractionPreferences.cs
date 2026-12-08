@@ -7,6 +7,7 @@ namespace MacExplorer.ViewModels;
 public partial class FileListViewModel
 {
     internal const string ConfirmBeforeTrashSettingKey = "confirm_before_trash";
+    internal const string SelectAfterPasteSettingKey = "select_after_paste";
     internal const string DoubleClickEmptyAreaGoUpSettingKey = "double_click_empty_area_go_up";
     internal const string FolderPhotoCoverSettingKey = "folder_photo_covers";
 

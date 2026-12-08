@@ -10,6 +10,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using MacExplorer.Controls;
 using MacExplorer.Models;
+using MacExplorer.Services;
 using MacExplorer.ViewModels;
 using MacExplorer.Views;
 using Xunit;
@@ -20,6 +21,70 @@ namespace MacExplorer.Tests;
 [Trait("Area", "FileList")]
 public sealed class FileListContextRetargetViewModelTests : FileListViewModelTestBase
 {
+    [AvaloniaFact(Explicit = true)]
+    public void CopyPathIncludesAllSelectedFilesAndFoldersFromMenuAndShortcut()
+    {
+        var files = new FakeFileService("/private/tmp/fk-copy-paths");
+        var clipboard = new ImageClipboardService();
+        using var vm = CreateViewModel(files, clipboardService: clipboard,
+            sortFilter: new SortFilterViewModel { ViewMode = ViewMode.List });
+        var folder = new FileSystemEntry
+        {
+            Name = "项目 文件夹", FullPath = Path.Combine(files.HomeDirectory, "项目 文件夹"), IsDirectory = true
+        };
+        var file = new FileSystemEntry
+        {
+            Name = "notes.txt", FullPath = Path.Combine(files.HomeDirectory, "notes.txt"), Extension = ".txt"
+        };
+        vm.Entries.Add(folder);
+        vm.Entries.Add(file);
+        using var tab = new ExplorerTabViewModel(vm) { IsActive = true };
+        using var workspace = new ExplorerWorkspaceView { DataContext = tab };
+        var view = workspace.FindControl<FileListView>("FileListControl")!;
+        var list = view.FindControl<FastFileList>("FastList")!;
+        var window = new Window { Width = 1280, Height = 800, Content = workspace };
+        window.Styles.Add(new FluentTheme());
+        window.Show();
+        try
+        {
+            vm.SelectEntry(folder, false, false);
+            vm.SelectEntry(file, true, false);
+            Dispatcher.UIThread.RunJobs();
+            var expected = string.Join(Environment.NewLine, folder.FullPath, file.FullPath);
+            var row = list.RowBounds(list.IndexOfPath(file.FullPath));
+            var point = list.TranslatePoint(new Point(140, row.Center.Y), window)!.Value;
+            window.MouseDown(point, MouseButton.Right);
+            window.MouseUp(point, MouseButton.Right);
+            Dispatcher.UIThread.RunJobs();
+
+            var menu = Assert.Single(window.GetVisualDescendants().OfType<ContextMenu>());
+            var copyPath = Assert.Single(menu.Items.OfType<MenuItem>(), item =>
+                item.Tag is ContextMenuAction { ShortcutId: ShortcutIds.CopyPath });
+            copyPath.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Assert.Equal(expected, clipboard.CopiedText);
+
+            list.Focus();
+            const RawInputModifiers modifiers = RawInputModifiers.Meta | RawInputModifiers.Shift;
+            vm.ClearSelection();
+            window.KeyPress(Key.C, modifiers, PhysicalKey.C, null);
+            Assert.Equal(files.HomeDirectory, clipboard.CopiedText);
+
+            vm.SelectEntry(folder, false, false);
+            window.KeyPress(Key.C, modifiers, PhysicalKey.C, null);
+            Assert.Equal(folder.FullPath, clipboard.CopiedText);
+
+            vm.SelectEntry(file, true, false);
+            window.KeyPress(Key.C, modifiers, PhysicalKey.C, null);
+            Assert.Equal(expected, clipboard.CopiedText);
+        }
+        finally
+        {
+            view.DismissContextMenu();
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+        }
+    }
+
     [AvaloniaTheory(Explicit = true)]
     [InlineData(false, false)]
     [InlineData(true, false)]

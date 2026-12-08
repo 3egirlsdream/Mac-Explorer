@@ -7,6 +7,7 @@ public partial class SettingsDialog
 {
     private ToggleSwitch RestoreFolderTabsToggle => GetPageControl<ToggleSwitch>("general", "RestoreFolderTabsToggle");
     private ToggleSwitch DoubleClickEmptyAreaGoUpToggle => GetPageControl<ToggleSwitch>("general", "DoubleClickEmptyAreaGoUpToggle");
+    private ToggleSwitch SelectAfterPasteToggle => GetPageControl<ToggleSwitch>("general", "SelectAfterPasteToggle");
     private ToggleSwitch ConfirmBeforeTrashToggle => GetPageControl<ToggleSwitch>("general", "ConfirmBeforeTrashToggle");
     private NumericUpDown FileTaskConcurrencyInput => GetPageControl<NumericUpDown>("general", "FileTaskConcurrencyInput");
     private ToggleSwitch FileDeliveryToggle => GetPageControl<ToggleSwitch>("general", "FileDeliveryToggle");

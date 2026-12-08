@@ -13,6 +13,8 @@ public partial class SettingsDialog
         GetPageControl<ComboBox>("general", "ArchiveDoubleClickCombo").SelectedIndex =
             _settingsService.Get(ArchivePreferences.ExtractOnDoubleClick, false) ? 1 : 0;
         GetPageControl<ComboBox>("general", "ArchiveFormatCombo").SelectedIndex = (int)ArchivePreferences.ReadFormat(_settingsService);
+        GetPageControl<ToggleSwitch>("general", "ArchiveOpenNamedFolderToggle").IsChecked =
+            _settingsService.Get(ArchivePreferences.OpenNamedFolderAfterExtraction, false);
         GetPageControl<ToggleSwitch>("general", "ArchiveThumbnailsToggle").IsChecked =
             _settingsService.Get(ArchivePreferences.ShowThumbnails, true);
         GetPageControl<ToggleSwitch>("general", "ArchivePasswordsToggle").IsChecked =
@@ -31,7 +33,13 @@ public partial class SettingsDialog
     private void OnArchiveToggleChanged(object? sender, RoutedEventArgs e)
     {
         if (_initializing || sender is not ToggleSwitch toggle) return;
-        var preference = toggle.Name == "ArchiveThumbnailsToggle" ? ArchivePreferences.ShowThumbnails : ArchivePreferences.SavePasswords;
-        _settingsService.Set(preference, toggle.IsChecked == true);
+        var preference = toggle.Name switch
+        {
+            "ArchiveOpenNamedFolderToggle" => ArchivePreferences.OpenNamedFolderAfterExtraction,
+            "ArchiveThumbnailsToggle" => ArchivePreferences.ShowThumbnails,
+            "ArchivePasswordsToggle" => ArchivePreferences.SavePasswords,
+            _ => null
+        };
+        if (preference != null) _settingsService.Set(preference, toggle.IsChecked == true);
     }
 }

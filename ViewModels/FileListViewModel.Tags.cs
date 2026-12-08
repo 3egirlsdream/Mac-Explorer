@@ -89,7 +89,10 @@ public partial class FileListViewModel
                 ? MacExplorer.Services.Impl.LocalizationText.Get("标签已保存，{0} 个文件等待同步 Finder", result.PendingFiles)
                 : MacExplorer.Services.Impl.LocalizationText.Get("已添加标签“{0}”", tag.DisplayName);
             if (!_disposed && CurrentTag?.Name == tag.Name)
+            {
+                QueuePastedSelection(paths);
                 await RefreshTagContentsAsync();
+            }
         });
     }
 

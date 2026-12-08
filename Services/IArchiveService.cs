@@ -20,10 +20,14 @@ public interface IArchiveService
         CancellationToken ct = default,
         string? password = null);
 
-    Task ExtractAsync(string archivePath, ArchiveExtractionOptions options,
+    /// <returns>The actual archive-named output folder, or null when the output has no such root.</returns>
+    async Task<string?> ExtractAsync(string archivePath, ArchiveExtractionOptions options,
         IProgress<ArchiveProgress>? progress = null, CancellationToken ct = default,
         string? password = null)
-        => ExtractAsync(archivePath, options.Directory, progress, ct, password);
+    {
+        await ExtractAsync(archivePath, options.Directory, progress, ct, password);
+        return null;
+    }
 
     Task<string> ExtractEntryToTempAsync(
         string archivePath, string entryKey, string? password = null);

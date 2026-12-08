@@ -183,6 +183,7 @@ public partial class SettingsDialog : DialogWindow
         {
             LoadArchiveSettings();
             RestoreFolderTabsToggle.IsChecked = _settingsService.Get(FolderTabSession.EnabledKey, false);
+            SelectAfterPasteToggle.IsChecked = _settingsService.Get(FileListViewModel.SelectAfterPasteSettingKey, true);
             FileTaskConcurrencyInput.Value = _settingsService.Get("FileTaskConcurrency", 2);
             FileDeliveryToggle.IsChecked = _settingsService.Get(Services.Impl.FileDeliveryService.EnabledKey, true);
             RefreshLanguageOptions();
@@ -401,6 +402,12 @@ public partial class SettingsDialog : DialogWindow
         var enabled = RestoreFolderTabsToggle.IsChecked == true;
         _settingsService.Set(FolderTabSession.EnabledKey, enabled);
         if (!enabled) _settingsService.Set(FolderTabSession.SessionKey, "");
+    }
+
+    private void OnSelectAfterPasteChanged(object? sender, RoutedEventArgs e)
+    {
+        if (!_initializing)
+            _settingsService.Set(FileListViewModel.SelectAfterPasteSettingKey, SelectAfterPasteToggle.IsChecked == true);
     }
 
     private void OnConfirmBeforeTrashChanged(object? sender, RoutedEventArgs e)

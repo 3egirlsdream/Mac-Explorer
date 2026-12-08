@@ -665,10 +665,12 @@ public partial class FileListView
         }
         finally { _syncingGallerySelection = false; }
 
-        var selected = vm.SelectedEntries.LastOrDefault();
+        var selected = vm.SelectedEntries.FirstOrDefault(entry => entry.FullPath == vm.SelectionAnchorPath)
+            ?? vm.SelectedEntries.LastOrDefault();
         var index = selected == null ? -1 : FastList.IndexOfPath(selected.FullPath);
+        var preserveSelection = vm.SelectedEntries.Count > 1 && index >= 0;
         if (index < 0 && _galleryEntry != null) index = FastList.IndexOfPath(_galleryEntry.FullPath);
-        SelectGalleryItem(index < 0 ? Math.Clamp(_galleryIndex, 0, rows.Count - 1) : index);
+        SelectGalleryItem(index < 0 ? Math.Clamp(_galleryIndex, 0, rows.Count - 1) : index, preserveSelection);
     }
 
     private FileSystemEntry? GalleryItemFromSource(object? source)
@@ -682,7 +684,7 @@ public partial class FileListView
         if (index >= 0) SelectGalleryItem(index);
     }
 
-    private void SelectGalleryItem(int index)
+    private void SelectGalleryItem(int index, bool preserveSelection = false)
     {
         var rows = FastList.Rows;
         if (rows.Count == 0) return;
@@ -695,13 +697,15 @@ public partial class FileListView
         _syncingGallerySelection = true;
         try
         {
-            GalleryStrip.SelectedIndex = index;
+            GalleryStrip.SelectionMode = preserveSelection ? SelectionMode.Multiple : SelectionMode.Single;
+            if (preserveSelection) GalleryStrip.SelectedItems = ViewModel!.SelectedEntries.ToList();
+            else GalleryStrip.SelectedIndex = index;
             GalleryStrip.ScrollIntoView(index);
         }
         finally { _syncingGallerySelection = false; }
 
         CenterGalleryFilmstripItem(index);
-        ViewModel!.SelectEntry(entry);
+        if (!preserveSelection) ViewModel!.SelectEntry(entry);
         UpdateGalleryStepButtons();
         if (ReferenceEquals(_galleryEntry, entry) && _galleryRequest != null)
         {

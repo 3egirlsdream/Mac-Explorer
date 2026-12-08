@@ -43,7 +43,7 @@ feat: 优化文件夹恢复
 
 # 组件样式
 - 磁盘管理从侧栏挂载分组标题右侧的 Fluent Settings 齿轮进入，复用 `sidebar-header-action` 悬停／聚焦显隐，空分组继续隐藏；页面样式集中在 `Assets/DiskManagementStyles.axaml`，详情复用紧凑设置分组与全局信息字段行，窄窗口采用列表与详情逐级进入。
-- 分屏复用全局 `workspace-surface` / `workspace-content` / `workspace-shadow` / `workspace-inactive-overlay`：无边框，内容按 `RadiusLg` 裁切，激活显示零偏移轻阴影，深色额外使用柔和的 0.5px 外轮廓光；未激活以浅／深色淡灰蒙层淡化 30%。侧栏左侧内缩 4px，与玻璃表面上下间距一致；阴影独立于内容裁切，分屏内缩 12px 并结合主窗口 8px 外边距保留阴影空间，蒙层不拦截输入并排除玻璃采样。
+- 分屏复用全局 `workspace-surface` / `workspace-content` / `workspace-shadow` / `workspace-inactive-overlay`：无边框，内容按 `RadiusLg` 裁切，激活显示零偏移轻阴影，深色额外使用柔和的 0.5px 外轮廓光；未激活以浅／深色淡灰蒙层淡化 30%。侧栏左侧内缩 4px，与玻璃表面上下间距一致；阴影独立于内容裁切，分屏内缩 12px 并结合主窗口 8px 外边距保留阴影空间，蒙层不拦截输入并排除玻璃采样。窗格之间的 24px 空白复用透明的 `GridSplitter.workspace-splitter`，左右拖动调宽，上下拖动调高；当前窗口按工作组与布局记住比例。
 - LocalSend 发送入口复用全局紧凑 IP 弹窗，连接后直接发送当前选区。接收通过设置的紧凑字段行打开独立窗口，显示可复制的本机 IP 与端口，关闭即停止监听；启动、启用及浏览设置时保持空闲，接收服务器使用代码配置。
 - 商店高级功能通过 `FeatureAccessService` 按功能授权，仅在触发高级入口时使用 `AppWindow.SubscriptionHost` 与可关闭的 `SubscriptionView`，复用紧凑设置分组和全局按钮；应用体验与 Apple 权益独立管理，价格及实际订阅优惠来自 StoreKit。
 - 官网版更新使用自有版本接口及下载安装流程；App Store 版通过 Apple Lookup 查询商店已发布版本，启动提示与关于页复用现有入口，点击“前往 App Store”打开应用详情页，由商店安装，不运行官网更新工作进程。

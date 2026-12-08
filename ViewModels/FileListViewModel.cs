@@ -1079,6 +1079,10 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             OnPropertyChanged(e.PropertyName);
         }
 
+        if (e.PropertyName == nameof(NavigationViewModel.CurrentPath)
+            || (e.PropertyName == nameof(NavigationViewModel.IsSearchMode) && IsSearchMode))
+            _pendingPastedPaths = null;
+
         if (e.PropertyName == nameof(NavigationViewModel.CurrentPath))
         {
             SetWritableZipRevision(null);
@@ -2636,7 +2640,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             Label = MacExplorer.Services.Impl.LocalizationText.Get("复制路径"),
             IconSvg = Icons.CopyPath,
             ShortcutId = ShortcutIds.CopyPath,
-            Execute = () => _clipboardService?.CopyTextAsync(entry.FullPath) ?? Task.CompletedTask
+            Execute = () => CopyPathsAsync(contextEntries)
         });
 
         if (!entry.IsVirtual && !isRemote && Path.IsPathFullyQualified(entry.FullPath)
@@ -3542,16 +3546,18 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         StatusText = MacExplorer.Services.Impl.LocalizationText.Get("已拷贝 {0} 项", entries.Count);
     }
 
-    public async Task CopyPathAsync()
+    public Task CopyPathAsync() => CopyPathsAsync(SelectedEntries);
+
+    private async Task CopyPathsAsync(IReadOnlyCollection<FileSystemEntry> entries)
     {
         if (_clipboardService == null) return;
 
-        var path = SelectedEntries.Count == 1
-            ? SelectedEntries[0].FullPath
-            : _navigation.CurrentPath;
-        if (string.IsNullOrWhiteSpace(path)) return;
+        var paths = entries.Count == 0
+            ? CurrentPath
+            : string.Join(Environment.NewLine, entries.Select(entry => entry.FullPath));
+        if (string.IsNullOrWhiteSpace(paths)) return;
 
-        await _clipboardService.CopyTextAsync(path);
+        await _clipboardService.CopyTextAsync(paths);
         StatusText = MacExplorer.Services.Impl.LocalizationText.Get("已复制路径");
     }
 
@@ -3571,9 +3577,10 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         if (IsBrowseOnly || IsNetworkPage || IsDiskManagementPage) return;
         if (_clipboardService == null) return;
         var destination = CurrentPath;
+        var searchAtPaste = IsSearchMode ? SearchQuery : null;
         if (_clipboardService.PendingFileCopy is { } copy)
         {
-            try { if (!await copy || CurrentPath != destination || _disposed) return; }
+            try { if (!await copy || !IsPasteDestinationVisible(destination, searchAtPaste)) return; }
             catch { return; } // The copy action reports preparation errors.
         }
         if (IsArchiveView)
@@ -3614,37 +3621,91 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         }
         if (!_clipboardService.HasClipboardFiles) return;
 
+        FileOperationResult? result = null;
+        string status;
         try
         {
-            await _fileOps.PasteAsync(_navigation.CurrentPath);
-            ScrollBehaviorAfterLoad = ScrollMode.PreservePosition;
-            await LoadDirectoryContentsAsync(forceRefresh: true);
-            StatusText = _fileOps.LastOperationResult is { Warnings.Count: > 0 } result
-                ? MacExplorer.Services.Impl.LocalizationText.Get("已粘贴 {0} 项；{1}", result.CompletedPaths.Count, string.Join("；", result.Warnings)) : MacExplorer.Services.Impl.LocalizationText.Get("已粘贴");
+            await _fileOps.PasteAsync(destination, onResult: completed => result = completed);
+            status = result is { Warnings.Count: > 0 }
+                ? LocalizationText.Get("已粘贴 {0} 项；{1}", result.CompletedPaths.Count, string.Join("；", result.Warnings))
+                : LocalizationText.Get("已粘贴");
         }
-        catch (OperationCanceledException) { StatusText = MacExplorer.Services.Impl.LocalizationText.Get("粘贴已取消，已复制的文件保留在目标目录"); }
-        catch (FileOperationPartialException ex)
+        catch (OperationCanceledException)
         {
-            await LoadDirectoryContentsAsync(forceRefresh: true);
-            StatusText = ex.Message + MacExplorer.Services.Impl.LocalizationText.Get(" 已完成：{0}", string.Join("、", ex.Result.CompletedPaths));
+            if (IsPasteDestinationVisible(destination, searchAtPaste))
+                StatusText = LocalizationText.Get("粘贴已取消，已复制的文件保留在目标目录");
+            return;
         }
         catch (Exception ex)
         {
-            if (_fileOps.LastOperationResult is { CompletedPaths.Count: > 0 } result)
+            if (!IsPasteDestinationVisible(destination, searchAtPaste)) return;
+            if (result is not { CompletedPaths.Count: > 0 })
             {
-                await LoadDirectoryContentsAsync(forceRefresh: true);
-                StatusText = result.FailedPaths.Count == 0
-                    ? MacExplorer.Services.Impl.LocalizationText.Get("已粘贴 {0} 项；{1}", result.CompletedPaths.Count, string.Join("；", result.Warnings))
-                    : MacExplorer.Services.Impl.LocalizationText.Get("粘贴未完整完成；已完成：{0}；{1}", string.Join("、", result.CompletedPaths), ex.Message);
+                StatusText = LocalizationText.Get("粘贴失败: {0}", ex.Message);
+                return;
             }
-            else StatusText = MacExplorer.Services.Impl.LocalizationText.Get("粘贴失败: {0}", ex.Message);
+            status = result.FailedPaths.Count == 0
+                ? LocalizationText.Get("已粘贴 {0} 项；{1}", result.CompletedPaths.Count, string.Join("；", result.Warnings))
+                : LocalizationText.Get("粘贴未完整完成；已完成：{0}；{1}", string.Join("、", result.CompletedPaths), ex.Message);
         }
+
+        if (!IsPasteDestinationVisible(destination, searchAtPaste)) return;
+        try
+        {
+            await RefreshPastedFilesAsync(result?.CompletedPaths ?? []);
+            if (IsPasteDestinationVisible(destination, searchAtPaste)) StatusText = status;
+        }
+        catch (Exception ex)
+        {
+            if (IsPasteDestinationVisible(destination, searchAtPaste)) StatusText = LocalizationText.Get("刷新失败: {0}", ex.Message);
+        }
+    }
+
+    private bool IsPasteDestinationVisible(string destination, string? searchAtPaste = null)
+        => !_disposed && CurrentPath == destination && (!IsSearchMode || SearchQuery == searchAtPaste);
+
+    // Consume the request when the destination snapshot is published. A file watcher
+    // can supersede the refresh started by paste while a large folder is still loading.
+    private IReadOnlyList<string>? _pendingPastedPaths;
+
+    private void QueuePastedSelection(IReadOnlyList<string> completedPaths)
+    {
+        _pendingPastedPaths = completedPaths.Count > 0 && (_settingsService?.Get(SelectAfterPasteSettingKey, true) ?? true)
+            ? completedPaths : null;
+    }
+
+    private async Task RefreshPastedFilesAsync(IReadOnlyList<string> paths)
+    {
+        QueuePastedSelection(paths);
+        if (IsSearchMode)
+        {
+            if (_pendingPastedPaths != null) await ExitSearchAsync();
+            return;
+        }
+        ScrollBehaviorAfterLoad = ScrollMode.PreservePosition;
+        if (IsRemoteView) await RefreshRemoteDirectoryAsync();
+        else await LoadDirectoryContentsAsync(forceRefresh: true);
+    }
+
+    private bool TrySelectPastedEntries()
+    {
+        if (_pendingPastedPaths is not { } paths) return false;
+        _pendingPastedPaths = null;
+        var requested = paths.ToHashSet(StringComparer.Ordinal);
+        var visible = GetSelectableEntries().Where(entry => requested.Remove(entry.FullPath))
+            .ToDictionary(entry => entry.FullPath, StringComparer.Ordinal);
+        var selected = paths.Select(path => visible.GetValueOrDefault(path)).OfType<FileSystemEntry>().ToArray();
+        if (selected.Length == 0) return false;
+        ReplaceSelection(selected, selected[0]);
+        ScrollToSelectionRequested?.Invoke();
+        return true;
     }
 
     private async Task PasteImageFromClipboardAsync()
     {
         var targetPath = _navigation.CurrentPath;
-        bool IsTargetVisible() => !_disposed && _navigation.CurrentPath == targetPath;
+        var searchAtPaste = IsSearchMode ? SearchQuery : null;
+        bool IsTargetVisible() => IsPasteDestinationVisible(targetPath, searchAtPaste);
         try
         {
             var image = _clipboardService?.ReadExternalImage();
@@ -3660,16 +3721,9 @@ public partial class FileListViewModel : ObservableObject, IDisposable
                     var refreshHere = IsTargetVisible();
                     _directoryChangeNotifier?.NotifyChanged([targetPath], refreshHere ? this : null);
                     if (!refreshHere) return;
-                    ScrollBehaviorAfterLoad = ScrollMode.ScrollToSelected;
-                    await LoadDirectoryContentsAsync(forceRefresh: true);
-                    if (!IsTargetVisible()) return;
                     var createdPath = _fileService.CombinePath(targetPath, createdName);
-                    var newEntry = Entries.FirstOrDefault(e => e.FullPath == createdPath);
-                    if (newEntry != null)
-                    {
-                        SelectedEntries.Clear();
-                        SelectedEntries.Add(newEntry);
-                    }
+                    await RefreshPastedFilesAsync([createdPath]);
+                    if (!IsTargetVisible()) return;
                     RefreshLocationStatus();
                 });
         }
@@ -4083,28 +4137,12 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     }
 
     public void ExtractHere(FileSystemEntry entry)
-    {
-        if (IsBrowseOnly) return;
-        _ = _archive.ExtractHereAsync(
-            entry,
-            _navigation.CurrentPath,
-            msg => StatusText = msg,
-            async () => await RefreshAsync(),
-            PromptPasswordAsync
-        );
-    }
+        => _ = QueueArchiveExtraction(entry.FullPath,
+            new(Path.GetDirectoryName(entry.FullPath) ?? CurrentPath, ArchiveExtractionMode.CurrentFolder));
 
-    public void ExtractToNamedFolder(FileSystemEntry entry)
-    {
-        if (IsBrowseOnly) return;
-        _ = _archive.ExtractToNamedFolderAsync(
-            entry,
-            _navigation.CurrentPath,
-            msg => StatusText = msg,
-            async () => await RefreshAsync(),
-            PromptPasswordAsync
-        );
-    }
+    public void ExtractToNamedFolder(FileSystemEntry entry, Action? onOpenFolder = null)
+        => _ = QueueArchiveExtraction(entry.FullPath,
+            new(Path.GetDirectoryName(entry.FullPath) ?? CurrentPath, ArchiveExtractionMode.NamedFolder), onOpenFolder: onOpenFolder);
 
     public void ShowCompressDialog()
     {
@@ -4878,6 +4916,8 @@ public partial class FileListViewModel : ObservableObject, IDisposable
 
     private void FinalizeEntriesLoad(EntryLoadSelectionState state, bool completed)
     {
+        if (completed && TrySelectPastedEntries()) return;
+
         var restoredSelection = new List<FileSystemEntry>();
         FileSystemEntry? restoredAnchor = null;
 

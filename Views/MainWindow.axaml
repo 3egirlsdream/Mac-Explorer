@@ -220,7 +220,7 @@
                 <Border x:Name="TabContentJoin" Height="8" VerticalAlignment="Top"
                         Background="{DynamicResource WorkspaceTabBrush}" IsHitTestVisible="False"/>
                 <Grid Margin="8">
-                    <Grid x:Name="PaneLayoutRoot"/>
+                    <controls:WorkspacePaneGrid x:Name="PaneLayoutRoot"/>
                 </Grid>
             </Grid>
         </Border>

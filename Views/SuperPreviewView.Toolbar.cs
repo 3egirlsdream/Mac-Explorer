@@ -16,7 +16,7 @@ public partial class SuperPreviewView
 {
     private ILocalizationService? _toolbarLanguage;
     private string? _loadedPreviewText;
-    internal Action<FileSystemEntry>? ExtractToNamedFolder { get; set; }
+    internal Action<FileSystemEntry, Action>? ExtractToNamedFolder { get; set; }
 
     private void ConfigureToolbar()
     {
@@ -52,7 +52,14 @@ public partial class SuperPreviewView
         });
         PreviewToolbar.ExtractClicked += () => _ = RunToolbarActionAsync(() =>
         {
-            if (_selectedEntry is { } entry) ExtractToNamedFolder?.Invoke(entry);
+            if (_selectedEntry is { } entry)
+            {
+                var preview = _loadCts;
+                ExtractToNamedFolder?.Invoke(entry, () =>
+                {
+                    if (IsVisible && _loadCts == preview && _selectedEntry == entry) Close();
+                });
+            }
             return Task.CompletedTask;
         });
         PreviewToolbar.TagClicked += () =>

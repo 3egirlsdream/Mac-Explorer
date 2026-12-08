@@ -95,6 +95,9 @@ public partial class FileOpsViewModel : ObservableObject
     }
 
     public Task PasteAsync(string currentPath, bool overwrite = false)
+        => PasteAsync(currentPath, onResult: null, overwrite);
+
+    internal Task PasteAsync(string currentPath, Action<FileOperationResult>? onResult, bool overwrite = false)
     {
         var clipboardEntry = _clipboardService?.GetClipboardEntry();
         var paths = clipboardEntry?.SourcePaths.ToArray() ?? [];
@@ -104,19 +107,26 @@ public partial class FileOpsViewModel : ObservableObject
         var request = new FileTaskRequest(kind, Services.Impl.LocalizationText.Get("粘贴文件"), paths, currentPath);
         // Queue path normalization can touch every source on a slow or disconnected volume.
         return Task.Run(() => CompositeFileService.RunOperationAsync(_fileService, _taskManager, FileOperationPresentation.Paste, request,
-            async _ => { await PasteCoreAsync(currentPath, overwrite, clipboardEntry, paths); return true; }));
+            async _ => { await PasteCoreAsync(currentPath, overwrite, clipboardEntry, paths, Report); return true; }));
+
+        void Report(FileOperationResult result)
+        {
+            LastOperationResult = result;
+            onResult?.Invoke(result);
+        }
     }
 
-    private async Task PasteCoreAsync(string currentPath, bool overwrite, ClipboardEntry? entry, string[] sourcePaths)
+    private async Task PasteCoreAsync(string currentPath, bool overwrite, ClipboardEntry? entry, string[] sourcePaths,
+        Action<FileOperationResult> report)
     {
         LastOperationResult = null;
         if (_clipboardService == null || entry == null) return;
         if (entry.Operation == ClipboardOperation.Copy)
         {
-            try { LastOperationResult = await _operations.CopyDetailedAsync(sourcePaths, currentPath); }
+            try { report(await _operations.CopyDetailedAsync(sourcePaths, currentPath)); }
             catch (FileOperationPartialException ex)
             {
-                LastOperationResult = ex.Result;
+                report(ex.Result);
                 ExceptionDispatchInfo.Capture(ex.InnerException!).Throw();
                 throw;
             }
@@ -174,12 +184,12 @@ public partial class FileOpsViewModel : ObservableObject
                     }
                 }
             }
-            LastOperationResult = new(completed, [], warnings);
+            report(new(completed, [], warnings));
         }
         catch (Exception ex)
         {
-            LastOperationResult = new(completed, sourcePaths.Skip(index).Take(1).ToArray(),
-                warnings, sourcePaths.Skip(index + 1).ToArray());
+            report(new(completed, sourcePaths.Skip(index).Take(1).ToArray(),
+                warnings, sourcePaths.Skip(index + 1).ToArray()));
             _logger?.LogError(ex, "Paste failed");
             throw;
         }

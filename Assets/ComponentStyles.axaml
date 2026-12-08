@@ -64,6 +64,28 @@
     <Style Selector="Border.workspace-surface.split > Grid > Border.workspace-content">
         <Setter Property="ClipToBounds" Value="True"/>
     </Style>
+    <Style Selector="GridSplitter.workspace-splitter">
+        <Setter Property="ZIndex" Value="1"/>
+        <Setter Property="Template">
+            <ControlTemplate><Border Background="Transparent"/></ControlTemplate>
+        </Setter>
+    </Style>
+    <Style Selector="GridSplitter.workspace-splitter.columns">
+        <Setter Property="Width" Value="24"/>
+        <Setter Property="Margin" Value="-12,0,0,0"/>
+        <Setter Property="HorizontalAlignment" Value="Left"/>
+        <Setter Property="VerticalAlignment" Value="Stretch"/>
+        <Setter Property="Cursor" Value="SizeWestEast"/>
+        <Setter Property="AutomationProperties.Name" Value="{loc:Loc workspace.resize_columns}"/>
+    </Style>
+    <Style Selector="GridSplitter.workspace-splitter.rows">
+        <Setter Property="Height" Value="24"/>
+        <Setter Property="Margin" Value="0,-12,0,0"/>
+        <Setter Property="HorizontalAlignment" Value="Stretch"/>
+        <Setter Property="VerticalAlignment" Value="Top"/>
+        <Setter Property="Cursor" Value="SizeNorthSouth"/>
+        <Setter Property="AutomationProperties.Name" Value="{loc:Loc workspace.resize_rows}"/>
+    </Style>
     <Style Selector="Border.workspace-shadow">
         <Setter Property="BoxShadow" Value="{DynamicResource WorkspaceActiveShadow}"/>
         <Setter Property="Opacity" Value="0"/>

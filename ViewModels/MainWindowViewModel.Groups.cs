@@ -23,6 +23,7 @@ public sealed partial class TabGroupViewModel : ObservableObject
     private bool _applyingAutoSplitName;
     internal bool IsAutoSplitName { get; set; }
     internal PaneLayout Layout { get; set; } = PaneLayout.Single;
+    internal Dictionary<PaneLayout, (double[] Rows, double[] Columns)> PaneWeights { get; } = [];
     internal List<ExplorerTabViewModel> Panes { get; set; } = [];
     internal ExplorerTabViewModel? LastSelectedTab { get; set; }
     internal int ActiveSlot { get; set; }

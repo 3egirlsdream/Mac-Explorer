@@ -159,6 +159,16 @@
                                     <StackPanel>
                                         <Border Classes="settings-row settings-divider">
                                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                                <TextBlock Classes="settings-label" Text="{loc:Loc settings.select_after_paste}"
+                                                           TextWrapping="Wrap" VerticalAlignment="Center"/>
+                                                <ToggleSwitch Grid.Column="1" x:Name="SelectAfterPasteToggle" Classes="settings-toggle compact"
+                                                              AutomationProperties.Name="{loc:Loc settings.select_after_paste}"
+                                                              ToolTip.Tip="{loc:Loc settings.select_after_paste.description}"
+                                                              VerticalAlignment="Center" IsCheckedChanged="OnSelectAfterPasteChanged"/>
+                                            </Grid>
+                                        </Border>
+                                        <Border Classes="settings-row settings-divider">
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                                                 <StackPanel>
                                                     <TextBlock Classes="settings-label" Text="{loc:Loc settings.confirm_trash}"/>
                                                     <TextBlock Classes="settings-description"
@@ -196,6 +206,13 @@
                                                     <ComboBoxItem Content="{loc:Loc archive.browse}"/>
                                                     <ComboBoxItem Content="{loc:Loc archive.extract_named}"/>
                                                 </controls:AppComboBox>
+                                            </Grid>
+                                        </Border>
+                                        <Border Classes="settings-row settings-divider">
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                                <TextBlock Classes="settings-label" Text="{loc:Loc archive.open_named_folder}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                                                <ToggleSwitch Grid.Column="1" x:Name="ArchiveOpenNamedFolderToggle" Classes="settings-toggle compact"
+                                                              AutomationProperties.Name="{loc:Loc archive.open_named_folder}" IsCheckedChanged="OnArchiveToggleChanged"/>
                                             </Grid>
                                         </Border>
                                         <Border Classes="settings-row settings-divider">

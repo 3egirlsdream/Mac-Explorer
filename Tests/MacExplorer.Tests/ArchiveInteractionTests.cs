@@ -49,9 +49,10 @@ public sealed class ArchiveInteractionTests : FileListViewModelTestBase
     }
 
     [AvaloniaTheory(Explicit = true)]
-    [InlineData("zh-CN", false)]
-    [InlineData("en", true)]
-    public async Task ExtractionMenuRefreshesLanguageAndBothDestinationsWork(string locale, bool namedFolder)
+    [InlineData("zh-CN", false, true)]
+    [InlineData("en", true, false)]
+    [InlineData("en", true, true)]
+    public async Task ExtractionMenuRefreshesLanguageAndBothDestinationsWork(string locale, bool namedFolder, bool openFolder)
     {
         using var theme = new FastListTestTheme();
         using var language = new LocalizationService(new ShortcutMemorySettings());
@@ -62,7 +63,11 @@ public sealed class ArchiveInteractionTests : FileListViewModelTestBase
             File.Copy(ArchiveFormatTests.Fixture("sample.tar.zst"), path);
             var service = new ArchiveService();
             var entry = new FileSystemEntry { FullPath = path, Name = Path.GetFileName(path) };
-            using var vm = CreateViewModel(new FakeFileService(root.FullName), archiveService: service);
+            var manager = new BackgroundTaskManager();
+            var settings = new ShortcutMemorySettings();
+            settings.Set(ArchivePreferences.OpenNamedFolderAfterExtraction, openFolder);
+            using var vm = CreateViewModel(new FakeFileService(root.FullName), archiveService: service,
+                settingsService: settings, backgroundTaskManager: manager);
             language.SetLanguage(locale == "en" ? "zh-CN" : "en");
             await vm.LoadCompleteFileContextMenuAsync(entry);
             language.SetLanguage(locale);
@@ -72,18 +77,75 @@ public sealed class ArchiveInteractionTests : FileListViewModelTestBase
             Assert.Contains(extract.SubItems!, a => a.Label == LocalizationText.Get("解压到 {0}", "项目"));
             Assert.Contains(extract.SubItems!, a => a.Label == LocalizationText.Get("archive.smart_extract"));
             Assert.Contains(extract.SubItems!, a => a.Label == LocalizationText.Get("archive.extract_elsewhere"));
-            var manager = new BackgroundTaskManager();
-            var archives = new ArchiveViewModel(service, manager);
-            Task<string?> Password() => throw new InvalidOperationException("No password prompt expected");
-            if (namedFolder)
-                await archives.ExtractToNamedFolderAsync(entry, root.FullName, _ => { }, () => Task.CompletedTask, Password);
-            else
-                await archives.ExtractHereAsync(entry, root.FullName, _ => { }, () => Task.CompletedTask, Password);
+            var label = namedFolder ? LocalizationText.Get("解压到 {0}", "项目") : LocalizationText.Get("解压到当前文件夹");
+            await Assert.Single(extract.SubItems!, a => a.Label == label).Execute!();
             var task = Assert.Single(manager.Tasks);
             await manager.WaitForCompletionAsync(task.Id).WaitAsync(TimeSpan.FromSeconds(8));
             Assert.Equal(BackgroundTaskState.Completed, task.State);
             var destination = namedFolder ? Path.Combine(root.FullName, "项目") : root.FullName;
+            Assert.Equal(openFolder ? destination : root.FullName, vm.CurrentPath);
             Assert.Equal(ArchiveFormatTests.SampleText, await File.ReadAllTextAsync(Path.Combine(destination, "docs", "中文说明.txt")));
+        }
+        finally { root.Delete(true); }
+    }
+
+    [AvaloniaTheory(Explicit = true)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DoubleClickOpensTheResultOnlyWhileStillAtTheStartingLocation(bool navigateAway)
+    {
+        var root = Directory.CreateTempSubdirectory("fk-archive-double-click-");
+        try
+        {
+            var path = Path.Combine(root.FullName, "资料.tar.gz");
+            File.Copy(ArchiveFormatTests.Fixture("sample.tar.gz"), path);
+            var other = root.CreateSubdirectory("其他").FullName;
+            var settings = new ShortcutMemorySettings();
+            settings.Set(ArchivePreferences.ExtractOnDoubleClick, true);
+            settings.Set(ArchivePreferences.OpenNamedFolderAfterExtraction, true);
+            var manager = new BackgroundTaskManager();
+            using var vm = CreateViewModel(new FakeFileService(root.FullName), archiveService: new ArchiveService(),
+                settingsService: settings, backgroundTaskManager: manager);
+
+            Assert.True(vm.TryExtractOnArchiveDoubleClick(new FileSystemEntry { FullPath = path, Name = Path.GetFileName(path) }));
+            if (navigateAway) await vm.NavigateToAsync(other);
+            var task = Assert.Single(manager.Tasks);
+            await manager.WaitForCompletionAsync(task.Id).WaitAsync(TimeSpan.FromSeconds(8));
+            Assert.Equal(BackgroundTaskState.Completed, task.State);
+            var extracted = Path.Combine(root.FullName, "资料");
+            Assert.True(Directory.Exists(extracted));
+            Assert.Equal(navigateAway ? other : extracted, vm.CurrentPath);
+        }
+        finally { root.Delete(true); }
+    }
+
+    [AvaloniaFact(Explicit = true)]
+    public async Task CancelledPasswordPromptLeavesTheExistingNamedFolderClosed()
+    {
+        var root = Directory.CreateTempSubdirectory("fk-archive-cancel-");
+        try
+        {
+            var file = Path.Combine(root.FullName, "notes.txt");
+            await File.WriteAllTextAsync(file, "notes");
+            var service = new ArchiveService();
+            var path = await service.CompressAsync(new CompressOptions
+            {
+                Format = ArchiveFormat.Zip, ArchiveName = "notes", OutputDirectory = root.FullName,
+                SourcePaths = [file], Password = "test-password"
+            });
+            root.CreateSubdirectory("notes");
+            var settings = new ShortcutMemorySettings();
+            settings.Set(ArchivePreferences.OpenNamedFolderAfterExtraction, true);
+            var manager = new BackgroundTaskManager();
+            using var vm = CreateViewModel(new FakeFileService(root.FullName), archiveService: service,
+                settingsService: settings, backgroundTaskManager: manager);
+            // With no owner window the password prompt returns a cancelled response.
+            vm.ExtractToNamedFolder(new FileSystemEntry { FullPath = path, Name = Path.GetFileName(path) });
+            var task = Assert.Single(manager.Tasks);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                manager.WaitForCompletionAsync(task.Id).WaitAsync(TimeSpan.FromSeconds(8)));
+            Assert.Equal(BackgroundTaskState.Cancelled, task.State);
+            Assert.Equal(root.FullName, vm.CurrentPath);
         }
         finally { root.Delete(true); }
     }
@@ -118,19 +180,24 @@ public sealed class ArchiveInteractionTests : FileListViewModelTestBase
             Dispatcher.UIThread.RunJobs();
             var page = Assert.Single(dialog.FindControl<TabControl>("SettingsTabs")!.Items.OfType<LazyTabItem>(), t => t.PageKey == "general");
             var mode = page.FindContentControl<ComboBox>("ArchiveDoubleClickCombo")!;
+            var openFolder = page.FindContentControl<ToggleSwitch>("ArchiveOpenNamedFolderToggle")!;
             var format = page.FindContentControl<ComboBox>("ArchiveFormatCombo")!;
             var thumbnails = page.FindContentControl<ToggleSwitch>("ArchiveThumbnailsToggle")!;
             var passwords = page.FindContentControl<ToggleSwitch>("ArchivePasswordsToggle")!;
             Assert.Equal(0, mode.SelectedIndex);
+            Assert.False(openFolder.IsChecked);
+            Assert.Equal(language.Get("archive.open_named_folder"), Avalonia.Automation.AutomationProperties.GetName(openFolder));
             Assert.Equal(0, format.SelectedIndex);
             Assert.True(thumbnails.IsChecked == true);
             Assert.False(passwords.IsChecked == true);
             Assert.Equal(language.Get("archive.browse"), Assert.IsType<ComboBoxItem>(mode.Items[0]).Content);
             mode.SelectedIndex = 1;
+            openFolder.IsChecked = true;
             format.SelectedIndex = 2;
             thumbnails.IsChecked = false;
             passwords.IsChecked = true;
             Assert.True(settings.Get(ArchivePreferences.ExtractOnDoubleClick, false));
+            Assert.True(settings.Get(ArchivePreferences.OpenNamedFolderAfterExtraction, false));
             Assert.Equal(ArchiveFormat.TarBz2, ArchivePreferences.ReadFormat(settings));
             Assert.False(settings.Get(ArchivePreferences.ShowThumbnails, true));
             Assert.True(settings.Get(ArchivePreferences.SavePasswords, false));

@@ -71,17 +71,7 @@ public partial class ArchiveViewModel : ObservableObject
         finally { setLoading(false); }
     }
 
-    public Task ExtractHereAsync(FileSystemEntry entry, string currentPath, Action<string> setStatus,
-        Func<Task> refreshCallback, Func<Task<string?>> promptPassword)
-        => QueueExtraction(entry.FullPath, new(Path.GetDirectoryName(entry.FullPath) ?? currentPath,
-            ArchiveExtractionMode.CurrentFolder), refreshCallback, promptPassword);
-
-    public Task ExtractToNamedFolderAsync(FileSystemEntry entry, string currentPath, Action<string> setStatus,
-        Func<Task> refreshCallback, Func<Task<string?>> promptPassword)
-        => QueueExtraction(entry.FullPath, new(Path.GetDirectoryName(entry.FullPath) ?? currentPath,
-            ArchiveExtractionMode.NamedFolder), refreshCallback, promptPassword);
-
-    internal Task QueueExtraction(string path, ArchiveExtractionOptions options, Func<Task> refreshCallback,
+    internal Task QueueExtraction(string path, ArchiveExtractionOptions options, Func<string?, Task> onFinished,
         Func<Task<string?>> promptPassword, string? displayName = null)
     {
         if (_archiveService == null || _taskManager == null) return Task.CompletedTask;
@@ -90,19 +80,22 @@ public partial class ArchiveViewModel : ObservableObject
             {
                 var progress = new Progress<ArchiveProgress>(p =>
                     _taskManager.UpdateProgress(context.Task.Id, p.Percentage, p.CurrentFile));
+                string? folder = null;
                 try
                 {
-                    return await ArchivePasswordAccess.ReadAsync(_archiveService, path, async password =>
-                    {
-                        await _archiveService.ExtractAsync(path, options, progress, context.CancellationToken, password);
-                        return true;
-                    }, async () =>
-                    {
-                        _taskManager.UpdateProgress(context.Task.Id, context.Task.Progress, LocalizationText.Get("archive.wait_password"));
-                        return await promptPassword();
-                    }, context.CancellationToken);
+                    folder = await ArchivePasswordAccess.ReadAsync(_archiveService, path,
+                        password => _archiveService.ExtractAsync(path, options, progress, context.CancellationToken, password),
+                        async () =>
+                        {
+                            _taskManager.UpdateProgress(context.Task.Id, context.Task.Progress, LocalizationText.Get("archive.wait_password"));
+                            return await promptPassword();
+                        }, context.CancellationToken);
+                    return true;
                 }
-                finally { await RunOnUiThreadAsync(refreshCallback); }
+                finally
+                {
+                    await RunOnUiThreadAsync(() => onFinished(context.CancellationToken.IsCancellationRequested ? null : folder));
+                }
             }));
         return Task.CompletedTask;
     }

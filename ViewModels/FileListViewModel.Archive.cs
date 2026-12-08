@@ -51,11 +51,24 @@ public partial class FileListViewModel
         return folders.FirstOrDefault()?.TryGetLocalPath();
     }
 
-    private Task QueueArchiveExtraction(string path, ArchiveExtractionOptions options, string? name = null)
-        => IsBrowseOnly ? Task.CompletedTask : _archive.QueueExtraction(path, options,
-            async () =>
+    private Task QueueArchiveExtraction(string path, ArchiveExtractionOptions options, string? name = null, Action? onOpenFolder = null)
+    {
+        if (IsBrowseOnly) return Task.CompletedTask;
+        var startPath = CurrentPath;
+        var startLocation = _navigation.CurrentHistoryEntry;
+        return _archive.QueueExtraction(path, options, async folder =>
+        {
+            _directoryChangeNotifier?.NotifyChanged([options.Directory], this);
+            if (_disposed) return;
+            var atStartLocation = CurrentPath == startPath && _navigation.CurrentHistoryEntry == startLocation;
+            if (folder != null && atStartLocation
+                && _settingsService?.Get(ArchivePreferences.OpenNamedFolderAfterExtraction, false) == true)
             {
-                _directoryChangeNotifier?.NotifyChanged([options.Directory], this);
-                if (Path.IsPathFullyQualified(CurrentPath) && CurrentPath == options.Directory) await RefreshAsync();
-            }, PromptPasswordAsync, name);
+                onOpenFolder?.Invoke();
+                await NavigateToAsync(folder);
+            }
+            else if (CurrentPath == options.Directory || (atStartLocation && options.EntryKeys == null))
+                await RefreshAsync();
+        }, PromptPasswordAsync, name);
+    }
 }

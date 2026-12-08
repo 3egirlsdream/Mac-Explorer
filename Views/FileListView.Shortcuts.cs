@@ -49,7 +49,7 @@ public partial class FileListView
             ShortcutIds.BatchRename => vm.CanBatchRename,
             ShortcutIds.Back => vm.CanGoBack,
             ShortcutIds.Forward => vm.CanGoForward,
-            ShortcutIds.CopyPath => !string.IsNullOrEmpty(vm.CurrentPath),
+            ShortcutIds.CopyPath => vm.SelectedEntries.Count > 0 || !string.IsNullOrEmpty(vm.CurrentPath),
             ShortcutIds.SelectAll or ShortcutIds.Refresh or ShortcutIds.Home or ShortcutIds.Up or ShortcutIds.PreviewPane => true,
             _ => false
         };

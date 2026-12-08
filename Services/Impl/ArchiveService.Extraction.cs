@@ -11,16 +11,13 @@ public partial class ArchiveService
         CancellationToken ct = default, string? password = null)
         => ExtractAsync(archivePath, new ArchiveExtractionOptions(destinationPath, ArchiveExtractionMode.CurrentFolder), progress, ct, password);
 
-    public Task ExtractAsync(string archivePath, ArchiveExtractionOptions options, IProgress<ArchiveProgress>? progress = null,
+    public Task<string?> ExtractAsync(string archivePath, ArchiveExtractionOptions options, IProgress<ArchiveProgress>? progress = null,
         CancellationToken ct = default, string? password = null)
         => FileTaskContext.RunAsync(_tasks, new(BackgroundTaskKind.Extract, LocalizationText.Get("正在解压..."),
-            [archivePath], options.Directory), async context =>
-            {
-                await ExtractCoreAsync(archivePath, options, progress, context.CancellationToken, password);
-                return true;
-            }, ct);
+            [archivePath], options.Directory), context =>
+                ExtractCoreAsync(archivePath, options, progress, context.CancellationToken, password), ct);
 
-    private async Task ExtractCoreAsync(
+    private async Task<string?> ExtractCoreAsync(
         string archivePath, ArchiveExtractionOptions options,
         IProgress<ArchiveProgress>? progress = null,
         CancellationToken ct = default,
@@ -32,18 +29,19 @@ public partial class ArchiveService
         var gate = ExtractionGates[(StringComparer.OrdinalIgnoreCase.GetHashCode(destinationKey) & int.MaxValue) % ExtractionGates.Length];
         await gate.WaitAsync(ct).ConfigureAwait(false);
         ArchivePasswordVault.Source? source = null;
-        bool verified;
+        (bool PasswordVerified, string? NamedFolder) result;
         try
         {
-            verified = await ReadArchiveAsync(() => ExtractEntries(archivePath, options, progress, ct, password,
+            result = await ReadArchiveAsync(() => ExtractEntries(archivePath, options, progress, ct, password,
                 out source), ct).ConfigureAwait(false);
         }
         finally { gate.Release(); }
-        if (verified && password != null && _passwords != null)
+        if (result.PasswordVerified && password != null && _passwords != null)
             await _passwords.SaveAsync(archivePath, source, password, ct).ConfigureAwait(false);
+        return result.NamedFolder;
     }
 
-    private bool ExtractEntries(string archivePath, ArchiveExtractionOptions options, IProgress<ArchiveProgress>? progress,
+    private (bool PasswordVerified, string? NamedFolder) ExtractEntries(string archivePath, ArchiveExtractionOptions options, IProgress<ArchiveProgress>? progress,
         CancellationToken ct, string? password, out ArchivePasswordVault.Source? source)
     {
         source = password != null ? _passwords?.Capture(archivePath) : null;
@@ -81,7 +79,7 @@ public partial class ArchiveService
             if (requested != null) throw new FileNotFoundException(LocalizationText.Get("archive.entry_missing", requested.FirstOrDefault() ?? ""));
             if (options.Mode != ArchiveExtractionMode.CurrentFolder)
                 throw new IOException(LocalizationText.Get("archive.empty"));
-            return false;
+            return (false, null);
         }
 
         var rootNames = metadata.Select(e => OutputKey(e.Key).Split('/')[0]).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -214,7 +212,19 @@ public partial class ArchiveService
         if (context != null) context.Task.IsIndeterminate = false;
         progress?.Report(new ArchiveProgress { IsActive = true, Percentage = 100,
             OperationLabel = LocalizationText.Get("正在解压...") });
-        return passwordVerified;
+        if (destinationPath != options.Directory) return (passwordVerified, destinationPath);
+        if (!rootNames.TryGetValue(ArchiveExtractionPathHelper.GetArchiveFolderName(archivePath), out var root))
+            return (passwordVerified, null);
+
+        // A directory already inside the archive may have been renamed to avoid a collision.
+        var folder = Path.GetFullPath(Path.Combine(destinationPath, renameMap.GetValueOrDefault(root, root)));
+        var prefix = folder + Path.DirectorySeparatorChar;
+        for (var i = 0; i < outputPaths.Length; i++)
+        {
+            if ((metadata[i].IsDirectory && outputPaths[i] == folder) || outputPaths[i].StartsWith(prefix, StringComparison.Ordinal))
+                return (passwordVerified, folder);
+        }
+        return (passwordVerified, null);
     }
 
     private (FileConflictDecision Decision, FileIdentitySnapshot? Expected) ResolveArchiveConflict(

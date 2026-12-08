@@ -724,7 +724,10 @@ public partial class FileListView : UserControl
         if (!FastListActive || FastList.Viewport.Height <= 0) return ScrollRestoreResult.Pending;
         if (restoreSavedViewport && ViewModel.RestoredNavigationScrollOffsetY is { } saved)
             FastList.ScrollToOffset(saved);
-        if (ViewModel.SelectedEntries.FirstOrDefault() is not { } selected) return ScrollRestoreResult.NoAnchor;
+        var selected = ViewModel.SelectedEntries.FirstOrDefault();
+        if (selected == null) return ScrollRestoreResult.NoAnchor;
+        if (!restoreSavedViewport && ViewModel.SelectedEntries.Count > 1)
+            selected = ViewModel.SelectedEntries.FirstOrDefault(entry => entry.FullPath == ViewModel.SelectionAnchorPath) ?? selected;
         var y = restoreSavedViewport ? ViewModel.RestoredNavigationAnchorViewportY : null;
         return FastList.ScrollToEntry(selected, y.HasValue ? y.Value - 4 : null)
             ? ScrollRestoreResult.Aligned : ScrollRestoreResult.NoAnchor;
@@ -806,8 +809,13 @@ public partial class FileListView : UserControl
 
     private void OnScrollToSelectionRequested()
     {
+        var owner = ViewModel;
+        if (owner?.SelectedEntries.FirstOrDefault() is not { } first) return;
         Dispatcher.UIThread.Post(() =>
         {
+            if (!ReferenceEquals(owner, ViewModel) || owner.SelectionAnchorPath != first.FullPath) return;
+            _fastFocusedPath = FastList.KeyboardFocusPath = first.FullPath;
+            if (IsGalleryVisible) { RefreshGallery(); return; }
             BringSelectedEntryIntoView();
             Dispatcher.UIThread.Post(SynchronizeSelectionControls, DispatcherPriority.Background);
         }, DispatcherPriority.Background);
