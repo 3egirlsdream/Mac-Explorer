@@ -16,7 +16,6 @@ using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
-using Microsoft.Extensions.Time.Testing;
 
 namespace MacExplorer.Tests;
 
@@ -47,16 +46,13 @@ public sealed class LocalSendServiceTests : IAsyncLifetime
         }) { Timeout = TimeSpan.FromSeconds(30) };
     }
 
-    private async Task StartServiceAsync(TimeProvider? clock = null)
+    private async Task StartServiceAsync()
     {
-        _service = new LocalSendService(_settings, _tasks, timeProvider: clock);
+        _service = new LocalSendService(_settings, _tasks);
         _service.FileAccessOverride = _testAccess;
         _service.ListeningPortOverride = 0;
-        _service.ScanInterfacesOverride = () => [];
-        _service.DiscoveryAddressesOverride = () => [IPAddress.Loopback];
-        _service.DiscoveryUdpPortOverride = 0;
         _service.ConfirmReceiveAsync = (request, _) => Task.FromResult(new LocalSendReceiveDecision(true, request.DefaultDirectory));
-        await _service.StartAsync();
+        await _service.StartReceivingAsync();
     }
 
     public async ValueTask DisposeAsync()
@@ -133,798 +129,21 @@ public sealed class LocalSendServiceTests : IAsyncLifetime
 
     [Fact(Explicit = true)]
     [Trait("Kind", "Integration")]
-    public void ScanSubnetSettingNormalizesAndRejectsInvalidRanges()
+    public async Task ReceivingStopsWithItsSessionAndDoesNotRestartWhenEnabled()
     {
-        _service.ScanSubnet = "172.20.235.83/24";
-        Assert.Equal("172.20.235.0/24", _service.ScanSubnet);
-        Assert.Equal(_service.ScanSubnet, _settings.Get(ILocalSendService.ScanSubnetKey));
-        _service.ScanSubnet = "127.0.0.1/32";
-        Assert.Equal("127.0.0.1/32", _service.ScanSubnet);
-        foreach (var invalid in new[] { "172.20.235.0/23", "224.0.0.0/24", "0.0.0.0/24", "127.0.0.0/24", "255.255.255.255/32", "172.20.235/24" })
-            Assert.Throws<ArgumentException>(() => _service.ScanSubnet = invalid);
-        _service.ScanSubnet = "";
-        Assert.Equal("", _service.ScanSubnet);
-    }
-
-    [Fact(Explicit = true)]
-    [Trait("Kind", "Integration")]
-    public void AutomaticCandidatesRespectNetworkScopePrefixAndPrivate16Boundary()
-    {
-        LocalSendService.ScanInterface[] networks =
-        [
-            new("172.20.227.63", 24, "wifi-a"),
-            new("172.20.202.24", 24, "ethernet-a")
-        ];
-        var history = new[]
-        {
-            new LocalSendService.VerifiedPeerHistory(new string('a', 64), "172.20.235.80", 53317,
-                "Known phone", ["wifi-a"], 10L)
-        };
-        var matching = LocalSendService.MatchingHistory(history, new HashSet<string> { "wifi-a", "ethernet-a" });
-        Assert.Contains("172.20.235.80", LocalSendService.FastScanCandidates(networks, matching, ""));
-        Assert.Empty(LocalSendService.MatchingHistory(history, new HashSet<string> { "wifi-b" }));
-        Assert.DoesNotContain("172.20.235.80", LocalSendService.FastScanCandidates(networks, [], ""));
-
-        var expanded = LocalSendService.ExpandedScanCandidates(networks, [], 10000);
-        Assert.Contains("172.20.235.80", expanded);
-        Assert.Equal(expanded.Count, expanded.Distinct(StringComparer.Ordinal).Count());
-        Assert.DoesNotContain("172.20.227.63", expanded);
-        Assert.All(expanded, address => Assert.StartsWith("172.20.", address));
-
-        var nearby = LocalSendService.ExpandedScanCandidates(
-            [new LocalSendService.ScanInterface("172.20.202.91", 24, "wired")], [], 800);
-        Assert.Contains("172.20.205.32", nearby);
-        Assert.Contains("172.20.199.32", nearby);
-        Assert.DoesNotContain("172.20.202.91", nearby);
-        Assert.Equal(nearby.Count, nearby.Distinct(StringComparer.Ordinal).Count());
-
-        var narrow = LocalSendService.FastScanCandidates(
-            [new LocalSendService.ScanInterface("192.168.1.140", 25, "wifi-b")], [], "");
-        Assert.Contains("192.168.1.200", narrow);
-        Assert.DoesNotContain("192.168.1.20", narrow);
-        var tenRange = LocalSendService.ExpandedScanCandidates(
-            [new LocalSendService.ScanInterface("10.2.3.4", 16, "wifi-c")], [], 512);
-        Assert.All(tenRange, address => Assert.StartsWith("10.2.", address));
-        var fair = LocalSendService.ExpandedScanCandidates(
-            [new LocalSendService.ScanInterface("10.2.3.4", 16, "wifi-c"),
-             new LocalSendService.ScanInterface("192.168.1.4", 24, "ethernet-b")], [], 128);
-        Assert.Contains(fair, address => address.StartsWith("10.2.", StringComparison.Ordinal));
-        Assert.Contains(fair, address => address.StartsWith("192.168.", StringComparison.Ordinal));
-    }
-
-    [Fact(Explicit = true)]
-    [Trait("Kind", "Integration")]
-    public async Task TargetedSubnetScanPinsCertificateBoundsResponsesAndCancelsBeforeRegistration()
-    {
-        var cancellationToken = TestContext.Current.CancellationToken;
-        using var rsa = RSA.Create(2048);
-        var certificateRequest = new CertificateRequest("CN=LocalSend scan test", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-        using var certificate = certificateRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
-        var fingerprint = Convert.ToHexString(SHA256.HashData(certificate.RawData));
-        var advertisedFingerprint = new string('a', 64);
-        var oversized = false;
-        var holdInfo = false;
-        var infoStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var registerCount = 0;
-        var port = 0;
-        var builder = WebApplication.CreateSlimBuilder();
-        builder.WebHost.UseKestrel(options => options.Listen(IPAddress.Loopback, 0, listen => listen.UseHttps(certificate)));
-        await using var app = builder.Build();
-        app.MapGet("/api/localsend/v2/info", async (HttpContext context) =>
-        {
-            if (holdInfo)
-            {
-                infoStarted.TrySetResult();
-                await Task.Delay(Timeout.InfiniteTimeSpan, context.RequestAborted);
-            }
-            if (oversized) return Results.Text(new string('x', 65 * 1024));
-            return Results.Json(new { alias = "Scan peer", version = "2.1", deviceModel = "Test",
-                deviceType = "mobile", fingerprint = advertisedFingerprint, port, protocol = "https",
-                download = false, announce = false });
-        });
-        app.MapPost("/api/localsend/v2/register", () =>
-        {
-            Interlocked.Increment(ref registerCount);
-            return Results.Json(new { alias = "Scan peer", version = "2.1", deviceModel = "Test",
-                deviceType = "mobile", fingerprint, port, protocol = "https",
-                download = false, announce = false });
-        });
-        await app.StartAsync(cancellationToken);
-        var server = app.Services.GetRequiredService<IServer>();
-        port = new Uri(Assert.Single(server.Features.Get<IServerAddressesFeature>()!.Addresses)).Port;
-
-        await _service.ScanSubnetAsync("127.0.0.1/32", port, cancellationToken);
-        Assert.Equal(0, registerCount);
-
-        advertisedFingerprint = fingerprint;
-        oversized = true;
-        await _service.ScanSubnetAsync("127.0.0.1/32", port, cancellationToken);
-        Assert.Equal(0, registerCount);
-
-        oversized = false;
-        holdInfo = true;
-        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var scan = _service.ScanSubnetAsync("127.0.0.1/32", port, cancel.Token);
-        await infoStarted.Task.WaitAsync(TimeSpan.FromSeconds(3), cancellationToken);
-        cancel.Cancel();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => scan);
-        Assert.Equal(0, registerCount);
-        Assert.DoesNotContain(await _service.DiscoverAsync(cancellationToken), peer => peer.Fingerprint == fingerprint);
-
-        holdInfo = false;
-        _service.ScanInterfacesOverride = () => [new LocalSendService.ScanInterface("127.0.0.1", 32, "test-network")];
-        await _service.ScanSubnetAsync("127.0.0.1/32", port, cancellationToken);
-        Assert.Equal(1, registerCount);
-        Assert.Equal(1, _settings.HistoryWrites);
-        Assert.Contains(fingerprint, _settings.Get(ILocalSendService.VerifiedPeersKey)!);
-        await _service.ScanSubnetAsync("127.0.0.1/32", port, cancellationToken);
-        Assert.Equal(1, _settings.HistoryWrites);
-        _service.ScanInterfacesOverride = () => [];
-        Assert.Contains(await _service.DiscoverAsync(cancellationToken), peer => peer.Fingerprint == fingerprint);
-
-        holdInfo = true;
-        var beforeTimeoutCount = registerCount;
-        await _service.ScanSubnetAsync("127.0.0.1/32", port, cancellationToken);
-        Assert.Equal(beforeTimeoutCount, registerCount);
-        Assert.Contains(await _service.DiscoverAsync(cancellationToken), peer => peer.Fingerprint == fingerprint);
-    }
-
-    [Fact(Explicit = true)]
-    [Trait("Kind", "Integration")]
-    public async Task NetworkRejoinCancelsAnInFlightManualConnection()
-    {
-        var cancellationToken = TestContext.Current.CancellationToken;
-        using var rsa = RSA.Create(2048);
-        var request = new CertificateRequest("CN=LocalSend network change", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-        using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
-        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var builder = WebApplication.CreateSlimBuilder();
-        builder.WebHost.UseKestrel(options => options.Listen(IPAddress.Loopback, 0, listen => listen.UseHttps(certificate)));
-        await using var app = builder.Build();
-        app.MapGet("/api/localsend/v2/info", async (HttpContext context) =>
-        {
-            started.TrySetResult();
-            await Task.Delay(Timeout.InfiniteTimeSpan, context.RequestAborted);
-        });
-        await app.StartAsync(cancellationToken);
-        var server = app.Services.GetRequiredService<IServer>();
-        var port = new Uri(Assert.Single(server.Features.Get<IServerAddressesFeature>()!.Addresses)).Port;
-        var (_, oldNetwork) = await _service.DiscoveryTokensAsync(cancellationToken);
-        var connection = _service.ConnectByAddressAsync("127.0.0.1", port, cancellationToken);
-        await started.Task.WaitAsync(TimeSpan.FromSeconds(3), cancellationToken);
-        await _service.RejoinDiscoveryAsync();
-        Assert.True(oldNetwork.IsCancellationRequested);
-        var (_, newNetwork) = await _service.DiscoveryTokensAsync(cancellationToken);
-        Assert.False(newNetwork.IsCancellationRequested);
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => connection);
-        Assert.Equal(0, _settings.HistoryWrites);
-    }
-
-    [Fact(Explicit = true)]
-    [Trait("Kind", "Integration")]
-    public async Task MenuSubscriptionContinuesAcrossNetworkGenerationWithoutStartingAnotherScan()
-    {
-        using var cancel = new CancellationTokenSource();
-        var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var second = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var callbacks = 0;
-        var original = _service.DiscoveryCoordinator;
-        var subscription = _service.DiscoverAsync(cancel.Token, _ =>
-        {
-            if (Interlocked.Increment(ref callbacks) == 1) first.TrySetResult();
-            else second.TrySetResult();
-        });
-        await first.Task.WaitAsync(TimeSpan.FromSeconds(3));
-        Assert.Same(original, _service.DiscoveryCoordinator);
-        await _service.RejoinDiscoveryAsync();
-        await second.Task.WaitAsync(TimeSpan.FromSeconds(3));
-        Assert.NotSame(original, _service.DiscoveryCoordinator);
-        Assert.False(subscription.IsCompleted);
-        cancel.Cancel();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => subscription);
-    }
-
-    [Fact(Explicit = true)]
-    [Trait("Kind", "Integration")]
-    public async Task BackgroundRegistersWithoutMenuAndKeepsWorkingAfterMalformedPeerAndUdpBurst()
-    {
-        using var rsa = RSA.Create(2048);
-        var request = new CertificateRequest("CN=LocalSend background test", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-        using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
-        var fingerprint = Convert.ToHexString(SHA256.HashData(certificate.RawData));
-        var malformed = true;
-        var registered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var registrations = 0;
-        var port = 0;
-        var builder = WebApplication.CreateSlimBuilder();
-        builder.WebHost.UseKestrel(options => options.Listen(IPAddress.Loopback, 0, listen => listen.UseHttps(certificate)));
-        await using var app = builder.Build();
-        app.MapPost("/api/localsend/v2/register", () =>
-        {
-            Interlocked.Increment(ref registrations);
-            registered.TrySetResult();
-            return Results.Json(new { alias = "Background peer", version = "2.2",
-                fingerprint = malformed ? null : fingerprint, port, protocol = "https" });
-        });
-        await app.StartAsync();
-        port = new Uri(Assert.Single(app.Services.GetRequiredService<IServer>()
-            .Features.Get<IServerAddressesFeature>()!.Addresses)).Port;
-
-        using var udp = new UdpClient(AddressFamily.InterNetwork);
-        var udpPort = _service.DiscoveryUdpPort;
-        Assert.True(udpPort > 0);
-        for (var index = 1; index <= 180; index++)
-        {
-            var packet = JsonSerializer.SerializeToUtf8Bytes(new { alias = "Burst", version = "2.2",
-                fingerprint = index.ToString("x64"), port = 65000, protocol = "https", announce = true });
-            await udp.SendAsync(packet, new IPEndPoint(IPAddress.Loopback, udpPort));
-        }
-        await Task.Delay(200);
-        Assert.InRange(_service.DiscoveryStats.Candidates, 1, 128);
-
-        using var inbound = await _client.PostAsJsonAsync(Url("register"), new { alias = "Background peer",
-            version = "2.2", fingerprint, port, protocol = "https" });
-        Assert.Equal(HttpStatusCode.OK, inbound.StatusCode);
-        await registered.Task.WaitAsync(TimeSpan.FromSeconds(8));
-        Assert.Equal(1, registrations);
-        for (var attempt = 0; attempt < 100 && _service.DiscoveryInFlightCount > 0; attempt++)
-            await Task.Delay(20, TestContext.Current.CancellationToken);
-        Assert.Equal(0, _service.DiscoveryInFlightCount);
-
-        malformed = false;
-        var devices = await _service.DiscoverAsync(TestContext.Current.CancellationToken);
-        Assert.Contains(devices, device => device.Fingerprint.Equals(fingerprint, StringComparison.OrdinalIgnoreCase));
-        for (var index = 181; index <= 360; index++)
-        {
-            var packet = JsonSerializer.SerializeToUtf8Bytes(new { alias = "More burst", version = "2.2",
-                fingerprint = index.ToString("x64"), port = 65000, protocol = "https", announce = true });
-            await udp.SendAsync(packet, new IPEndPoint(IPAddress.Loopback, udpPort));
-        }
-        await Task.Delay(200);
-        Assert.InRange(_service.DiscoveryStats.Candidates, 1, 128);
-        Assert.Contains(await _service.DiscoverAsync(TestContext.Current.CancellationToken),
-            device => device.Fingerprint.Equals(fingerprint, StringComparison.OrdinalIgnoreCase));
-
-        using var menu = new CancellationTokenSource();
-        using var secondMenu = new CancellationTokenSource();
-        var coordinator = _service.DiscoveryCoordinator;
-        var subscription = _service.DiscoverAsync(menu.Token, _ => { });
-        var secondSubscription = _service.DiscoverAsync(secondMenu.Token, _ => { });
-        Assert.Same(coordinator, _service.DiscoveryCoordinator);
-        menu.Cancel();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => subscription);
-        Assert.Same(coordinator, _service.DiscoveryCoordinator);
-        secondMenu.Cancel();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => secondSubscription);
-        Assert.True(_service.ListeningPort > 0);
-        Assert.Contains(await _service.DiscoverAsync(TestContext.Current.CancellationToken),
-            device => device.Fingerprint.Equals(fingerprint, StringComparison.OrdinalIgnoreCase));
-    }
-
-    [Fact(Explicit = true)]
-    [Trait("Kind", "Integration")]
-    public async Task KnownHistoryRegistersAgainWithinSecondsWithoutOpeningMenuAndRecoversAfterFailure()
-    {
-        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
-        using var rsa = RSA.Create(2048);
-        var request = new CertificateRequest("CN=LocalSend known peer", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-        using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
-        var fingerprint = Convert.ToHexString(SHA256.HashData(certificate.RawData));
-        var calls = new List<DateTime>();
-        var sixth = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var port = 0;
-        var builder = WebApplication.CreateSlimBuilder();
-        builder.WebHost.UseKestrel(options => options.Listen(IPAddress.Loopback, 0, listen => listen.UseHttps(certificate)));
-        await using var app = builder.Build();
-        app.MapPost("/api/localsend/v2/register", async (HttpContext context) =>
-        {
-            int count;
-            lock (calls)
-            {
-                calls.Add(clock.GetUtcNow().UtcDateTime);
-                count = calls.Count;
-            }
-            if (count == 6) sixth.TrySetResult();
-            if (count == 5)
-            {
-                try { await Task.Delay(Timeout.InfiniteTimeSpan, context.RequestAborted); }
-                catch (OperationCanceledException) { }
-            }
-            return count == 3 ? Results.StatusCode(503) : Results.Json(new
-            { alias = "Known peer", version = "2.2", fingerprint, port, protocol = "https" });
-        });
-        await app.StartAsync();
-        port = new Uri(Assert.Single(app.Services.GetRequiredService<IServer>()
-            .Features.Get<IServerAddressesFeature>()!.Addresses)).Port;
-
-        var settings = new MemorySettings();
-        settings.Set(ILocalSendService.VerifiedPeersKey, JsonSerializer.Serialize(new[]
-        {
-            new LocalSendService.VerifiedPeerHistory(fingerprint, "127.0.0.1", port,
-                "Known peer", ["known-local"], DateTime.UtcNow.Ticks)
-        }));
-        await using var service = new LocalSendService(settings, new BackgroundTaskManager(), timeProvider: clock);
-        service.ListeningPortOverride = 0;
-        service.DiscoveryUdpPortOverride = 0;
-        service.ScanInterfacesOverride = () => [new LocalSendService.ScanInterface("127.0.0.1", 32, "known-local")];
-        service.DiscoveryAddressesOverride = () => [IPAddress.Loopback];
-        await service.StartAsync();
-        // No DiscoverAsync call: the third response fails, and the fifth times out.
-        await TestTime.WaitUntilAsync(() =>
-        {
-            lock (calls) return calls.Count >= 1 && service.DiscoveryInFlightCount == 0;
-        });
-        for (var expected = 2; expected <= 6; expected++)
-        {
-            clock.Advance(TimeSpan.FromSeconds(5));
-            await TestTime.WaitUntilAsync(() => { lock (calls) return calls.Count >= expected; });
-            if (expected == 5) clock.Advance(TimeSpan.FromSeconds(4));
-            await TestTime.WaitUntilAsync(() => service.DiscoveryInFlightCount == 0);
-        }
-        Assert.True(sixth.Task.IsCompleted);
-        DateTime[] observed;
-        lock (calls) observed = calls.Take(6).ToArray();
-        var gaps = Enumerable.Range(1, 5).Select(index => (observed[index] - observed[index - 1]).TotalSeconds).ToArray();
-        Console.WriteLine($"Known registrations without menu: {string.Join(", ", gaps.Select(gap => gap.ToString("F2")))} seconds; third returned 503, fifth timed out");
-        Assert.All(gaps.Take(4), gap => Assert.InRange(gap, 4, 11));
-        Assert.InRange(gaps[4], 8, 14);
-        Assert.Equal(0, service.DiscoveryStats.UnknownProbes);
-        Assert.InRange(service.DiscoveryStats.PeakHttp, 1, 4);
-
-        await service.SetEnabledAsync(false);
-        var countAfterStop = calls.Count;
-        clock.Advance(TimeSpan.FromSeconds(6));
-        await Task.Yield();
-        Assert.Equal(countAfterStop, calls.Count);
-        Assert.Equal(0, service.ListeningPort);
-    }
-
-    [Fact(Explicit = true)]
-    [Trait("Kind", "Integration")]
-    public async Task FastKnownRegistrationIsLimitedToEightVerifiedDevices()
-    {
-        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
-        await _service.DisposeAsync();
-        await StartServiceAsync(clock);
-        var fingerprints = new Dictionary<int, string>();
-        var calls = new Dictionary<int, List<DateTime>>();
-        var allFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var builder = WebApplication.CreateSlimBuilder();
-        builder.WebHost.UseKestrel(options =>
-        {
-            for (var index = 0; index < 9; index++) options.Listen(IPAddress.Loopback, 0);
-        });
-        await using var app = builder.Build();
-        app.MapPost("/api/localsend/v2/register", (HttpContext context) =>
-        {
-            string fingerprint;
-            lock (calls)
-            {
-                var port = context.Connection.LocalPort;
-                fingerprint = fingerprints[port];
-                if (!calls.TryGetValue(port, out var times)) calls[port] = times = [];
-                times.Add(clock.GetUtcNow().UtcDateTime);
-                if (calls.Count == 9) allFirst.TrySetResult();
-            }
-            return Results.Json(new { alias = "Known HTTP peer", version = "2.2", fingerprint });
-        });
-        await app.StartAsync();
-        var ports = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!
-            .Addresses.Select(address => new Uri(address).Port).ToArray();
-        Assert.Equal(9, ports.Length);
-        for (var index = 0; index < ports.Length; index++) fingerprints[ports[index]] = $"known-http-{index}";
-
-        foreach (var port in ports)
-        {
-            using var inbound = await _client.PostAsJsonAsync(Url("register"), new
-            { alias = "Known HTTP peer", version = "2.2", fingerprint = fingerprints[port], port, protocol = "http" });
-            Assert.Equal(HttpStatusCode.OK, inbound.StatusCode);
-        }
-        // No DiscoverAsync call: every peer is verified in-process by background registration.
-        await allFirst.Task.WaitAsync(TimeSpan.FromSeconds(8));
-        await TestTime.WaitUntilAsync(() => _service.DiscoveryInFlightCount == 0);
-        for (var round = 2; round <= 3; round++)
-        {
-            clock.Advance(TimeSpan.FromSeconds(5));
-            await TestTime.WaitUntilAsync(() =>
-            {
-                lock (calls) return ports.Count(port => calls[port].Count >= round) == 8;
-            });
-            await TestTime.WaitUntilAsync(() => _service.DiscoveryInFlightCount == 0);
-        }
-        int[] observed;
-        lock (calls)
-        {
-            observed = ports.Select(port => calls[port].Count).ToArray();
-            Console.WriteLine($"Nine verified peers after ten seconds: {string.Join(", ", ports.Select(port => $"{port}={string.Join("/", calls[port].Select(time => time.ToString("HH:mm:ss.fff")))}"))}");
-        }
-        Assert.Equal(8, observed.Count(count => count >= 2));
-        Assert.Single(observed, count => count == 1);
-        Assert.Equal(0, _service.DiscoveryStats.UnknownProbes);
-        Assert.InRange(_service.DiscoveryStats.PeakHttp, 1, 4);
-    }
-
-    [Fact(Explicit = true)]
-    [Trait("Kind", "Integration")]
-    public async Task HttpAnnouncementKeepsLegacyUnencryptedRegistrationBounded()
-    {
-        const string fingerprint = "legacy-http-fingerprint";
-        var registered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var builder = WebApplication.CreateSlimBuilder();
-        builder.WebHost.UseKestrel(options => options.Listen(IPAddress.Loopback, 0));
-        await using var app = builder.Build();
-        app.MapPost("/api/localsend/v2/register", () =>
-        {
-            registered.TrySetResult();
-            return Results.Json(new { alias = "HTTP peer", version = "2.2", fingerprint });
-        });
-        await app.StartAsync();
-        var port = new Uri(Assert.Single(app.Services.GetRequiredService<IServer>()
-            .Features.Get<IServerAddressesFeature>()!.Addresses)).Port;
-
-        using var inbound = await _client.PostAsJsonAsync(Url("register"), new { alias = "HTTP peer",
-            version = "2.2", fingerprint, port, protocol = "http" });
-        Assert.Equal(HttpStatusCode.OK, inbound.StatusCode);
-        await registered.Task.WaitAsync(TimeSpan.FromSeconds(8));
-        Assert.Contains(await _service.DiscoverAsync(TestContext.Current.CancellationToken),
-            device => device.Fingerprint == fingerprint && device.Protocol == "http");
-        Assert.Equal(0, _settings.HistoryWrites);
-        Assert.InRange(_service.DiscoveryStats.PeakHttp, 1, 4);
-    }
-
-    [Theory(Explicit = true)]
-    [InlineData(false)]
-    [InlineData(true)]
-    [Trait("Kind", "Integration")]
-    public async Task LateOldAddressRegistrationDoesNotReplaceNewVerifiedAddress(bool oldFails)
-    {
-        using var rsa = RSA.Create(2048);
-        var request = new CertificateRequest("CN=LocalSend moving peer", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-        using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
-        var fingerprint = Convert.ToHexString(SHA256.HashData(certificate.RawData));
-        var oldStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var releaseOld = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var oldReturned = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var oldPort = 0;
-        var builder = WebApplication.CreateSlimBuilder();
-        builder.WebHost.UseKestrel(options =>
-        {
-            options.Listen(IPAddress.Loopback, 0, listen => listen.UseHttps(certificate));
-            options.Listen(IPAddress.Loopback, 0, listen => listen.UseHttps(certificate));
-        });
-        await using var app = builder.Build();
-        app.MapGet("/api/localsend/v2/info", () => new { alias = "Moving peer", version = "2.2", fingerprint });
-        app.MapPost("/api/localsend/v2/register", async (HttpContext context) =>
-        {
-            if (context.Connection.LocalPort == oldPort)
-            {
-                oldStarted.TrySetResult();
-                await releaseOld.Task.WaitAsync(context.RequestAborted);
-                oldReturned.TrySetResult();
-                if (oldFails) return Results.StatusCode(503);
-            }
-            return Results.Json(new { alias = "Moving peer", version = "2.2", fingerprint });
-        });
-        await app.StartAsync();
-        var ports = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!
-            .Addresses.Select(address => new Uri(address).Port).ToArray();
-        Assert.Equal(2, ports.Length);
-        oldPort = ports[0];
-        var newPort = ports[1];
-
-        var token = TestContext.Current.CancellationToken;
-        try
-        {
-            using var inbound = await _client.PostAsJsonAsync(Url("register"), new { alias = "Moving peer",
-                version = "2.2", fingerprint, port = oldPort, protocol = "https" }, token);
-            Assert.Equal(HttpStatusCode.OK, inbound.StatusCode);
-            await oldStarted.Task.WaitAsync(TimeSpan.FromSeconds(8), token);
-            var moved = await _service.ConnectByAddressAsync("127.0.0.1", newPort, token);
-            Assert.Equal(newPort, moved.Port);
-            releaseOld.TrySetResult();
-            await oldReturned.Task.WaitAsync(TimeSpan.FromSeconds(3), token);
-            await TestTime.WaitUntilAsync(() => _service.DiscoveryInFlightCount == 0);
-            var matching = (await _service.DiscoverAsync(token))
-                .Where(device => device.Fingerprint.Equals(fingerprint, StringComparison.OrdinalIgnoreCase)).ToArray();
-            Assert.Equal(newPort, Assert.Single(matching).Port);
-        }
-        finally { releaseOld.TrySetResult(); }
-    }
-
-    [Fact(Explicit = true)]
-    [Trait("Kind", "Integration")]
-    public async Task VerifiedHttpsInfoAppearsWhileRegistrationIsBlockedAndStaysOnlineAfterTimeout()
-    {
-        var token = TestContext.Current.CancellationToken;
-        using var rsa = RSA.Create(2048);
-        var request = new CertificateRequest("CN=LocalSend busy peer", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-        using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
-        var fingerprint = Convert.ToHexString(SHA256.HashData(certificate.RawData));
-        var registration = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var info = new { alias = "Busy peer", version = "2.1", fingerprint };
-        var builder = WebApplication.CreateSlimBuilder();
-        builder.WebHost.UseKestrel(options => options.Listen(IPAddress.Loopback, 0, listen => listen.UseHttps(certificate)));
-        await using var app = builder.Build();
-        app.MapGet("/api/localsend/v2/info", () => Results.Json(info));
-        app.MapPost("/api/localsend/v2/register", async (HttpContext context) =>
-        {
-            registration.TrySetResult();
-            try { await Task.Delay(Timeout.InfiniteTimeSpan, context.RequestAborted); }
-            finally { cancelled.TrySetResult(); }
-            return Results.Json(info);
-        });
-        await app.StartAsync(token);
-        var port = new Uri(Assert.Single(app.Services.GetRequiredService<IServer>()
-            .Features.Get<IServerAddressesFeature>()!.Addresses)).Port;
-        using var inbound = await _client.PostAsJsonAsync(Url("register"),
-            new { alias = "Busy peer", version = "2.1", fingerprint, port, protocol = "https" }, token);
-        var visible = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
-        var discovery = _service.DiscoverAsync(stop.Token, peers =>
-        {
-            if (peers.Any(peer => peer.Fingerprint == fingerprint)) visible.TrySetResult();
-        });
-        try
-        {
-            await registration.Task.WaitAsync(TimeSpan.FromSeconds(3), token);
-            await visible.Task.WaitAsync(TimeSpan.FromSeconds(1), token);
-            await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(6), token);
-            var afterTimeout = await _service.DiscoverAsync(token);
-            Assert.Contains(afterTimeout, peer => peer.Fingerprint == fingerprint);
-        }
-        finally
-        {
-            stop.Cancel();
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => discovery);
-            await _service.SetEnabledAsync(false);
-        }
-    }
-
-    [Fact(Explicit = true)]
-    [Trait("Kind", "Integration")]
-    public async Task BackgroundScanKeepsConcurrencyWhilePeerRegistrationIsSlow()
-    {
-        var registered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var scanned = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var observing = 0;
-        var count = 0;
-        var builder = WebApplication.CreateSlimBuilder();
-        builder.WebHost.UseKestrel(options => options.Listen(IPAddress.Loopback, 0));
-        await using var app = builder.Build();
-        app.MapPost("/api/localsend/v2/register", async (HttpContext context) =>
-        {
-            registered.TrySetResult();
-            await release.Task.WaitAsync(context.RequestAborted);
-            return Results.Json(new { alias = "Slow peer", version = "2.2", fingerprint = "slow-http-peer" });
-        });
-        await app.StartAsync();
-        var port = new Uri(Assert.Single(app.Services.GetRequiredService<IServer>()
-            .Features.Get<IServerAddressesFeature>()!.Addresses)).Port;
-        _service.TcpProbeOverride = async (_, _, token) =>
-        {
-            if (Volatile.Read(ref observing) == 1 && Interlocked.Increment(ref count) >= 40)
-                scanned.TrySetResult();
-            await Task.Delay(Timeout.InfiniteTimeSpan, token);
-            return false;
-        };
-        _service.ScanInterfacesOverride = () => [new LocalSendService.ScanInterface("172.20.202.91", 24, "test")];
-        await _service.RejoinDiscoveryAsync();
-        try
-        {
-            using var inbound = await _client.PostAsJsonAsync(Url("register"), new { alias = "Slow peer",
-                version = "2.2", fingerprint = "slow-http-peer", port, protocol = "http" });
-            Assert.Equal(HttpStatusCode.OK, inbound.StatusCode);
-            await registered.Task.WaitAsync(TimeSpan.FromSeconds(3));
-            Volatile.Write(ref observing, 1);
-            await scanned.Task.WaitAsync(TimeSpan.FromSeconds(3));
-            Assert.False(release.Task.IsCompleted);
-            Assert.InRange(_service.DiscoveryStats.PeakTcp, 16, LocalSendService.TcpScanConcurrency);
-            Console.WriteLine($"Background scan during slow registration: {count} probes, peak TCP {_service.DiscoveryStats.PeakTcp}");
-        }
-        finally
-        {
-            release.TrySetResult();
-            await _service.SetEnabledAsync(false);
-        }
-        var stopped = _service.DiscoveryStats.UnknownProbes;
-        await Task.Delay(100);
-        Assert.Equal(stopped, _service.DiscoveryStats.UnknownProbes);
-    }
-
-    [Fact(Explicit = true)]
-    [Trait("Kind", "Integration")]
-    public async Task BackgroundScanAdvancesPastSlowLastAddressOfFormerBatch()
-    {
-        var token = TestContext.Current.CancellationToken;
-        var blocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var advanced = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        _service.TcpProbeOverride = async (address, _, _) =>
-        {
-            if (address == "10.9.8.64")
-            {
-                blocked.TrySetResult();
-                await release.Task.WaitAsync(token);
-            }
-            if (address == "10.9.8.65") advanced.TrySetResult();
-            return false;
-        };
-        _service.ScanSubnet = "10.9.8.0/24";
-        _service.ScanInterfacesOverride = () => [new LocalSendService.ScanInterface("127.0.0.1", 32, "test")];
-        await _service.RejoinDiscoveryAsync();
-        try
-        {
-            await blocked.Task.WaitAsync(TimeSpan.FromSeconds(3), token);
-            await advanced.Task.WaitAsync(TimeSpan.FromSeconds(2), token);
-            Assert.False(release.Task.IsCompleted);
-        }
-        finally
-        {
-            release.TrySetResult();
-            await _service.SetEnabledAsync(false);
-        }
-    }
-
-    [Fact(Explicit = true)]
-    [Trait("Kind", "Integration")]
-    public async Task RefreshPreservesActiveRoundWithoutRepeatingFastAddresses()
-    {
-        var token = TestContext.Current.CancellationToken;
-        var visited = new System.Collections.Concurrent.ConcurrentDictionary<string, int>();
-        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var progressed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        _service.TcpProbeOverride = (address, _, _) =>
-        {
-            visited.AddOrUpdate(address, 1, (_, count) => count + 1);
-            if (address == "10.9.8.70") started.TrySetResult();
-            if (address == "10.9.8.180") progressed.TrySetResult();
-            return Task.FromResult(false);
-        };
-        _service.ScanSubnet = "10.9.8.0/24";
-        _service.ScanInterfacesOverride = () => [new LocalSendService.ScanInterface("127.0.0.1", 32, "test")];
-        await _service.RejoinDiscoveryAsync();
-        await started.Task.WaitAsync(TimeSpan.FromSeconds(3), token);
-        using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
-        var discover = _service.DiscoverAsync(stop.Token, _ => { });
-        try
-        {
-            await progressed.Task.WaitAsync(TimeSpan.FromSeconds(4), token);
-            Assert.All(visited, entry => Assert.Equal(1, entry.Value));
-        }
-        finally
-        {
-            stop.Cancel();
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => discover);
-            await _service.SetEnabledAsync(false);
-        }
-    }
-
-    [Fact(Explicit = true)]
-    [Trait("Kind", "Integration")]
-    public async Task ChangingSubnetReplacesActiveBackgroundCandidatesWithoutRestart()
-    {
-        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var cleared = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var phase = 0;
-        _service.TcpProbeOverride = async (address, _, token) =>
-        {
-            if (address.StartsWith("172.20.202.", StringComparison.Ordinal))
-            {
-                started.TrySetResult();
-                if (Volatile.Read(ref phase) == 2) cleared.TrySetResult();
-            }
-            if (address == "10.9.8.1") changed.TrySetResult();
-            await Task.Delay(Timeout.InfiniteTimeSpan, token);
-            return false;
-        };
-        _service.ScanInterfacesOverride = () => [new LocalSendService.ScanInterface("172.20.202.91", 24, "test")];
-        await _service.RejoinDiscoveryAsync();
-        await started.Task.WaitAsync(TimeSpan.FromSeconds(3));
-        var coordinator = _service.DiscoveryCoordinator;
-        _service.ScanSubnet = "10.9.8.0/24";
-        await changed.Task.WaitAsync(TimeSpan.FromSeconds(3));
-        Volatile.Write(ref phase, 2);
-        _service.ScanSubnet = "";
-        await cleared.Task.WaitAsync(TimeSpan.FromSeconds(3));
-        Assert.Same(coordinator, _service.DiscoveryCoordinator);
-        Assert.Equal("", _settings.Get(ILocalSendService.ScanSubnetKey));
-    }
-
-    [Fact(Explicit = true)]
-    [Trait("Kind", "Integration")]
-    public async Task RefreshWakesCompletedBackgroundScanWithoutWaitingForCooldown()
-    {
-        var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var again = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var count = 0;
-        _service.TcpProbeOverride = (address, _, _) =>
-        {
-            Assert.Equal("10.9.8.7", address);
-            if (Interlocked.Increment(ref count) == 1) first.TrySetResult();
-            else again.TrySetResult();
-            return Task.FromResult(false);
-        };
-        _service.ScanSubnet = "10.9.8.7/32";
-        _service.ScanInterfacesOverride = () => [new LocalSendService.ScanInterface("127.0.0.1", 32, "test")];
-        await _service.RejoinDiscoveryAsync();
-        await first.Task.WaitAsync(TimeSpan.FromSeconds(3));
-        await Task.Delay(100);
-        Assert.Equal(1, Volatile.Read(ref count));
-        var coordinator = _service.DiscoveryCoordinator;
-        var discover = _service.DiscoverAsync(TestContext.Current.CancellationToken);
-        await again.Task.WaitAsync(TimeSpan.FromSeconds(3));
-        await discover;
-        Assert.Same(coordinator, _service.DiscoveryCoordinator);
-    }
-
-    [Fact(Explicit = true)]
-    [Trait("Kind", "Integration")]
-    public async Task SlowVerificationLeavesTcpWorkersAvailableAndStopDrainsQueue()
-    {
-        var token = TestContext.Current.CancellationToken;
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        var progressed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        _service.TcpProbeOverride = (address, _, _) =>
-        {
-            if (address == "127.0.0.2") progressed.TrySetResult();
-            return Task.FromResult(address == "127.0.0.1");
-        };
-        var addresses = Enumerable.Repeat("127.0.0.1", 16).Append("127.0.0.2").ToArray();
-        var scan = _service.ScanAddressesAsync(addresses, port, token);
-        using var first = await listener.AcceptTcpClientAsync(token).AsTask().WaitAsync(TimeSpan.FromSeconds(3), token);
-        using var second = await listener.AcceptTcpClientAsync(token).AsTask().WaitAsync(TimeSpan.FromSeconds(3), token);
-        try
-        {
-            await progressed.Task.WaitAsync(TimeSpan.FromSeconds(3), token);
-            Assert.Equal(2, _service.DiscoveryStats.PeakHttp);
-            Assert.False(scan.IsCompleted);
-        }
-        finally
-        {
-            await _service.SetEnabledAsync(false);
-        }
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => scan);
-        Assert.Equal(0, _service.DiscoveryInFlightCount);
+        var port = _service.ListeningPort;
+        await _service.StopReceivingAsync();
         Assert.Equal(0, _service.ListeningPort);
-        Assert.Equal(0, _service.DiscoveryUdpPort);
-    }
+        Assert.True(_service.Enabled);
+        await Assert.ThrowsAsync<HttpRequestException>(() =>
+            _client.GetAsync($"https://127.0.0.1:{port}/api/localsend/v2/info", TestContext.Current.CancellationToken));
 
-    [Fact(Explicit = true)]
-    [Trait("Kind", "Integration")]
-    public async Task TcpTimeoutRetriesOnceButClosedPortsAreNotRepeated()
-    {
-        var attempts = new System.Collections.Concurrent.ConcurrentDictionary<string, int>();
-        _service.TcpProbeOverride = async (address, _, token) =>
-        {
-            var count = attempts.AddOrUpdate(address, 1, (_, previous) => previous + 1);
-            if (address == "127.0.0.2" && count == 1)
-                await Task.Delay(Timeout.InfiniteTimeSpan, token);
-            return false;
-        };
-        await _service.ScanAddressesAsync(["127.0.0.2", "127.0.0.3"], 65001, TestContext.Current.CancellationToken);
-        Assert.Equal(2, attempts["127.0.0.2"]);
-        Assert.Equal(1, attempts["127.0.0.3"]);
-    }
-
-    [Fact(Explicit = true)]
-    [Trait("Kind", "Integration")]
-    public async Task UnknownProbeRateAndConcurrencyStayWithinBudget()
-    {
-        var addresses = Enumerable.Range(1, 700).Select(index => $"127.0.{index / 256}.{index % 256}").ToArray();
-        var scan = _service.ScanAddressesAsync(addresses, 65001, TestContext.Current.CancellationToken);
-        await Task.Delay(1000);
-        var firstSecond = _service.DiscoveryStats.UnknownProbes;
-        Assert.InRange(firstSecond, 1, LocalSendService.TcpScanProbesPerSecond + 1);
-        await scan;
-        var stats = _service.DiscoveryStats;
-        Console.WriteLine($"LocalSend probes: firstSecond={firstSecond}, total={stats.UnknownProbes}, peakTcp={stats.PeakTcp}, peakHttp={stats.PeakHttp}");
-        Assert.InRange(stats.PeakTcp, 1, LocalSendService.TcpScanConcurrency);
-        Assert.InRange(stats.PeakHttp, 0, 4);
+        await _service.SetEnabledAsync(false);
+        await _service.SetEnabledAsync(true);
+        Assert.Equal(0, _service.ListeningPort);
+        await _service.StartReceivingAsync();
+        using var response = await _client.GetAsync(Url("info"), TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
 
     [Fact(Explicit = true)]
@@ -934,61 +153,8 @@ public sealed class LocalSendServiceTests : IAsyncLifetime
         await _service.DisposeAsync();
         await _service.DisposeAsync();
         Assert.Equal(0, _service.ListeningPort);
-        await Assert.ThrowsAsync<ObjectDisposedException>(() => _service.StartAsync());
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => _service.StartReceivingAsync());
         await Assert.ThrowsAsync<ObjectDisposedException>(() => _service.SetEnabledAsync(true));
-    }
-
-    [Fact(Explicit = true)]
-    [Trait("Kind", "Integration")]
-    public async Task StopAndNetworkRebuildDrainProbesAndDoNotKeepOldGenerationAlive()
-    {
-        var addresses = Enumerable.Range(1, 96).Select(index => $"127.0.0.{index}").ToArray();
-        var scan = _service.ScanAddressesAsync(addresses, 65001, TestContext.Current.CancellationToken);
-        for (var attempt = 0; attempt < 50 && _service.DiscoveryStats.UnknownProbes < 10; attempt++)
-            await Task.Delay(20);
-        Assert.True(_service.DiscoveryStats.UnknownProbes >= 10);
-        await _service.SetEnabledAsync(false);
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => scan);
-        var stoppedCount = _service.DiscoveryStats.UnknownProbes;
-        Assert.Equal(0, _service.ListeningPort);
-        Assert.Equal(0, _service.DiscoveryUdpPort);
-        await Task.Delay(300);
-        Assert.Equal(stoppedCount, _service.DiscoveryStats.UnknownProbes);
-
-        await _service.SetEnabledAsync(true);
-        var first = _service.DiscoveryCoordinator;
-        Assert.NotNull(first);
-        await _service.RejoinDiscoveryAsync();
-        Assert.True(first.IsCompleted);
-        var second = _service.DiscoveryCoordinator;
-        Assert.NotSame(first, second);
-        await _service.RejoinDiscoveryAsync();
-        Assert.True(second!.IsCompleted);
-        Assert.NotSame(second, _service.DiscoveryCoordinator);
-        await _service.SetEnabledAsync(false);
-        Assert.Equal(0, _service.ListeningPort);
-        Assert.Equal(0, _service.DiscoveryUdpPort);
-    }
-
-    [Fact(Explicit = true)]
-    [Trait("Kind", "Integration")]
-    public async Task NetworkChangeBurstCannotRestartAfterStop()
-    {
-        var first = _service.DiscoveryCoordinator;
-        await Task.WhenAll(Enumerable.Range(0, 40).Select(_ => Task.Run(() =>
-            _service.OnNetworkAddressChanged(null, EventArgs.Empty))));
-        await TestTime.WaitUntilAsync(() => _service.DiscoveryCoordinator is { } current
-            && !ReferenceEquals(first, current));
-        Assert.True(first!.IsCompleted);
-        Assert.NotSame(first, _service.DiscoveryCoordinator);
-        await Task.WhenAll(Enumerable.Range(0, 40).Select(_ => Task.Run(() =>
-            _service.OnNetworkAddressChanged(null, EventArgs.Empty))));
-        await _service.SetEnabledAsync(false);
-        _service.OnNetworkAddressChanged(null, EventArgs.Empty);
-        await Task.Delay(600);
-        Assert.Equal(0, _service.ListeningPort);
-        Assert.Equal(0, _service.DiscoveryUdpPort);
-        Assert.Null(_service.DiscoveryCoordinator);
     }
 
     [Fact(Explicit = true)]
@@ -997,7 +163,7 @@ public sealed class LocalSendServiceTests : IAsyncLifetime
     {
         var port = _service.ListeningPort;
         var fingerprint = _service.Fingerprint;
-        await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => _service.StartAsync()));
+        await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => _service.StartReceivingAsync()));
         Assert.Equal(port, _service.ListeningPort);
         Assert.Equal(fingerprint, _service.Fingerprint);
     }
@@ -1018,6 +184,8 @@ public sealed class LocalSendServiceTests : IAsyncLifetime
                 // Another LocalSend client already occupies the default port.
             }
             await _service.SetEnabledAsync(true);
+            Assert.Equal(0, _service.ListeningPort);
+            await _service.StartReceivingAsync();
             Assert.NotEqual(53317, _service.ListeningPort);
             using var response = await _client.GetAsync(Url("info"));
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -1036,6 +204,7 @@ public sealed class LocalSendServiceTests : IAsyncLifetime
         using var rsa = RSA.Create(2048);
         var request = new CertificateRequest("CN=LocalSend test", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+        await _service.StopReceivingAsync();
         var actualFingerprint = Convert.ToHexString(SHA256.HashData(certificate.RawData));
         var returnedFingerprint = new string('A', 64);
         var registerCount = 0;
@@ -1072,9 +241,9 @@ public sealed class LocalSendServiceTests : IAsyncLifetime
         Assert.Equal("Official style peer", peer.Alias);
         Assert.Equal(port, peer.Port);
         Assert.Equal(actualFingerprint, peer.Fingerprint, ignoreCase: true);
-        Assert.Equal(1, registerCount);
+        Assert.Equal(0, registerCount);
         Assert.Empty(_tasks.Tasks);
-        Assert.Contains(await _service.DiscoverAsync(TestContext.Current.CancellationToken), device => device.Fingerprint == peer.Fingerprint);
+        Assert.Equal(0, _service.ListeningPort);
 
         holdInfo = true;
         var interrupted = _service.ConnectByAddressAsync(peerAddress, port, TestContext.Current.CancellationToken);
@@ -1152,6 +321,8 @@ public sealed class LocalSendServiceTests : IAsyncLifetime
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException) { }
         Assert.False(File.Exists(Path.Combine(_root, "Downloads", "pending.txt")));
         await _service.SetEnabledAsync(true);
+        Assert.Equal(0, _service.ListeningPort);
+        await _service.StartReceivingAsync();
         Assert.True(_service.ListeningPort > 0);
     }
 
@@ -1298,13 +469,16 @@ public sealed class LocalSendServiceTests : IAsyncLifetime
     public async Task SendsToOfficialLocalSendClient()
     {
         // Manual interop check: start the official app first and accept its receive dialog.
-        var alias = Environment.GetEnvironmentVariable("FK_LOCALSEND_QA_ALIAS") ?? "LocalSend QA";
+        var address = Environment.GetEnvironmentVariable("FK_LOCALSEND_QA_IP")
+            ?? throw new InvalidOperationException("Set FK_LOCALSEND_QA_IP to the official client's IP address.");
+        var port = int.TryParse(Environment.GetEnvironmentVariable("FK_LOCALSEND_QA_PORT"), out var value) ? value : 53317;
+        await _service.StopReceivingAsync();
         var file = Path.Combine(_root, "Documents", "MacExplorer-to-LocalSend.txt");
         await File.WriteAllTextAsync(file, "Mac Explorer official LocalSend interop", TestContext.Current.CancellationToken);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
-        var device = Assert.Single((await _service.DiscoverAsync(timeout.Token)).Where(item => item.Alias == alias));
+        var device = await _service.ConnectByAddressAsync(address, port, timeout.Token);
         await _service.SendAsync(device, [file]).WaitAsync(timeout.Token);
-        Assert.Contains(_tasks.Tasks, task => task.Label == "发送到 " + alias && task.State == BackgroundTaskState.Completed);
+        Assert.Contains(_tasks.Tasks, task => task.Label == "发送到 " + device.Alias && task.State == BackgroundTaskState.Completed);
     }
 
     [Fact(Explicit = true)]
@@ -1331,7 +505,6 @@ public sealed class LocalSendServiceTests : IAsyncLifetime
     private sealed class MemorySettings : ISettingsService
     {
         private readonly Dictionary<string, string> _values = new();
-        public int HistoryWrites { get; private set; }
         public event Action<string>? SettingChanged;
         public string? Get(string key) => _values.GetValueOrDefault(key);
         public T Get<T>(string key, T defaultValue)
@@ -1342,7 +515,6 @@ public sealed class LocalSendServiceTests : IAsyncLifetime
         public void Set(string key, string value)
         {
             _values[key] = value;
-            if (key == ILocalSendService.VerifiedPeersKey) HistoryWrites++;
             SettingChanged?.Invoke(key);
         }
         public void Set<T>(string key, T value) => Set(key, value?.ToString() ?? "");

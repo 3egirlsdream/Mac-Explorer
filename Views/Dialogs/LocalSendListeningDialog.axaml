@@ -1,0 +1,36 @@
+<controls:DialogWindow xmlns="https://github.com/avaloniaui"
+                       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                       xmlns:controls="using:MacExplorer.Controls"
+                       xmlns:loc="using:MacExplorer.Controls"
+                       x:Class="MacExplorer.Views.Dialogs.LocalSendListeningDialog"
+                       Title="{loc:Loc localsend.receive_direct}"
+                       Width="380" MinHeight="132" MaxHeight="360" SizeToContent="Height"
+                       CanResize="False" WindowStartupLocation="CenterOwner">
+    <Window.Styles>
+        <StyleInclude Source="avares://MacExplorer/Views/Dialogs/SettingsStyles.axaml"/>
+    </Window.Styles>
+    <controls:DialogWindow.TitleBarContent>
+        <TextBlock Classes="dialog-window-title centered" Text="{loc:Loc localsend.receive_direct}"/>
+    </controls:DialogWindow.TitleBarContent>
+    <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="16,12,16,16" Spacing="10">
+            <TextBlock x:Name="ReceiveStatus" Classes="settings-description" TextWrapping="Wrap" Text="{loc:Loc ui.670}"/>
+            <Border x:Name="ReceiveAddressGroup" Classes="settings-group" IsVisible="False">
+                <StackPanel>
+                    <Border Classes="settings-compact-row settings-divider">
+                        <Grid ColumnDefinitions="72,*" ColumnSpacing="12">
+                            <TextBlock Classes="settings-label" Text="{loc:Loc ui.495}" VerticalAlignment="Center"/>
+                            <SelectableTextBlock x:Name="ReceiveAddresses" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                        </Grid>
+                    </Border>
+                    <Border Classes="settings-compact-row">
+                        <Grid ColumnDefinitions="72,*" ColumnSpacing="12">
+                            <TextBlock Classes="settings-label" Text="{loc:Loc ui.497}" VerticalAlignment="Center"/>
+                            <SelectableTextBlock x:Name="ReceivePort" VerticalAlignment="Center"/>
+                        </Grid>
+                    </Border>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</controls:DialogWindow>

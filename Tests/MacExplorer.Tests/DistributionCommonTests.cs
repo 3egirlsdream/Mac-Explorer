@@ -532,13 +532,10 @@ public sealed class DistributionCommonTests : IDisposable
         var tasks = new BackgroundTaskManager();
         await using var service = new LocalSendService(settings, tasks);
         service.FileAccessOverride = access;
-        service.ScanInterfacesOverride = () => [];
-        service.DiscoveryAddressesOverride = () => [];
         service.ListeningPortOverride = 0;
-        service.DiscoveryUdpPortOverride = 0;
         service.ReceiveDirectory = Path.Combine(_root, "received");
         service.ConfirmReceiveAsync = (request, _) => Task.FromResult(new LocalSendReceiveDecision(true, request.DefaultDirectory));
-        await service.StartAsync();
+        await service.StartReceivingAsync();
         using var client = new HttpClient(new HttpClientHandler { UseProxy = false,
             ServerCertificateCustomValidationCallback = (_, _, _, _) => true });
         foreach (var address in new[] { "127.0.0.1", "[::1]" })

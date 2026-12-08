@@ -49,12 +49,9 @@ public sealed class LocalSendReviewTests : IAsyncLifetime
         {
             FileAccessOverride = _testAccess,
             ListeningPortOverride = 0,
-            DiscoveryUdpPortOverride = 0,
-            ScanInterfacesOverride = () => [],
-            DiscoveryAddressesOverride = () => [IPAddress.Loopback]
         };
         _service.ConfirmReceiveAsync = (request, _) => Task.FromResult(new LocalSendReceiveDecision(true, request.DefaultDirectory));
-        await _service.StartAsync();
+        await _service.StartReceivingAsync();
     }
 
     public async ValueTask DisposeAsync()
@@ -99,12 +96,14 @@ public sealed class LocalSendReviewTests : IAsyncLifetime
     [InlineData(true)]
     public async Task ValidFullAndPartialAcceptanceKeepExistingSemantics(bool partial)
     {
+        await _service.StopReceivingAsync();
         var accepted = new Dictionary<string, string> { ["0"] = "first-token" };
         if (!partial) accepted["1"] = "second-token";
         var peer = await StartPeerAsync(Results.Json(new { sessionId = "review-session", files = accepted }));
         await using var host = peer.App;
         await _service.SendAsync(peer.Device, await SourceFilesAsync()).WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
 
+        Assert.Equal(0, _service.ListeningPort);
         var task = Assert.Single(_tasks.Tasks);
         Assert.Equal(partial ? BackgroundTaskState.Failed : BackgroundTaskState.Completed, task.State);
         Assert.Equal(partial ? 1 : 2, peer.Uploads.Count);

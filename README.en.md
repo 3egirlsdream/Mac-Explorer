@@ -78,7 +78,7 @@ Measured across 8 everyday benchmarks comparing Mac Explorer 2.0.3 against macOS
 
 - **Local and remote in one place**: Built-in SFTP client (password, private key, and fingerprint verification) that automatically uploads changes when you edit a remote file locally, plus macOS-mounted SMB and WebDAV with LAN server discovery.
 - **Git-aware browsing**: See Git status badges beside repository files, and view diffs, commit history, or stage changes right from the context menu.
-- **Quick LAN & Apple sharing**: Send files and folders via **LocalSend** (auto-discovery or direct IP, with incoming confirmation) or share anytime with **AirDrop**.
+- **Quick LAN & Apple sharing**: Send files and folders via **LocalSend** by entering the recipient’s IP address and port. To receive, open the receiving window in Settings → Send to. You can also share via **AirDrop**.
 - **Menu bar File Delivery & Staging**: Pull down Downloads, Desktop, or custom folders from the macOS menu bar even when the main window is closed. Drop scattered files into **Staging** to preview them together and drag them out to chat, email, or web uploads.
 
 <p align="center">

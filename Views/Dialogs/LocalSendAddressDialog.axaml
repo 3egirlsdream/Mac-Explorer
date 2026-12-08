@@ -36,7 +36,7 @@
         </ScrollViewer>
         <StackPanel x:Name="DialogActions" Grid.Row="2" Margin="0,10,0,0" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
             <controls:AppButton x:Name="CancelButton" Classes="secondary compact" Content="{loc:Loc ui.094}" IsCancel="True" Click="OnCancel"/>
-            <controls:AppButton x:Name="ConnectButton" Classes="primary compact" Content="{loc:Loc ui.499}" IsDefault="True" Click="OnConnect"/>
+            <controls:AppButton x:Name="ConnectButton" Classes="primary compact" Content="{loc:Loc localsend.connect_and_send}" IsDefault="True" Click="OnConnect"/>
         </StackPanel>
     </Grid>
 </controls:DialogWindow>

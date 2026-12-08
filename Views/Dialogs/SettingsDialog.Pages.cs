@@ -1,5 +1,4 @@
 using Avalonia.Controls;
-using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Threading;
 using Avalonia.LogicalTree;
 using MacExplorer.ViewModels;
@@ -97,7 +96,7 @@ public partial class SettingsDialog
         catch { _initializedPages.Remove(page.PageKey); throw; }
         finally { _initializing = initializing; }
 
-        if (page.PageKey is "send" or "plugins" or "openwith")
+        if (page.PageKey is "plugins" or "openwith")
             Dispatcher.UIThread.Post(() => _ = LoadPageDataAsync(page.PageKey), DispatcherPriority.Background);
     }
 
@@ -108,11 +107,6 @@ public partial class SettingsDialog
         {
             switch (key)
             {
-                case "send" when _localSendService?.Enabled == true
-                    && Avalonia.Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime { MainWindow: MainWindow }:
-                    await _localSendService.StartAsync();
-                    if (!_updateCancellation.IsCancellationRequested) UpdateLocalSendStatus();
-                    break;
                 case "plugins": await InitializePluginsAsync(); break;
                 case "openwith":
                     await _openWithService.RemoveUnavailableAppsAsync();

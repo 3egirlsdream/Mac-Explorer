@@ -7,5 +7,4 @@ namespace MacExplorer.Services.Impl;
 [JsonSerializable(typeof(LocalSendService.PeerInfo))]
 [JsonSerializable(typeof(LocalSendService.PrepareRequest))]
 [JsonSerializable(typeof(LocalSendService.PrepareResponse))]
-[JsonSerializable(typeof(List<LocalSendService.VerifiedPeerHistory>))]
 internal sealed partial class LocalSendJsonContext : JsonSerializerContext;

@@ -1,8 +1,11 @@
 using System.Globalization;
 using System.IO.Compression;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using MacExplorer.PluginSdk;
+using MacExplorer.Services.Impl;
 using MacExplorer.Services.Plugins;
 using Microsoft.Data.Sqlite;
 using SkiaSharp;
@@ -43,8 +46,43 @@ internal static class NativeBundleSmoke
         if (docx.GetEntry("word/document.xml") is null)
             throw new InvalidDataException("The built-in converter did not produce a Word document.");
 
+        await VerifyLocalSendAsync(work);
         if (CultureInfo.GetCultureInfo("zh-CN").CompareInfo.Compare("阿", "波") >= 0)
             throw new InvalidOperationException("Chinese collation is unavailable.");
-        Console.WriteLine($"NativeAOT {DistributionChannel.IsAppStore}: SQLite {query.ExecuteScalar()}, Skia/HarfBuzz, DOCX, zh-CN; isolated at {root}");
+        Console.WriteLine($"NativeAOT {DistributionChannel.IsAppStore}: SQLite {query.ExecuteScalar()}, Skia/HarfBuzz, DOCX, LocalSend, zh-CN; isolated at {root}");
     }
+
+    private static async Task VerifyLocalSendAsync(string work)
+    {
+        var database = new DatabaseConnectionFactory(Path.Combine(work, "verify-settings.db"));
+        using var connection = database.GetConnection();
+        using var schema = connection.CreateCommand();
+        schema.CommandText = "CREATE TABLE app_settings (key TEXT PRIMARY KEY, value TEXT)";
+        schema.ExecuteNonQuery();
+        using var settings = new SettingsService(database);
+        await using var service = new LocalSendService(settings, new BackgroundTaskManager()) { ListeningPortOverride = 0 };
+        await service.SetEnabledAsync(true);
+        if (service.ListeningPort != 0)
+            throw new InvalidOperationException("Enabling LocalSend opened a receive port.");
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await service.StartReceivingAsync(timeout.Token);
+        var port = service.ListeningPort;
+        var fingerprint = service.Fingerprint!;
+        using var client = new HttpClient(new HttpClientHandler
+        {
+            UseProxy = false,
+            ServerCertificateCustomValidationCallback = (_, certificate, _, _) =>
+                certificate != null && string.Equals(fingerprint, Convert.ToHexString(SHA256.HashData(certificate.RawData)),
+                    StringComparison.OrdinalIgnoreCase)
+        });
+        var info = await client.GetFromJsonAsync($"https://127.0.0.1:{port}/api/localsend/v2/info",
+            LocalSendJsonContext.Default.PeerInfo, timeout.Token);
+        if (info?.Port != port || info.Fingerprint != fingerprint)
+            throw new InvalidOperationException("The native LocalSend receiver did not return its port and identity.");
+        await service.StopReceivingAsync();
+        if (service.ListeningPort != 0)
+            throw new InvalidOperationException("The native LocalSend receiver left its port open.");
+    }
+
 }

@@ -331,14 +331,20 @@ public partial class SettingsDialog : DialogWindow
         finally { LocalSendRetryButton.IsEnabled = true; }
     }
 
+    private async void OnOpenLocalSendReceiver(object? sender, RoutedEventArgs e)
+    {
+        if (_localSendService is not { Enabled: true } service) return;
+        LocalSendReceiveButton.IsEnabled = false;
+        try { await new LocalSendListeningDialog(service).ShowListeningAsync(this); }
+        catch (Exception ex) { LocalSendStatus.Text = ex.Message; }
+        finally { LocalSendReceiveButton.IsEnabled = service.Enabled; }
+    }
+
     private void UpdateLocalSendStatus()
     {
         if (_localSendService == null) return;
-        LocalSendStatus.Text = _localSendService.LastError ?? (_localSendService.Enabled
-            ? _localSendService.ListeningPort > 0
-                ? MacExplorer.Services.Impl.LocalizationText.Get("正在监听端口 {0}。", _localSendService.ListeningPort)
-                : Services.Impl.LocalizationText.Get("正在启动…")
-            : Services.Impl.LocalizationText.Get("已停止发现和接收。"));
+        LocalSendReceiveButton.IsEnabled = _localSendService.Enabled;
+        LocalSendStatus.Text = _localSendService.LastError ?? "";
     }
 
     private void OnLocalSendAliasChanged(object? sender, RoutedEventArgs e)

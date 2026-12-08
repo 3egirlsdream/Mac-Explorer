@@ -2568,44 +2568,6 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             && operationEntries.All(item => Path.IsPathFullyQualified(item.FullPath)))
         {
             var paths = operationEntries.Select(item => item.FullPath).ToArray();
-            IReadOnlyList<ContextMenuAction> LocalSendItems(IReadOnlyList<LocalSendDevice> devices,
-                bool searching, bool stopped = false)
-            {
-                var items = devices.Select(device => new ContextMenuAction
-                {
-                    Label = device.Alias.Length > 32 ? device.Alias[..32] + "…" : device.Alias,
-                    ToolTip = device.Alias,
-                    Tag = $"localsend-device:{device.Fingerprint}",
-                    IconSvg = Icons.Desktop,
-                    Execute = () =>
-                    {
-                        _ = _localSendService!.SendAsync(device, paths);
-                        return Task.CompletedTask;
-                    }
-                }).ToList();
-                if (devices.Count == 0 && !searching && !stopped)
-                    items.Add(new ContextMenuAction { Label = MacExplorer.Services.Impl.LocalizationText.Get("未发现设备"), Tag = "localsend-empty", IsEnabled = false });
-                if (searching)
-                    items.Add(new ContextMenuAction { Label = MacExplorer.Services.Impl.LocalizationText.Get("正在搜索…"), Tag = "localsend-searching", IsEnabled = false });
-                if (stopped)
-                    items.Add(new ContextMenuAction { Label = MacExplorer.Services.Impl.LocalizationText.Get("搜索已停止"), Tag = "localsend-stopped", IsEnabled = false });
-                items.Add(ContextMenuAction.Separator);
-                items.Add(new ContextMenuAction
-                {
-                    Label = MacExplorer.Services.Impl.LocalizationText.Get("通过 IP 连接…"), Tag = "localsend-manual",
-                    Execute = async () =>
-                    {
-                        if (_topLevelWindow is { IsVisible: true } owner)
-                            await new LocalSendAddressDialog(_localSendService!).ShowDialog<bool>(owner);
-                    }
-                });
-                items.Add(new ContextMenuAction
-                {
-                    Label = MacExplorer.Services.Impl.LocalizationText.Get("刷新"), Tag = "localsend-refresh", IconSvg = Icons.Refresh,
-                    ReloadParentSubmenu = true
-                });
-                return items;
-            }
             var sendItems = new List<ContextMenuAction>();
             if (_airDropService?.IsSupported == true)
                 sendItems.Add(new ContextMenuAction
@@ -2620,24 +2582,19 @@ public partial class FileListViewModel : ObservableObject, IDisposable
                         return Task.CompletedTask;
                     }
                 });
-            if (_localSendService?.Enabled == true)
+            if (_localSendService is { Enabled: true } localSend)
                 sendItems.Add(new ContextMenuAction
+                {
+                    Label = LocalizationText.Get("localsend.send_by_ip"),
+                    IconImage = LocalSendIcon.Value,
+                    Tag = "localsend-manual",
+                    Execute = async () =>
                     {
-                        Label = "LocalSend",
-                        IconImage = LocalSendIcon.Value,
-                        LoadSubItemsAsync = async (cancellationToken, report) =>
-                        {
-                            report(LocalSendItems([], true));
-                            try
-                            {
-                                var devices = await _localSendService.DiscoverAsync(cancellationToken,
-                                    snapshot => report(LocalSendItems(snapshot, true)));
-                                return LocalSendItems(devices, false);
-                            }
-                            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-                            { return LocalSendItems([], false, stopped: true); }
-                        }
-                    });
+                        if (_topLevelWindow is not { IsVisible: true } owner) return;
+                        var peer = await new LocalSendAddressDialog(localSend).ShowDialog<LocalSendDevice?>(owner);
+                        if (peer != null) _ = localSend.SendAsync(peer, paths);
+                    }
+                });
             if (sendItems.Count > 0)
                 actions.Add(new ContextMenuAction
                 {

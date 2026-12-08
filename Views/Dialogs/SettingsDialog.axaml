@@ -278,12 +278,20 @@
                                                      Height="30" LostFocus="OnLocalSendAliasChanged" KeyDown="OnLocalSendAliasKeyDown"/>
                                         </Grid>
                                     </Border>
-                                    <Border Classes="settings-row">
+                                    <Border Classes="settings-row settings-divider">
                                         <Grid ColumnDefinitions="110,*,Auto" ColumnSpacing="12">
                                             <TextBlock Classes="settings-label" Text="{loc:Loc ui.182}" VerticalAlignment="Center"/>
                                             <TextBlock x:Name="LocalSendDirectoryText" Grid.Column="1" Classes="settings-description"
                                                        TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
                                             <controls:AppButton Grid.Column="2" Content="{loc:Loc ui.215}" Classes="secondary compact" Click="OnChooseLocalSendDirectory"/>
+                                        </Grid>
+                                    </Border>
+                                    <Border Classes="settings-row">
+                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                            <TextBlock Classes="settings-label" Text="{loc:Loc localsend.receive_direct}" VerticalAlignment="Center"/>
+                                            <controls:AppButton x:Name="LocalSendReceiveButton" Grid.Column="1"
+                                                                Content="{loc:Loc localsend.start_receiving}" Classes="secondary compact"
+                                                                Click="OnOpenLocalSendReceiver"/>
                                         </Grid>
                                     </Border>
                                 </StackPanel>

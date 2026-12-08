@@ -49,9 +49,9 @@ public sealed partial class LocalSendService
         }
     }
 
-    private async Task<IResult> PrepareUploadAsync(HttpContext context)
+    private async Task<IResult> PrepareUploadAsync(HttpContext context, CancellationToken receiveLifetime)
     {
-        if (!Enabled || _running == null) return Results.StatusCode(503);
+        if (!Enabled || receiveLifetime.IsCancellationRequested) return Results.StatusCode(503);
         context.Features.Get<IHttpMaxRequestBodySizeFeature>()!.MaxRequestBodySize = 4 * 1024 * 1024;
         PrepareRequest? request;
         try { request = await context.Request.ReadFromJsonAsync(LocalSendJsonContext.Default.PrepareRequest, context.RequestAborted); }
@@ -82,18 +82,23 @@ public sealed partial class LocalSendService
 
         var reservation = new IncomingSession(Guid.NewGuid().ToString("N"), sourceIp, request.Info.Alias, files,
             ReceiveDirectory, _tasks.AddTask("接收自 " + request.Info.Alias)) { IsPending = true };
-        bool busy;
+        int unavailable;
         lock (_receiveLock)
         {
-            busy = _incoming != null;
-            if (!busy) _incoming = reservation;
+            unavailable = receiveLifetime.IsCancellationRequested ? 503 : _incoming != null ? 409 : 0;
+            if (unavailable == 0) _incoming = reservation;
         }
-        if (busy) { _tasks.RemoveTask(reservation.Task.Id); return Results.StatusCode(409); }
+        if (unavailable != 0)
+        {
+            reservation.Cts.Dispose();
+            _tasks.RemoveTask(reservation.Task.Id);
+            return Results.StatusCode(unavailable);
+        }
         var confirmed = false;
         try
         {
             using var pending = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, reservation.Cts.Token,
-                reservation.Task.Cts.Token, _running.Token);
+                reservation.Task.Cts.Token, receiveLifetime);
             var ask = ConfirmReceiveAsync;
             var decision = ask == null ? new LocalSendReceiveDecision(false, ReceiveDirectory) :
                 await ask(new LocalSendIncomingRequest(request.Info.Alias,
@@ -153,9 +158,9 @@ public sealed partial class LocalSendService
         }
     }
 
-    private async Task<IResult> UploadAsync(HttpContext context)
+    private async Task<IResult> UploadAsync(HttpContext context, CancellationToken receiveLifetime)
     {
-        if (!Enabled || _running == null) return Results.StatusCode(503);
+        if (!Enabled || receiveLifetime.IsCancellationRequested) return Results.StatusCode(503);
         var query = context.Request.Query;
         var sessionId = query["sessionId"].ToString();
         var fileId = query["fileId"].ToString();
@@ -181,7 +186,7 @@ public sealed partial class LocalSendService
         {
             if (context.Request.ContentLength is { } declared && declared != file.Info.Size)
             { FinishIncoming(session, "上传长度不符。"); return Results.StatusCode(422); }
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, session.Cts.Token, _running.Token, session.Task.Cts.Token);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, session.Cts.Token, receiveLifetime, session.Task.Cts.Token);
             var cancellationToken = linked.Token;
             var components = ValidateRelativePath(file.Info.FileName);
             var parent = components.Length == 1 ? session.Directory : Path.Combine([session.Directory, .. components[..^1]]);

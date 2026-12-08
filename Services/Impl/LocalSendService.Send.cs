@@ -23,14 +23,13 @@ public sealed partial class LocalSendService
             _tasks.FailTask(task.Id, "已有发送任务正在进行。");
             return;
         }
-        _sending = task;
         string? sessionId = null;
         var sentCount = 0;
         var totalCount = 0;
         try
         {
-            if (!Enabled || _running == null) throw new InvalidOperationException("LocalSend 已关闭。");
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(task.Cts.Token, _running.Token);
+            var (identity, lifetime) = await GetOutboundSessionAsync(task.Cts.Token);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(task.Cts.Token, lifetime);
             var token = linked.Token;
             var (files, skipped) = await Task.Run(() => CollectFiles(paths, token), token);
             totalCount = files.Count;
@@ -40,7 +39,7 @@ public sealed partial class LocalSendService
             using var client = CreatePeerClient(device);
             // This bounds protocol replies, not the files being uploaded.
             client.MaxResponseContentBufferSize = MaxTransferResponseBytes;
-            var prepare = new PrepareRequest(SelfInfo(), fileMap);
+            var prepare = new PrepareRequest(identity, fileMap);
             var response = await PostPrepareAsync(client, PeerUri(device, "prepare-upload"), prepare, token);
             if (response.StatusCode == HttpStatusCode.Unauthorized)
             {
@@ -96,7 +95,6 @@ public sealed partial class LocalSendService
                 }
                 catch { }
             }
-            _sending = null;
             _sendGate.Release();
         }
     }

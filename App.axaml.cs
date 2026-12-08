@@ -337,13 +337,6 @@ public partial class App : Application
         catch (Exception ex) { Services.GetService<ILogger<App>>()?.LogDebug(ex, "Shutdown step {Step} failed", step); }
     }
 
-    private static async Task StartLocalSendAsync(ILocalSendService localSend, System.Threading.CancellationToken cancellationToken)
-    {
-        try { await localSend.StartAsync(cancellationToken); }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
-        catch (Exception ex) { System.Diagnostics.Debug.WriteLine("LocalSend startup failed: " + ex); }
-    }
-
     private static Window? LocalSendOwner()
         => _desktop?.Windows.OfType<MainWindow>().LastOrDefault(window => window.IsActive && window.IsVisible)
            ?? _desktop?.Windows.OfType<MainWindow>().LastOrDefault(window => window.IsVisible);
@@ -368,8 +361,14 @@ public partial class App : Application
         {
             try
             {
+                if (cancellationToken.IsCancellationRequested || LocalSendListeningDialog.Active is not { IsVisible: true } owner)
+                {
+                    completion.TrySetResult(new LocalSendReceiveDecision(false, request.DefaultDirectory));
+                    return;
+                }
+
                 var dialog = new LocalSendReceiveDialog(request);
-                completion.TrySetResult(await dialog.ShowRequestAsync(LocalSendOwner(), cancellationToken));
+                completion.TrySetResult(await dialog.ShowRequestAsync(owner, cancellationToken));
             }
             catch (Exception ex) { completion.TrySetException(ex); }
         });
@@ -430,17 +429,16 @@ public partial class App : Application
             var compositor = Avalonia.Rendering.Composition.ElementComposition.GetElementVisual(window)?.Compositor;
             if (compositor != null) await compositor.RequestCommitAsync().WaitAsync(token);
             token.ThrowIfCancellationRequested();
-            var localSend = Services.GetRequiredService<ILocalSendService>();
             var plugins = Services.GetRequiredService<Services.Plugins.PluginManager>();
             var tags = Services.GetRequiredService<IFileTagService>();
-            await Task.WhenAll(Task.Run(() => StartLocalSendAsync(localSend, token), token), Task.Run(async () =>
+            await Task.Run(async () =>
             {
                 try { token.ThrowIfCancellationRequested(); await plugins.InitializeAsync(token); }
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
                 catch (Exception ex) { Services.GetService<ILogger<App>>()?.LogError(ex, "Plugin startup failed"); }
                 token.ThrowIfCancellationRequested();
                 await tags.RetryPendingAsync(token);
-            }, token));
+            }, token);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex) { Services.GetService<ILogger<App>>()?.LogError(ex, "Background service startup failed"); }
