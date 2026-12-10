@@ -59,7 +59,7 @@ bash Tools/Distribution/prepare-store-pkg.sh \
 
 第三方声明通过 `ThirdParty/Notices/dependencies.json` 校验，内容相同的许可证共用一个文件，项目许可证直接复制根目录 `LICENSE`。LibRaw 使用 arm64/x64 预编译库，保留许可证及 `SOURCE.md` 中的源码下载地址和哈希，不编译或打包源码归档。
 
-`.github/workflows/distribution-qa.yml` 检查 arm64 两渠道构建、定向回归、包布局和声明。需要默认服务或真实应用的测试必须通过 `Tools/Testing/run-isolated.sh`；原生 UI 直接启动新构建的 `.app/Contents/MacOS/MacExplorer`。构建通过不能替代真实沙盒、系统授权及原生交互验收。
+`.github/workflows/release.yml` 中的 `qa` 任务（Website／AppStore 矩阵）检查 arm64 两渠道构建、定向回归、包布局和声明。需要默认服务或真实应用的测试必须通过 `Tools/Testing/run-isolated.sh`；原生 UI 直接启动新构建的 `.app/Contents/MacOS/MacExplorer`。构建通过不能替代真实沙盒、系统授权及原生交互验收。
 
 历史结果保留于 [初始实现](archive/mac-app-store.md)、[渠道复核](archive/mac-app-store-review.md)、[隐私复核](archive/privacy-security-review.md)及 [可靠性复核](archive/reliability-release-review.md)。正式商店签名、账号/profile 和成功 PKG 流程仍需具备相应资源后验收；Intel 运行测试按用户要求不执行。
 

@@ -160,7 +160,7 @@ bash Tools/Testing/run-isolated.sh python3 Tools/Testing/run-folder-tabs-smoke.p
 
 网络连接、发现／挂载、远程文件加载、凭据保存和本地 AI 分析的功能回归，需显式使用 `GrantedFeatureAccess` 表示高级入口已获授权；测试结束后恢复之前的 `FeatureAccess.Current`，嵌套及异常退出同样恢复。纯网络测试类可按每个测试实例持有并释放该作用域，混合测试类仅在需要高级功能的用例内使用。它不改变发行渠道，不读取或修改真实体验／订阅记录，也不替代目录授权和隐私同意。
 
-不要在 `TestApplication`、测试程序集或 CI 进程启动时全局开放功能权限；订阅与拒绝路径用例必须自行构造体验、免费或初始化状态。`distribution-qa.yml` 在两个渠道都运行 `FeatureAccessTests`，同时验证授权作用域隔离，以及未授权网络保存和 AI 分析在服务边界被拒绝、没有文件／凭据写入。CI 继续要求所选用例无失败、无跳过，包审计保持执行。
+不要在 `TestApplication`、测试程序集或 CI 进程启动时全局开放功能权限；订阅与拒绝路径用例必须自行构造体验、免费或初始化状态。`release.yml` 的 `qa` 任务在两个渠道都运行 `FeatureAccessTests`，同时验证授权作用域隔离，以及未授权网络保存和 AI 分析在服务边界被拒绝、没有文件／凭据写入。QA 继续要求所选用例无失败、无跳过，包审计保持执行。
 
 ## 页签组与分屏验证
 

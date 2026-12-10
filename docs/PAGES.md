@@ -2,7 +2,7 @@
 
 正式地址为 <https://macexplorer.top/>。GitHub Pages 将旧项目地址和 `www` 入口重定向到主域名，保留语言及文档路径。
 
-Pages 继续使用 `main` 分支的 `/docs` 目录。页面是纯静态 HTML、CSS 和 JavaScript，部署无需 Node.js、Python 或构建步骤。新版采用亮色细网格背景，首屏使用产品名称、简短定位、下载按钮和完整的文件列表及右键菜单界面；下滑后按四个分区介绍 16 项特色功能。底部使用居中介绍与胶囊入口，链接至 GitHub、插件 SDK、插件发布和问题反馈。
+Pages 由 `.github/workflows/release.yml` 的 `deploy-website` 任务通过 GitHub Actions 部署 `docs` 目录；只有 `docs/**` 或 `Tools/Website/**` 改动（或手动选择部署）时才运行，部署失败不影响应用发布。页面是纯静态 HTML、CSS 和 JavaScript，部署无需 Node.js、Python 或构建步骤。新版采用亮色细网格背景，首屏使用产品名称、简短定位、下载按钮和完整的文件列表及右键菜单界面；下滑后按四个分区介绍 16 项特色功能。底部使用居中介绍与胶囊入口，链接至 GitHub、插件 SDK、插件发布和问题反馈。
 
 ## 内容与生成
 

@@ -1,11 +1,40 @@
-name: Release Mac Explorer
+name: Mac Explorer build and release
 
 "on":
   push:
     branches:
       - main
     paths:
-      - MacExplorer.csproj
+      - '**/*.cs'
+      - '**/*.axaml'
+      - '**/*.csproj'
+      - 'Directory.Build.props'
+      - 'global.json'
+      - 'Platforms/**'
+      - 'Assets/**'
+      - 'ThirdParty/**'
+      - 'Languages/**'
+      - 'Tools/Distribution/**'
+      - 'Tools/Testing/**'
+      - 'Tools/Website/**'
+      - 'docs/**'
+      - '.github/workflows/release.yml'
+  pull_request:
+    paths:
+      - '**/*.cs'
+      - '**/*.axaml'
+      - '**/*.csproj'
+      - 'Directory.Build.props'
+      - 'global.json'
+      - 'Platforms/**'
+      - 'Assets/**'
+      - 'ThirdParty/**'
+      - 'Languages/**'
+      - 'Tools/Distribution/**'
+      - 'Tools/Testing/**'
+      - 'Tools/Website/**'
+      - 'docs/**'
+      - '.github/workflows/release.yml'
   workflow_dispatch:
     inputs:
       sync_backend_only:
@@ -23,12 +52,17 @@ name: Release Mac Explorer
         required: true
         default: false
         type: boolean
+      deploy_website:
+        description: Deploy the docs website even when no website files changed
+        required: true
+        default: false
+        type: boolean
 
 permissions:
   contents: write
 
 concurrency:
-  group: mac-explorer-release
+  group: mac-explorer-${{ github.ref }}
   cancel-in-progress: false
 
 env:
@@ -37,8 +71,206 @@ env:
   BACKEND_CLIENT: MacExplorer
 
 jobs:
+  changes:
+    name: Detect changed areas
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+      website: ${{ steps.filter.outputs.website }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Compare changed paths
+        id: filter
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PULL_BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.sha }}
+          DEPLOY_WEBSITE: ${{ github.event_name == 'workflow_dispatch' && inputs.deploy_website == true }}
+          SYNC_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.sync_backend_only == true }}
+        run: |
+          set -euo pipefail
+
+          if [[ "$EVENT" == "workflow_dispatch" ]]; then
+            code=true
+            [[ "$SYNC_ONLY" == "true" ]] && code=false
+            echo "code=$code" >> "$GITHUB_OUTPUT"
+            echo "website=$DEPLOY_WEBSITE" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [[ "$EVENT" == "pull_request" ]]; then
+            base="$PULL_BASE"
+          else
+            base="$PUSH_BEFORE"
+          fi
+
+          if [[ -z "$base" || "$base" =~ ^0+$ ]]; then
+            files=$(git diff-tree --no-commit-id --name-only -r "$HEAD_SHA")
+          else
+            files=$(git diff --name-only "$base" "$HEAD_SHA")
+          fi
+
+          code=false
+          website=false
+          while IFS= read -r file; do
+            [[ -z "$file" ]] && continue
+            case "$file" in
+              docs/*|Tools/Website/*) website=true ;;
+            esac
+            case "$file" in
+              *.cs|*.axaml|*.csproj|Directory.Build.props|global.json|Platforms/*|Assets/*|ThirdParty/*|Languages/*|Tools/Distribution/*|Tools/Testing/*) code=true ;;
+            esac
+          done <<< "$files"
+
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "website=$website" >> "$GITHUB_OUTPUT"
+
+  qa:
+    name: ${{ matrix.channel }} / arm64 QA
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: macos-15
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [Website, AppStore]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Set up .NET SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+          architecture: arm64
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+
+      - name: Create isolated SFTP fixture runtime
+        run: |
+          python3 -m venv "$RUNNER_TEMP/sftp-fixture"
+          "$RUNNER_TEMP/sftp-fixture/bin/pip" install 'paramiko==5.0.0'
+
+      - name: Build isolated channel output without distribution credentials
+        env:
+          CHANNEL: ${{ matrix.channel }}
+        run: |
+          test "$(uname -m)" = arm64
+          dotnet build Tests/MacExplorer.Tests/MacExplorer.Tests.csproj -c Release -r osx-arm64 \
+            --artifacts-path "$RUNNER_TEMP/build-$CHANNEL" -p:DistributionChannel="$CHANNEL" \
+            -p:AppStoreBundleId=com.thankful.top.macexplorer.store.qa -p:MacOSSigningIdentity=- \
+            -p:SkipMacOSReleaseDMG=true
+
+      - name: Run real loopback and recovery regressions with valid xUnit runner selectors
+        env:
+          CHANNEL: ${{ matrix.channel }}
+        run: |
+          set -euo pipefail
+          runner=$(find "$RUNNER_TEMP/build-$CHANNEL/bin/MacExplorer.Tests" -type f -name MacExplorer.Tests | head -n 1)
+          test -x "$runner"
+          channel_selectors=(-method- MacExplorer.Tests.LocalSendServiceTests.SendsToOfficialLocalSendClient)
+          if [[ "$CHANNEL" == Website ]]; then
+            channel_selectors+=(
+              -method- MacExplorer.Tests.DistributionCommonTests.StoreGitStatusRejectsInvalidPaths
+              -method- MacExplorer.Tests.DistributionCommonTests.StoreChannelRejectsExternalExecutionAtServiceBoundary
+              -method- MacExplorer.Tests.GitStatusServiceTests.StoreRejectsUnauthorizedRepositoryBeforeReturningCachedStatus
+            )
+          fi
+          test_status=0
+          bash Tools/Testing/run-isolated.sh env \
+            MACEXPLORER_TEST_REPOSITORY="$GITHUB_WORKSPACE" \
+            MACEXPLORER_SFTP_TEST_PYTHON="$RUNNER_TEMP/sftp-fixture/bin/python" \
+            "$runner" -explicit on -class MacExplorer.Tests.ReliabilityRecoveryTests \
+            -class MacExplorer.Tests.SftpLoopbackTests -class MacExplorer.Tests.DistributionCommonTests \
+            -class MacExplorer.Tests.GitStatusServiceTests \
+            -class MacExplorer.Tests.PrivacySecurityFollowupTests -class MacExplorer.Tests.SecurityDialogTests \
+            -class MacExplorer.Tests.LocalSendServiceTests -class MacExplorer.Tests.LocalSendReviewTests \
+            -class MacExplorer.Tests.FileListLoadingPipelineTests \
+            -class MacExplorer.Tests.NetworkServiceTests -class MacExplorer.Tests.NetworkLifecycleTests \
+            -class MacExplorer.Tests.NetworkNavigationTests -class MacExplorer.Tests.FeatureAccessTests \
+            -class MacExplorer.Tests.AppStoreUpdateTests \
+            -class MacExplorer.Tests.AppStoreUpdateInteractionTests \
+            "${channel_selectors[@]}" \
+            > "$RUNNER_TEMP/tests-$CHANNEL.log" 2>&1 || test_status=$?
+          cat "$RUNNER_TEMP/tests-$CHANNEL.log"
+          test "$test_status" -eq 0
+          python3 Tools/Distribution/verify-test-summary.py "$RUNNER_TEMP/tests-$CHANNEL.log"
+
+      - name: Publish the NativeAOT bundle
+        env:
+          CHANNEL: ${{ matrix.channel }}
+        run: |
+          dotnet publish MacExplorer.csproj -c Release -r osx-arm64 \
+            --artifacts-path "$RUNNER_TEMP/build-$CHANNEL" -p:DistributionChannel="$CHANNEL" \
+            -p:AppStoreBundleId=com.thankful.top.macexplorer.store.qa -p:MacOSSigningIdentity=- \
+            -p:SkipMacOSReleaseDMG=true
+
+      - name: Audit package structure, channel restrictions and all dependency notices
+        env:
+          CHANNEL: ${{ matrix.channel }}
+        run: |
+          bundle_name='Mac Explorer.app'
+          if [[ "$CHANNEL" == AppStore ]]; then bundle_name='文件资源管理器.app'; fi
+          app=$(find "$RUNNER_TEMP/build-$CHANNEL/bin/MacExplorer" -type d -name "$bundle_name" | head -n 1)
+          test -n "$app"
+          python3 Tools/Distribution/verify-bundle.py "$app" "$CHANNEL" > "$RUNNER_TEMP/bundle-$CHANNEL.json"
+          python3 Tools/Distribution/verify-notices.py "$app" > "$RUNNER_TEMP/notices-$CHANNEL.json"
+          python3 -m unittest discover -s Tools/Distribution -p 'test_*.py'
+
+      - name: Preserve QA evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa-${{ matrix.channel }}-arm64
+          path: |
+            ${{ runner.temp }}/tests-*.log
+            ${{ runner.temp }}/bundle-*.json
+            ${{ runner.temp }}/notices-*.json
+            /private/tmp/fkfinder-test.*/**/*.log
+
+  deploy-website:
+    name: Deploy docs website
+    needs: changes
+    if: github.event_name != 'pull_request' && needs.changes.outputs.website == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload static site
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+
+      - name: Deploy Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
   detect-version:
     name: Detect release version
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
