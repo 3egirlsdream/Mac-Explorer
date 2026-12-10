@@ -48,7 +48,7 @@ name: Mac Explorer build and release
         default: false
         type: boolean
       verify_only:
-        description: Build and verify the full release pipeline without publishing assets or updating backend
+        description: Build and verify the release pipeline without QA, publishing assets or updating backend
         required: true
         default: false
         type: boolean
@@ -94,12 +94,13 @@ jobs:
           HEAD_SHA: ${{ github.sha }}
           DEPLOY_WEBSITE: ${{ github.event_name == 'workflow_dispatch' && inputs.deploy_website == true }}
           SYNC_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.sync_backend_only == true }}
+          VERIFY_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_only == true }}
         run: |
           set -euo pipefail
 
           if [[ "$EVENT" == "workflow_dispatch" ]]; then
             code=true
-            [[ "$SYNC_ONLY" == "true" ]] && code=false
+            [[ "$SYNC_ONLY" == "true" || "$VERIFY_ONLY" == "true" ]] && code=false
             echo "code=$code" >> "$GITHUB_OUTPUT"
             echo "website=$DEPLOY_WEBSITE" >> "$GITHUB_OUTPUT"
             exit 0

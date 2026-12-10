@@ -5,7 +5,7 @@
 </p>
 
 <h1 align="center">Mac Explorer</h1>
-<p align="center">为 macOS 打造的文件资源管理器——浏览、搜索、预览、压缩、GIT，一个窗口搞定。</p>
+<p align="center">为 macOS 打造的原生文件资源管理器——浏览、搜索、预览、压缩、GIT、分屏处理、多页签，一个窗口搞定。</p>
 
 <p align="center">
   <a href="https://github.com/3egirlsdream/Mac-Explorer/releases/latest"><img src="https://img.shields.io/github/v/release/3egirlsdream/Mac-Explorer?color=3b82f6&label=Download" alt="最新版本"></a>
@@ -22,7 +22,7 @@
   <a href="https://github.com/3egirlsdream/Mac-Explorer/issues">反馈</a>
 </p>
 
-觉得系统自带的 Finder 不够好用？Mac Explorer 把日常找文件、看文件、批量整理和跨设备传文件收进同一个窗口，不用在十几个 Finder 窗口和零散小工具之间来回切。它是完全独立的应用，**不会修改或替换系统 Finder**，随时可以放心试用。
+觉得系统自带的 Finder 不够好用？Mac Explorer 把找文件、看文件、批量整理、文件解压缩和跨设备传文件全部统一，性能比 Finder 更好，不用在十几个 Finder 窗口和零散小工具之间来回切。它是完全独立的应用，**不会修改或替换系统 Finder**，随时可以放心试用。
 
 ![Mac Explorer 工作台：页签工作组与并排显示的列表和图标视图](.github/assets/readme-workspace.png)
 
