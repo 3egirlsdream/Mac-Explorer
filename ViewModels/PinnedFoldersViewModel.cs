@@ -39,18 +39,6 @@ public partial class PinnedFoldersViewModel : ObservableObject, IDisposable
         var pins = await _pinnedFolderService.GetAllAsync();
         var groups = await _pinnedFolderService.GetGroupsAsync();
         var hideDotFolders = _settingsService?.Get<bool>("HideDotFolders", true) ?? true;
-        var canExpandByPath = await Task.Run(() =>
-        {
-            var map = new Dictionary<string, bool>(StringComparer.Ordinal);
-            foreach (var pin in pins)
-            {
-                if (map.ContainsKey(pin.FolderPath)) continue;
-                map[pin.FolderPath] = pin.FolderPath.StartsWith("/Volumes/", StringComparison.Ordinal)
-                    ? true
-                    : SidebarFolderTreeNode.HasAnySubdirectory(pin.FolderPath, hideDotFolders);
-            }
-            return map;
-        });
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
             if (_disposed || version != Volatile.Read(ref _loadVersion)) return;
@@ -66,21 +54,11 @@ public partial class PinnedFoldersViewModel : ObservableObject, IDisposable
                         && string.Equals(existing.DisplayName, pin.DisplayName, StringComparison.Ordinal)
                         && existing.SortOrder == pin.SortOrder)
                     {
-                        if (!existing.HasLoadedChildren && !existing.IsExpanded && !existing.IsLoading
-                            && canExpandByPath.TryGetValue(pin.FolderPath, out var existingCanExpand))
-                        {
-                            existing.CanExpand = existingCanExpand;
-                        }
                         resolvedPins.Add(existing);
                         continue;
                     }
                     if (existing.HasLoadedChildren || existing.IsExpanded)
                         pin.CopyTreeStateFrom(existing);
-                }
-                if (!pin.HasLoadedChildren && !pin.IsExpanded
-                    && canExpandByPath.TryGetValue(pin.FolderPath, out var canExpand))
-                {
-                    pin.CanExpand = canExpand;
                 }
                 resolvedPins.Add(pin);
             }
@@ -97,6 +75,25 @@ public partial class PinnedFoldersViewModel : ObservableObject, IDisposable
                     ?? previous.GetValueOrDefault(group.Id)?.IsCollapsed ?? false
             }).ToArray();
             LoadError = null;
+        });
+
+        // Resolve expand chevrons after the list is already on screen; probing folders must not
+        // delay pin reorder refreshes or hold up drag results.
+        var paths = pins.Select(pin => pin.FolderPath).Distinct(StringComparer.Ordinal).ToArray();
+        var canExpandByPath = await Task.Run(() => paths.ToDictionary(
+            path => path,
+            path => path.StartsWith("/Volumes/", StringComparison.Ordinal)
+                || SidebarFolderTreeNode.HasAnySubdirectory(path, hideDotFolders),
+            StringComparer.Ordinal));
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            if (_disposed || version != Volatile.Read(ref _loadVersion)) return;
+            foreach (var pin in AllPinnedFolders)
+            {
+                if (pin.HasLoadedChildren || pin.IsExpanded || pin.IsLoading) continue;
+                if (canExpandByPath.TryGetValue(pin.FolderPath, out var canExpand))
+                    pin.CanExpand = canExpand;
+            }
         });
     }
 

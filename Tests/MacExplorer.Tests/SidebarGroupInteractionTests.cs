@@ -81,16 +81,20 @@ public sealed class SidebarGroupInteractionTests : FileListViewModelTestBase
             }
             string Order(int id) => string.Concat(observer.AllPinnedFolders.Where(pin => pin.GroupId == id).Select(pin => pin.DisplayName));
             Drag(Row("A"), Row("C"), 0.75);
+            await WaitForIssue11Async(() => Order(0) == "BCA");
             Assert.Equal("BCA", Order(0));
             Drag(Row("A"), Row("B"), 0.25);
+            await WaitForIssue11Async(() => Order(0) == "ABC");
             Assert.Equal("ABC", Order(0));
             Drag(Row("A"), Header(group), valid: false);
             Assert.Equal("ABC", Order(0));
             Assert.Equal("A", Order(group));
             Drag(Row("B"), Row("A", group), 0.25);
+            await WaitForIssue11Async(() => Order(0) == "AC");
             Assert.Equal("AC", Order(0));
             Assert.Equal("BA", Order(group));
             Drag(Row("B", group), sidebar.FindControl<TextBlock>("PinnedFoldersHeader")!);
+            await WaitForIssue11Async(() => Order(0) == "ACB");
             Assert.Equal("ACB", Order(0));
             Drag(Row("B"), Header(empty), cancel: true);
             Assert.Equal("", Order(empty));
@@ -100,6 +104,7 @@ public sealed class SidebarGroupInteractionTests : FileListViewModelTestBase
             vm.ToggleCustomGroupCollapsed(empty);
             RenderIssue11(window);
             Drag(Row("B"), Header(empty));
+            await WaitForIssue11Async(() => Order(empty) == "B");
             Assert.Equal("B", Order(empty));
             Assert.True(vm.CustomGroups.Single(item => item.Id == empty).IsCollapsed);
 
@@ -108,6 +113,7 @@ public sealed class SidebarGroupInteractionTests : FileListViewModelTestBase
             var groupPanel = (StackPanel)Header(group).Parent!;
             var groupTail = groupPanel.Children.OfType<StackPanel>().Single().Children.OfType<Border>().Single();
             Drag(Row("B", empty), groupTail);
+            await WaitForIssue11Async(() => Order(group) == "AB");
             Assert.Equal("AB", Order(group));
             Assert.Empty(Order(empty));
 
@@ -127,6 +133,7 @@ public sealed class SidebarGroupInteractionTests : FileListViewModelTestBase
             window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
             window.KeyRelease(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
             window.MouseUp(edge, MouseButton.Left);
+            await WaitForIssue11Async(() => Order(0) == "AC");
             Assert.Equal("AC", Order(0));
             window.Height = 1200;
             RenderIssue11(window);
