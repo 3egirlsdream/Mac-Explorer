@@ -486,6 +486,10 @@ public partial class NavigationViewModel : ObservableObject, IMemoryDiagnosticSo
         {
             segments.Add(new BreadcrumbSegment { DisplayName = MacExplorer.Services.Impl.LocalizationText.Get("network.title"), FullPath = path });
         }
+        else if (path == VirtualPath.Git)
+        {
+            segments.Add(new BreadcrumbSegment { DisplayName = MacExplorer.Services.Impl.LocalizationText.Get("gitw.title"), FullPath = path, HasDropdown = false });
+        }
         else if (TagPathHelper.TryParse(CurrentPath, out var currentTag))
         {
             currentTag = ResolveTag(currentTag);

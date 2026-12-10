@@ -1,0 +1,805 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="using:MacExplorer.Controls"
+             xmlns:icons="using:MacExplorer.Assets"
+             xmlns:vm="using:MacExplorer.ViewModels"
+             xmlns:models="using:MacExplorer.Models"
+             xmlns:loc="using:MacExplorer.Controls"
+             x:Class="MacExplorer.Views.GitWorkspaceView"
+             x:DataType="vm:GitWorkspaceViewModel">
+    <UserControl.Styles>
+        <StyleInclude Source="avares://MacExplorer/Views/Dialogs/SettingsStyles.axaml"/>
+        <StyleInclude Source="avares://MacExplorer/Assets/GitWorkspaceStyles.axaml"/>
+    </UserControl.Styles>
+
+    <UserControl.Resources>
+        <DataTemplate x:Key="RepositoryTemplate" x:DataType="models:GitRepositorySummary">
+            <Border Classes="git-repo-row" ToolTip.Tip="{Binding Root}">
+                <Grid RowDefinitions="Auto,Auto" RowSpacing="4">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                        <DockPanel LastChildFill="True">
+                            <PathIcon DockPanel.Dock="Left" Data="{x:Static icons:Icons.Pin}" Width="11" Height="11"
+                                      Margin="0,0,5,0" VerticalAlignment="Center"
+                                      Foreground="{DynamicResource AccentBrush}"
+                                      IsVisible="{Binding IsPinned}"/>
+                            <TextBlock Text="{Binding Name}" Classes="git-repo-name" TextTrimming="CharacterEllipsis"
+                                       VerticalAlignment="Center"/>
+                        </DockPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                            <Border Classes="git-count-badge"
+                                    Classes.conflict="{Binding HasConflicts}"
+                                    IsVisible="{Binding HasBadge}">
+                                <TextBlock Text="{Binding BadgeText}"/>
+                            </Border>
+                            <Ellipse Width="7" Height="7" Margin="0,0,3,0" Opacity="0.78"
+                                     VerticalAlignment="Center" Fill="{DynamicResource SuccessBrush}"
+                                     IsVisible="{Binding ShowCleanDot}"
+                                     ToolTip.Tip="{loc:Loc gitw.clean-title}"/>
+                            <PathIcon Data="{x:Static icons:Icons.Warning}" Width="12" Height="12"
+                                      Foreground="{DynamicResource DangerBrush}" VerticalAlignment="Center"
+                                      IsVisible="{Binding IsUnavailable}"/>
+                        </StackPanel>
+                    </Grid>
+                    <Grid Grid.Row="1" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="5">
+                        <PathIcon Data="{x:Static icons:Icons.GitBranch}" Width="11" Height="11"
+                                  VerticalAlignment="Center" Foreground="{DynamicResource TextSubtleBrush}"/>
+                        <TextBlock Grid.Column="1" Text="{Binding BranchText}" Classes="git-repo-branch"
+                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                        <TextBlock Grid.Column="2" Text="{Binding AheadText}" Classes="git-sync-up"
+                                   IsVisible="{Binding HasAhead}" VerticalAlignment="Center"/>
+                        <TextBlock Grid.Column="3" Text="{Binding BehindText}" Classes="git-sync-down"
+                                   IsVisible="{Binding HasBehind}" VerticalAlignment="Center"/>
+                    </Grid>
+                </Grid>
+            </Border>
+        </DataTemplate>
+
+        <DataTemplate x:Key="ChangeTemplate" x:DataType="models:GitChangeEntry">
+            <Border Classes="git-file-row" ToolTip.Tip="{Binding Path}">
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="7">
+                    <Border Classes="git-status-badge"
+                            Classes.added="{Binding IsAddedStatus}"
+                            Classes.deleted="{Binding IsDeletedStatus}"
+                            Classes.renamed="{Binding IsRenamedStatus}"
+                            Classes.untracked="{Binding IsUntrackedStatus}"
+                            Classes.conflict="{Binding IsConflictStatus}">
+                        <TextBlock Text="{Binding StatusText}" Classes="git-status-text"
+                                   Classes.added="{Binding IsAddedStatus}"
+                                   Classes.deleted="{Binding IsDeletedStatus}"
+                                   Classes.renamed="{Binding IsRenamedStatus}"
+                                   Classes.untracked="{Binding IsUntrackedStatus}"
+                                   Classes.conflict="{Binding IsConflictStatus}"/>
+                    </Border>
+                    <DockPanel Grid.Column="1" LastChildFill="True" VerticalAlignment="Center">
+                        <TextBlock DockPanel.Dock="Left" Text="{Binding Name}" Classes="git-file-name"
+                                   TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Text="{Binding Directory}" Classes="git-file-dir" Margin="6,0,0,0"
+                                   TextTrimming="CharacterEllipsis"/>
+                    </DockPanel>
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="1" Classes="git-row-actions">
+                        <controls:AppButton Classes="ghost icon-action small git-row-action"
+                                            ToolTip.Tip="{loc:Loc gitw.unstage-file}"
+                                            AutomationProperties.Name="{loc:Loc gitw.unstage-file}"
+                                            Tag="{Binding}" Click="OnUnstageFileClick"
+                                            IsVisible="{Binding Staged}">
+                            <PathIcon Data="{x:Static icons:Icons.Subtract}" Width="12" Height="12"/>
+                        </controls:AppButton>
+                        <controls:AppButton Classes="ghost icon-action small git-row-action"
+                                            ToolTip.Tip="{loc:Loc gitw.discard-file}"
+                                            AutomationProperties.Name="{loc:Loc gitw.discard-file}"
+                                            Tag="{Binding}" Click="OnDiscardFileClick"
+                                            IsVisible="{Binding CanDiscard}">
+                            <PathIcon Data="{x:Static icons:Icons.ArrowUndo}" Width="12" Height="12"/>
+                        </controls:AppButton>
+                        <controls:AppButton Classes="ghost icon-action small git-row-action"
+                                            ToolTip.Tip="{loc:Loc gitw.stage-file}"
+                                            AutomationProperties.Name="{loc:Loc gitw.stage-file}"
+                                            Tag="{Binding}" Click="OnStageFileClick"
+                                            IsVisible="{Binding CanStage}">
+                            <PathIcon Data="{x:Static icons:Icons.Plus}" Width="12" Height="12"/>
+                        </controls:AppButton>
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </DataTemplate>
+
+        <DataTemplate x:Key="CommitTemplate" x:DataType="vm:GitCommitRow">
+            <Border Classes="git-commit-row" ToolTip.Tip="{Binding Subject}">
+                <StackPanel Spacing="3">
+                    <TextBlock Text="{Binding Subject}" Classes="git-commit-subject" TextTrimming="CharacterEllipsis"/>
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <TextBlock Text="{Binding Detail}" Classes="git-commit-meta" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Grid.Column="1" Text="{Binding Hash}" Classes="git-commit-hash"/>
+                    </Grid>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+
+        <DataTemplate x:Key="CommitFileTemplate" x:DataType="vm:GitCommitFileRow">
+            <Border Classes="git-file-row" ToolTip.Tip="{Binding File.Path}">
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="7">
+                    <Border Classes="git-status-badge"
+                            Classes.added="{Binding IsAdded}"
+                            Classes.deleted="{Binding IsDeleted}"
+                            Classes.renamed="{Binding IsRenamed}"
+                            Classes.conflict="{Binding IsConflictedFile}">
+                        <TextBlock Text="{Binding StatusText}" Classes="git-status-text"
+                                   Classes.added="{Binding IsAdded}"
+                                   Classes.deleted="{Binding IsDeleted}"
+                                   Classes.renamed="{Binding IsRenamed}"
+                                   Classes.conflict="{Binding IsConflictedFile}"/>
+                    </Border>
+                    <DockPanel Grid.Column="1" LastChildFill="True" VerticalAlignment="Center">
+                        <TextBlock DockPanel.Dock="Left" Text="{Binding Name}" Classes="git-file-name"
+                                   TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Text="{Binding Directory}" Classes="git-file-dir" Margin="6,0,0,0"
+                                   TextTrimming="CharacterEllipsis" IsVisible="{Binding HasDirectory}"/>
+                    </DockPanel>
+                </Grid>
+            </Border>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <Grid RowDefinitions="Auto,*,Auto" Background="{DynamicResource WorkspaceContentBrush}">
+        <!-- Repository selector bar used when the left repository pane is collapsed (medium/compact widths). -->
+        <Border x:Name="RepoSelectorBar" Grid.Row="0" Classes="git-repo-selector-bar" IsVisible="False">
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                <controls:AppComboBox x:Name="RepoSelector" Grid.Column="0" Classes="git-repo-selector"
+                                      ItemsSource="{Binding Repositories}" SelectedItem="{Binding SelectedRepository, Mode=TwoWay}"
+                                      MinWidth="210" MaxWidth="320" ToolTip.Tip="{loc:Loc gitw.repositories}"
+                                      AutomationProperties.Name="{loc:Loc gitw.repositories}">
+                    <controls:AppComboBox.ItemTemplate>
+                        <DataTemplate x:DataType="models:GitRepositorySummary">
+                            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="6">
+                                <PathIcon Data="{x:Static icons:Icons.GitBranch}" Width="12" Height="12"
+                                          VerticalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}"/>
+                                <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis"
+                                           VerticalAlignment="Center"/>
+                                <TextBlock Grid.Column="2" Text="{Binding BranchText}" Classes="git-repo-branch"
+                                           VerticalAlignment="Center" Margin="4,0,0,0"/>
+                                <Border Grid.Column="3" Classes="git-count-badge" Classes.conflict="{Binding HasConflicts}"
+                                        IsVisible="{Binding HasBadge}" Margin="4,0,0,0">
+                                    <TextBlock Text="{Binding BadgeText}"/>
+                                </Border>
+                            </Grid>
+                        </DataTemplate>
+                    </controls:AppComboBox.ItemTemplate>
+                </controls:AppComboBox>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center"
+                            IsVisible="{Binding HasNoMatches}">
+                    <TextBlock Text="{loc:Loc gitw.no-matches}" Classes="git-empty-hint"
+                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                    <controls:AppButton Classes="ghost compact" Content="{loc:Loc gitw.clear-filters}"
+                                        Command="{Binding ClearFiltersCommand}"/>
+                </StackPanel>
+                <Border Grid.Column="2" Classes="segmented-control" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal">
+                        <controls:AppButton Classes="segment-btn diff-mode" Classes.active="{Binding IsAllFilter}"
+                                            Content="{loc:Loc gitw.filter-all}" Command="{Binding SetFilterCommand}"
+                                            CommandParameter="all"/>
+                        <controls:AppButton Classes="segment-btn diff-mode" Classes.active="{Binding IsDirtyFilter}"
+                                            Content="{loc:Loc gitw.filter-dirty}" Command="{Binding SetFilterCommand}"
+                                            CommandParameter="dirty"/>
+                        <controls:AppButton Classes="segment-btn diff-mode" Classes.active="{Binding IsSyncFilter}"
+                                            Content="{loc:Loc gitw.filter-sync}" Command="{Binding SetFilterCommand}"
+                                            CommandParameter="sync"/>
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </Border>
+
+        <Grid x:Name="GitLayout" Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="244" MinWidth="190"/>
+                <ColumnDefinition Width="6"/>
+                <ColumnDefinition Width="316" MinWidth="250"/>
+                <ColumnDefinition Width="6"/>
+                <ColumnDefinition Width="*" MinWidth="260"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- Left pane: Managed repository list -->
+            <Border x:Name="RepoPane" Grid.Column="0" Classes="git-pane">
+                <Grid RowDefinitions="Auto,*">
+                    <Border Grid.Row="0" Classes="git-pane-header">
+                        <StackPanel Spacing="8">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                <TextBlock Text="{Binding RepositoryCountText}" Classes="git-pane-title"/>
+                                <TextBlock Grid.Column="1" Text="{Binding DirtySummaryText}" Classes="git-pane-summary"/>
+                            </Grid>
+                            <Border Classes="git-search-box">
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                                    <PathIcon Data="{x:Static icons:Icons.Search}" Width="12" Height="12"
+                                              VerticalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}"/>
+                                    <TextBox Grid.Column="1" Classes="search-input" Text="{Binding SearchText, Mode=TwoWay}"
+                                             PlaceholderText="{loc:Loc gitw.search-placeholder}"
+                                             AutomationProperties.Name="{loc:Loc gitw.search-placeholder}"/>
+                                </Grid>
+                            </Border>
+                            <Border Classes="segmented-control">
+                                <UniformGrid Columns="3">
+                                    <controls:AppButton Classes="segment-btn" Classes.active="{Binding IsAllFilter}"
+                                                        Content="{loc:Loc gitw.filter-all}" Command="{Binding SetFilterCommand}"
+                                                        CommandParameter="all"/>
+                                    <controls:AppButton Classes="segment-btn" Classes.active="{Binding IsDirtyFilter}"
+                                                        Content="{loc:Loc gitw.filter-dirty}" Command="{Binding SetFilterCommand}"
+                                                        CommandParameter="dirty"/>
+                                    <controls:AppButton Classes="segment-btn" Classes.active="{Binding IsSyncFilter}"
+                                                        Content="{loc:Loc gitw.filter-sync}" Command="{Binding SetFilterCommand}"
+                                                        CommandParameter="sync"/>
+                                </UniformGrid>
+                            </Border>
+                        </StackPanel>
+                    </Border>
+
+                    <ListBox x:Name="RepositoryList" Grid.Row="1" Classes="git-repo-list"
+                             ItemsSource="{Binding Repositories}" ItemTemplate="{StaticResource RepositoryTemplate}"
+                             SelectedItem="{Binding SelectedRepository, Mode=TwoWay}"
+                             AutomationProperties.Name="{loc:Loc gitw.repositories}">
+                        <ListBox.ContextMenu>
+                            <ContextMenu x:Name="RepositoryMenu">
+                                <MenuItem x:Name="RepositoryPullItem" Header="{loc:Loc gitw.pull}" Click="OnRepositoryPullClick">
+                                    <MenuItem.Icon><PathIcon Data="{x:Static icons:Icons.Down}" Width="13" Height="13"/></MenuItem.Icon>
+                                </MenuItem>
+                                <MenuItem x:Name="RepositoryPushItem" Header="{loc:Loc gitw.push}" Click="OnRepositoryPushClick">
+                                    <MenuItem.Icon><PathIcon Data="{x:Static icons:Icons.Up}" Width="13" Height="13"/></MenuItem.Icon>
+                                </MenuItem>
+                                <MenuItem Header="{loc:Loc gitw.refresh}" Click="OnRepositoryRefreshClick">
+                                    <MenuItem.Icon><PathIcon Data="{x:Static icons:Icons.Refresh}" Width="13" Height="13"/></MenuItem.Icon>
+                                </MenuItem>
+                                <Separator/>
+                                <MenuItem x:Name="RepositoryRelocateItem" Header="{loc:Loc gitw.relocate}" Click="OnRepositoryRelocateClick" IsVisible="False"/>
+                                <MenuItem x:Name="RepositoryAuthorizeItem" Header="{loc:Loc gitw.authorize}" Click="OnRepositoryAuthorizeClick" IsVisible="False"/>
+                                <MenuItem Header="{loc:Loc gitw.open-folder}" Click="OnRepositoryOpenClick">
+                                    <MenuItem.Icon><PathIcon Data="{x:Static icons:Icons.Folder}" Width="13" Height="13"/></MenuItem.Icon>
+                                </MenuItem>
+                                <MenuItem Header="{loc:Loc gitw.terminal}" Click="OnRepositoryTerminalClick">
+                                    <MenuItem.Icon><PathIcon Data="{x:Static icons:Icons.Terminal}" Width="13" Height="13"/></MenuItem.Icon>
+                                </MenuItem>
+                                <Separator/>
+                                <MenuItem x:Name="RepositoryPinItem" Header="{loc:Loc gitw.pin}" Click="OnRepositoryPinClick">
+                                    <MenuItem.Icon><PathIcon Data="{x:Static icons:Icons.Pin}" Width="13" Height="13"/></MenuItem.Icon>
+                                </MenuItem>
+                                <MenuItem Header="{loc:Loc gitw.remove}" Click="OnRepositoryRemoveClick"/>
+                            </ContextMenu>
+                        </ListBox.ContextMenu>
+                    </ListBox>
+
+                    <StackPanel Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center"
+                                Spacing="8" Margin="16" IsVisible="{Binding HasNoMatches}">
+                        <TextBlock Text="{loc:Loc gitw.no-matches}" Classes="git-empty-hint"
+                                   TextAlignment="Center" TextWrapping="Wrap"/>
+                        <controls:AppButton Classes="ghost compact" Content="{loc:Loc gitw.clear-filters}"
+                                            Command="{Binding ClearFiltersCommand}" HorizontalAlignment="Center"/>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <GridSplitter x:Name="RepoSplitter" Grid.Column="1" Classes="git-splitter"
+                          ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"
+                          AutomationProperties.Name="{loc:Loc workspace.resize_columns}"/>
+
+            <!-- Middle pane: Selected repository actions + changes / history -->
+            <Border x:Name="MiddlePane" Grid.Column="2" Classes="git-pane">
+                <Grid RowDefinitions="Auto,Auto,Auto,Auto,*,Auto">
+                    <!-- Repository action header -->
+                    <Border Grid.Row="0" Classes="git-middle-header">
+                        <StackPanel Spacing="8">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                <TextBlock Text="{Binding SelectedRepository.Name}" Classes="git-middle-title"
+                                           TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding SelectedRepository.Root}"/>
+                                <Border Grid.Column="1" Classes="git-branch-chip" MaxWidth="150"
+                                        ToolTip.Tip="{Binding SelectedRepository.BranchText}">
+                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                        <PathIcon Data="{x:Static icons:Icons.GitBranch}" Width="11" Height="11"
+                                                  VerticalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}"/>
+                                        <TextBlock Text="{Binding SelectedRepository.BranchText}" TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
+                            <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto" ColumnSpacing="6">
+                                <controls:AppButton Classes="secondary compact" Command="{Binding PullCommand}"
+                                                    IsEnabled="{Binding CanPull}" ToolTip.Tip="{Binding PullTooltip}">
+                                    <StackPanel Orientation="Horizontal" Spacing="5">
+                                        <PathIcon Data="{x:Static icons:Icons.Down}" Width="11" Height="11" VerticalAlignment="Center"/>
+                                        <TextBlock Text="{loc:Loc gitw.pull}" VerticalAlignment="Center"/>
+                                        <Border Classes="git-action-pill warn" IsVisible="{Binding HasBehind}">
+                                            <TextBlock Text="{Binding BehindText}"/>
+                                        </Border>
+                                    </StackPanel>
+                                </controls:AppButton>
+                                <controls:AppButton Grid.Column="1" Classes="secondary compact" Command="{Binding PushCommand}"
+                                                    IsEnabled="{Binding CanPush}" ToolTip.Tip="{Binding PushTooltip}">
+                                    <StackPanel Orientation="Horizontal" Spacing="5">
+                                        <PathIcon Data="{x:Static icons:Icons.Up}" Width="11" Height="11" VerticalAlignment="Center"/>
+                                        <TextBlock Text="{loc:Loc gitw.push}" VerticalAlignment="Center"/>
+                                        <Border Classes="git-action-pill" IsVisible="{Binding HasAhead}">
+                                            <TextBlock Text="{Binding AheadText}"/>
+                                        </Border>
+                                    </StackPanel>
+                                </controls:AppButton>
+                                <controls:AppButton Grid.Column="3" Classes="ghost icon-action small"
+                                                    Command="{Binding RefreshCurrentRepositoryCommand}"
+                                                    ToolTip.Tip="{loc:Loc gitw.refresh}"
+                                                    AutomationProperties.Name="{loc:Loc gitw.refresh}">
+                                    <PathIcon Data="{x:Static icons:Icons.Refresh}" Width="13" Height="13"/>
+                                </controls:AppButton>
+                                <controls:AppButton Grid.Column="4" Classes="ghost icon-action small"
+                                                    Command="{Binding OpenRepositoryCommand}"
+                                                    ToolTip.Tip="{loc:Loc gitw.open-folder}"
+                                                    AutomationProperties.Name="{loc:Loc gitw.open-folder}">
+                                    <PathIcon Data="{x:Static icons:Icons.Folder}" Width="13" Height="13"/>
+                                </controls:AppButton>
+                                <controls:AppButton Grid.Column="5" Classes="ghost icon-action small"
+                                                    Command="{Binding OpenTerminalCommand}"
+                                                    ToolTip.Tip="{loc:Loc gitw.terminal}"
+                                                    AutomationProperties.Name="{loc:Loc gitw.terminal}">
+                                    <PathIcon Data="{x:Static icons:Icons.Terminal}" Width="13" Height="13"/>
+                                </controls:AppButton>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Banners: Conflicts / Sync failure escape hatch / Missing / Sandbox locked -->
+                    <StackPanel Grid.Row="1" Spacing="6" Margin="10,8,10,0">
+                        <Border Classes="git-conflict-banner" IsVisible="{Binding HasSelectedConflicts}">
+                            <StackPanel Spacing="6">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <PathIcon Data="{x:Static icons:Icons.Warning}" Width="13" Height="13"
+                                              Foreground="{DynamicResource DangerBrush}"/>
+                                    <TextBlock Text="{Binding ConflictTitle}" Classes="git-conflict-title"/>
+                                </StackPanel>
+                                <TextBlock Text="{Binding ConflictDescription}" Classes="git-conflict-desc" TextWrapping="Wrap"/>
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <controls:AppButton Classes="secondary compact" Command="{Binding OpenTerminalCommand}"
+                                                        Content="{loc:Loc gitw.open-terminal}"/>
+                                    <controls:AppButton Classes="secondary compact" Command="{Binding RefreshCurrentRepositoryCommand}"
+                                                        Content="{loc:Loc gitw.refresh}"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Classes="git-conflict-banner" IsVisible="{Binding HasSyncErrorBanner}">
+                            <StackPanel Spacing="6">
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                                    <PathIcon Data="{x:Static icons:Icons.Warning}" Width="13" Height="13"
+                                              Foreground="{DynamicResource DangerBrush}" VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="1" Text="{Binding SyncErrorTitle}" Classes="git-conflict-title"
+                                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                    <controls:AppButton Grid.Column="2" Classes="ghost icon-action small"
+                                                        Command="{Binding DismissSyncErrorBannerCommand}"
+                                                        ToolTip.Tip="{loc:Loc gitw.dismiss}"
+                                                        AutomationProperties.Name="{loc:Loc gitw.dismiss}">
+                                        <PathIcon Data="{x:Static icons:Icons.Close}" Width="11" Height="11"/>
+                                    </controls:AppButton>
+                                </Grid>
+                                <TextBlock Text="{Binding SyncErrorMessage}" Classes="git-conflict-desc"
+                                           TextWrapping="Wrap" MaxLines="4" TextTrimming="CharacterEllipsis"/>
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <controls:AppButton Classes="secondary compact" Command="{Binding OpenTerminalCommand}"
+                                                        Content="{loc:Loc gitw.open-terminal}"/>
+                                    <controls:AppButton Classes="secondary compact" Command="{Binding RefreshCurrentRepositoryCommand}"
+                                                        Content="{loc:Loc gitw.refresh}"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Classes="git-warning-banner" IsVisible="{Binding IsSelectedLocked}">
+                            <StackPanel Spacing="6">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <PathIcon Data="{x:Static icons:Icons.Warning}" Width="13" Height="13"
+                                              Foreground="{DynamicResource WarningBrush}"/>
+                                    <TextBlock Text="{loc:Loc gitw.need-access}" Classes="git-warning-title"/>
+                                </StackPanel>
+                                <TextBlock Text="{loc:Loc gitw.need-access-desc}" Classes="git-conflict-desc" TextWrapping="Wrap"/>
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <controls:AppButton Classes="secondary compact" Click="OnRepositoryAuthorizeClick"
+                                                        Content="{loc:Loc gitw.authorize}"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Classes="git-conflict-banner" IsVisible="{Binding IsSelectedMissing}">
+                            <StackPanel Spacing="6">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <PathIcon Data="{x:Static icons:Icons.Warning}" Width="13" Height="13"
+                                              Foreground="{DynamicResource DangerBrush}"/>
+                                    <TextBlock Text="{loc:Loc gitw.path-missing}" Classes="git-conflict-title"/>
+                                </StackPanel>
+                                <TextBlock Text="{Binding RepoPathText}" Classes="git-conflict-desc"
+                                           TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding RepoPathText}"/>
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <controls:AppButton Classes="secondary compact" Click="OnRepositoryRelocateClick"
+                                                        Content="{loc:Loc gitw.relocate}"/>
+                                    <controls:AppButton Classes="secondary compact" Click="OnRepositoryRemoveClick"
+                                                        Content="{loc:Loc gitw.remove}"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- Changes / History segmented switcher -->
+                    <Border Grid.Row="2" Classes="segmented-control" Margin="10,8,10,6">
+                        <Grid ColumnDefinitions="*,*">
+                            <controls:AppButton Classes="segment-btn" Classes.active="{Binding IsChangesTab}"
+                                                Content="{Binding ChangesTabText}" Command="{Binding ShowChangesCommand}"/>
+                            <controls:AppButton Grid.Column="1" Classes="segment-btn" Classes.active="{Binding IsHistoryTab}"
+                                                Content="{Binding HistoryTabText}" Command="{Binding ShowHistoryCommand}"/>
+                        </Grid>
+                    </Border>
+
+                    <TextBlock Grid.Row="3" Text="{Binding RepositoryError}" Classes="git-inline-error"
+                               IsVisible="{Binding HasRepositoryError}" Margin="12,0,12,6" TextWrapping="Wrap"/>
+
+                    <!-- Changes tab -->
+                    <Grid Grid.Row="4" RowDefinitions="Auto,Auto,Auto,Auto,Auto,*" IsVisible="{Binding IsChangesTab}">
+                        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="8,2,8,2">
+                            <controls:AppButton Classes="ghost compact" HorizontalAlignment="Left"
+                                                Command="{Binding ToggleStagedExpandedCommand}">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <PathIcon Data="{x:Static icons:Icons.ChevronDown}" Width="10" Height="10"
+                                              Foreground="{DynamicResource TextMutedBrush}"
+                                              IsVisible="{Binding IsStagedExpanded}"/>
+                                    <PathIcon Data="{x:Static icons:Icons.ChevronRight}" Width="10" Height="10"
+                                              Foreground="{DynamicResource TextMutedBrush}"
+                                              IsVisible="{Binding !IsStagedExpanded}"/>
+                                    <TextBlock Text="{Binding StagedHeaderText}" Classes="git-section-bar"/>
+                                </StackPanel>
+                            </controls:AppButton>
+                            <controls:AppButton Grid.Column="1" Classes="ghost icon-action small"
+                                                Command="{Binding UnstageAllCommand}"
+                                                IsVisible="{Binding HasStaged}"
+                                                ToolTip.Tip="{loc:Loc gitw.unstage-all}"
+                                                AutomationProperties.Name="{loc:Loc gitw.unstage-all}">
+                                <PathIcon Data="{x:Static icons:Icons.Subtract}" Width="12" Height="12"/>
+                            </controls:AppButton>
+                        </Grid>
+                        <TextBlock Grid.Row="1" Text="{loc:Loc gitw.no-staged}" Classes="git-section-empty"
+                                   IsVisible="{Binding ShowStagedEmptyHint}"/>
+                        <ListBox Grid.Row="2" x:Name="StagedList" Classes="git-change-list" MaxHeight="220"
+                                 ItemsSource="{Binding StagedChanges}" ItemTemplate="{StaticResource ChangeTemplate}"
+                                 SelectionChanged="OnStagedSelectionChanged"
+                                 IsVisible="{Binding IsStagedExpanded}"
+                                 AutomationProperties.Name="{loc:Loc gitw.staged-header-no-count}">
+                            <ListBox.ContextMenu>
+                                <ContextMenu>
+                                    <MenuItem Header="{loc:Loc gitw.unstage-file}" Click="OnContextUnstageFileClick">
+                                        <MenuItem.Icon><PathIcon Data="{x:Static icons:Icons.Subtract}" Width="13" Height="13"/></MenuItem.Icon>
+                                    </MenuItem>
+                                    <Separator/>
+                                    <MenuItem Header="{loc:Loc gitw.file-history}" Click="OnContextFileHistoryClick">
+                                        <MenuItem.Icon><PathIcon Data="{x:Static icons:Icons.History}" Width="13" Height="13"/></MenuItem.Icon>
+                                    </MenuItem>
+                                    <MenuItem Header="{loc:Loc gitw.show-in-files}" Click="OnContextRevealFileClick">
+                                        <MenuItem.Icon><PathIcon Data="{x:Static icons:Icons.Location}" Width="13" Height="13"/></MenuItem.Icon>
+                                    </MenuItem>
+                                    <MenuItem Header="{loc:Loc gitw.copy-rel-path}" Click="OnContextCopyFilePathClick">
+                                        <MenuItem.Icon><PathIcon Data="{x:Static icons:Icons.Copy}" Width="13" Height="13"/></MenuItem.Icon>
+                                    </MenuItem>
+                                </ContextMenu>
+                            </ListBox.ContextMenu>
+                        </ListBox>
+
+                        <Grid Grid.Row="3" ColumnDefinitions="*,Auto" Margin="8,4,8,2">
+                            <controls:AppButton Classes="ghost compact" HorizontalAlignment="Left"
+                                                Command="{Binding ToggleUnstagedExpandedCommand}">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <PathIcon Data="{x:Static icons:Icons.ChevronDown}" Width="10" Height="10"
+                                              Foreground="{DynamicResource TextMutedBrush}"
+                                              IsVisible="{Binding IsUnstagedExpanded}"/>
+                                    <PathIcon Data="{x:Static icons:Icons.ChevronRight}" Width="10" Height="10"
+                                              Foreground="{DynamicResource TextMutedBrush}"
+                                              IsVisible="{Binding !IsUnstagedExpanded}"/>
+                                    <TextBlock Text="{Binding UnstagedHeaderText}" Classes="git-section-bar"/>
+                                </StackPanel>
+                            </controls:AppButton>
+                            <controls:AppButton Grid.Column="1" Classes="ghost icon-action small"
+                                                Command="{Binding StageAllCommand}"
+                                                IsVisible="{Binding HasUnstaged}"
+                                                ToolTip.Tip="{loc:Loc gitw.stage-all}"
+                                                AutomationProperties.Name="{loc:Loc gitw.stage-all}">
+                                <PathIcon Data="{x:Static icons:Icons.Plus}" Width="12" Height="12"/>
+                            </controls:AppButton>
+                        </Grid>
+                        <TextBlock Grid.Row="4" Text="{loc:Loc gitw.no-unstaged}" Classes="git-section-empty"
+                                   IsVisible="{Binding ShowUnstagedEmptyHint}"/>
+                        <ListBox Grid.Row="5" x:Name="UnstagedList" Classes="git-change-list"
+                                 ItemsSource="{Binding UnstagedChanges}" ItemTemplate="{StaticResource ChangeTemplate}"
+                                 SelectionChanged="OnUnstagedSelectionChanged"
+                                 IsVisible="{Binding IsUnstagedExpanded}"
+                                 AutomationProperties.Name="{loc:Loc gitw.unstaged-header-no-count}">
+                            <ListBox.ContextMenu>
+                                <ContextMenu>
+                                    <MenuItem Header="{loc:Loc gitw.stage-file}" Click="OnContextStageFileClick">
+                                        <MenuItem.Icon><PathIcon Data="{x:Static icons:Icons.Plus}" Width="13" Height="13"/></MenuItem.Icon>
+                                    </MenuItem>
+                                    <MenuItem x:Name="ContextDiscardMenuItem" Header="{loc:Loc gitw.discard-file}" Click="OnContextDiscardFileClick">
+                                        <MenuItem.Icon><PathIcon Data="{x:Static icons:Icons.ArrowUndo}" Width="13" Height="13"/></MenuItem.Icon>
+                                    </MenuItem>
+                                    <Separator/>
+                                    <MenuItem Header="{loc:Loc gitw.file-history}" Click="OnContextFileHistoryClick">
+                                        <MenuItem.Icon><PathIcon Data="{x:Static icons:Icons.History}" Width="13" Height="13"/></MenuItem.Icon>
+                                    </MenuItem>
+                                    <MenuItem Header="{loc:Loc gitw.show-in-files}" Click="OnContextRevealFileClick">
+                                        <MenuItem.Icon><PathIcon Data="{x:Static icons:Icons.Location}" Width="13" Height="13"/></MenuItem.Icon>
+                                    </MenuItem>
+                                    <MenuItem Header="{loc:Loc gitw.copy-rel-path}" Click="OnContextCopyFilePathClick">
+                                        <MenuItem.Icon><PathIcon Data="{x:Static icons:Icons.Copy}" Width="13" Height="13"/></MenuItem.Icon>
+                                    </MenuItem>
+                                </ContextMenu>
+                            </ListBox.ContextMenu>
+                        </ListBox>
+
+                        <Border Grid.Row="0" Grid.RowSpan="6" Classes="git-clean-state" IsVisible="{Binding HasNoChanges}">
+                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6" Margin="20">
+                                <PathIcon Data="{x:Static icons:Icons.CheckmarkCircle}" Width="24" Height="24"
+                                          HorizontalAlignment="Center" Foreground="{DynamicResource SuccessBrush}"/>
+                                <TextBlock Text="{Binding CleanTitle}" Classes="git-clean-title" HorizontalAlignment="Center"/>
+                                <TextBlock Text="{Binding CleanDescription}" Classes="git-clean-desc"
+                                           TextAlignment="Center" TextWrapping="Wrap" HorizontalAlignment="Center"/>
+                                <controls:AppButton Classes="primary compact" Command="{Binding PushNowCommand}"
+                                                    IsVisible="{Binding ShowPushNow}" HorizontalAlignment="Center" Margin="0,4,0,0">
+                                    <StackPanel Orientation="Horizontal" Spacing="5">
+                                        <TextBlock Text="{loc:Loc gitw.push-now}"/>
+                                        <TextBlock Text="{Binding AheadText}"/>
+                                    </StackPanel>
+                                </controls:AppButton>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+
+                    <!-- History tab -->
+                    <Grid Grid.Row="4" RowDefinitions="Auto,Auto,*,Auto" IsVisible="{Binding IsHistoryTab}">
+                        <StackPanel Grid.Row="0" Margin="10,2,10,6" Spacing="6">
+                            <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding !HasFileHistory}">
+                                <TextBlock Text="{Binding HistoryScopeText}" Classes="git-scope-text" TextTrimming="CharacterEllipsis"/>
+                            </Grid>
+                            <Border Classes="git-scope-chip" HorizontalAlignment="Left" IsVisible="{Binding HasFileHistory}">
+                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                    <PathIcon Data="{x:Static icons:Icons.File}" Width="11" Height="11"
+                                              Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{Binding HistoryScopeText}" Classes="git-scope-chip-text"
+                                               MaxWidth="210" TextTrimming="CharacterEllipsis"/>
+                                    <controls:AppButton Classes="ghost icon-action small"
+                                                        Command="{Binding ClearFileHistoryCommand}"
+                                                        ToolTip.Tip="{loc:Loc gitw.clear-file-history}"
+                                                        AutomationProperties.Name="{loc:Loc gitw.clear-file-history}">
+                                        <PathIcon Data="{x:Static icons:Icons.Close}" Width="10" Height="10"/>
+                                    </controls:AppButton>
+                                </StackPanel>
+                            </Border>
+                            <Border Classes="git-search-box">
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                                    <PathIcon Data="{x:Static icons:Icons.Search}" Width="12" Height="12"
+                                              VerticalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}"/>
+                                    <TextBox Grid.Column="1" Classes="search-input" Text="{Binding HistorySearchText, Mode=TwoWay}"
+                                             PlaceholderText="{loc:Loc gitw.history-search-placeholder}"
+                                             AutomationProperties.Name="{loc:Loc gitw.history-search-placeholder}"/>
+                                    <controls:AppButton Grid.Column="2" Classes="ghost icon-action small"
+                                                        Command="{Binding ClearHistorySearchCommand}"
+                                                        IsVisible="{Binding HasHistorySearch}">
+                                        <PathIcon Data="{x:Static icons:Icons.Close}" Width="10" Height="10"/>
+                                    </controls:AppButton>
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+
+                        <ProgressBar Grid.Row="1" IsIndeterminate="True" Height="2" Margin="10,0,10,4"
+                                     IsVisible="{Binding IsLoadingHistory}"/>
+
+                        <ListBox Grid.Row="2" x:Name="CommitList" Classes="git-history-list"
+                                 ItemsSource="{Binding Commits}" ItemTemplate="{StaticResource CommitTemplate}"
+                                 SelectedItem="{Binding SelectedCommit, Mode=TwoWay}"
+                                 AutomationProperties.Name="{loc:Loc gitw.tab-history}"/>
+                        <TextBlock Grid.Row="2" Text="{Binding HistoryEmptyText}" Classes="git-empty-hint"
+                                   IsVisible="{Binding !HasHistoryCommits}" HorizontalAlignment="Center"
+                                   VerticalAlignment="Center" TextWrapping="Wrap" Margin="20" TextAlignment="Center"/>
+
+                        <StackPanel Grid.Row="3" Spacing="4">
+                            <controls:AppButton Classes="secondary compact" Command="{Binding LoadMoreHistoryCommand}"
+                                                Content="{loc:Loc git.load-more}" IsVisible="{Binding CanLoadMoreHistory}"
+                                                HorizontalAlignment="Center" Margin="0,4,0,4"/>
+                            <Border Classes="git-commit-files-box" IsVisible="{Binding HasSelectedCommit}">
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="{Binding CommitFilesHeaderText}" Classes="git-section-bar" Margin="10,0,10,2"/>
+                                    <ListBox x:Name="CommitFileList" Classes="git-change-list" MaxHeight="160"
+                                             ItemsSource="{Binding CommitFiles}" ItemTemplate="{StaticResource CommitFileTemplate}"
+                                             SelectedItem="{Binding SelectedCommitFile, Mode=TwoWay}"
+                                             AutomationProperties.Name="{loc:Loc gitw.commit-files-header}"/>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Docked compact commit area -->
+                    <Border Grid.Row="5" Classes="git-commit-box" IsVisible="{Binding IsChangesTab}">
+                        <StackPanel Spacing="8">
+                            <Border Classes="git-commit-input-wrap">
+                                <TextBox x:Name="CommitInput" Classes="multiline git-commit-input"
+                                         Height="60" Text="{Binding CommitMessage, Mode=TwoWay}"
+                                         PlaceholderText="{loc:Loc gitw.commit-placeholder}"
+                                         IsEnabled="{Binding !HasSelectedConflicts}"
+                                         KeyDown="OnCommitInputKeyDown"
+                                         AutomationProperties.Name="{loc:Loc gitw.commit-placeholder}"/>
+                            </Border>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                <controls:AppButton Classes="primary compact" Command="{Binding CommitCommand}"
+                                                    Content="{Binding CommitButtonText}" IsEnabled="{Binding CanCommit}"
+                                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"/>
+                                <controls:AppButton Grid.Column="1" Classes="secondary compact"
+                                                    Command="{Binding CommitAndPushCommand}"
+                                                    Content="{loc:Loc gitw.commit-push}" IsEnabled="{Binding CanCommit}"
+                                                    ToolTip.Tip="{loc:Loc gitw.commit-push-hint}"/>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </Border>
+
+            <GridSplitter x:Name="DiffSplitter" Grid.Column="3" Classes="git-splitter"
+                          ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"
+                          AutomationProperties.Name="{loc:Loc workspace.resize_columns}"/>
+
+            <!-- Right pane: Diff preview -->
+            <Grid x:Name="DiffPane" Grid.Column="4" RowDefinitions="Auto,Auto,*">
+                <!-- Sleek single-row diff header bar -->
+                <Border Grid.Row="0" Classes="git-diff-header">
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                        <controls:AppButton x:Name="BackToChangesButton" Grid.Column="0" Classes="ghost compact"
+                                            IsVisible="False" Click="OnBackToChangesClick">
+                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                <PathIcon Data="{x:Static icons:Icons.Back}" Width="12" Height="12"/>
+                                <TextBlock Text="{loc:Loc gitw.back-to-changes}"/>
+                            </StackPanel>
+                        </controls:AppButton>
+
+                        <Grid Grid.Column="1" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8"
+                              IsVisible="{Binding HasDiffSelection}" VerticalAlignment="Center">
+                            <Border Classes="git-status-badge"
+                                    Classes.added="{Binding DiffIsAdded}"
+                                    Classes.deleted="{Binding DiffIsDeleted}"
+                                    Classes.renamed="{Binding DiffIsRenamed}"
+                                    Classes.untracked="{Binding DiffIsUntracked}"
+                                    Classes.conflict="{Binding DiffIsConflicted}">
+                                <TextBlock Text="{Binding DiffStatusText}" Classes="git-status-text"
+                                           Classes.added="{Binding DiffIsAdded}"
+                                           Classes.deleted="{Binding DiffIsDeleted}"
+                                           Classes.renamed="{Binding DiffIsRenamed}"
+                                           Classes.untracked="{Binding DiffIsUntracked}"
+                                           Classes.conflict="{Binding DiffIsConflicted}"/>
+                            </Border>
+                            <TextBlock Grid.Column="1" Text="{Binding DiffPathText}" Classes="git-diff-path"
+                                       TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding DiffPathText}"/>
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6"
+                                        IsVisible="{Binding HasDiffStats}" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding DiffAddedText}" Classes="git-diff-added"/>
+                                <TextBlock Text="{Binding DiffRemovedText}" Classes="git-diff-removed"/>
+                            </StackPanel>
+                        </Grid>
+
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <Border Classes="segmented-control" IsVisible="{Binding HasDiffSelection}">
+                                <StackPanel Orientation="Horizontal">
+                                    <controls:AppButton Classes="segment-btn diff-mode" Classes.active="{Binding IsSplitDiff}"
+                                                        Content="{loc:Loc gitw.diff-split}"
+                                                        Command="{Binding SetDiffModeCommand}" CommandParameter="split"/>
+                                    <controls:AppButton Classes="segment-btn diff-mode" Classes.active="{Binding IsUnifiedDiff}"
+                                                        Content="{loc:Loc gitw.diff-unified}"
+                                                        Command="{Binding SetDiffModeCommand}" CommandParameter="unified"/>
+                                </StackPanel>
+                            </Border>
+                            <controls:AppButton x:Name="StageSelectedFileButton" Classes="secondary compact"
+                                                Content="{Binding StageSelectedFileButtonText}"
+                                                Click="OnStageSelectedFileClick"
+                                                IsVisible="{Binding CanStageSelectedFile}"/>
+                            <controls:AppButton Classes="ghost icon-action small"
+                                                Command="{Binding RevealSelectedFileCommand}"
+                                                IsVisible="{Binding HasDiffSelection}"
+                                                ToolTip.Tip="{loc:Loc gitw.show-in-files}"
+                                                AutomationProperties.Name="{loc:Loc gitw.show-in-files}">
+                                <PathIcon Data="{x:Static icons:Icons.Location}" Width="14" Height="14"/>
+                            </controls:AppButton>
+                            <controls:AppButton Classes="ghost compact"
+                                                Click="OnShowFileHistoryClick"
+                                                IsVisible="{Binding HasDiffSelection}"
+                                                ToolTip.Tip="{loc:Loc gitw.file-history-hint}">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <PathIcon Data="{x:Static icons:Icons.History}" Width="13" Height="13" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{loc:Loc gitw.file-history}" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </controls:AppButton>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <!-- Commit detail banner when viewing history -->
+                <Border Grid.Row="1" Classes="git-commit-banner" IsVisible="{Binding HasCommitBanner}">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding CommitBannerSubject}" Classes="git-commit-subject"
+                                       TextTrimming="CharacterEllipsis" MaxWidth="440"
+                                       ToolTip.Tip="{Binding CommitBannerSubject}"/>
+                            <TextBlock Text="{Binding CommitBannerDetail}" Classes="git-commit-meta"
+                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                        </StackPanel>
+                        <controls:AppButton Grid.Column="1" Classes="ghost compact" Click="OnCopyCommitHashClick"
+                                            ToolTip.Tip="{loc:Loc gitw.copy-hash}">
+                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                <TextBlock Text="{Binding CommitShortId}" Classes="git-commit-hash" VerticalAlignment="Center"/>
+                                <PathIcon Data="{x:Static icons:Icons.Copy}" Width="12" Height="12" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </controls:AppButton>
+                    </Grid>
+                </Border>
+
+                <!-- Diff content host -->
+                <Grid Grid.Row="2">
+                    <ContentControl x:Name="DiffHost" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+                    <Border Classes="git-diff-empty" IsVisible="{Binding !HasDiffSelection}">
+                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8" Margin="24">
+                            <Border Classes="git-empty-icon">
+                                <PathIcon Data="{x:Static icons:Icons.FileCode}" Width="22" Height="22"/>
+                            </Border>
+                            <TextBlock Text="{loc:Loc gitw.diff-empty-title}" Classes="git-clean-title" HorizontalAlignment="Center"/>
+                            <TextBlock Text="{loc:Loc gitw.diff-empty-desc}" Classes="git-clean-desc"
+                                       TextAlignment="Center" TextWrapping="Wrap" MaxWidth="340" HorizontalAlignment="Center"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Classes="git-diff-empty" IsVisible="{Binding HasDiffMessage}">
+                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6" Margin="24">
+                            <TextBlock Text="{Binding DiffMessage}" Classes="git-clean-desc"
+                                       TextAlignment="Center" TextWrapping="Wrap" MaxWidth="380" HorizontalAlignment="Center"/>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </Grid>
+        </Grid>
+
+        <!-- First-run empty state -->
+        <Border Grid.Row="0" Grid.RowSpan="2" Classes="git-empty" IsVisible="{Binding IsEmpty}" Margin="12,0,12,8">
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10" MaxWidth="420">
+                <Border Classes="git-empty-icon">
+                    <PathIcon Data="{x:Static icons:Icons.GitBranch}" Width="24" Height="24"/>
+                </Border>
+                <TextBlock Text="{loc:Loc gitw.empty-title}" Classes="git-empty-title" HorizontalAlignment="Center"/>
+                <TextBlock Text="{loc:Loc gitw.empty-desc}" Classes="git-empty-desc" TextAlignment="Center"
+                           TextWrapping="Wrap" HorizontalAlignment="Center"/>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="8" Margin="0,6,0,0">
+                    <controls:AppButton Classes="primary compact" Click="OnAddRepositoryClick"
+                                        Content="{loc:Loc gitw.scan}" ToolTip.Tip="{loc:Loc gitw.scan-hint}"/>
+                    <controls:AppButton Classes="secondary compact" Click="OnManualAddRepositoryClick"
+                                        Content="{loc:Loc gitw.add-manual}" ToolTip.Tip="{loc:Loc gitw.add-manual-hint}"/>
+                </StackPanel>
+            </StackPanel>
+        </Border>
+
+        <!-- Loading overlay -->
+        <Border Grid.Row="0" Grid.RowSpan="2" Classes="git-loading-overlay" IsVisible="{Binding IsLoading}">
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8">
+                <ProgressBar IsIndeterminate="True" Width="120" Height="2"/>
+                <TextBlock Text="{loc:Loc git.loading}" Classes="git-empty-desc" HorizontalAlignment="Center"/>
+            </StackPanel>
+        </Border>
+
+        <!-- Footer status bar -->
+        <Border Grid.Row="2" Classes="git-footer">
+            <Grid ColumnDefinitions="*,Auto,Auto" Margin="12,0" ColumnSpacing="14">
+                <TextBlock Text="{Binding FooterRepositoryText}" Classes="git-footer-text" VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis"/>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
+                            IsVisible="{Binding IsBusy}">
+                    <ProgressBar IsIndeterminate="True" Width="56" Height="2" VerticalAlignment="Center"/>
+                    <TextBlock Text="{Binding BusyText}" Classes="git-footer-text" VerticalAlignment="Center"/>
+                    <controls:AppButton Classes="ghost compact" Content="{loc:Loc gitw.cancel}"
+                                        Command="{Binding CancelPullAllCommand}" IsVisible="{Binding IsPullingAll}"/>
+                </StackPanel>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <Ellipse Width="6" Height="6" VerticalAlignment="Center"
+                             Fill="{DynamicResource SuccessBrush}" IsVisible="{Binding IsGitAvailable}"/>
+                    <Ellipse Width="6" Height="6" VerticalAlignment="Center"
+                             Fill="{DynamicResource DangerBrush}" IsVisible="{Binding !IsGitAvailable}"/>
+                    <TextBlock Text="{Binding FooterGitText}" Classes="git-footer-text" VerticalAlignment="Center"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

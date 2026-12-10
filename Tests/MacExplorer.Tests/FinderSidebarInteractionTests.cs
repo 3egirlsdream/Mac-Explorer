@@ -115,6 +115,33 @@ public sealed class FinderSidebarInteractionTests
         }
     }
 
+    [AvaloniaFact(Explicit = true)]
+    public void SidebarToggleStaysVisibleAndCenteredInRail()
+    {
+        var sidebar = new FinderSidebarView();
+        AddApplicationStyles(sidebar);
+        var window = new Window { Width = 48, Height = 700, Content = sidebar };
+        try
+        {
+            window.Show();
+            var toggle = sidebar.FindControl<Button>("SidebarToggleButton")!;
+            Assert.True(toggle.IsVisible);
+
+            sidebar.SetRailMode(true);
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(toggle.IsVisible);
+            Assert.Contains("expand", toggle.Classes);
+
+            var center = toggle.TranslatePoint(new Point(toggle.Bounds.Width / 2, 0), window);
+            Assert.NotNull(center);
+            Assert.Equal(window.Width / 2, center.Value.X, 1);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
     private static void MoveToEmptyHeaderSpace(Window window, Grid header)
     {
         var point = header.TranslatePoint(

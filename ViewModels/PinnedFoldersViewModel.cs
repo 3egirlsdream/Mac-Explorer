@@ -38,17 +38,61 @@ public partial class PinnedFoldersViewModel : ObservableObject, IDisposable
         var version = Interlocked.Increment(ref _loadVersion);
         var pins = await _pinnedFolderService.GetAllAsync();
         var groups = await _pinnedFolderService.GetGroupsAsync();
+        var hideDotFolders = _settingsService?.Get<bool>("HideDotFolders", true) ?? true;
+        var canExpandByPath = await Task.Run(() =>
+        {
+            var map = new Dictionary<string, bool>(StringComparer.Ordinal);
+            foreach (var pin in pins)
+            {
+                if (map.ContainsKey(pin.FolderPath)) continue;
+                map[pin.FolderPath] = pin.FolderPath.StartsWith("/Volumes/", StringComparison.Ordinal)
+                    ? true
+                    : SidebarFolderTreeNode.HasAnySubdirectory(pin.FolderPath, hideDotFolders);
+            }
+            return map;
+        });
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
             if (_disposed || version != Volatile.Read(ref _loadVersion)) return;
-            AllPinnedFolders = pins;
-            PinnedFolders = new ObservableCollection<PinnedFolder>(pins.Where(pin => pin.GroupId == 0));
+            var previousPins = AllPinnedFolders
+                .GroupBy(pin => (pin.GroupId, pin.FolderPath))
+                .ToDictionary(group => group.Key, group => group.First());
+            var resolvedPins = new List<PinnedFolder>(pins.Count);
+            foreach (var pin in pins)
+            {
+                if (previousPins.TryGetValue((pin.GroupId, pin.FolderPath), out var existing))
+                {
+                    if (existing.Id == pin.Id
+                        && string.Equals(existing.DisplayName, pin.DisplayName, StringComparison.Ordinal)
+                        && existing.SortOrder == pin.SortOrder)
+                    {
+                        if (!existing.HasLoadedChildren && !existing.IsExpanded && !existing.IsLoading
+                            && canExpandByPath.TryGetValue(pin.FolderPath, out var existingCanExpand))
+                        {
+                            existing.CanExpand = existingCanExpand;
+                        }
+                        resolvedPins.Add(existing);
+                        continue;
+                    }
+                    if (existing.HasLoadedChildren || existing.IsExpanded)
+                        pin.CopyTreeStateFrom(existing);
+                }
+                if (!pin.HasLoadedChildren && !pin.IsExpanded
+                    && canExpandByPath.TryGetValue(pin.FolderPath, out var canExpand))
+                {
+                    pin.CanExpand = canExpand;
+                }
+                resolvedPins.Add(pin);
+            }
+            AllPinnedFolders = resolvedPins;
+            PinnedFolders = new ObservableCollection<PinnedFolder>(resolvedPins.Where(pin => pin.GroupId == 0));
             var previous = CustomGroups.ToDictionary(group => group.Id);
             CustomGroups = groups.Select(group => new PinnedFolderGroup
             {
                 Id = group.Id,
                 Name = group.Name,
-                Folders = pins.Where(pin => pin.GroupId == group.Id).ToArray(),
+                SortOrder = group.SortOrder,
+                Folders = resolvedPins.Where(pin => pin.GroupId == group.Id).ToArray(),
                 IsCollapsed = _settingsService?.Get(CollapsedSettingPrefix + group.Id, false)
                     ?? previous.GetValueOrDefault(group.Id)?.IsCollapsed ?? false
             }).ToArray();
@@ -124,6 +168,9 @@ public partial class PinnedFoldersViewModel : ObservableObject, IDisposable
 
     public Task MovePinnedFolderAsync(PinnedFolder pin, int targetGroupId, int? anchorId, bool afterAnchor)
         => _pinnedFolderService?.MoveAsync(pin.Id, pin.GroupId, targetGroupId, anchorId, afterAnchor) ?? Task.CompletedTask;
+
+    public Task MoveGroupAsync(int groupId, int? anchorGroupId, bool afterAnchor)
+        => _pinnedFolderService?.MoveGroupAsync(groupId, anchorGroupId, afterAnchor) ?? Task.CompletedTask;
 
     public Task ReorderPinnedFolderAsync(string sourcePath, string targetPath)
     {

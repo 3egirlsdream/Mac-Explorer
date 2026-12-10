@@ -37,10 +37,10 @@ public sealed class GitMenuTests : FileListViewModelTestBase
         Assert.Same(menu, Assert.Single(completed, a => a.Tag == "git-menu"));
         Assert.Empty(git.LastPaths);
         var commands = await menu.LoadSubItemsAsync!(CancellationToken.None, _ => { });
-        Assert.Equal(10, commands.Count);
+        Assert.Equal(12, commands.Count);
         Assert.All(commands.Take(2), a => Assert.True(a.IsEnabled));
         Assert.Equal(new[] { entry.FullPath }, git.LastPaths);
-        Assert.All(new[] { 2, 4, 5, 6, 8, 9 }, i => Assert.NotEmpty(commands[i].IconSvg));
+        Assert.All(new[] { 2, 4, 5, 6, 8, 9, 11 }, i => Assert.NotEmpty(commands[i].IconSvg));
         git.Changes = [new("a.txt", '?', '?')];
         var refreshed = await menu.LoadSubItemsAsync!(CancellationToken.None, _ => { });
         Assert.Equal(LocalizationText.Get("git.add"), refreshed[4].Label);

@@ -46,6 +46,55 @@ public sealed class ExplorerWorkspaceViewTests
         window.Close();
     }
 
+    [AvaloniaFact(Explicit = true)]
+    public async Task WideWorkspaceKeepsSidebarToggleVisibleAndCollapsesToRail()
+    {
+        using var theme = new FastListTestTheme();
+        using var workspace = new ExplorerWorkspaceView();
+        var window = new Window { Width = 1280, Height = 800, Content = workspace };
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+
+            var splitView = workspace.FindControl<SplitView>("SidebarSplitView")!;
+            var sidebar = workspace.FindControl<FinderSidebarView>("SidebarControl")!;
+            var toggle = sidebar.FindControl<Button>("SidebarToggleButton")!;
+            var materialHost = workspace.FindControl<Grid>("SidebarMaterialHost")!;
+            Assert.False(workspace.IsCompact);
+            Assert.Equal(48, splitView.CompactPaneLength);
+            Assert.True(toggle.IsVisible);
+            Assert.Equal(new Thickness(4, 4, 8, 4), materialHost.Margin);
+
+            workspace.ToggleSidebar();
+            await WaitForSidebarTransitionAsync();
+            Assert.False(splitView.IsPaneOpen);
+            Assert.True(sidebar.IsRailMode);
+            Assert.True(toggle.IsVisible);
+            // Manual collapse must look exactly like the narrow-window rail.
+            Assert.Equal(new Thickness(0, 4, 0, 4), materialHost.Margin);
+            Assert.Equal(48, sidebar.Bounds.Width, 1);
+
+            workspace.ToggleSidebar();
+            await WaitForSidebarTransitionAsync();
+            Assert.True(splitView.IsPaneOpen);
+            Assert.False(sidebar.IsRailMode);
+            Assert.Equal(new Thickness(4, 4, 8, 4), materialHost.Margin);
+        }
+        finally
+        {
+            window.Close();
+        }
+
+        static async Task WaitForSidebarTransitionAsync()
+        {
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+            await Task.Delay(300, TestContext.Current.CancellationToken);
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+            Dispatcher.UIThread.RunJobs();
+        }
+    }
+
     [AvaloniaTheory(Explicit = true)]
     [InlineData(1000, false, true)]
     [InlineData(1280, false, false)]
@@ -101,7 +150,7 @@ public sealed class ExplorerWorkspaceViewTests
         var originalVolumeWidth = volumeItem.Width;
         var originalVolumeMargin = volumeItem.Margin;
         var originalVolumeContentAlignment = Assert.IsType<StackPanel>(volumeItem.Child).HorizontalAlignment;
-        Assert.Equal(SplitViewDisplayMode.Inline, splitView.DisplayMode);
+        Assert.Equal(SplitViewDisplayMode.CompactInline, splitView.DisplayMode);
         Assert.Equal(240, splitView.OpenPaneLength);
         Assert.True(splitView.IsPaneOpen);
 
@@ -137,7 +186,7 @@ public sealed class ExplorerWorkspaceViewTests
 
         window.Width = 1280;
         Dispatcher.UIThread.RunJobs();
-        Assert.Equal(SplitViewDisplayMode.Inline, splitView.DisplayMode);
+        Assert.Equal(SplitViewDisplayMode.CompactInline, splitView.DisplayMode);
         Assert.Equal(240, splitView.OpenPaneLength);
         Assert.True(splitView.IsPaneOpen);
         Assert.Same(sidebar, workspace.FindControl<FinderSidebarView>("SidebarControl"));

@@ -150,7 +150,7 @@ ExplorerWorkspaceView
 | `IsLivePreviewEnabled` | `StyledProperty<bool>` | 仅活动且可见的工作区为 `true` |
 | `WorkspaceActivated` | `event Action<ExplorerTabViewModel>` | 根控件通过 Tunnel 指针事件或 `GotFocus` 通知窗格激活 |
 | `FocusPathInput()` | 方法 | 供 `⌘L` 转发到当前工作区面包屑输入 |
-| `ToggleSidebar()` | 方法 | 供仍由窗口捕获的侧栏快捷键切换活动工作区的精简 Overlay；普通模式保持 Inline 打开 |
+| `ToggleSidebar()` | 方法 | 切换活动工作区的侧栏；普通模式收起为 48 DIP 图标栏，精简模式切换 Overlay 或图标栏 |
 | `TogglePageSearch()` | 方法 | 展开或收起活动工作区的页面内搜索，不触发全局搜索 |
 | `ToggleToolbarMenu(ToolbarMenuKind kind)` | 方法 | 必须保留窗口入口时，打开活动工作区对应的视图/排序/更多菜单 |
 | `ToggleInfoPanel()` | 方法 | 切换活动标签的 `IsInfoPanelVisible`，实时加载仍由预览协调器门控 |
@@ -192,9 +192,9 @@ internal static ResponsiveWorkspaceLayout Resolve(
 | 参数 | 普通模式 | 精简模式 |
 |---|---|---|
 | 触发条件 | `!ForceCompact && width >= 1180` | `ForceCompact || width < 1180` |
-| 侧栏模式 | `Inline` | `CompactOverlay` |
+| 侧栏模式 | `CompactInline` | `CompactOverlay` |
 | 侧栏展开宽度 | 260 | 220 |
-| 侧栏紧凑宽度 | 0 | 48 |
+| 侧栏紧凑宽度 | 48 | 48 |
 | 信息面板模式 | `Inline` | `Overlay` |
 
 任何 `PaneCount > 1` 的布局都必须给每个可见工作区设置 `ForceCompact=true`，包括上下分屏。这样上下分屏即使宽度充足，也与其他多窗格布局保持相同的精简交互。
@@ -205,7 +205,7 @@ internal static ResponsiveWorkspaceLayout Resolve(
 
 使用一个 `SplitView` 和一个 `FinderSidebarView`：
 
-- 普通模式：`DisplayMode=Inline`、`IsPaneOpen=true`、宽度 260。
+- 普通模式：`DisplayMode=CompactInline`、`IsPaneOpen=true`、宽度 260；收起后保留 48 DIP 图标栏。
 - 精简模式：`DisplayMode=CompactOverlay`、`CompactPaneLength=48`、`OpenPaneLength=220`。
 - 48 DIP 窄栏仅显示主导航图标和当前选中状态；隐藏分组标题、文字标签、辅助信息和编辑入口。
 - 点击窄栏导航图标直接导航；点击侧栏展开按钮后，以 220 DIP Overlay 展示完整的同一个 `FinderSidebarView`。
@@ -217,10 +217,12 @@ internal static ResponsiveWorkspaceLayout Resolve(
 
 | 转换 | 侧栏结果 |
 |---|---|
-| 初次进入普通模式 | `IsPaneOpen=true`，260 DIP Inline |
+| 初次进入普通模式 | `IsPaneOpen=true`，260 DIP CompactInline |
+| 普通模式手动收起 | `IsPaneOpen=false`，保留 48 DIP 图标栏 |
+| 普通模式手动展开 | `IsPaneOpen=true`，恢复原展开宽度 |
 | 普通 → 精简 | 先关闭 Pane，再切换 `CompactOverlay`，最终只保留 48 DIP 图标栏 |
 | 精简模式中手动展开 | `IsPaneOpen=true`，220 DIP 覆盖显示；文件列表不重新测量 |
-| 精简 → 普通 | 关闭精简 Overlay，切换 `Inline` 后设置 `IsPaneOpen=true` |
+| 精简 → 普通 | 关闭精简 Overlay，切换 `CompactInline` 后设置 `IsPaneOpen=true` |
 | 工作区失活或离开槽位 | 关闭精简 Overlay；重新激活时保持 48 DIP 收起状态 |
 
 精简模式的 Overlay 展开状态是瞬态 UI 状态，不跨模式、不跨标签可见周期持久化。当前 `_isSidebarCollapsed` 只是旧窗口精简布局的运行时状态，不是应用级设置；迁移后删除该字段，由每个工作区的 `SplitView.IsPaneOpen` 取代。现有 `sidebar_show_*` 设置仅控制侧栏条目是否显示，继续在普通与精简模式的同一个 `FinderSidebarView` 上生效，不控制整个 Pane 的开闭。

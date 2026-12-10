@@ -174,6 +174,7 @@ internal sealed class ShortcutService : IShortcutService, IDisposable
                 new[] { new ShortcutBinding(key, mods) }.Concat(aliases).ToArray()));
         Add(ShortcutIds.PageSearch, "页面搜索", "搜索与页签", browser, Key.F);
         Add(ShortcutIds.GlobalSearch, "全局搜索", "搜索与页签", browser, Key.K, cmd, new ShortcutBinding(Key.F, cmd | shift));
+        Add(ShortcutIds.GitWorkspace, "Git 工作台", "搜索与页签", browser, Key.G, cmd | shift);
         Add(ShortcutIds.NewTab, "新建页签", "搜索与页签", browser, Key.T);
         Add(ShortcutIds.CloseTab, "关闭页签", "搜索与页签", browser, Key.W);
         Add(ShortcutIds.PathInput, "编辑路径", "导航", browser, Key.L);
@@ -207,6 +208,13 @@ internal sealed class ShortcutService : IShortcutService, IDisposable
         Fixed("fixed.up", "上级目录", "固定操作", browser, "文件列表", new ShortcutBinding(Key.Back, 0));
         Fixed("fixed.selection", "移动选择／焦点", "固定操作", ShortcutScope.All, "列表与控件", new ShortcutBinding(Key.Up, 0), new ShortcutBinding(Key.Down, 0), new ShortcutBinding(Key.Left, 0), new ShortcutBinding(Key.Right, 0));
         Fixed("fixed.escape", "关闭弹层／取消", "固定操作", ShortcutScope.All, "当前窗口", new ShortcutBinding(Key.Escape, 0));
+        Fixed(ShortcutIds.GitChanges, "切换到变更", "固定操作", ShortcutScope.Git, "Git 工作台", new ShortcutBinding(Key.D1, cmd));
+        Fixed(ShortcutIds.GitHistory, "切换到历史", "固定操作", ShortcutScope.Git, "Git 工作台", new ShortcutBinding(Key.D2, cmd));
+        Fixed(ShortcutIds.GitPull, "拉取当前仓库", "固定操作", ShortcutScope.Git, "Git 工作台", new ShortcutBinding(Key.P, cmd | shift));
+        Fixed(ShortcutIds.GitPush, "推送当前仓库", "固定操作", ShortcutScope.Git, "Git 工作台", new ShortcutBinding(Key.U, cmd | shift));
+        Fixed(ShortcutIds.GitRefresh, "刷新仓库状态", "固定操作", ShortcutScope.Git, "Git 工作台", new ShortcutBinding(Key.R, cmd));
+        Fixed(ShortcutIds.GitStage, "暂存／取消暂存", "固定操作", ShortcutScope.Git, "Git 工作台", new ShortcutBinding(Key.Space, 0));
+        Fixed(ShortcutIds.GitCommit, "提交", "固定操作", ShortcutScope.Git, "Git 工作台", new ShortcutBinding(Key.Enter, cmd));
         Fixed("native.hide", "隐藏应用", "窗口", ShortcutScope.All, "macOS", new ShortcutBinding(Key.H, cmd));
         Fixed("native.hide-others", "隐藏其他应用", "窗口", ShortcutScope.All, "macOS", new ShortcutBinding(Key.Q, cmd | KeyModifiers.Alt));
         Fixed("native.quit", "退出应用", "窗口", ShortcutScope.All, "macOS", new ShortcutBinding(Key.Q, cmd));

@@ -27,6 +27,9 @@
         <Style Selector="local|ExplorerWorkspaceView:compact Grid#SidebarMaterialHost">
             <Setter Property="Margin" Value="0,4,0,4"/>
         </Style>
+        <Style Selector="local|ExplorerWorkspaceView:sidebar-rail Grid#SidebarMaterialHost">
+            <Setter Property="Margin" Value="0,4,0,4"/>
+        </Style>
         <Style Selector="Border.workspace-surface.split SplitView#SidebarSplitView">
             <Setter Property="Margin" Value="4,0,0,0"/>
         </Style>
@@ -78,9 +81,9 @@
                    PanePlacement="Left"
                    PaneBackground="Transparent"
                    IsPaneOpen="True"
-                   DisplayMode="Inline"
+                   DisplayMode="CompactInline"
                    OpenPaneLength="240"
-                   CompactPaneLength="0">
+                   CompactPaneLength="48">
             <SplitView.Pane>
               <Grid x:Name="SidebarPane" ClipToBounds="False">
                 <Grid x:Name="SidebarMaterialHost" ClipToBounds="False">
@@ -143,6 +146,23 @@
                                                      HorizontalAlignment="Stretch"
                                                      VerticalAlignment="Center"/>
 
+                                <StackPanel Grid.Column="2" x:Name="GitPageActions" Orientation="Horizontal" Spacing="6"
+                                            VerticalAlignment="Center" IsVisible="{Binding FileList.IsGitWorkspacePage}">
+                                    <controls:AppButton Classes="secondary compact" Click="OnGitPullAll"
+                                                        ToolTip.Tip="{loc:Loc gitw.pull-all-hint}">
+                                        <StackPanel Orientation="Horizontal" Spacing="5">
+                                            <PathIcon Data="{x:Static icons:Icons.Down}" Width="12" Height="12" VerticalAlignment="Center"/>
+                                            <TextBlock Text="{loc:Loc gitw.pull-all}" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </controls:AppButton>
+                                    <controls:AppButton Classes="secondary compact" Click="OnGitAddRepository"
+                                                        ToolTip.Tip="{loc:Loc gitw.add-hint}">
+                                        <StackPanel Orientation="Horizontal" Spacing="5">
+                                            <PathIcon Data="{x:Static icons:Icons.Plus}" Width="12" Height="12" VerticalAlignment="Center"/>
+                                            <TextBlock Text="{loc:Loc gitw.add}" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </controls:AppButton>
+                                </StackPanel>
                                 <controls:AppButton Grid.Column="2" x:Name="ConnectServerButton" Classes="workspace-nav-button" VerticalAlignment="Center"
                                         IsVisible="{Binding FileList.IsNetworkPage}" Click="OnConnectNetworkServer"
                                         ToolTip.Tip="{loc:Loc network.connect}" AutomationProperties.Name="{loc:Loc network.connect}">
@@ -250,6 +270,8 @@
                                             <ContentControl x:Name="NetworkViewHost" DataContext="{Binding FileList}" IsVisible="False"
                                                             HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
                                             <ContentControl x:Name="DiskManagementViewHost" IsVisible="False"
+                                                            HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+                                            <ContentControl x:Name="GitWorkspaceViewHost" IsVisible="False"
                                                             HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
                                             <ContentControl x:Name="AiViewHost" DataContext="{Binding FileList}" IsVisible="False"
                                                             HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>

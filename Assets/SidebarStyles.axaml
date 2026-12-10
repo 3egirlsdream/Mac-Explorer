@@ -1,6 +1,6 @@
 <Styles xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <!-- ═══ Sidebar Styles ═══ -->
+    <!-- ═══ Sidebar Styles (Scheme A — macOS Semantic Tinted + #59DBFE Brand) ═══ -->
     <Style Selector="Border.finder-sidebar">
         <Setter Property="Background" Value="Transparent"/>
         <Setter Property="BorderThickness" Value="0"/>
@@ -14,7 +14,7 @@
     <Style Selector="ListBox.sidebar ListBoxItem">
         <Setter Property="Padding" Value="10,3"/>
         <Setter Property="FontFamily" Value="{StaticResource FontFamilySidebar}"/>
-        <Setter Property="FontSize" Value="{DynamicResource FontSizeBodyLarge}"/>
+        <Setter Property="FontSize" Value="{DynamicResource FontSizeBody}"/>
         <Setter Property="FontWeight" Value="{StaticResource FontWeightRegular}"/>
         <Setter Property="CornerRadius" Value="{DynamicResource InteractionCornerRadius}"/>
         <Setter Property="Margin" Value="4,1"/>
@@ -31,33 +31,30 @@
         <Setter Property="CornerRadius" Value="{DynamicResource InteractionCornerRadius}"/>
     </Style>
 
+    <!-- Section title: unified left baseline with sidebar items (Margin 4 + Padding 10 = 14px) -->
     <Style Selector="TextBlock.sidebar-section-title">
         <Setter Property="FontFamily" Value="{StaticResource FontFamilySidebar}"/>
         <Setter Property="FontSize" Value="{DynamicResource FontSizeCaption}"/>
-        <Setter Property="FontWeight" Value="{StaticResource FontWeightMedium}"/>
+        <Setter Property="FontWeight" Value="{StaticResource FontWeightSemibold}"/>
         <Setter Property="LineHeight" Value="{DynamicResource LineHeightCaption}"/>
-        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
-        <Setter Property="Padding" Value="18,4,18,4"/>
-        <Setter Property="Margin" Value="0,0,0,2"/>
-    </Style>
-
-    <!-- Collapsible section title -->
-    <Style Selector="TextBlock.sidebar-section-title-collapsible">
-        <Setter Property="FontFamily" Value="{StaticResource FontFamilySidebar}"/>
-        <Setter Property="FontSize" Value="{DynamicResource FontSizeCaption}"/>
-        <Setter Property="FontWeight" Value="{StaticResource FontWeightMedium}"/>
-        <Setter Property="LineHeight" Value="{DynamicResource LineHeightCaption}"/>
-        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
-        <Setter Property="Padding" Value="18,4,18,4"/>
-        <Setter Property="Margin" Value="0,8,0,2"/>
-        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="LetterSpacing" Value="0.33"/>
+        <Setter Property="Foreground" Value="{DynamicResource SidebarSectionTitleBrush}"/>
+        <Setter Property="Padding" Value="0"/>
+        <Setter Property="Margin" Value="0"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
     </Style>
 
     <!-- Collapse chevron -->
     <Style Selector="PathIcon.sidebar-collapse-icon">
         <Setter Property="Width" Value="10"/>
         <Setter Property="Height" Value="10"/>
-        <Setter Property="Foreground" Value="{DynamicResource TextSubtleBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource SidebarChevronBrush}"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="Transitions">
+            <Transitions>
+                <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.16"/>
+            </Transitions>
+        </Setter>
     </Style>
 
     <Style Selector="PathIcon.sidebar-collapse-icon.expanded">
@@ -67,12 +64,66 @@
     <Style Selector="Grid.sidebar-section-header">
         <Setter Property="Background" Value="Transparent"/>
         <Setter Property="HorizontalAlignment" Value="Stretch"/>
+        <Setter Property="MinHeight" Value="24"/>
+        <Setter Property="Margin" Value="4,12,4,2"/>
         <Setter Property="Cursor" Value="Hand"/>
+    </Style>
+
+    <Style Selector="Grid.sidebar-section-header.sidebar-section-header-first">
+        <Setter Property="Margin" Value="4,2,4,2"/>
+    </Style>
+
+    <Style Selector="Grid.sidebar-section-header > Border.sidebar-section-header-bg">
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="CornerRadius" Value="7"/>
+        <Setter Property="Padding" Value="10,3,8,3"/>
+        <Setter Property="MinHeight" Value="24"/>
+    </Style>
+
+    <Style Selector="Grid.sidebar-section-header:pointerover > Border.sidebar-section-header-bg">
+        <Setter Property="Background" Value="{DynamicResource SidebarHoverBrush}"/>
+        <Setter Property="BoxShadow" Value="{DynamicResource SidebarHoverOutline}"/>
     </Style>
 
     <Style Selector="Grid.sidebar-section-header PathIcon.sidebar-header-reveal">
         <Setter Property="Opacity" Value="0.65"/>
         <Setter Property="IsHitTestVisible" Value="False"/>
+    </Style>
+
+    <Style Selector="Grid.sidebar-section-header:pointerover PathIcon.sidebar-header-reveal">
+        <Setter Property="Opacity" Value="1"/>
+    </Style>
+
+    <!-- Count pill badge shown on collapsed sections and custom groups -->
+    <Style Selector="Border.sidebar-count-pill">
+        <Setter Property="Background" Value="{DynamicResource SidebarCountBadgeBg}"/>
+        <Setter Property="CornerRadius" Value="999"/>
+        <Setter Property="Padding" Value="6,1"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="Margin" Value="0,0,5,0"/>
+    </Style>
+
+    <Style Selector="Border.sidebar-count-pill TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource FontFamilySidebar}"/>
+        <Setter Property="FontSize" Value="10"/>
+        <Setter Property="FontWeight" Value="{StaticResource FontWeightSemibold}"/>
+        <Setter Property="LineHeight" Value="14"/>
+        <Setter Property="Foreground" Value="{DynamicResource SidebarCountBadgeFg}"/>
+    </Style>
+
+    <!-- Subtle indented divider inside Favorites before Pinned Folders -->
+    <Style Selector="Border.sidebar-divider">
+        <Setter Property="Height" Value="1"/>
+        <Setter Property="Background" Value="{DynamicResource SidebarDividerBrush}"/>
+        <Setter Property="Margin" Value="14,6,14,6"/>
+    </Style>
+
+    <!-- Footer anchor container above Settings -->
+    <Style Selector="Border.sidebar-footer">
+        <Setter Property="BorderThickness" Value="0,1,0,0"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource SidebarDividerBrush}"/>
+        <Setter Property="Background" Value="{DynamicResource SidebarFooterBrush}"/>
+        <Setter Property="Padding" Value="4,6,4,6"/>
     </Style>
 
     <Style Selector="ItemsControl.sidebar-items">
@@ -109,14 +160,15 @@
     <Style Selector="Border.sidebar-item TextBlock">
         <Setter Property="VerticalAlignment" Value="Center"/>
         <Setter Property="FontFamily" Value="{StaticResource FontFamilySidebar}"/>
-        <Setter Property="FontSize" Value="{DynamicResource FontSizeBodyLarge}"/>
+        <Setter Property="FontSize" Value="{DynamicResource FontSizeBody}"/>
         <Setter Property="FontWeight" Value="{StaticResource FontWeightRegular}"/>
-        <Setter Property="LineHeight" Value="{DynamicResource LineHeightBodyLarge}"/>
+        <Setter Property="LineHeight" Value="{DynamicResource LineHeightBody}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
     </Style>
 
     <Style Selector="Border.sidebar-item TextBlock.sidebar-secondary-text">
-        <Setter Property="FontSize" Value="{DynamicResource FontSizeBody}"/>
-        <Setter Property="LineHeight" Value="{DynamicResource LineHeightBody}"/>
+        <Setter Property="FontSize" Value="{DynamicResource FontSizeCaption}"/>
+        <Setter Property="LineHeight" Value="{DynamicResource LineHeightCaption}"/>
     </Style>
 
     <Style Selector="TextBox.tag-name-editor">
@@ -124,15 +176,111 @@
         <Setter Property="FontWeight" Value="{StaticResource FontWeightRegular}"/>
     </Style>
 
+    <!-- Keep original hover & selected styles unchanged -->
     <Style Selector="Border.sidebar-item:pointerover">
         <Setter Property="Background" Value="{DynamicResource SidebarHoverBrush}"/>
     </Style>
 
-    <Style Selector="Grid.sidebar-section-header:pointerover PathIcon.sidebar-header-reveal">
-        <Setter Property="Opacity" Value="1"/>
-    </Style>
-
     <Style Selector="Border.sidebar-item.active">
         <Setter Property="Background" Value="{DynamicResource InteractionSelectedBrush}"/>
+    </Style>
+
+    <!-- Semantic icon colors (Scheme A) -->
+    <Style Selector="PathIcon.sidebar-icon">
+        <Setter Property="Width" Value="16"/>
+        <Setter Property="Height" Value="16"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+    </Style>
+    <Style Selector="PathIcon.sidebar-icon-home">
+        <Setter Property="Foreground" Value="#3B82F6"/>
+    </Style>
+    <Style Selector="PathIcon.sidebar-icon-desktop">
+        <Setter Property="Foreground" Value="#0EA5E9"/>
+    </Style>
+    <Style Selector="PathIcon.sidebar-icon-documents">
+        <Setter Property="Foreground" Value="#6366F1"/>
+    </Style>
+    <Style Selector="PathIcon.sidebar-icon-downloads">
+        <Setter Property="Foreground" Value="#10B981"/>
+    </Style>
+    <Style Selector="PathIcon.sidebar-icon-pictures">
+        <Setter Property="Foreground" Value="#F59E0B"/>
+    </Style>
+    <Style Selector="PathIcon.sidebar-icon-music">
+        <Setter Property="Foreground" Value="#EC4899"/>
+    </Style>
+    <Style Selector="PathIcon.sidebar-icon-volume">
+        <Setter Property="Foreground" Value="{DynamicResource SidebarIconVolumeBrush}"/>
+    </Style>
+    <Style Selector="PathIcon.sidebar-icon-network">
+        <Setter Property="Foreground" Value="#0EA5E9"/>
+    </Style>
+    <Style Selector="PathIcon.sidebar-icon-git">
+        <Setter Property="Foreground" Value="{DynamicResource SidebarIconGitBrush}"/>
+    </Style>
+    <Style Selector="PathIcon.sidebar-icon-apps">
+        <Setter Property="Foreground" Value="#8B5CF6"/>
+    </Style>
+    <Style Selector="PathIcon.sidebar-icon-trash">
+        <Setter Property="Foreground" Value="#94A3B8"/>
+    </Style>
+    <Style Selector="PathIcon.sidebar-icon-mount">
+        <Setter Property="Foreground" Value="#14B8A6"/>
+    </Style>
+    <Style Selector="PathIcon.sidebar-icon-ai">
+        <Setter Property="Foreground" Value="{DynamicResource SidebarIconAiBrush}"/>
+    </Style>
+    <Style Selector="PathIcon.sidebar-icon-settings">
+        <Setter Property="Foreground" Value="{DynamicResource SidebarIconSettingsBrush}"/>
+    </Style>
+    <Style Selector="PathIcon.sidebar-icon-folder">
+        <Setter Property="Foreground" Value="{DynamicResource SidebarBrandFolderBrush}"/>
+    </Style>
+
+    <!-- Folder tree expand chevron (clickable Border, not Button, to preserve Unpin Button selector) -->
+    <Style Selector="Border.sidebar-tree-chevron">
+        <Setter Property="Width" Value="16"/>
+        <Setter Property="Height" Value="18"/>
+        <Setter Property="CornerRadius" Value="4"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="HorizontalAlignment" Value="Center"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Margin" Value="-4,0,2,0"/>
+    </Style>
+
+    <Style Selector="Border.sidebar-tree-chevron:pointerover">
+        <Setter Property="Background" Value="Transparent"/>
+    </Style>
+
+    <Style Selector="Border.sidebar-tree-chevron PathIcon">
+        <Setter Property="Width" Value="9"/>
+        <Setter Property="Height" Value="9"/>
+        <Setter Property="Foreground" Value="{DynamicResource SidebarChevronBrush}"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="HorizontalAlignment" Value="Center"/>
+        <Setter Property="Transitions">
+            <Transitions>
+                <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.14"/>
+            </Transitions>
+        </Setter>
+    </Style>
+
+    <Style Selector="Border.sidebar-tree-chevron:pointerover PathIcon">
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+    </Style>
+
+    <Style Selector="Border.sidebar-tree-chevron.expanded PathIcon">
+        <Setter Property="RenderTransform" Value="rotate(0.25turn)"/>
+    </Style>
+
+    <!-- Folder tree child row -->
+    <Style Selector="Border.sidebar-tree-row">
+        <Setter Property="MinHeight" Value="26"/>
+        <Setter Property="Margin" Value="4,0.5"/>
+    </Style>
+
+    <Style Selector="Border.sidebar-tree-row TextBlock">
+        <Setter Property="FontSize" Value="12.5"/>
     </Style>
 </Styles>

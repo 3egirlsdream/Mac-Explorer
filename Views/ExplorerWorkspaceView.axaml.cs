@@ -52,6 +52,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
     private double _sidebarResizeStartWidth;
     private int _sidebarWidth;
     private int? _sidebarDragWidth;
+    private bool _appliedForceCompact;
 
     public event Action<ExplorerTabViewModel>? WorkspaceActivated;
 
@@ -67,7 +68,8 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
             if (change.Property != SplitView.IsPaneOpenProperty) return;
             var open = SidebarSplitView.IsPaneOpen;
             if (!open) FinishSidebarResize();
-            SidebarControl.SetRailMode(IsCompact && !open);
+            PseudoClasses.Set(":sidebar-rail", !open);
+            SidebarControl.SetRailMode(!open);
         };
         SidebarControl.SidebarToggleRequested += ToggleSidebar;
         ThumbnailZoomSlider.ValueChanged += OnThumbnailZoomValueChanged;
@@ -151,6 +153,20 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         }
     }
 
+    private GitWorkspaceView? _gitWorkspace;
+    private GitWorkspaceView GitWorkspaceControl
+    {
+        get
+        {
+            if (_gitWorkspace != null) return _gitWorkspace;
+            _gitWorkspace = LoadPage<GitWorkspaceView>(GitWorkspaceViewHost, "GitWorkspaceControl");
+            _gitWorkspace.OpenDirectory = path => TopLevel.GetTopLevel(this) is MainWindow window
+                ? window.OpenNewTabAsync(path) : _tab?.FileList.NavigateToAsync(path) ?? Task.CompletedTask;
+            _gitWorkspace.ViewModel.ActiveRepositoryNameChanged += OnGitActiveRepositoryChanged;
+            return _gitWorkspace;
+        }
+    }
+
     private static T LoadPage<T>(ContentControl host, string name) where T : Control, new()
     {
         if (host.Content is T page) return page;
@@ -200,6 +216,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
             _tab.PropertyChanged -= OnTabPropertyChanged;
             _tab.FileList.PropertyChanged -= OnFileListPropertyChanged;
             _tab.FileList.DiskManagementRefreshRequested -= OnRefreshDisks;
+            _tab.FileList.GitWorkspaceRefreshRequested -= OnRefreshGitWorkspace;
         }
 
         base.OnDataContextChanged(e);
@@ -212,6 +229,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
             _tab.PropertyChanged += OnTabPropertyChanged;
             _tab.FileList.PropertyChanged += OnFileListPropertyChanged;
             _tab.FileList.DiskManagementRefreshRequested += OnRefreshDisks;
+            _tab.FileList.GitWorkspaceRefreshRequested += OnRefreshGitWorkspace;
             _normalPreviewWidth = _tab.InfoPanelWidth;
             _infoPanel?.RestorePreviewExpanded(_tab.IsPreviewExpanded);
         }
@@ -231,6 +249,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
             or nameof(FileListViewModel.IsAiView)
             or nameof(FileListViewModel.IsNetworkPage)
             or nameof(FileListViewModel.IsDiskManagementPage)
+            or nameof(FileListViewModel.IsGitWorkspacePage)
             or nameof(FileListViewModel.AiViewMode))
         {
             UpdateContentVisibility();
@@ -260,7 +279,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
     {
         var fileList = _tab?.FileList;
         var showAiSearch = fileList?.IsAiView == true && fileList.AiViewMode == AiViewMode.TextSearch;
-        FileListControl.IsVisible = fileList != null && !fileList.IsHomePage && !fileList.IsNetworkPage && !fileList.IsDiskManagementPage && !showAiSearch;
+        FileListControl.IsVisible = fileList != null && !fileList.IsHomePage && !fileList.IsNetworkPage && !fileList.IsDiskManagementPage && !fileList.IsGitWorkspacePage && !showAiSearch;
         HomeViewHost.IsVisible = fileList?.IsHomePage == true;
         if (HomeViewHost.IsVisible) _ = HomeViewControl;
         if (HomeViewHost.Content is Control home) home.IsVisible = HomeViewHost.IsVisible;
@@ -278,8 +297,21 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
             _diskManagement.IsVisible = DiskManagementViewHost.IsVisible;
             _diskManagement.UpdateActivity();
         }
-        StatusBar.IsVisible = fileList != null && !fileList.IsHomePage && !fileList.IsNetworkPage && !fileList.IsDiskManagementPage;
-        ToolbarSurface.IsVisible = fileList != null && !fileList.IsHomePage && !fileList.IsNetworkPage && !fileList.IsDiskManagementPage;
+        GitWorkspaceViewHost.IsVisible = fileList?.IsGitWorkspacePage == true;
+        if (GitWorkspaceViewHost.IsVisible)
+        {
+            var view = GitWorkspaceControl;
+            var request = fileList!.ConsumeGitWorkspaceRequest();
+            if (request != null) _ = view.SelectTargetAsync(request);
+            fileList.UpdateGitWorkspaceBreadcrumb(view.ViewModel.SelectedRepository?.Name);
+        }
+        if (_gitWorkspace != null)
+        {
+            _gitWorkspace.IsVisible = GitWorkspaceViewHost.IsVisible;
+            _gitWorkspace.UpdateActivity();
+        }
+        StatusBar.IsVisible = fileList != null && !fileList.IsHomePage && !fileList.IsNetworkPage && !fileList.IsDiskManagementPage && !fileList.IsGitWorkspacePage;
+        ToolbarSurface.IsVisible = fileList != null && !fileList.IsHomePage && !fileList.IsNetworkPage && !fileList.IsDiskManagementPage && !fileList.IsGitWorkspacePage;
         SyncThumbnailZoomSlider();
         UpdatePageSearchPresentation();
     }
@@ -356,7 +388,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
     private void UpdateInfoPanelVisibility()
     {
         var fileList = _tab?.FileList;
-        var canShow = fileList != null && !fileList.IsHomePage && !fileList.IsAiView && !fileList.IsNetworkPage && !fileList.IsDiskManagementPage;
+        var canShow = fileList != null && !fileList.IsHomePage && !fileList.IsAiView && !fileList.IsNetworkPage && !fileList.IsDiskManagementPage && !fileList.IsGitWorkspacePage;
         var shouldOpen = canShow && fileList!.IsInfoPanelVisible;
         var wasOpen = InfoDrawer.IsPaneOpen;
         InfoDrawer.Classes.Set("reduced-motion", ViewMotion.PrefersReducedMotion);
@@ -390,6 +422,8 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
             WorkspaceActivated?.Invoke(_tab);
     }
 
+    public Task OpenGitWorkspaceAsync() => _tab?.FileList.NavigateToAsync(VirtualPath.Git) ?? Task.CompletedTask;
+
     public void FocusPathInput()
     {
         if (_tab?.FileList.IsHomePage == true)
@@ -403,7 +437,6 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
 
     public void ToggleSidebar()
     {
-        if (!IsCompact) return;
         var open = !SidebarSplitView.IsPaneOpen;
         if (ForceCompact && _tab != null)
             _tab.IsSplitSidebarOpen = open;
@@ -442,7 +475,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
     private void UpdatePageSearchPresentation()
     {
         var isHome = _tab?.FileList.IsHomePage == true;
-        if (_tab?.FileList.IsNetworkPage == true || _tab?.FileList.IsDiskManagementPage == true)
+        if (_tab?.FileList.IsNetworkPage == true || _tab?.FileList.IsDiskManagementPage == true || _tab?.FileList.IsGitWorkspacePage == true)
         {
             SearchToggleButton.IsVisible = SearchHost.IsVisible = false;
             BreadcrumbControl.IsVisible = true;
@@ -481,6 +514,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
     {
         FinishSidebarResize();
         SidebarControl.CancelPinDrag();
+        SidebarControl.CancelGroupDrag();
         CloseTransientUi(null);
         FileListControl.DeactivateTabInteraction();
         if (IsSidebarOverlayOpen)
@@ -490,7 +524,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
     public bool TryHandleEscape()
     {
         if (TryCloseThumbnailZoomPopup()) return true;
-        if (SidebarControl.CancelPinDrag()) return true;
+        if (SidebarControl.CancelPinDrag() || SidebarControl.CancelGroupDrag()) return true;
         if (FileListControl.TryDismissContextMenu())
             return true;
         if (BreadcrumbControl.TryCloseTransientUi())
@@ -569,20 +603,21 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
             return;
 
         var layout = ResponsiveWorkspaceLayout.Resolve(width, ForceCompact, _sidebarDragWidth ?? _sidebarWidth);
+        var sidebarModeChanged = IsCompact != layout.IsCompact || ForceCompact != _appliedForceCompact;
         if (IsCompact != layout.IsCompact)
         {
             IsCompact = layout.IsCompact;
             PseudoClasses.Set(":compact", IsCompact);
-            SidebarControl.SetSidebarToggleVisible(IsCompact);
             _isPageSearchExpanded = false;
             UpdatePageSearchPresentation();
         }
 
-        if (SidebarSplitView.DisplayMode != layout.SidebarDisplayMode)
+        if (sidebarModeChanged)
         {
             FinishSidebarResize();
             SidebarSplitView.DisplayMode = layout.SidebarDisplayMode;
             SidebarSplitView.IsPaneOpen = !IsCompact || (ForceCompact && _tab?.IsSplitSidebarOpen == true);
+            _appliedForceCompact = ForceCompact;
         }
         SidebarSplitView.OpenPaneLength = layout.SidebarOpenPaneLength;
         SidebarSplitView.CompactPaneLength = layout.SidebarCompactPaneLength;
@@ -765,6 +800,19 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         if (_diskManagement != null) _ = _diskManagement.RefreshAsync();
     }
 
+    private void OnRefreshGitWorkspace()
+    {
+        if (_gitWorkspace != null) _ = _gitWorkspace.RefreshAsync(showProgress: true);
+    }
+
+    private void OnGitActiveRepositoryChanged(string? repoName)
+    {
+        _tab?.FileList.UpdateGitWorkspaceBreadcrumb(repoName);
+    }
+
+    private async void OnGitPullAll(object? sender, RoutedEventArgs e) => await GitWorkspaceControl.PullAllAsync();
+    private async void OnGitAddRepository(object? sender, RoutedEventArgs e) => await GitWorkspaceControl.ShowAddRepositoryAsync();
+
     private async void OnSearchKeyDown(object? sender, KeyEventArgs e)
     {
         if (_tab?.FileList == null)
@@ -840,6 +888,11 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         _memoryLifetime?.SetState(DiagnosticObjectState.Disposed);
         _infoPanel?.ReleaseDiagnosticLifetime();
         _diskManagement?.Dispose();
+        if (_gitWorkspace != null)
+        {
+            _gitWorkspace.ViewModel.ActiveRepositoryNameChanged -= OnGitActiveRepositoryChanged;
+            _gitWorkspace.Dispose();
+        }
         SizeChanged -= OnWorkspaceSizeChanged;
         if (_infoPanel != null) _infoPanel.PreviewExpandedChanged -= OnPreviewExpandedChanged;
         if (_tab != null)
@@ -847,6 +900,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
             _tab.PropertyChanged -= OnTabPropertyChanged;
             _tab.FileList.PropertyChanged -= OnFileListPropertyChanged;
             _tab.FileList.DiskManagementRefreshRequested -= OnRefreshDisks;
+            _tab.FileList.GitWorkspaceRefreshRequested -= OnRefreshGitWorkspace;
         }
         ToolbarControl.CloseDropdowns();
         BreadcrumbControl.CloseTransientUi();

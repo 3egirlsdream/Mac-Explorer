@@ -11,20 +11,29 @@
             <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="Padding" Value="8"/>
+            <Setter Property="Padding" Value="0,4"/>
+        </Style>
+        <Style Selector="edit|TextEditor.diff-preview.git-compact">
+            <Setter Property="FontSize" Value="{DynamicResource FontSizeLabel}"/>
         </Style>
     </UserControl.Styles>
     <Grid RowDefinitions="Auto,*" ColumnDefinitions="*,1,*">
-        <TextBlock x:Name="BeforeLabel" Text="{loc:Loc preview.diff-before}" Margin="8,6" FontSize="{DynamicResource FontSizeLabel}"
-                   Foreground="{DynamicResource TextMutedBrush}"/>
-        <TextBlock x:Name="AfterLabel" Grid.Column="2" Text="{loc:Loc preview.diff-after}" Margin="8,6" FontSize="{DynamicResource FontSizeLabel}"
-                   Foreground="{DynamicResource TextMutedBrush}"/>
-        <Border x:Name="Divider" Grid.Column="1" Grid.RowSpan="2" Background="{DynamicResource ColorDivider}"/>
+        <Border x:Name="BeforeHeader" Grid.Column="0" Background="{DynamicResource WorkspaceStripeBrush}"
+                BorderBrush="{DynamicResource WorkspaceDividerBrush}" BorderThickness="0,0,0,1" Padding="12,5">
+            <TextBlock x:Name="BeforeLabel" Text="{loc:Loc preview.diff-before}" FontSize="{DynamicResource FontSizeCaption}"
+                       Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis"/>
+        </Border>
+        <Border x:Name="AfterHeader" Grid.Column="2" Background="{DynamicResource WorkspaceStripeBrush}"
+                BorderBrush="{DynamicResource WorkspaceDividerBrush}" BorderThickness="0,0,0,1" Padding="12,5">
+            <TextBlock x:Name="AfterLabel" Text="{loc:Loc preview.diff-after}" FontSize="{DynamicResource FontSizeCaption}"
+                       Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis"/>
+        </Border>
+        <Border x:Name="Divider" Grid.Column="1" Grid.RowSpan="2" Background="{DynamicResource WorkspaceDividerBrush}"/>
         <edit:TextEditor x:Name="Editor" Grid.Row="1" Classes="diff-preview" IsReadOnly="True" WordWrap="False"
                          AutomationProperties.Name="{loc:Loc preview.diff-before}"
-                         ShowLineNumbers="False" HorizontalScrollBarVisibility="Visible" VerticalScrollBarVisibility="Auto"/>
+                         ShowLineNumbers="False" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"/>
         <edit:TextEditor x:Name="AfterEditor" Grid.Row="1" Grid.Column="2" Classes="diff-preview" IsReadOnly="True" WordWrap="False"
                          AutomationProperties.Name="{loc:Loc preview.diff-after}"
-                         ShowLineNumbers="False" HorizontalScrollBarVisibility="Visible" VerticalScrollBarVisibility="Auto"/>
+                         ShowLineNumbers="False" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"/>
     </Grid>
 </UserControl>

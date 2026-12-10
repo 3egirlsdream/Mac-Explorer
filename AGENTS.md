@@ -103,7 +103,7 @@ feat: 优化文件夹恢复
 
 - 设置入口固定在侧栏底部、位于目录滚动区域之外，复用 Fluent Settings 图标与 `sidebar-item` 的 Border／StackPanel 结构，不嵌套按钮悬停表面；Copilot 通过设置中的启用开关控制，默认关闭，所有窗口同步按钮可见性。
 - 展开的侧栏在 `SidebarSplitView` 右缘提供透明拖拽区，悬停使用 `SizeWestEast` 光标；拖拽实时调整宽度，松手保存到应用设置。窄窗和分屏按可用空间临时收窄，折叠图标栏保留原宽度。
-- 分栏侧栏按页签记住展开状态，展开后与文件区并排常驻。展开按钮在折叠图标栏顶部，收起按钮在「常用位置」右侧，复用全局 `ghost icon-action small` 与 Fluent Panel Left Expand／Contract 图标。单栏窄窗口保留临时浮层行为。
+- 分栏侧栏按页签记住展开状态，展开后与文件区并排常驻。展开／收起按钮常驻在「常用位置」标题右侧，普通尺寸和窄窗都显示；普通尺寸主动收起后与窄窗自动收起完全一致，保留 48 DIP 图标栏并使用相同的侧栏材质边距和悬停样式。折叠为图标栏时按钮铺满标题列并水平居中，标题文字隐藏，再次点击展开，复用全局 `ghost icon-action small` 与 Fluent Panel Left Expand／Contract 图标。单栏窄窗口保留临时浮层行为。
 
 - macOS 所有应用窗口统一继承 `AppWindow`，外沿由 `AppWindow.WindowOutline` 绘制 0.5px 细线，复用 `WindowBorderBrush`（浅色 `#E8E8E8`、深色 `#3A3D42`）；`MacWindowChrome` 统一关闭带深色外圈的原生阴影并保留窗口交互能力，通过 `WindowShadow.mm` 的不接收输入的原生附属层绘制轻柔外阴影（18px 模糊、向下 4px，激活 16%／未激活 10% 黑色），排除窗口内部并随移动、缩放、最小化及关闭同步；主窗口、对话框、任务窗口与文件速递共用该实现，隐藏后重显及浮动层级变化同步更新；阴影附属层允许越过菜单栏及屏幕边缘，不受可见区域约束，保持与主体外框对齐；仅原生全屏隐藏圆角、描边与轻阴影，桌面最大化（双击标题栏缩放）保持圆角、0.5px 描边与轻阴影，并通过 `WindowShadow.mm` 的 220ms AppKit 平滑缩放动画在最大化与原尺寸间切换（遵循系统减少动态效果），勿通过内部 `ColorBorder*` 调整窗口外框。首次显示前通过基类 `WindowOpenedEvent` 初始化外观，关闭原生开窗动画和内容渲染层的隐式几何／纹理动画，首帧按最终尺寸铺满，不从中心扩散。显示前仅做轻量动画准备，显示后的外观更新合并执行；渲染层按实例初始化一次，并在 Avalonia 替换实际渲染层时同步准备；旧帧按内容坐标方向固定在左上角，以窗口 backing scale 保持原像素比例，跨屏缩放时同步更新，拖拽调整大小不拉伸旧纹理，也不在外观层修改 drawable 尺寸或呈现方式。原生观察器随视图释放，阴影仅在尺寸、圆角或激活强度变化时重绘。
 
@@ -118,6 +118,7 @@ feat: 优化文件夹恢复
 
 - 图标视图重命名复用全局 `inline-rename-editor`，字号、高度、左对齐文字与列表视图一致；追加 `bordered` 显示 1px 主题焦点色边框，输入框与当前图标项的布局框等宽。
 - 垂直页签栏通过 `VerticalTabBar` 与全局 `Assets/VerticalTabBarStyles.axaml`（`vertical-tab-surface` / `vertical-tab-card` / `vertical-tab-group-pill` / `vertical-tab-group-line` / `vertical-tab-utility`）独立置于主窗口左侧（分屏共用一个页签栏），开启时隐藏顶部标题栏以扩展主内容区，收起红绿灯与窗口操作按钮至页签栏内；在页签右键菜单切换并记忆开关、固定状态与宽度，未固定时默认收起为 60px 图标栏并在悬停时以浮层展开不引起主内容重排，空白区保留窗口拖动移动与双击最大化。
+- Git 工作台复用 `Assets/GitWorkspaceStyles.axaml`（`git-pane-header` / `git-middle-header` / `git-diff-header` / `git-status-badge` / `git-count-badge` / `git-conflict-banner` / `git-warning-banner` / `git-commit-box`）与全局 `ThemeTokens.axaml` 的浅深色语义底色（`GitSuccessBgBrush` / `GitWarningBgBrush` / `GitDangerBgBrush`、`DiffAddedBgBrush` / `DiffRemovedBgBrush` / `DiffAddedGutterBrush` / `DiffRemovedGutterBrush` / `DiffHunkBgBrush` / `DiffEmptyBgBrush`）；内嵌 `DiffPreviewView.SetGitDocument` 支持双栏与统一视图（双行号与 `+`/`−` 符号栏、自动隐藏冗余 `diff --git` 头），全部按钮统一使用全局 `AppButton` 与 `segmented-control`。
 
 # 多语言
 

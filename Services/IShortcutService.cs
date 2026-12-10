@@ -3,7 +3,7 @@ using Avalonia.Input;
 namespace MacExplorer.Services;
 
 [Flags]
-internal enum ShortcutScope { Browser = 1, Delivery = 2, Editor = 4, Dialog = 8, Text = 16, All = 31 }
+internal enum ShortcutScope { Browser = 1, Delivery = 2, Editor = 4, Dialog = 8, Text = 16, Git = 32, All = 31 }
 
 internal sealed record ShortcutBinding(Key Key, KeyModifiers Modifiers)
 {
@@ -61,5 +61,8 @@ internal static class ShortcutIds
         BatchRename = "file.batch-rename", CopyPath = "file.copy-path", Home = "navigation.home",
         Up = "navigation.up", Back = "navigation.back", Forward = "navigation.forward",
         PreviewPane = "view.preview", Trash = "file.trash", FullScreen = "window.fullscreen",
-        NextTab = "fixed.next-tab", PreviousTab = "fixed.previous-tab";
+        NextTab = "fixed.next-tab", PreviousTab = "fixed.previous-tab", GitWorkspace = "git.workspace",
+        GitChanges = "fixed.git-changes", GitHistory = "fixed.git-history", GitPull = "fixed.git-pull",
+        GitPush = "fixed.git-push", GitRefresh = "fixed.git-refresh", GitStage = "fixed.git-stage",
+        GitCommit = "fixed.git-commit";
 }

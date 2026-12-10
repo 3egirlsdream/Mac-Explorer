@@ -123,11 +123,11 @@ public sealed class TypographyTests
         Assert.Equal(12, fileName.DetailFontSize);
         Assert.Equal(11, sidebarTitle.FontSize);
         Assert.Equal("System Font", sidebarTitle.FontFamily.Name);
-        Assert.Equal(FontWeight.Medium, sidebarTitle.FontWeight);
+        Assert.Equal(FontWeight.SemiBold, sidebarTitle.FontWeight);
         Assert.Equal(FontWeight.Normal, sidebarItemText.FontWeight);
         Assert.Equal(sidebarItemText.FontWeight, fileName.FontWeight);
-        Assert.True(window.TryFindResource("TextSecondaryBrush", window.ActualThemeVariant, out var secondaryBrush));
-        Assert.Equal(Assert.IsAssignableFrom<ISolidColorBrush>(secondaryBrush).Color,
+        Assert.True(window.TryFindResource("SidebarSectionTitleBrush", window.ActualThemeVariant, out var sectionTitleBrush));
+        Assert.Equal(Assert.IsAssignableFrom<ISolidColorBrush>(sectionTitleBrush).Color,
             Assert.IsAssignableFrom<ISolidColorBrush>(sidebarTitle.Foreground).Color);
         Assert.Equal(sidebarItemText.FontSize, remoteAddress.FontSize);
         Assert.Single(remoteRow.GetVisualDescendants().OfType<TextBlock>());

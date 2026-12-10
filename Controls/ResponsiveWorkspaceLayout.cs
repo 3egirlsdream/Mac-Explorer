@@ -29,9 +29,9 @@ internal readonly record struct ResponsiveWorkspaceLayout(
                 SplitViewDisplayMode.Overlay)
             : new ResponsiveWorkspaceLayout(
                 false,
-                SplitViewDisplayMode.Inline,
+                SplitViewDisplayMode.CompactInline,
                 sidebarWidth,
-                0,
+                48,
                 SplitViewDisplayMode.Inline);
     }
 }

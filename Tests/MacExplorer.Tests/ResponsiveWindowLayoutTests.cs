@@ -21,14 +21,14 @@ public sealed class ResponsiveWorkspaceLayoutTests
     }
 
     [Fact]
-    public void WidthAtOrAboveBreakpointUsesWideInlineLayout()
+    public void WidthAtOrAboveBreakpointUsesWideCompactInlineLayout()
     {
         var layout = ResponsiveWorkspaceLayout.Resolve(1180, forceCompact: false);
 
         Assert.False(layout.IsCompact);
-        Assert.Equal(SplitViewDisplayMode.Inline, layout.SidebarDisplayMode);
+        Assert.Equal(SplitViewDisplayMode.CompactInline, layout.SidebarDisplayMode);
         Assert.Equal(240, layout.SidebarOpenPaneLength);
-        Assert.Equal(0, layout.SidebarCompactPaneLength);
+        Assert.Equal(48, layout.SidebarCompactPaneLength);
         Assert.Equal(SplitViewDisplayMode.Inline, layout.InfoPanelDisplayMode);
     }
 

@@ -185,6 +185,16 @@
         <Setter Property="Opacity" Value="1"/>
         <Setter Property="IsHitTestVisible" Value="True"/>
     </Style>
+    <!-- Right-side inline action buttons stay icon only; the sidebar row owns the hover surface. -->
+    <Style Selector="Border.sidebar-item Button.sidebar-item-action:pointerover, Grid.sidebar-section-header Button.sidebar-header-action:pointerover">
+        <Setter Property="Background" Value="Transparent"/>
+    </Style>
+    <Style Selector="Border.sidebar-item Button.sidebar-item-action:pointerover /template/ ContentPresenter#PART_ContentPresenter, Grid.sidebar-section-header Button.sidebar-header-action:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="Transparent"/>
+    </Style>
+    <Style Selector="Border.sidebar-item Button.sidebar-item-action:pointerover PathIcon, Grid.sidebar-section-header Button.sidebar-header-action:pointerover PathIcon">
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+    </Style>
     <Style Selector="Button.sidebar-inline-confirm">
         <Setter Property="MinWidth" Value="20"/>
         <Setter Property="MinHeight" Value="20"/>
@@ -331,6 +341,10 @@
     </Style>
     <Style Selector="Button.home-shortcut:pointerover">
         <Setter Property="Background" Value="{DynamicResource InteractionHoverBrush}"/>
+    </Style>
+    <Style Selector="Button.segment-btn.diff-mode">
+        <Setter Property="Padding" Value="10,0"/>
+        <Setter Property="MinWidth" Value="48"/>
     </Style>
     <Style Selector="Button.segment-btn">
         <Setter Property="MinHeight" Value="26"/>

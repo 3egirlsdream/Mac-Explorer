@@ -13,5 +13,6 @@ public sealed class PinnedFolderGroup : ObservableObject
 
     public int Id { get; init; }
     public string Name { get; init; } = string.Empty;
+    public int SortOrder { get; init; }
     public IReadOnlyList<PinnedFolder> Folders { get; init; } = [];
 }

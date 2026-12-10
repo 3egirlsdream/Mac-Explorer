@@ -230,12 +230,61 @@ public class PinnedFolderService : IPinnedFolderService, IDisposable
     private async Task<List<PinnedFolderGroup>> ReadGroupsAsync()
     {
         using var cmd = _connection.CreateCommand();
-        cmd.CommandText = "SELECT id, name FROM pinned_folder_groups ORDER BY id";
+        cmd.CommandText = "SELECT id, name, sort_order FROM pinned_folder_groups ORDER BY sort_order, id";
         using var reader = await cmd.ExecuteReaderAsync();
         var groups = new List<PinnedFolderGroup>();
         while (await reader.ReadAsync())
-            groups.Add(new PinnedFolderGroup { Id = reader.GetInt32(0), Name = reader.GetString(1) });
+            groups.Add(new PinnedFolderGroup { Id = reader.GetInt32(0), Name = reader.GetString(1), SortOrder = reader.GetInt32(2) });
         return groups;
+    }
+
+    public async Task MoveGroupAsync(int groupId, int? anchorGroupId, bool afterAnchor)
+    {
+        await _connectionLock.WaitAsync();
+        try
+        {
+            using var transaction = _connection.BeginTransaction();
+            if (anchorGroupId == groupId) return;
+
+            using var read = _connection.CreateCommand();
+            read.Transaction = transaction;
+            read.CommandText = "SELECT id FROM pinned_folder_groups ORDER BY sort_order, id";
+            var order = new List<int>();
+            using (var reader = await read.ExecuteReaderAsync())
+                while (await reader.ReadAsync()) order.Add(reader.GetInt32(0));
+
+            var previousIndex = order.IndexOf(groupId);
+            if (previousIndex < 0) return;
+            order.RemoveAt(previousIndex);
+
+            var index = order.Count;
+            if (anchorGroupId is int anchor)
+            {
+                index = order.IndexOf(anchor);
+                if (index < 0) return;
+                if (afterAnchor) index++;
+            }
+            if (index == previousIndex) return;
+            order.Insert(index, groupId);
+
+            using var update = _connection.CreateCommand();
+            update.Transaction = transaction;
+            update.CommandText = "UPDATE pinned_folder_groups SET sort_order = @order WHERE id = @id";
+            var idParam = update.Parameters.Add("@id", SqliteType.Integer);
+            var orderParam = update.Parameters.Add("@order", SqliteType.Integer);
+            for (var i = 0; i < order.Count; i++)
+            {
+                idParam.Value = order[i];
+                orderParam.Value = i + 1;
+                await update.ExecuteNonQueryAsync();
+            }
+            transaction.Commit();
+        }
+        finally
+        {
+            _connectionLock.Release();
+        }
+        Changed?.Invoke(this, EventArgs.Empty);
     }
 
     private async Task RequireGroupAsync(int groupId)
@@ -267,7 +316,11 @@ public class PinnedFolderService : IPinnedFolderService, IDisposable
         {
             name = await ValidateGroupNameAsync(name);
             using var cmd = _connection.CreateCommand();
-            cmd.CommandText = "INSERT INTO pinned_folder_groups(name) VALUES (@name); SELECT last_insert_rowid();";
+            cmd.CommandText = """
+                INSERT INTO pinned_folder_groups(name, sort_order)
+                VALUES (@name, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM pinned_folder_groups));
+                SELECT last_insert_rowid();
+                """;
             cmd.Parameters.AddWithValue("@name", name);
             id = Convert.ToInt32(await cmd.ExecuteScalarAsync());
         }

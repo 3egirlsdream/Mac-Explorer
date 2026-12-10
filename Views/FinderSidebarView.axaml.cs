@@ -22,6 +22,24 @@ namespace MacExplorer.Views;
 
 public partial class FinderSidebarView : UserControl
 {
+    public static readonly StyledProperty<bool> ShowFolderTreeExpandButtonProperty =
+        AvaloniaProperty.Register<FinderSidebarView, bool>(nameof(ShowFolderTreeExpandButton), defaultValue: true);
+
+    public static readonly StyledProperty<bool> IsRailModeActiveProperty =
+        AvaloniaProperty.Register<FinderSidebarView, bool>(nameof(IsRailModeActive), defaultValue: false);
+
+    public bool ShowFolderTreeExpandButton
+    {
+        get => GetValue(ShowFolderTreeExpandButtonProperty);
+        set => SetValue(ShowFolderTreeExpandButtonProperty, value);
+    }
+
+    public bool IsRailModeActive
+    {
+        get => GetValue(IsRailModeActiveProperty);
+        private set => SetValue(IsRailModeActiveProperty, value);
+    }
+
     private Border? _folderDropTarget;
     private string? _folderDropPath;
     private IDisposable? _folderHoverTimer;
@@ -31,6 +49,7 @@ public partial class FinderSidebarView : UserControl
     private INetworkLocationService? _networkLocations;
     private readonly Dictionary<Control, RailSecondaryState> _railSecondaryStates = [];
     private bool _isRailMode;
+    private bool _applyingSectionOrder;
 
     internal bool IsRailMode => _isRailMode;
     internal event Action? SidebarToggleRequested;
@@ -40,8 +59,6 @@ public partial class FinderSidebarView : UserControl
         InitializeComponent();
         AddHandler(KeyDownEvent, OnSidebarKeyDown, RoutingStrategies.Tunnel, handledEventsToo: true);
     }
-
-    internal void SetSidebarToggleVisible(bool visible) => SidebarToggleButton.IsVisible = visible;
 
     internal void FocusSidebarToggle() => SidebarToggleButton.Focus();
 
@@ -55,8 +72,16 @@ public partial class FinderSidebarView : UserControl
     {
         if (_isRailMode == railMode)
             return;
-        if (railMode) CancelPinDrag();
+        if (railMode)
+        {
+            CancelPinDrag();
+            CancelGroupDrag();
+        }
         _isRailMode = railMode;
+        IsRailModeActive = railMode;
+        UpdateShowFolderTreeExpandButton();
+        UpdatePrimarySectionContentVisibility();
+        ApplySidebarSectionOrder();
         SidebarToggleButton.Classes.Set("expand", railMode);
         foreach (var control in this.GetLogicalDescendants().OfType<Control>())
         {
@@ -96,9 +121,24 @@ public partial class FinderSidebarView : UserControl
         }
     }
 
+    private void UpdateShowFolderTreeExpandButton()
+    {
+        var show = !_isRailMode && (ViewModel?.ShowSidebarFolderTreeExpandButton ?? true);
+        ShowFolderTreeExpandButton = show;
+        Classes.Set("hide-folder-tree", !show);
+    }
+
+    private void UpdatePrimarySectionContentVisibility()
+    {
+        if (FavoritesContent != null)
+            FavoritesContent.IsVisible = _isRailMode || !(ViewModel?.IsFavoritesSectionCollapsed ?? false);
+        if (LocationsContent != null)
+            LocationsContent.IsVisible = _isRailMode || !(ViewModel?.IsLocationsSectionCollapsed ?? false);
+    }
+
     private static void SetCompactItemRailMode(Border item, bool railMode)
     {
-        var contentPanel = item.Child as StackPanel;
+        var contentPanel = item.Child as Panel;
         if (railMode)
         {
             item.Width = 40;
@@ -131,6 +171,7 @@ public partial class FinderSidebarView : UserControl
     protected override void OnDataContextChanged(EventArgs e)
     {
         CancelPinDrag();
+        CancelGroupDrag();
         ClearFolderDropTarget();
         if (_subscribedViewModel != null)
         {
@@ -146,13 +187,17 @@ public partial class FinderSidebarView : UserControl
             _subscribedViewModel.PinnedFolders.CollectionChanged += OnSidebarTagChanged;
             _subscribedViewModel.ExternalVolumes.CollectionChanged += OnSidebarTagChanged;
             _subscribedViewModel.PropertyChanged += OnViewModelPropertyChanged;
+            UpdateShowFolderTreeExpandButton();
+            UpdatePrimarySectionContentVisibility();
+            ApplySidebarSectionOrder();
             UpdateActiveStates();
-            UpdateChevronState();
             RefreshNetworkLocations();
         }
         else
         {
             _subscribedViewModel = null;
+            UpdateShowFolderTreeExpandButton();
+            UpdatePrimarySectionContentVisibility();
         }
     }
 
@@ -170,15 +215,30 @@ public partial class FinderSidebarView : UserControl
         }
         else if (e.PropertyName is nameof(FileListViewModel.PinnedFolders) or nameof(FileListViewModel.CustomGroups))
         {
-            Dispatcher.UIThread.Post(UpdateActiveStates);
+            Dispatcher.UIThread.Post(() =>
+            {
+                UpdateFirstSectionHeaderClass();
+                UpdateActiveStates();
+            });
         }
         else if (e.PropertyName == "SidebarVisibilityChanged")
         {
             ViewModel!.LoadSidebarVisibility();
+            UpdateShowFolderTreeExpandButton();
+            UpdateFirstSectionHeaderClass();
         }
-        else if (e.PropertyName == nameof(FileListViewModel.IsAiSectionCollapsed))
+        else if (e.PropertyName == nameof(FileListViewModel.ShowSidebarFolderTreeExpandButton))
         {
-            UpdateChevronState();
+            UpdateShowFolderTreeExpandButton();
+        }
+        else if (e.PropertyName is nameof(FileListViewModel.IsFavoritesSectionCollapsed)
+            or nameof(FileListViewModel.IsLocationsSectionCollapsed))
+        {
+            UpdatePrimarySectionContentVisibility();
+        }
+        else if (e.PropertyName == nameof(FileListViewModel.SidebarSectionOrder))
+        {
+            ApplySidebarSectionOrder();
         }
         else if (e.PropertyName == nameof(FileListViewModel.ExternalVolumes))
         {
@@ -186,25 +246,87 @@ public partial class FinderSidebarView : UserControl
         }
     }
 
-    private void UpdateChevronState()
+    internal void ApplySidebarSectionOrder()
     {
-        if (ViewModel == null) return;
-        UpdateChevron(AiChevron, !ViewModel.IsAiSectionCollapsed);
+        if (SidebarSectionsHost == null || _applyingSectionOrder) return;
+        _applyingSectionOrder = true;
+        try
+        {
+            var order = _isRailMode
+                ? FileListViewModel.DefaultSidebarSectionOrder
+                : (ViewModel?.SidebarSectionOrder ?? FileListViewModel.DefaultSidebarSectionOrder);
+            var sectionsByKey = new Dictionary<string, Control>(StringComparer.Ordinal)
+            {
+                ["favorites"] = FavoritesSection,
+                ["locations"] = LocationsSection,
+                ["mounts"] = MountsSection,
+                ["ai"] = AiSection,
+                ["custom_groups"] = CustomGroupsSection
+            };
+
+            var desired = new List<Control>(sectionsByKey.Count);
+            foreach (var key in order)
+            {
+                if (sectionsByKey.Remove(key, out var section))
+                    desired.Add(section);
+            }
+            foreach (var remaining in sectionsByKey.Values)
+                desired.Add(remaining);
+
+            // Reorder in-place with Move() so existing visual/logical subtrees
+            // (ItemsControls, focus adorners, glass surfaces) are never detached and re-attached.
+            for (var i = 0; i < desired.Count; i++)
+            {
+                var section = desired[i];
+                var currentIndex = SidebarSectionsHost.Children.IndexOf(section);
+                if (currentIndex < 0)
+                    SidebarSectionsHost.Children.Insert(Math.Min(i, SidebarSectionsHost.Children.Count), section);
+                else if (currentIndex != i)
+                    SidebarSectionsHost.Children.Move(currentIndex, i);
+            }
+
+            UpdateFirstSectionHeaderClass();
+        }
+        finally
+        {
+            _applyingSectionOrder = false;
+        }
     }
 
-    private static void UpdateChevron(PathIcon? chevron, bool expanded)
+    private void UpdateFirstSectionHeaderClass()
     {
-        if (chevron == null) return;
-        if (expanded)
+        if (SidebarSectionsHost == null) return;
+        string? firstVisibleKey = null;
+        foreach (var child in SidebarSectionsHost.Children)
         {
-            if (chevron.RenderTransform is not RotateTransform)
-                chevron.RenderTransform = new RotateTransform(90);
+            if (child.Tag is not string key || !IsSectionCurrentlyVisible(key))
+                continue;
+            firstVisibleKey = key;
+            break;
         }
-        else
-        {
-            chevron.RenderTransform = null;
-        }
+
+        PinnedFoldersHeaderRow.Classes.Set("sidebar-section-header-first", firstVisibleKey == "favorites");
+        LocationsSectionHeader.Classes.Set("sidebar-section-header-first", firstVisibleKey == "locations");
+        MountedLocationsHeader.Classes.Set("sidebar-section-header-first", firstVisibleKey == "mounts");
+        AiSectionHeader.Classes.Set("sidebar-section-header-first", firstVisibleKey == "ai");
+
+        var customHeaders = CustomGroupsControl.GetVisualDescendants()
+            .OfType<Grid>()
+            .Where(grid => grid.Classes.Contains("custom-group-header"))
+            .ToArray();
+        for (var i = 0; i < customHeaders.Length; i++)
+            customHeaders[i].Classes.Set("sidebar-section-header-first", firstVisibleKey == "custom_groups" && i == 0);
     }
+
+    private bool IsSectionCurrentlyVisible(string sectionKey) => sectionKey switch
+    {
+        "favorites" => FavoritesSection.IsVisible,
+        "locations" => LocationsSection.IsVisible,
+        "mounts" => MountedLocationsHeader.IsVisible,
+        "ai" => AiSection.IsVisible,
+        "custom_groups" => (ViewModel?.CustomGroups.Count ?? 0) > 0,
+        _ => false
+    };
 
     // ── Active state highlighting ──
 
@@ -240,6 +362,8 @@ public partial class FinderSidebarView : UserControl
 
         foreach (var border in this.GetVisualDescendants().OfType<Border>())
         {
+            if (!border.Classes.Contains("sidebar-item"))
+                continue;
             var active = border.Tag switch
             {
                 string path => string.Equals(ViewModel.CurrentPath, path, StringComparison.Ordinal),
@@ -273,9 +397,40 @@ public partial class FinderSidebarView : UserControl
             await NavigateSidebarItemAsync(border);
     }
 
+    private async void OnPinnedFolderChevronPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (sender is not Border { DataContext: PinnedFolder pin }
+            || e.GetCurrentPoint(this).Properties.PointerUpdateKind != PointerUpdateKind.LeftButtonPressed)
+            return;
+        e.Handled = true;
+        await pin.ToggleExpandAsync(ViewModel?.HideDotFolders ?? true);
+        Dispatcher.UIThread.Post(UpdateDynamicActiveStates);
+    }
+
+    private async void OnFolderTreeChevronPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (sender is not Border { DataContext: SidebarFolderTreeNode node }
+            || e.GetCurrentPoint(this).Properties.PointerUpdateKind != PointerUpdateKind.LeftButtonPressed)
+            return;
+        e.Handled = true;
+        await node.ToggleExpandAsync(ViewModel?.HideDotFolders ?? true);
+        Dispatcher.UIThread.Post(UpdateDynamicActiveStates);
+    }
+
+    private async void OnFolderTreeNodePressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (sender is not Border { DataContext: SidebarFolderTreeNode node }
+            || e.GetCurrentPoint(this).Properties.PointerUpdateKind != PointerUpdateKind.LeftButtonPressed
+            || ViewModel == null)
+            return;
+        e.Handled = true;
+        await ViewModel.NavigateToCommand.ExecuteAsync(node.FullPath);
+        UpdateActiveStates();
+    }
+
     private async void OnSidebarKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Escape && CancelPinDrag())
+        if (e.Key == Key.Escape && (CancelPinDrag() || CancelGroupDrag()))
         {
             e.Handled = true;
             return;
@@ -288,7 +443,10 @@ public partial class FinderSidebarView : UserControl
             return;
         if (e.Source is Grid header && ViewModel != null)
         {
-            if (header == AiSectionHeader) ViewModel.ToggleAiCollapsedCommand.Execute(null);
+            if (header == PinnedFoldersHeaderRow) ViewModel.ToggleFavoritesCollapsedCommand.Execute(null);
+            else if (header == LocationsSectionHeader) ViewModel.ToggleLocationsCollapsedCommand.Execute(null);
+            else if (header == MountedLocationsHeader) ViewModel.ToggleMountsCollapsedCommand.Execute(null);
+            else if (header == AiSectionHeader) ViewModel.ToggleAiCollapsedCommand.Execute(null);
             else if (header.Classes.Contains("custom-group-header") && header.DataContext is PinnedFolderGroup group)
                 ViewModel.ToggleCustomGroupCollapsed(group.Id);
             else return;
@@ -345,22 +503,6 @@ public partial class FinderSidebarView : UserControl
 
         UpdateActiveStates();
         return true;
-    }
-
-    // ── Collapse toggles ──
-
-    private void OnToggleAiCollapsed(object? sender, PointerPressedEventArgs e)
-    {
-        ViewModel?.ToggleAiCollapsedCommand.Execute(null);
-    }
-
-    private void OnToggleCustomGroupCollapsed(object? sender, PointerPressedEventArgs e)
-    {
-        if (sender is not Grid { DataContext: PinnedFolderGroup group } header
-            || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
-        header.Focus();
-        ViewModel?.ToggleCustomGroupCollapsed(group.Id);
-        e.Handled = true;
     }
 
     private void OnPinnedFolderLoaded(object? sender, RoutedEventArgs e) => UpdateDynamicActiveStates();
@@ -540,6 +682,9 @@ public partial class FinderSidebarView : UserControl
             language.LanguageChanged += UpdateActiveStates;
         _networkLocations = App.Services?.GetService<INetworkLocationService>();
         if (_networkLocations != null) _networkLocations.Changed += OnConnectionsChanged;
+        UpdateShowFolderTreeExpandButton();
+        UpdatePrimarySectionContentVisibility();
+        ApplySidebarSectionOrder();
         RefreshNetworkLocations();
         UpdateActiveStates();
     }
@@ -568,6 +713,7 @@ public partial class FinderSidebarView : UserControl
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         CancelPinDrag();
+        CancelGroupDrag();
         ClearFolderDropTarget();
         if (FeatureAccess.Current is { } access) access.Changed -= OnAccessChanged;
         if (_networkLocations != null) _networkLocations.Changed -= OnConnectionsChanged;
@@ -642,7 +788,10 @@ public partial class FinderSidebarView : UserControl
             .Where(row => row.IsConnected).ToArray();
         NetworkLocationsList.ItemsSource = rows;
         NetworkLocationsList.IsVisible = rows.Length > 0;
-        MountedLocationsHeader.IsVisible = local.Length + rows.Length > 0;
+        var mountCount = local.Length + rows.Length;
+        MountedLocationsHeader.IsVisible = mountCount > 0;
+        MountsCountText.Text = mountCount.ToString();
+        UpdateFirstSectionHeaderClass();
         Dispatcher.UIThread.Post(UpdateActiveStates);
     }
 }

@@ -17,6 +17,7 @@ internal partial class DiffPreviewView : UserControl
     private readonly Pane _before;
     private readonly Pane _after;
     private bool _syncingScroll;
+    private bool _gitStyle;
 
     public DiffPreviewView()
     {
@@ -31,7 +32,7 @@ internal partial class DiffPreviewView : UserControl
         var pane = new Pane(this, editor);
         editor.Options.CutCopyWholeLine = false;
         editor.Options.AllowScrollBelowDocument = false;
-        editor.Options.LineHeightFactor = 1.4;
+        editor.Options.LineHeightFactor = 1.45;
         editor.TextArea.TextView.LineTransformers.Add(pane);
         editor.TextArea.TextView.BackgroundRenderers.Add(pane);
         editor.TextArea.LeftMargins.Add(pane.Gutter);
@@ -46,12 +47,13 @@ internal partial class DiffPreviewView : UserControl
         _syncingScroll = true;
         try
         {
+            SetGitStyle(false);
             var comparison = document.Comparison;
             var sideBySide = comparison != null;
-            BeforeLabel.IsVisible = AfterLabel.IsVisible = Divider.IsVisible = AfterEditor.IsVisible = sideBySide;
+            BeforeHeader.IsVisible = AfterHeader.IsVisible = Divider.IsVisible = AfterEditor.IsVisible = sideBySide;
             Grid.SetColumnSpan(Editor, sideBySide ? 1 : 3);
-            _before.SetLines(comparison?.Before, document.Lines);
-            _after.SetLines(comparison?.After, []);
+            _before.SetLines(comparison?.Before, null, document.Lines);
+            _after.SetLines(comparison?.After, null, []);
             Editor.Document = new TextDocument(comparison == null ? document.Text : DiffComparison.Project(comparison.Before));
             AfterEditor.Document = new TextDocument(comparison == null ? "" : DiffComparison.Project(comparison.After));
             Editor.ScrollToHome();
@@ -60,13 +62,62 @@ internal partial class DiffPreviewView : UserControl
         finally { _syncingScroll = false; }
     }
 
+    internal void SetGitDocument(DiffPreviewDocument document, bool unified)
+    {
+        _syncingScroll = true;
+        try
+        {
+            SetGitStyle(true);
+            if (!unified && document.Comparison is { } rawComparison)
+            {
+                var comparison = rawComparison.WithoutFileHeaders();
+                if (comparison.Before.Length == 0) comparison = rawComparison;
+                BeforeHeader.IsVisible = AfterHeader.IsVisible = Divider.IsVisible = AfterEditor.IsVisible = true;
+                Grid.SetColumnSpan(Editor, 1);
+                _before.SetLines(comparison.Before, null, document.Lines);
+                _after.SetLines(comparison.After, null, []);
+                Editor.Document = new TextDocument(DiffComparison.Project(comparison.Before));
+                AfterEditor.Document = new TextDocument(DiffComparison.Project(comparison.After));
+            }
+            else
+            {
+                var unifiedLines = DiffComparison.CreateUnified(document.Text, document.Lines, hideFileHeaders: true);
+                BeforeHeader.IsVisible = AfterHeader.IsVisible = Divider.IsVisible = AfterEditor.IsVisible = false;
+                Grid.SetColumnSpan(Editor, 3);
+                _before.SetLines(null, unifiedLines, document.Lines);
+                _after.SetLines(null, null, []);
+                Editor.Document = new TextDocument(unifiedLines != null
+                    ? DiffComparison.ProjectUnified(unifiedLines)
+                    : document.Text);
+                AfterEditor.Document = new TextDocument();
+            }
+            Editor.ScrollToHome();
+            AfterEditor.ScrollToHome();
+        }
+        finally { _syncingScroll = false; }
+    }
+
+    private void SetGitStyle(bool enabled)
+    {
+        if (_gitStyle == enabled) return;
+        _gitStyle = enabled;
+        Editor.Classes.Set("git-compact", enabled);
+        AfterEditor.Classes.Set("git-compact", enabled);
+    }
+
+    internal void SetLabels(string before, string after)
+    {
+        BeforeLabel.Text = before;
+        AfterLabel.Text = after;
+    }
+
     internal void Clear()
     {
         _syncingScroll = true;
         try
         {
-            _before.SetLines(null, []);
-            _after.SetLines(null, []);
+            _before.SetLines(null, null, []);
+            _after.SetLines(null, null, []);
             Editor.Document = new TextDocument();
             AfterEditor.Document = new TextDocument();
         }
@@ -124,6 +175,12 @@ internal partial class DiffPreviewView : UserControl
             var end = editor.Document.GetLocation(editor.SelectionStart + editor.SelectionLength);
             text = DiffComparison.Copy(lines, start.Line - 1, start.Column - 1, end.Line - 1, end.Column - 1);
         }
+        else if (pane.UnifiedLines is { } unified)
+        {
+            var start = editor.Document.GetLocation(editor.SelectionStart);
+            var end = editor.Document.GetLocation(editor.SelectionStart + editor.SelectionLength);
+            text = DiffComparison.CopyUnified(unified, start.Line - 1, start.Column - 1, end.Line - 1, end.Column - 1);
+        }
         try { await clipboard.SetTextAsync(text); }
         catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"Diff preview copy failed: {ex}"); }
     }
@@ -145,6 +202,7 @@ internal partial class DiffPreviewView : UserControl
         private DiffLineKind[] _rawKinds = [];
         internal TextEditor Editor { get; }
         internal DiffPaneLine?[]? Lines { get; private set; }
+        internal DiffUnifiedLine[]? UnifiedLines { get; private set; }
         internal NumberMargin Gutter { get; }
         public KnownLayer Layer => KnownLayer.Background;
 
@@ -155,49 +213,83 @@ internal partial class DiffPreviewView : UserControl
             Gutter = new NumberMargin(owner, this) { Margin = new Thickness(0, 0, 8, 0) };
         }
 
-        internal void SetLines(DiffPaneLine?[]? lines, DiffLineKind[] rawKinds)
+        internal void SetLines(DiffPaneLine?[]? lines, DiffUnifiedLine[]? unifiedLines, DiffLineKind[] rawKinds)
         {
             Lines = lines;
+            UnifiedLines = unifiedLines;
             _rawKinds = rawKinds;
-            Gutter.IsVisible = lines != null;
+            Gutter.IsVisible = lines != null || unifiedLines != null;
             Gutter.InvalidateMeasure();
             Gutter.InvalidateVisual();
         }
 
-        private DiffLineKind Kind(int index) => Lines != null
-            ? (index < Lines.Length ? Lines[index]?.Kind ?? DiffLineKind.Context : DiffLineKind.Context)
-            : (index < _rawKinds.Length ? _rawKinds[index] : DiffLineKind.Context);
+        internal DiffLineKind Kind(int index)
+        {
+            if (Lines != null)
+                return index >= 0 && index < Lines.Length ? Lines[index]?.Kind ?? DiffLineKind.Context : DiffLineKind.Context;
+            if (UnifiedLines != null)
+                return index >= 0 && index < UnifiedLines.Length ? UnifiedLines[index].Kind : DiffLineKind.Context;
+            return index >= 0 && index < _rawKinds.Length ? _rawKinds[index] : DiffLineKind.Context;
+        }
+
+        internal bool IsEmptyPadding(int index) => Lines != null && index >= 0 && index < Lines.Length && Lines[index] == null;
 
         protected override void ColorizeLine(DocumentLine line)
         {
             if (line.Length == 0) return;
-            var key = Kind(line.LineNumber - 1) switch
-            {
-                DiffLineKind.Added => "SuccessBrush",
-                DiffLineKind.Removed => "DangerBrush",
-                DiffLineKind.Header or DiffLineKind.Hunk => "AccentBrush",
-                _ => "TextPrimaryBrush"
-            };
+            var kind = Kind(line.LineNumber - 1);
+            var key = _owner._gitStyle
+                ? kind switch
+                {
+                    DiffLineKind.Hunk or DiffLineKind.Header => "TextMutedBrush",
+                    _ => "TextPrimaryBrush"
+                }
+                : kind switch
+                {
+                    DiffLineKind.Added => "SuccessBrush",
+                    DiffLineKind.Removed => "DangerBrush",
+                    DiffLineKind.Header or DiffLineKind.Hunk => "AccentBrush",
+                    _ => "TextPrimaryBrush"
+                };
             if (_owner.Brush(key) is { } brush)
                 ChangeLinePart(line.Offset, line.EndOffset, element => element.TextRunProperties.SetForegroundBrush(brush));
         }
 
         public void Draw(TextView textView, DrawingContext context)
         {
-            if (Lines == null || !textView.VisualLinesValid) return;
+            if (!textView.VisualLinesValid) return;
+            if (!_owner._gitStyle && Lines == null) return;
+            var count = Lines?.Length ?? UnifiedLines?.Length ?? _rawKinds.Length;
             foreach (var visual in textView.VisualLines)
             {
                 var index = visual.FirstDocumentLine.LineNumber - 1;
-                if (index >= Lines.Length) continue;
-                var key = Kind(index) switch
+                if (index < 0 || index >= count) continue;
+                var kind = Kind(index);
+                var rect = new Rect(0, visual.VisualTop - textView.VerticalOffset, textView.Bounds.Width, visual.Height);
+                if (_owner._gitStyle)
                 {
-                    DiffLineKind.Added => "SuccessBrush",
-                    DiffLineKind.Removed => "DangerBrush",
-                    _ => Lines[index] == null ? "TextMutedBrush" : null
-                };
-                if (key == null || _owner.Brush(key) is not { } brush) continue;
-                using var opacity = context.PushOpacity(0.08);
-                context.FillRectangle(brush, new Rect(0, visual.VisualTop - textView.VerticalOffset, textView.Bounds.Width, visual.Height));
+                    var bgKey = kind switch
+                    {
+                        DiffLineKind.Added => "DiffAddedBgBrush",
+                        DiffLineKind.Removed => "DiffRemovedBgBrush",
+                        DiffLineKind.Hunk => "DiffHunkBgBrush",
+                        _ => IsEmptyPadding(index) ? "DiffEmptyBgBrush" : null
+                    };
+                    if (bgKey != null && _owner.Brush(bgKey) is { } bg)
+                        context.FillRectangle(bg, rect);
+                }
+                else
+                {
+                    var key = kind switch
+                    {
+                        DiffLineKind.Added => "SuccessBrush",
+                        DiffLineKind.Removed => "DangerBrush",
+                        _ => IsEmptyPadding(index) ? "TextMutedBrush" : null
+                    };
+                    if (key == null || _owner.Brush(key) is not { } brush) continue;
+                    using var opacity = context.PushOpacity(0.08);
+                    context.FillRectangle(brush, rect);
+                }
             }
         }
     }

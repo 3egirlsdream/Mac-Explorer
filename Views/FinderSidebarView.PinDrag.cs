@@ -36,7 +36,11 @@ public partial class FinderSidebarView
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         base.OnPointerMoved(e);
-        if (_pinPointer != e.Pointer) return;
+        if (_pinPointer != e.Pointer)
+        {
+            TryHandleGroupDragMoved(e);
+            return;
+        }
         _pinPosition = e.GetPosition(this);
         if (!_draggingPin)
         {
@@ -118,17 +122,22 @@ public partial class FinderSidebarView
         PinDropLine.IsVisible = _preview.HasValue;
         if (_preview is not { } target) return;
         var guide = target.Guide;
-        var edge = guide.TranslatePoint(new Point(0, target.After ? guide.Bounds.Height : 0), PinDropOverlay)!.Value;
-        Canvas.SetLeft(PinDropLine, edge.X);
-        Canvas.SetTop(PinDropLine, edge.Y - 1);
-        PinDropLine.Width = guide.Bounds.Width;
+        var edge = guide.TranslatePoint(new Point(0, target.After ? guide.Bounds.Height : 0), PinDropOverlay);
+        if (edge == null) { PinDropLine.IsVisible = false; return; }
+        Canvas.SetLeft(PinDropLine, edge.Value.X);
+        Canvas.SetTop(PinDropLine, edge.Value.Y - 1);
+        PinDropLine.Width = Math.Max(0, guide.Bounds.Width);
     }
 
     protected override async void OnPointerReleased(PointerReleasedEventArgs e)
     {
         base.OnPointerReleased(e);
         if (_pinPointer != e.Pointer || _pressedPin is not { } pin ||
-            e.InitialPressMouseButton != MouseButton.Left) return;
+            e.InitialPressMouseButton != MouseButton.Left)
+        {
+            await TryHandleGroupDragReleasedAsync(e);
+            return;
+        }
         var position = e.GetPosition(this);
         // Keep the previewed IDs if the list was refreshed under a stationary pointer.
         // The store rechecks them inside the move transaction.
@@ -158,6 +167,7 @@ public partial class FinderSidebarView
     {
         base.OnPointerCaptureLost(e);
         if (_pinPointer == e.Pointer && e.Pointer.Captured != this) CancelPinDrag();
+        TryHandleGroupDragCaptureLost(e);
     }
 
     internal bool CancelPinDrag()

@@ -82,7 +82,20 @@ public partial class FileListViewModel
             }, MacExplorer.Assets.Icons.ArrowUndo),
             ContextMenuAction.Separator,
             Action("git.open-root", true, () => NavigateToAsync(context.RepoRoot), MacExplorer.Assets.Icons.Folder),
-            Action("git.terminal", _launcherService != null, () => _launcherService!.OpenInTerminalAsync(context.RepoRoot), MacExplorer.Assets.Icons.Terminal)
+            Action("git.terminal", _launcherService != null, () => _launcherService!.OpenInTerminalAsync(context.RepoRoot), MacExplorer.Assets.Icons.Terminal),
+            ContextMenuAction.Separator,
+            new ContextMenuAction
+            {
+                Label = LocalizationText.Get("gitw.open-in-workspace"),
+                IconSvg = MacExplorer.Assets.Icons.GitBranch,
+                Execute = () =>
+                {
+                    var file = context.Paths.Count == 1 ? context.Paths[0] : null;
+                    var changed = file != null && context.Changes.Any(change =>
+                        change.Path == file || change.OriginalPath == file);
+                    return RunGitActionAsync(() => OpenGitWorkspaceAsync(context.RepoRoot, file, file != null && !changed));
+                }
+            }
         ];
     }
 

@@ -111,6 +111,29 @@ public sealed class DiffPreviewDocumentTests
     }
 
     [Fact]
+    public void WithoutFileHeadersAndUnifiedProjectionStripGitMetadataAndTrackDualLineNumbers()
+    {
+        const string patch = "diff --git a/App.axaml b/App.axaml\nindex 111..222 100644\n--- a/App.axaml\n+++ b/App.axaml\n@@ -10,3 +10,3 @@\n keep\n-old\n+new\n tail\n";
+        var document = DiffPreviewDocument.Parse(patch);
+        var clean = document.Comparison!.WithoutFileHeaders();
+        Assert.Equal("@@ -10,3 +10,3 @@", clean.Before[0]!.Text);
+        Assert.Equal("keep", clean.Before[1]!.Text);
+        Assert.Equal(10, clean.Before[1]!.Number);
+        Assert.Equal("old", clean.Before[2]!.Text);
+        Assert.Equal("new", clean.After[2]!.Text);
+
+        var unified = DiffComparison.CreateUnified(document.Text, document.Lines, hideFileHeaders: true)!;
+        Assert.Equal(5, unified.Length);
+        Assert.Equal(DiffLineKind.Hunk, unified[0].Kind);
+        Assert.Equal((10L, 10L), (unified[1].OldNumber, unified[1].NewNumber));
+        Assert.Equal((11L, (long?)null), (unified[2].OldNumber, unified[2].NewNumber));
+        Assert.Equal(((long?)null, 11L), (unified[3].OldNumber, unified[3].NewNumber));
+        Assert.Equal((12L, 12L), (unified[4].OldNumber, unified[4].NewNumber));
+        Assert.Equal("old\nnew", DiffComparison.CopyUnified(unified, 2, 0, 3, 3));
+        Assert.Equal("old\nnew\n", DiffComparison.CopyUnified(unified, 2, 0, 4, 0));
+    }
+
+    [Fact]
     public void LargePatchKeepsRawPreviewWithoutExpandingComparisonDocuments()
     {
         var patch = "@@ -0,0 +1,100001 @@\n" + string.Concat(Enumerable.Repeat("+x\n", 100001));

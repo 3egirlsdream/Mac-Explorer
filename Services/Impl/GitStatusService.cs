@@ -40,6 +40,7 @@ public partial class GitStatusService : IGitStatusService, IDisposable, IIdleMem
     ];
     private const string SystemGit = "/usr/bin/git";
     private static volatile Lazy<(string Path, string Version)?> _storeGit = new(FindStoreGit);
+    internal static string? CurrentStoreGitPath => DistributionChannel.IsAppStore ? _storeGit.Value?.Path : null;
     private readonly ConcurrentDictionary<string, GitRepoStatus> _cache = new(StringComparer.Ordinal);
     private readonly ILogger<GitStatusService>? _logger;
     private FileSystemWatcher? _watcher;

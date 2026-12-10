@@ -251,6 +251,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     public string GetLocationIcon(string location)
     {
         if (location == VirtualPath.Disks) return AppIcons.ExternalDrive;
+        if (location == VirtualPath.Git) return AppIcons.GitBranch;
         if (location == FileDeliveryService.StagingPath) return AppIcons.Download;
         if (location == VirtualPath.Network || VirtualPath.IsRemotePath(location)) return AppIcons.Network;
         if (TagPathHelper.IsTagPath(location)) return AppIcons.Tag;
@@ -279,6 +280,11 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     internal Task PrepareRestoredDirectoryViewAsync(string path)
     {
         PrepareInitialDirectoryView();
+        if (path == VirtualPath.Git)
+        {
+            NavigateToGitWorkspace();
+            return Task.CompletedTask;
+        }
         return _navigation.NavigateToAsync(path);
     }
 
@@ -339,10 +345,51 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     public bool ShowSidebarAiLocations { get; set; } = true;
     public bool ShowSidebarAiDates { get; set; } = true;
     public bool ShowSidebarAiTextSearch { get; set; } = true;
+    public bool ShowSidebarFolderTreeExpandButton { get; set; } = true;
     public bool ShowSidebarAiSection => ShowSidebarAiPeople || ShowSidebarAiCategories
         || ShowSidebarAiLocations || ShowSidebarAiDates || ShowSidebarAiTextSearch;
+    public int VisibleSidebarFavoritesCount =>
+        (ShowSidebarUsername ? 1 : 0)
+        + (ShowSidebarDesktop ? 1 : 0)
+        + (ShowSidebarDocuments ? 1 : 0)
+        + (ShowSidebarDownloads ? 1 : 0)
+        + (ShowSidebarPictures ? 1 : 0)
+        + (ShowSidebarMusic ? 1 : 0)
+        + PinnedFolders.Count;
+    public int VisibleSidebarLocationsCount =>
+        (ShowSidebarMacintoshHd ? 1 : 0)
+        + 2 // Network + Git Workspace
+        + (ShowSidebarApplications ? 1 : 0)
+        + (ShowSidebarTrash ? 1 : 0);
+    public int VisibleSidebarAiCount =>
+        (ShowSidebarAiPeople ? 1 : 0)
+        + (ShowSidebarAiCategories ? 1 : 0)
+        + (ShowSidebarAiLocations ? 1 : 0)
+        + (ShowSidebarAiDates ? 1 : 0)
+        + (ShowSidebarAiTextSearch ? 1 : 0);
 
     // ── Sidebar collapse states ──
+    private bool _isFavoritesCollapsed;
+    public bool IsFavoritesSectionCollapsed
+    {
+        get => _isFavoritesCollapsed;
+        set { if (SetProperty(ref _isFavoritesCollapsed, value)) _settingsService?.Set("sidebar_favorites_collapsed", value); }
+    }
+
+    private bool _isLocationsCollapsed;
+    public bool IsLocationsSectionCollapsed
+    {
+        get => _isLocationsCollapsed;
+        set { if (SetProperty(ref _isLocationsCollapsed, value)) _settingsService?.Set("sidebar_locations_collapsed", value); }
+    }
+
+    private bool _isMountsCollapsed;
+    public bool IsMountsSectionCollapsed
+    {
+        get => _isMountsCollapsed;
+        set { if (SetProperty(ref _isMountsCollapsed, value)) _settingsService?.Set("sidebar_mounts_collapsed", value); }
+    }
+
     private bool _isAiCollapsed;
     public bool IsAiSectionCollapsed
     {
@@ -355,6 +402,16 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     {
         get => _isTagsCollapsed;
         set { if (SetProperty(ref _isTagsCollapsed, value)) _settingsService?.Set("sidebar_tags_collapsed", value); }
+    }
+
+    // ── Sidebar section ordering ──
+    internal const string SidebarSectionOrderSettingKey = "sidebar_section_order";
+    public static readonly string[] DefaultSidebarSectionOrder = ["favorites", "locations", "mounts", "ai", "custom_groups"];
+    private IReadOnlyList<string> _sidebarSectionOrder = DefaultSidebarSectionOrder;
+    public IReadOnlyList<string> SidebarSectionOrder
+    {
+        get => _sidebarSectionOrder;
+        private set => SetProperty(ref _sidebarSectionOrder, value);
     }
 
     // ── External volumes ──
@@ -527,7 +584,8 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         ILocalSendService? localSendService = null,
         ILocalizationService? localizationService = null,
         IAirDropService? airDropService = null,
-        Func<MacExplorer.Copilot.IAppCapabilityRegistry>? appCapabilitiesFactory = null)
+        Func<MacExplorer.Copilot.IAppCapabilityRegistry>? appCapabilitiesFactory = null,
+        IGitWorkspaceService? gitWorkspaceService = null)
     {
         _memoryLifetime = MemoryDiagnostics.Track(this, DiagnosticObjectKind.FileList, navigation.DiagnosticId);
         _localizationService = localizationService ?? LocalizationService.Current;
@@ -559,6 +617,8 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         _logger = loggerFactory?.CreateLogger<FileListViewModel>();
         _gitStatusService = gitStatusService;
         if (_gitStatusService != null) _gitStatusService.RepositoryChanged += OnGitRepositoryChanged;
+        _gitWorkspaceService = gitWorkspaceService;
+        SubscribeGitWorkspace();
         _displayNameService = displayNameService;
         _volumeMonitorService = volumeMonitorService;
         _remoteConnectionService = remoteConnectionService;
@@ -619,8 +679,12 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         LoadSidebarVisibility();
 
         // Load collapse states from settings
+        _isFavoritesCollapsed = _settingsService?.Get("sidebar_favorites_collapsed", false) ?? false;
+        _isLocationsCollapsed = _settingsService?.Get("sidebar_locations_collapsed", false) ?? false;
+        _isMountsCollapsed = _settingsService?.Get("sidebar_mounts_collapsed", false) ?? false;
         _isAiCollapsed = _settingsService?.Get("sidebar_ai_collapsed", true) ?? true;
-        IsTagsSectionCollapsed = _settingsService?.Get("sidebar_tags_collapsed", false) ?? false;
+        _isTagsCollapsed = _settingsService?.Get("sidebar_tags_collapsed", false) ?? false;
+        LoadSidebarSectionOrder();
 
         // Initialize external volumes and subscribe to changes
         RefreshExternalVolumes();
@@ -1090,6 +1154,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(CanCreateItems));
             OnPropertyChanged(nameof(IsNetworkPage));
             OnPropertyChanged(nameof(IsDiskManagementPage));
+            OnPropertyChanged(nameof(IsGitWorkspacePage));
             OnTreeLocationChanged();
             _restoredPreferencePath = null;
             _restoringDirectoryPreferences = true;
@@ -1162,6 +1227,8 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             or nameof(PinnedFoldersViewModel.AllPinnedFolders) or nameof(PinnedFoldersViewModel.CustomGroups))
         {
             OnPropertyChanged(e.PropertyName);
+            if (e.PropertyName == nameof(PinnedFoldersViewModel.PinnedFolders))
+                OnPropertyChanged(nameof(VisibleSidebarFavoritesCount));
         }
     }
 
@@ -1302,6 +1369,12 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             return;
         }
 
+        if (path == VirtualPath.Git)
+        {
+            NavigateToGitWorkspace();
+            return;
+        }
+
         if (VirtualPath.IsHomePath(path))
         {
             GoHome();
@@ -1426,7 +1499,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     public async Task NavigateUpAsync()
     {
         if (IsHomePage || IsDeliveryStaging) return;
-        if (IsNetworkPage || IsDiskManagementPage) { GoHome(); return; }
+        if (IsNetworkPage || IsDiskManagementPage || IsGitWorkspacePage) { GoHome(); return; }
 
         if (IsTagView)
         {
@@ -1513,6 +1586,10 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             else if (path == VirtualPath.Network)
             {
                 NavigateToNetwork();
+            }
+            else if (path == VirtualPath.Git)
+            {
+                NavigateToGitWorkspace();
             }
             else if (ArchivePathHelper.IsArchivePath(path))
             {
@@ -2054,6 +2131,11 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         if (IsNetworkPage)
         {
             App.Services?.GetService<INetworkDiscoveryService>()?.Refresh();
+            return;
+        }
+        if (IsGitWorkspacePage)
+        {
+            GitWorkspaceRefreshRequested?.Invoke();
             return;
         }
 
@@ -3574,7 +3656,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public async Task PasteAsync()
     {
-        if (IsBrowseOnly || IsNetworkPage || IsDiskManagementPage) return;
+        if (IsBrowseOnly || IsNetworkPage || IsDiskManagementPage || IsGitWorkspacePage) return;
         if (_clipboardService == null) return;
         var destination = CurrentPath;
         var searchAtPaste = IsSearchMode ? SearchQuery : null;
@@ -3603,7 +3685,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             return;
         }
 
-        if (IsHomePage || IsNetworkPage || IsDiskManagementPage || string.IsNullOrWhiteSpace(_navigation.CurrentPath)) return;
+        if (IsHomePage || IsNetworkPage || IsDiskManagementPage || IsGitWorkspacePage || string.IsNullOrWhiteSpace(_navigation.CurrentPath)) return;
 
         var kind = _clipboardService.GetPasteKind();
         if (kind == ClipboardPasteKind.None) return;
@@ -3860,7 +3942,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public async Task CreateNewFolderAsync()
     {
-        if (IsBrowseOnly || IsNetworkPage || IsDiskManagementPage) return;
+        if (IsBrowseOnly || IsNetworkPage || IsDiskManagementPage || IsGitWorkspacePage) return;
         if (IsArchiveView)
         {
             await CreateZipItemAsync(null, folder: true);
@@ -3895,7 +3977,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public async Task CreateNewFileAsync(string? extension = null)
     {
-        if (IsBrowseOnly || IsNetworkPage || IsDiskManagementPage) return;
+        if (IsBrowseOnly || IsNetworkPage || IsDiskManagementPage || IsGitWorkspacePage) return;
         if (IsArchiveView)
         {
             await CreateZipItemAsync(extension, folder: false);
@@ -4480,17 +4562,90 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
+    public void ToggleFavoritesCollapsed()
+    {
+        IsFavoritesSectionCollapsed = !IsFavoritesSectionCollapsed;
+    }
+
+    [RelayCommand]
+    public void ToggleLocationsCollapsed()
+    {
+        IsLocationsSectionCollapsed = !IsLocationsSectionCollapsed;
+    }
+
+    [RelayCommand]
+    public void ToggleMountsCollapsed()
+    {
+        IsMountsSectionCollapsed = !IsMountsSectionCollapsed;
+    }
+
+    [RelayCommand]
     public void ToggleAiCollapsed()
     {
         IsAiSectionCollapsed = !IsAiSectionCollapsed;
     }
 
-
-
     [RelayCommand]
     public void ToggleTagsCollapsed()
     {
         IsTagsSectionCollapsed = !IsTagsSectionCollapsed;
+    }
+
+    private void SyncSidebarCollapseStatesFromSettings()
+    {
+        if (_settingsService == null) return;
+        var favorites = _settingsService.Get("sidebar_favorites_collapsed", false);
+        if (_isFavoritesCollapsed != favorites) { _isFavoritesCollapsed = favorites; OnPropertyChanged(nameof(IsFavoritesSectionCollapsed)); }
+        var locations = _settingsService.Get("sidebar_locations_collapsed", false);
+        if (_isLocationsCollapsed != locations) { _isLocationsCollapsed = locations; OnPropertyChanged(nameof(IsLocationsSectionCollapsed)); }
+        var mounts = _settingsService.Get("sidebar_mounts_collapsed", false);
+        if (_isMountsCollapsed != mounts) { _isMountsCollapsed = mounts; OnPropertyChanged(nameof(IsMountsSectionCollapsed)); }
+        var ai = _settingsService.Get("sidebar_ai_collapsed", true);
+        if (_isAiCollapsed != ai) { _isAiCollapsed = ai; OnPropertyChanged(nameof(IsAiSectionCollapsed)); }
+        var tags = _settingsService.Get("sidebar_tags_collapsed", false);
+        if (_isTagsCollapsed != tags) { _isTagsCollapsed = tags; OnPropertyChanged(nameof(IsTagsSectionCollapsed)); }
+    }
+
+    public void LoadSidebarSectionOrder()
+    {
+        var raw = _settingsService?.Get(SidebarSectionOrderSettingKey);
+        var normalized = NormalizeSidebarSectionOrder(raw);
+        if (!_sidebarSectionOrder.SequenceEqual(normalized, StringComparer.Ordinal))
+            SidebarSectionOrder = normalized;
+    }
+
+    public void MoveSidebarSection(string sectionKey, string anchorKey, bool afterAnchor)
+    {
+        if (string.Equals(sectionKey, anchorKey, StringComparison.Ordinal)) return;
+        var list = SidebarSectionOrder.ToList();
+        if (!list.Remove(sectionKey)) return;
+        var anchorIndex = list.IndexOf(anchorKey);
+        if (anchorIndex < 0) return;
+        var insertIndex = afterAnchor ? anchorIndex + 1 : anchorIndex;
+        list.Insert(insertIndex, sectionKey);
+        var updated = list.ToArray();
+        _settingsService?.Set(SidebarSectionOrderSettingKey, string.Join(",", updated));
+        if (!_sidebarSectionOrder.SequenceEqual(updated, StringComparer.Ordinal))
+            SidebarSectionOrder = updated;
+    }
+
+    private static string[] NormalizeSidebarSectionOrder(string? raw)
+    {
+        var result = new List<string>(DefaultSidebarSectionOrder.Length);
+        if (!string.IsNullOrWhiteSpace(raw))
+        {
+            foreach (var token in raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                if (DefaultSidebarSectionOrder.Contains(token, StringComparer.Ordinal) && !result.Contains(token, StringComparer.Ordinal))
+                    result.Add(token);
+            }
+        }
+        foreach (var key in DefaultSidebarSectionOrder)
+        {
+            if (!result.Contains(key, StringComparer.Ordinal))
+                result.Add(key);
+        }
+        return result.ToArray();
     }
 
     // ── Sidebar Helpers ──
@@ -4512,6 +4667,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         ShowSidebarAiLocations = _settingsService.Get("sidebar_show_ai_locations", true);
         ShowSidebarAiDates = _settingsService.Get("sidebar_show_ai_dates", true);
         ShowSidebarAiTextSearch = _settingsService.Get("sidebar_show_ai_text_search", true);
+        ShowSidebarFolderTreeExpandButton = _settingsService.Get("sidebar_show_folder_tree_expand_button", true);
         OnPropertyChanged(nameof(ShowSidebarUsername));
         OnPropertyChanged(nameof(ShowSidebarDesktop));
         OnPropertyChanged(nameof(ShowSidebarDocuments));
@@ -4526,7 +4682,11 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ShowSidebarAiLocations));
         OnPropertyChanged(nameof(ShowSidebarAiDates));
         OnPropertyChanged(nameof(ShowSidebarAiTextSearch));
+        OnPropertyChanged(nameof(ShowSidebarFolderTreeExpandButton));
         OnPropertyChanged(nameof(ShowSidebarAiSection));
+        OnPropertyChanged(nameof(VisibleSidebarFavoritesCount));
+        OnPropertyChanged(nameof(VisibleSidebarLocationsCount));
+        OnPropertyChanged(nameof(VisibleSidebarAiCount));
     }
 
     private void RefreshExternalVolumes()
@@ -4729,6 +4889,9 @@ public partial class FileListViewModel : ObservableObject, IDisposable
 
     public Task MovePinnedFolderAsync(PinnedFolder pin, int targetGroupId, int? anchorId, bool afterAnchor)
         => IsBrowseOnly ? Task.CompletedTask : _pinnedFolders.MovePinnedFolderAsync(pin, targetGroupId, anchorId, afterAnchor);
+
+    public Task MoveCustomGroupAsync(int groupId, int? anchorGroupId, bool afterAnchor)
+        => IsBrowseOnly ? Task.CompletedTask : _pinnedFolders.MoveGroupAsync(groupId, anchorGroupId, afterAnchor);
 
     public Task ReorderPinnedFolderAsync(string sourcePath, string targetPath)
         => _pinnedFolders.ReorderPinnedFolderAsync(sourcePath, targetPath);
@@ -5085,6 +5248,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         _columnLayoutService.Committed -= SaveDirectoryPreferences;
         _disposed = true;
         if (_gitStatusService != null) _gitStatusService.RepositoryChanged -= OnGitRepositoryChanged;
+        if (_gitWorkspaceService != null) _gitWorkspaceService.Changed -= OnGitWorkspaceChanged;
         _memoryLifetime?.SetState(DiagnosticObjectState.Disposed);
         _navigation.ReleaseDiagnosticLifetime();
         if (_localizationService != null) _localizationService.LanguageChanged -= OnInterfaceLanguageChanged;

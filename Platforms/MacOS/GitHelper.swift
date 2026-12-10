@@ -55,6 +55,27 @@ case "history":
 case "commit-diff":
     guard values.count >= 2, objectId(values[0]), paths(Array(values.dropFirst())) else { exit(2) }
     command += ["show", "--format=", "--first-parent", "--root", "--no-ext-diff", "--no-textconv", "--no-color", "--find-renames", values[0], "--"] + Array(values.dropFirst())
+case "workspace-status":
+    guard values.isEmpty else { exit(2) }
+    command += ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all", "--ignore-submodules=dirty"]
+case "stage-all":
+    guard values.isEmpty else { exit(2) }
+    command += ["add", "--all"]
+case "commit":
+    guard values.count == 1, !values[0].isEmpty, values[0].utf8.count <= 10000 else { exit(2) }
+    command += ["commit", "--no-verify", "-m", values[0]]
+case "pull":
+    guard values.isEmpty else { exit(2) }
+    command += ["pull", "--ff-only"]
+case "push":
+    guard values.isEmpty else { exit(2) }
+    command += ["push"]
+case "commit-files":
+    guard values.count == 1, objectId(values[0]) else { exit(2) }
+    command += ["show", "--format=", "--name-status", "-z", "--find-renames", "--first-parent", values[0]]
+case "untracked-diff":
+    guard values.count == 1, paths(values) else { exit(2) }
+    command += ["diff", "--no-index", "--no-color", "--", "/dev/null", values[0]]
 case "version":
     guard args[2] == "-", values.isEmpty else { exit(2) }
     command += ["--version"]

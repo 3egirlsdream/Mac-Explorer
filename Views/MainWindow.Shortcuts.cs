@@ -18,13 +18,15 @@ public partial class MainWindow
         if (IsModalInteractionBlocked || IsMarkdownEditorOpen || _homeFolderTransition != null
             || SuperPreviewControl.IsVisible) return false;
         if (GlobalSearchOverlay.IsVisible) return definition.Id == ShortcutIds.GlobalSearch;
+        if (definition.Id.StartsWith("fixed.git-", StringComparison.Ordinal))
+            return !text && ActiveWorkspace?.Tab?.FileList.IsGitWorkspacePage == true;
         if (text && Shortcuts.GetBindings(definition.Id).Any(b => Services.Impl.ShortcutService.IsTextEditingGesture(
             new Avalonia.Input.KeyEventArgs { Key = b.Key, KeyModifiers = b.Modifiers }))) return false;
         return definition.Id switch
         {
             ShortcutIds.GlobalSearch or ShortcutIds.NewTab => true,
+            ShortcutIds.GitWorkspace or ShortcutIds.PageSearch or ShortcutIds.PathInput => ActiveWorkspace != null,
             ShortcutIds.CloseTab or ShortcutIds.NextTab or ShortcutIds.PreviousTab => _vm?.SelectedTab != null,
-            ShortcutIds.PageSearch or ShortcutIds.PathInput => ActiveWorkspace != null,
             ShortcutIds.Undo => !text && App.Services?.GetService<IFileOperationHistoryService>()?.CanUndo == true,
             "fixed.preview" or "fixed.rename" or "fixed.delete" => !text && ActiveWorkspace?.FileListView.IsVisible == true
                 && _vm?.FileList.SelectedEntries.Count > 0,

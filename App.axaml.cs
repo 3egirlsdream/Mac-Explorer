@@ -806,6 +806,8 @@ public partial class App : Application
         services.AddSingleton<IFileTagService, Services.Impl.FileTagService>();
         services.AddSingleton<IFrequentFolderService>(sp => new Services.Impl.FrequentFolderService(sp.GetRequiredService<DatabaseConnectionFactory>(), RuntimePaths.HomeDirectory));
         services.AddSingleton<IGitStatusService>(sp => new Services.Impl.GitStatusService(sp.GetService<ILoggerFactory>()));
+        services.AddSingleton<IGitWorkspaceService>(sp => new Services.Impl.GitWorkspaceService(
+            sp.GetService<ISettingsService>(), sp.GetService<IGitStatusService>(), sp.GetService<ILoggerFactory>()));
         services.AddSingleton<IPinnedFolderService>(sp => new Services.Impl.PinnedFolderService(sp.GetRequiredService<DatabaseConnectionFactory>()));
         services.AddSingleton(sp => new ArchivePasswordVault(sp.GetRequiredService<ISettingsService>(),
             new DatabaseConnectionFactory(RuntimePaths.DatabasePath), ArchivePasswordKeyFile.ReadLocalKey));
@@ -886,7 +888,8 @@ public partial class App : Application
                 sp.GetService<IFileTagService>(), sp.GetService<Services.Plugins.PluginManager>(),
                 sp.GetService<IBackgroundTaskManager>(), null,
                 sp.GetService<ILocalSendService>(), airDropService: sp.GetRequiredService<IAirDropService>(),
-                appCapabilitiesFactory: () => sp.GetRequiredService<Copilot.IAppCapabilityRegistry>());
+                appCapabilitiesFactory: () => sp.GetRequiredService<Copilot.IAppCapabilityRegistry>(),
+                gitWorkspaceService: sp.GetService<IGitWorkspaceService>());
             viewModel.UseColumnLayoutService(sp.GetRequiredService<FileListColumnLayoutService>());
             viewModel.UseDirectoryPreferences(sp.GetRequiredService<IDirectoryPreferencesService>());
             viewModel.UseDocumentIndex(sp.GetRequiredService<DocumentIndexService>());

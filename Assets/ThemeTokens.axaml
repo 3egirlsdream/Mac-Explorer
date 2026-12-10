@@ -46,6 +46,21 @@
                     <!-- Shared sidebar/menu hover and restrained popup glass. -->
                     <SolidColorBrush x:Key="SidebarHoverBrush" Color="Transparent"/>
                     <BoxShadows x:Key="SidebarHoverOutline">inset 0 1 0 0 #CCFFFFFF, inset 0 -1 0 0 #24212730</BoxShadows>
+                    <!-- Scheme A sidebar visual tokens (selected & hover styles stay untouched). -->
+                    <SolidColorBrush x:Key="SidebarSectionTitleBrush" Color="#848C99"/>
+                    <SolidColorBrush x:Key="SidebarChevronBrush" Color="#94A0B0"/>
+                    <SolidColorBrush x:Key="SidebarBrandFolderBrush" Color="#29C5F6"/>
+                    <SolidColorBrush x:Key="SidebarDividerBrush" Color="#0F0F172A"/>
+                    <SolidColorBrush x:Key="SidebarCountBadgeBg" Color="#0F0F172A"/>
+                    <SolidColorBrush x:Key="SidebarCountBadgeFg" Color="#6B7280"/>
+                    <SolidColorBrush x:Key="SidebarIconVolumeBrush" Color="#64748B"/>
+                    <SolidColorBrush x:Key="SidebarIconAiBrush" Color="#6366F1"/>
+                    <SolidColorBrush x:Key="SidebarIconSettingsBrush" Color="#646D7A"/>
+                    <SolidColorBrush x:Key="SidebarIconGitBrush" Color="#F97316"/>
+                    <LinearGradientBrush x:Key="SidebarFooterBrush" StartPoint="50%,0%" EndPoint="50%,100%">
+                        <GradientStop Color="#000F172A" Offset="0"/>
+                        <GradientStop Color="#050F172A" Offset="1"/>
+                    </LinearGradientBrush>
                     <Color x:Key="PopupGlassColor">#F2FFFFFF</Color>
                     <Color x:Key="FloatingGlassColor">#99FFFFFF</Color>
                     <sys:Double x:Key="PopupGlassBackdrop">1</sys:Double>
@@ -185,6 +200,17 @@
                     <SolidColorBrush x:Key="DangerBrush" Color="#BF3B43"/>
                     <SolidColorBrush x:Key="SuccessBrush" Color="#23784D"/>
                     <SolidColorBrush x:Key="WarningBrush" Color="#946200"/>
+                    <SolidColorBrush x:Key="GitSuccessBgBrush" Color="#1C23784D"/>
+                    <SolidColorBrush x:Key="GitWarningBgBrush" Color="#1F946200"/>
+                    <SolidColorBrush x:Key="GitDangerBgBrush" Color="#1ABF3B43"/>
+                    <SolidColorBrush x:Key="GitDangerBorderBrush" Color="#40BF3B43"/>
+                    <SolidColorBrush x:Key="GitWarningBorderBrush" Color="#45946200"/>
+                    <SolidColorBrush x:Key="DiffAddedBgBrush" Color="#1823784D"/>
+                    <SolidColorBrush x:Key="DiffRemovedBgBrush" Color="#18BF3B43"/>
+                    <SolidColorBrush x:Key="DiffAddedGutterBrush" Color="#2623784D"/>
+                    <SolidColorBrush x:Key="DiffRemovedGutterBrush" Color="#26BF3B43"/>
+                    <SolidColorBrush x:Key="DiffHunkBgBrush" Color="#F3F6FB"/>
+                    <SolidColorBrush x:Key="DiffEmptyBgBrush" Color="#FAFBFD"/>
                     <SolidColorBrush x:Key="OverlayBrush" Color="#B8FFFFFF"/>
 
                     <!-- Compatibility semantic names used by existing views. -->
@@ -261,6 +287,21 @@
                     <!-- Shared sidebar/menu hover and restrained popup glass. -->
                     <SolidColorBrush x:Key="SidebarHoverBrush" Color="#0CFFFFFF"/>
                     <BoxShadows x:Key="SidebarHoverOutline">0 0 0 0 Transparent</BoxShadows>
+                    <!-- Scheme A sidebar visual tokens (selected & hover styles stay untouched). -->
+                    <SolidColorBrush x:Key="SidebarSectionTitleBrush" Color="#7C8494"/>
+                    <SolidColorBrush x:Key="SidebarChevronBrush" Color="#7C8494"/>
+                    <SolidColorBrush x:Key="SidebarBrandFolderBrush" Color="#59DBFE"/>
+                    <SolidColorBrush x:Key="SidebarDividerBrush" Color="#12FFFFFF"/>
+                    <SolidColorBrush x:Key="SidebarCountBadgeBg" Color="#14FFFFFF"/>
+                    <SolidColorBrush x:Key="SidebarCountBadgeFg" Color="#9AA3B2"/>
+                    <SolidColorBrush x:Key="SidebarIconVolumeBrush" Color="#94A3B8"/>
+                    <SolidColorBrush x:Key="SidebarIconAiBrush" Color="#818CF8"/>
+                    <SolidColorBrush x:Key="SidebarIconSettingsBrush" Color="#9AA3B2"/>
+                    <SolidColorBrush x:Key="SidebarIconGitBrush" Color="#FB923C"/>
+                    <LinearGradientBrush x:Key="SidebarFooterBrush" StartPoint="50%,0%" EndPoint="50%,100%">
+                        <GradientStop Color="#00000000" Offset="0"/>
+                        <GradientStop Color="#24000000" Offset="1"/>
+                    </LinearGradientBrush>
                     <Color x:Key="PopupGlassColor">#F230302F</Color>
                     <Color x:Key="FloatingGlassColor">#B220242B</Color>
                     <sys:Double x:Key="PopupGlassBackdrop">0.85</sys:Double>
@@ -398,6 +439,17 @@
                     <SolidColorBrush x:Key="DangerBrush" Color="#FF8D94"/>
                     <SolidColorBrush x:Key="SuccessBrush" Color="#7AC99A"/>
                     <SolidColorBrush x:Key="WarningBrush" Color="#EBC16A"/>
+                    <SolidColorBrush x:Key="GitSuccessBgBrush" Color="#247AC99A"/>
+                    <SolidColorBrush x:Key="GitWarningBgBrush" Color="#24EBC16A"/>
+                    <SolidColorBrush x:Key="GitDangerBgBrush" Color="#24FF8D94"/>
+                    <SolidColorBrush x:Key="GitDangerBorderBrush" Color="#4DFF8D94"/>
+                    <SolidColorBrush x:Key="GitWarningBorderBrush" Color="#4DEBC16A"/>
+                    <SolidColorBrush x:Key="DiffAddedBgBrush" Color="#227AC99A"/>
+                    <SolidColorBrush x:Key="DiffRemovedBgBrush" Color="#22FF8D94"/>
+                    <SolidColorBrush x:Key="DiffAddedGutterBrush" Color="#327AC99A"/>
+                    <SolidColorBrush x:Key="DiffRemovedGutterBrush" Color="#32FF8D94"/>
+                    <SolidColorBrush x:Key="DiffHunkBgBrush" Color="#212630"/>
+                    <SolidColorBrush x:Key="DiffEmptyBgBrush" Color="#181A1F"/>
                     <SolidColorBrush x:Key="OverlayBrush" Color="#76000000"/>
 
                     <SolidColorBrush x:Key="ColorBgPrimary" Color="#17191D"/>

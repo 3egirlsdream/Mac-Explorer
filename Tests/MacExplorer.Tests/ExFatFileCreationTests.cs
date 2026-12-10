@@ -125,6 +125,64 @@ public sealed class ExFatFileCreationTests : IDisposable
     }
 
     [Fact(Explicit = true)]
+    public async Task FolderCopyToExFatRemovesTemporaryFilesAfterPublish()
+    {
+        var sourceRoot = Directory.CreateDirectory(Path.Combine(RuntimePaths.TestRoot!, "exfat-copy-src-" + Guid.NewGuid().ToString("N"))).FullName;
+        try
+        {
+            var folder = Directory.CreateDirectory(Path.Combine(sourceRoot, "photos")).FullName;
+            var nested = Directory.CreateDirectory(Path.Combine(folder, "RAW")).FullName;
+            var small = "small payload"u8.ToArray();
+            var large = Enumerable.Range(0, 300 * 1024).Select(i => (byte)(i % 251)).ToArray();
+            await File.WriteAllBytesAsync(Path.Combine(folder, "note.txt"), small);
+            await File.WriteAllBytesAsync(Path.Combine(folder, "empty.txt"), []);
+            await File.WriteAllBytesAsync(Path.Combine(nested, "shot.orf"), large);
+
+            var manager = new BackgroundTaskManager();
+            var destination = await manager.RunAsync(
+                new FileTaskRequest(BackgroundTaskKind.Copy, "copy", [folder], _root),
+                context => new MacFileService().CopyWithProgressAsync(folder, _root, ct: context.CancellationToken));
+
+            Assert.Equal(BackgroundTaskState.Completed, Assert.Single(manager.Tasks).State);
+            Assert.Equal(small, await File.ReadAllBytesAsync(Path.Combine(destination, "note.txt")));
+            Assert.Empty(await File.ReadAllBytesAsync(Path.Combine(destination, "empty.txt")));
+            Assert.Equal(large, await File.ReadAllBytesAsync(Path.Combine(destination, "RAW", "shot.orf")));
+            Assert.Empty(Directory.EnumerateFiles(_root, "*.fkfinder-tmp", SearchOption.AllDirectories));
+        }
+        finally { Directory.Delete(sourceRoot, true); }
+    }
+
+    [Fact(Explicit = true)]
+    public async Task CancelledCopyToExFatRemovesTemporaryFile()
+    {
+        var sourceRoot = Directory.CreateDirectory(Path.Combine(RuntimePaths.TestRoot!, "exfat-cancel-src-" + Guid.NewGuid().ToString("N"))).FullName;
+        try
+        {
+            var source = Path.Combine(sourceRoot, "large.bin");
+            using (var file = File.Create(source)) file.SetLength(16 * 1024 * 1024);
+            var manager = new BackgroundTaskManager();
+            var operation = manager.RunAsync(
+                new FileTaskRequest(BackgroundTaskKind.Copy, "copy", [source], _root),
+                context => new MacFileService().CopyWithProgressAsync(source, _root, new SyncProgress(p =>
+                {
+                    if (p.Percentage > 0 && p.Percentage < 100) manager.CancelTask(context.Task.Id);
+                    else if (p.CurrentFile.StartsWith("正在统计")) Thread.Sleep(110);
+                }), context.CancellationToken));
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => operation);
+            Assert.Equal(BackgroundTaskState.Cancelled, Assert.Single(manager.Tasks).State);
+            Assert.False(File.Exists(Path.Combine(_root, "large.bin")));
+            Assert.Empty(Directory.EnumerateFiles(_root, "*.fkfinder-tmp", SearchOption.AllDirectories));
+        }
+        finally { Directory.Delete(sourceRoot, true); }
+    }
+
+    private sealed class SyncProgress(Action<FileOperationProgress> report) : IProgress<FileOperationProgress>
+    {
+        public void Report(FileOperationProgress value) => report(value);
+    }
+
+    [Fact(Explicit = true)]
     public async Task FolderCreationStillCompletesOnExFat()
     {
         var manager = new BackgroundTaskManager();

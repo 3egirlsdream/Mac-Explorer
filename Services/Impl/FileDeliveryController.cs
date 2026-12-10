@@ -107,7 +107,8 @@ public sealed class FileDeliveryController(IServiceProvider services, FileDelive
             thumbnailService: sp.GetService<IThumbnailService>(), quickLookService: _preview,
             settingsService: settings, directoryChangeNotifier: sp.GetService<IDirectoryChangeNotifier>(),
             loggerFactory: sp.GetService<ILoggerFactory>(), gitStatusService: sp.GetService<IGitStatusService>(),
-            displayNameService: sp.GetService<IDisplayNameService>(), fileTagService: sp.GetRequiredService<IFileTagService>())
+            displayNameService: sp.GetService<IDisplayNameService>(), fileTagService: sp.GetRequiredService<IFileTagService>(),
+            gitWorkspaceService: sp.GetService<IGitWorkspaceService>())
         { IsBrowseOnly = true };
         _files.UseColumnLayoutService(new FileListColumnLayoutService(settings));
         _window = new FileDeliveryWindow(delivery, sp.GetRequiredService<IFileTagService>(), _files);

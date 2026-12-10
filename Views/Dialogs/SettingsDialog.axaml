@@ -658,6 +658,22 @@
                                         <PathIcon Data="{x:Static icons:Icons.Plus}" Width="12" Height="12"/>
                                     </controls:AppButton>
                                 </Grid>
+                                <Border Classes="settings-group">
+                                    <Border Classes="settings-row">
+                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                            <StackPanel>
+                                                <TextBlock Classes="settings-label" Text="{loc:Loc sidebar.groups.show_tree_expand_button}"/>
+                                                <TextBlock Classes="settings-description" Text="{loc:Loc sidebar.groups.show_tree_expand_button_desc}"/>
+                                            </StackPanel>
+                                            <ToggleSwitch Grid.Column="1" x:Name="ShowSidebarFolderTreeExpandToggle"
+                                                          Classes="settings-toggle compact"
+                                                          AutomationProperties.Name="{loc:Loc sidebar.groups.show_tree_expand_button}"
+                                                          Tag="sidebar_show_folder_tree_expand_button"
+                                                          VerticalAlignment="Center"
+                                                          IsCheckedChanged="OnSidebarSettingChanged"/>
+                                        </Grid>
+                                    </Border>
+                                </Border>
                                 <Border Classes="settings-group" IsVisible="{Binding CustomGroups.Count, FallbackValue=0}">
                                     <ItemsControl ItemsSource="{Binding CustomGroups}" x:Name="SidebarGroupsList">
                                         <ItemsControl.ItemTemplate>

@@ -5,7 +5,7 @@ namespace MacExplorer.Indexing;
 
 public static class SqliteSchema
 {
-    public const int CurrentVersion = 16;
+    public const int CurrentVersion = 17;
 
     /// <summary>
     /// Historical application-owned tables explicitly retired from the schema.
@@ -152,6 +152,8 @@ public static class SqliteSchema
             ExecuteNonQuery(connection, "CREATE INDEX IF NOT EXISTS idx_pf_folder_path ON pinned_folders(folder_path)", transaction);
         if (storedVersion < 16)
             MigrateToV16(connection, transaction);
+        if (storedVersion < 17)
+            MigrateToV17(connection, transaction);
 
         // Record current version
         ExecuteNonQuery(connection, """
@@ -160,6 +162,19 @@ public static class SqliteSchema
             ("@version", CurrentVersion));
 
         transaction.Commit();
+    }
+
+    private static void MigrateToV17(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        using var column = connection.CreateCommand();
+        column.Transaction = transaction;
+        column.CommandText = "SELECT count(*) FROM pragma_table_info('pinned_folder_groups') WHERE name='sort_order'";
+        if (Convert.ToInt32(column.ExecuteScalar()) > 0) return;
+
+        ExecuteNonQuery(connection, """
+            ALTER TABLE pinned_folder_groups ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0;
+            UPDATE pinned_folder_groups SET sort_order = id;
+            """, transaction);
     }
 
     private static void MigrateToV16(SqliteConnection connection, SqliteTransaction transaction)

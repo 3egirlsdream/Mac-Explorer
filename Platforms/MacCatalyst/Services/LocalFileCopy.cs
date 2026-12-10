@@ -179,38 +179,57 @@ internal static class LocalFileCopy
                         using (var output = new FileStream(state.Temporary, state.Created ? FileMode.Open : FileMode.CreateNew,
                             FileAccess.ReadWrite, FileShare.None))
                         {
-                            state.Created = true;
-                            state.Identity ??= FileIdentitySnapshot.Capture(state.Temporary, false)?.Identity;
-                            if (FileIdentitySnapshot.Capture(state.Temporary, false)?.Identity != state.Identity)
-                                throw new IOException(MacExplorer.Services.Impl.LocalizationText.Get("暂存文件已变化，无法继续。"));
-                            if (output.Length != state.Offset) throw new IOException(MacExplorer.Services.Impl.LocalizationText.Get("暂存文件已变化，无法继续。"));
-                            var verify = new byte[buffer.Length]; long remaining = state.Offset;
-                            while (remaining > 0)
-                            {
-                                ct.ThrowIfCancellationRequested();
-                                FileTaskContext.Checkpoint();
-                                var count = (int)Math.Min(buffer.Length, remaining);
-                                input.ReadExactly(buffer.AsSpan(0, count)); output.ReadExactly(verify.AsSpan(0, count));
-                                if (!buffer.AsSpan(0, count).SequenceEqual(verify.AsSpan(0, count)))
-                                    throw new IOException(MacExplorer.Services.Impl.LocalizationText.Get("暂存文件已变化，无法继续。"));
-                                remaining -= count;
-                            }
-                            completed += state.Offset;
+                            var verified = false;
                             try
                             {
-                                int read;
-                                while ((read = input.Read(buffer)) > 0)
+                                state.Created = true;
+                                var handleIdentity = CaptureTemporaryIdentity(output, state.Temporary);
+                                state.Identity ??= handleIdentity;
+                                if (handleIdentity != state.Identity
+                                    || FileIdentitySnapshot.Capture(state.Temporary, false)?.Identity != state.Identity)
+                                    throw new IOException(MacExplorer.Services.Impl.LocalizationText.Get("暂存文件已变化，无法继续。"));
+                                if (output.Length != state.Offset) throw new IOException(MacExplorer.Services.Impl.LocalizationText.Get("暂存文件已变化，无法继续。"));
+                                verified = true;
+                                var verify = new byte[buffer.Length]; long remaining = state.Offset;
+                                while (remaining > 0)
                                 {
-                                    ct.ThrowIfCancellationRequested(); FileTaskContext.Checkpoint();
-                                    if (ReadEntry(entry.Path) != entry) throw new IOException(MacExplorer.Services.Impl.LocalizationText.Get("源项目已变化，请重新创建任务。"));
-                                    output.Write(buffer, 0, read); state.Offset += read; completed += read;
-                                    context?.Batch?.ReportBytes(entry.Path, state.Offset);
-                                    if (context != null) context.Task.CurrentFile = entry.Path;
-                                    Report(entry.Path);
+                                    ct.ThrowIfCancellationRequested();
+                                    FileTaskContext.Checkpoint();
+                                    var count = (int)Math.Min(buffer.Length, remaining);
+                                    input.ReadExactly(buffer.AsSpan(0, count)); output.ReadExactly(verify.AsSpan(0, count));
+                                    if (!buffer.AsSpan(0, count).SequenceEqual(verify.AsSpan(0, count)))
+                                        throw new IOException(MacExplorer.Services.Impl.LocalizationText.Get("暂存文件已变化，无法继续。"));
+                                    remaining -= count;
                                 }
-                                output.Flush();
+                                completed += state.Offset;
+                                try
+                                {
+                                    int read;
+                                    while ((read = input.Read(buffer)) > 0)
+                                    {
+                                        ct.ThrowIfCancellationRequested(); FileTaskContext.Checkpoint();
+                                        if (ReadEntry(entry.Path) != entry) throw new IOException(MacExplorer.Services.Impl.LocalizationText.Get("源项目已变化，请重新创建任务。"));
+                                        output.Write(buffer, 0, read); state.Offset += read; completed += read;
+                                        context?.Batch?.ReportBytes(entry.Path, state.Offset);
+                                        if (context != null) context.Task.CurrentFile = entry.Path;
+                                        Report(entry.Path);
+                                    }
+                                    output.Flush();
+                                }
+                                catch (OperationCanceledException)
+                                {
+                                    RefreshTemporaryIdentity(output, state);
+                                    output.Dispose();
+                                    context?.Cleanup();
+                                    if (context == null && FileIdentitySnapshot.Capture(state.Temporary, false)?.Identity == state.Identity && File.Exists(state.Temporary))
+                                        File.Delete(state.Temporary);
+                                    throw;
+                                }
                             }
-                            catch (OperationCanceledException) { output.Dispose(); context?.Cleanup(); if (context == null) File.Delete(state.Temporary); throw; }
+                            finally
+                            {
+                                if (verified) RefreshTemporaryIdentity(output, state);
+                            }
                         }
                         if (ReadEntry(entry.Path) != entry) throw new IOException(MacExplorer.Services.Impl.LocalizationText.Get("源项目已变化，请重新创建任务。"));
                         FileTaskContext.Checkpoint();
@@ -269,6 +288,19 @@ internal static class LocalFileCopy
             throw new AggregateException($"复制未完整完成，{errors.Count} 项失败。目标中保留了已复制的文件。", errors);
         progress?.Report(new FileOperationProgress { Percentage = 100, CurrentFile = sourcePath, SkippedCount = skipped });
         return destinationPath;
+    }
+
+    private static string? CaptureTemporaryIdentity(FileStream output, string path)
+        => OperatingSystem.IsMacOS()
+            ? MacSandboxNative.FileIdentity(output.SafeFileHandle)
+            : FileIdentitySnapshot.Capture(path, false)?.Identity;
+
+    private static void RefreshTemporaryIdentity(FileStream output, PartialCopy state)
+    {
+        if (!OperatingSystem.IsMacOS() || output.SafeFileHandle.IsClosed) return;
+        // exFAT can replace an empty file's temporary inode number once bytes are flushed.
+        try { output.Flush(); } catch (IOException) { }
+        if (MacSandboxNative.FileIdentity(output.SafeFileHandle) is { } identity) state.Identity = identity;
     }
 
     private static string GetTemporaryPath(string destination, string id)

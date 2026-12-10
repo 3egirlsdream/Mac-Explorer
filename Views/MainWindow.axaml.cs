@@ -449,6 +449,13 @@ public partial class MainWindow : AppWindow
             return;
         }
 
+        if (Shortcuts.Matches(ShortcutIds.GitWorkspace, e))
+        {
+            e.Handled = true;
+            _ = ActiveWorkspace?.OpenGitWorkspaceAsync();
+            return;
+        }
+
         ActiveWorkspace?.TryHandleFileShortcut(e);
     }
 

@@ -49,7 +49,8 @@ public partial class BreadcrumbBar : UserControl
 
     public void FocusPathInput()
     {
-        if (ViewModel?.IsNetworkPage == true || ViewModel?.IsDiskManagementPage == true || ViewModel?.IsDeliveryStaging == true) return;
+        if (ViewModel?.IsNetworkPage == true || ViewModel?.IsDiskManagementPage == true
+            || ViewModel?.IsGitWorkspacePage == true || ViewModel?.IsDeliveryStaging == true) return;
         CloseDirectoryDropdown();
         CloseHiddenBreadcrumbs();
         if (ViewModel?.IsHomePage == true)

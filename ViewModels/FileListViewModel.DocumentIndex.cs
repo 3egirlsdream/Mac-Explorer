@@ -32,7 +32,8 @@ public partial class FileListViewModel
 
     private void ResumeDocumentIndex()
     {
-        if (_disposed || IsHomePage || IsAiView || IsRemoteView || IsArchiveView || IsTagView || IsSearchMode) return;
+        if (_disposed || IsHomePage || IsAiView || IsRemoteView || IsArchiveView || IsTagView || IsSearchMode
+            || IsNetworkPage || IsDiskManagementPage || IsGitWorkspacePage) return;
         CancellationToken token;
         lock (_directoryWorkLock) token = _directoryWorkCts.Token;
         _ = IndexVisibleDocumentsAsync(_sortFilter.RawEntries.ToArray(), token);
