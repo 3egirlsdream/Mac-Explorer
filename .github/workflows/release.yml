@@ -135,8 +135,14 @@ jobs:
 
   qa:
     name: ${{ matrix.channel }} / arm64 QA
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
+    needs:
+      - changes
+      - detect-version
+    if: >-
+      always() &&
+      needs.changes.outputs.code == 'true' &&
+      (github.event_name == 'pull_request' ||
+       (needs.detect-version.result == 'success' && needs.detect-version.outputs.mode == 'noop'))
     runs-on: macos-15
     timeout-minutes: 30
     strategy:
