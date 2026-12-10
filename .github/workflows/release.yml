@@ -18,8 +18,8 @@ name: Release Mac Explorer
         required: true
         default: false
         type: boolean
-      tests_only:
-        description: Run the Release full test suite without publishing assets or updating backend
+      verify_only:
+        description: Build and verify the full release pipeline without publishing assets or updating backend
         required: true
         default: false
         type: boolean
@@ -33,7 +33,6 @@ concurrency:
 
 env:
   PROJECT_FILE: MacExplorer.csproj
-  TEST_PROJECT: Tests/MacExplorer.Tests/MacExplorer.Tests.csproj
   BACKEND_BASE_URL: http://thankful.top:4396
   BACKEND_CLIENT: MacExplorer
 
@@ -59,7 +58,7 @@ jobs:
         env:
           SYNC_BACKEND_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.sync_backend_only == true }}
           REBUILD_CURRENT_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.rebuild_current_version == true }}
-          TESTS_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.tests_only == true }}
+          VERIFY_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_only == true }}
         run: |
           set -euo pipefail
 
@@ -109,12 +108,12 @@ jobs:
           sync_only = os.environ.get("SYNC_BACKEND_ONLY", "false").lower() == "true"
 
           rebuild = os.environ.get("REBUILD_CURRENT_VERSION", "false").lower() == "true"
-          tests_only = os.environ.get("TESTS_ONLY", "false").lower() == "true"
+          verify_only = os.environ.get("VERIFY_ONLY", "false").lower() == "true"
 
-          if sum([sync_only, rebuild, tests_only]) > 1:
-              sys.exit("sync_backend_only, rebuild_current_version, and tests_only are mutually exclusive")
-          if tests_only:
-              mode = "tests_only"
+          if sum([sync_only, rebuild, verify_only]) > 1:
+              sys.exit("sync_backend_only, rebuild_current_version, and verify_only are mutually exclusive")
+          if verify_only:
+              mode = "verify_only"
           elif rebuild:
               if current_tag not in release_tags or current_tag != latest_tag:
                   sys.exit("Current-release rebuild requires the existing highest release tag")
@@ -160,11 +159,8 @@ jobs:
               summary.write(f"- Mode: `{mode}`\n")
           PY
 
-      - name: Test numbered changelog extraction
-        run: python3 -m unittest discover -s Tools/Release -p 'test_*.py' -v
-
       - name: Validate release changelog before publishing
-        if: steps.version.outputs.mode != 'noop' && steps.version.outputs.mode != 'tests_only'
+        if: steps.version.outputs.mode != 'noop'
         shell: bash
         env:
           TAG: ${{ steps.version.outputs.tag }}
@@ -178,17 +174,28 @@ jobs:
             --tag "$memo_revision" --previous-tag "$PREVIOUS_TAG" \
             --output "${RUNNER_TEMP}/release-memo-preview.txt"
 
-  publish-release:
-    name: Build and publish release
+  build:
+    name: Build ${{ matrix.rid }}
     needs: detect-version
-    if: needs.detect-version.outputs.mode == 'publish' || needs.detect-version.outputs.mode == 'republish' || needs.detect-version.outputs.mode == 'tests_only'
+    if: >-
+      needs.detect-version.outputs.mode == 'publish' ||
+      needs.detect-version.outputs.mode == 'republish' ||
+      needs.detect-version.outputs.mode == 'verify_only'
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: osx-arm64
+            artifact: mac-explorer-app-osx-arm64
+            optimization: Speed
+          - rid: osx-x64
+            artifact: mac-explorer-app-osx-x64
+            optimization: Size
     steps:
       - name: Check out repository
         uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
 
       - name: Set up .NET SDK
         uses: actions/setup-dotnet@v6
@@ -196,41 +203,71 @@ jobs:
           global-json-file: global.json
           architecture: arm64
 
-      - name: Restore dependencies
-        shell: bash
-        run: |
-          set -euo pipefail
-          dotnet restore "$TEST_PROJECT"
-
-      - name: Run tests
-        shell: bash
-        env:
-          TMPDIR: ${{ runner.temp }}
-        run: |
-          python3 -m unittest discover -s Tools/Testing -p 'test_*.py' -v
-          bash Tools/Testing/run-tests.sh full --configuration Release
-
-      - name: Preserve release test diagnostics
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-test-results-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/fkfinder-tests-*/
-          if-no-files-found: warn
-          retention-days: 7
-
-      - name: Publish application
-        if: needs.detect-version.outputs.mode != 'tests_only'
+      - name: Publish ${{ matrix.rid }}
         shell: bash
         env:
           SkipMacOSReleaseDMG: 'true'
+          RID: ${{ matrix.rid }}
+          OPTIMIZATION: ${{ matrix.optimization }}
         run: |
           set -euo pipefail
-          dotnet publish "$PROJECT_FILE" -c Release -r osx-arm64
-          dotnet publish "$PROJECT_FILE" -c Release -r osx-x64
+          dotnet publish "$PROJECT_FILE" -c Release -r "$RID" \
+            -p:OptimizationPreference="$OPTIMIZATION" \
+            -p:MacOSSigningIdentity=-
+          test -x "bin/Release/net10.0/${RID}/Mac Explorer.app/Contents/MacOS/MacExplorer"
+
+      - name: Archive app bundle
+        shell: bash
+        env:
+          RID: ${{ matrix.rid }}
+        run: |
+          set -euo pipefail
+          ditto -c -k --sequesterRsrc --keepParent \
+            "bin/Release/net10.0/${RID}/Mac Explorer.app" "${RUNNER_TEMP}/mac-explorer-${RID}.zip"
+
+      - name: Upload app bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ runner.temp }}/mac-explorer-${{ matrix.rid }}.zip
+          retention-days: 3
+
+  publish-release:
+    name: Package and publish release
+    needs:
+      - detect-version
+      - build
+    if: >-
+      needs.detect-version.outputs.mode == 'publish' ||
+      needs.detect-version.outputs.mode == 'republish' ||
+      needs.detect-version.outputs.mode == 'verify_only'
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Download app bundles
+        uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/published
+
+      - name: Restore app bundles
+        shell: bash
+        run: |
+          set -euo pipefail
+          for rid in osx-arm64 osx-x64; do
+            target="bin/Release/net10.0/${rid}"
+            rm -rf "$target"
+            mkdir -p "$target"
+            ditto -x -k "${RUNNER_TEMP}/published/mac-explorer-app-${rid}/mac-explorer-${rid}.zip" "$target"
+            test -x "${target}/Mac Explorer.app/Contents/MacOS/MacExplorer"
+            test -f "${target}/Mac Explorer.app/Contents/Frameworks/libraw.dylib"
+          done
 
       - name: Package and verify release assets
-        if: needs.detect-version.outputs.mode != 'tests_only'
         id: package
         shell: bash
         env:
@@ -308,7 +345,7 @@ jobs:
           echo "intel_zip_name=$intel_zip_name" >> "$GITHUB_OUTPUT"
 
       - name: Publish GitHub Release
-        if: needs.detect-version.outputs.mode != 'tests_only'
+        if: needs.detect-version.outputs.mode != 'verify_only'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}

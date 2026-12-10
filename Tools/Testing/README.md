@@ -1,6 +1,6 @@
 # 测试入口
 
-日常验证用 `bash Tools/Testing/run-tests.sh fast`。全量 `full` 由 GitHub Actions 执行。入口会先增量构建，再运行全部 Unit 和共享组件 UI 冒烟检查；目标是本机已还原依赖后的增量流程不超过 15 秒。结果目录打印在终端，保留每个程序集的 XML、日志和包含构建/执行/总时长的 `summary.json`。失败时额外从 XML 输出每个失败用例的名称、消息和堆栈；发布 CI 无论测试结果如何都会上传完整报告，保留 7 天。
+日常验证用 `bash Tools/Testing/run-tests.sh fast`。全量 `full` 在需要时本地手动执行，发布工作流只负责编译、签名和打包，不再运行测试。入口会先增量构建，再运行全部 Unit 和共享组件 UI 冒烟检查；目标是本机已还原依赖后的增量流程不超过 15 秒。结果目录打印在终端，保留每个程序集的 XML、日志和包含构建/执行/总时长的 `summary.json`。失败时额外从 XML 输出每个失败用例的名称、消息和堆栈。
 
 ```bash
 # 构建 + 日常检查；可把 15 秒作为可验证的整个流程预算
@@ -13,7 +13,7 @@ bash Tools/Testing/run-tests.sh fast --no-build
 bash Tools/Testing/run-tests.sh fast --area Search
 bash Tools/Testing/run-tests.sh ui --area FileList --area Sidebar
 
-# GitHub Actions 发布 CI：Unit、UI、Integration、Stress；保留真实原生 helper 和 bundle
+# 本地全量验证：Unit、UI、Integration、Stress；保留真实原生 helper 和 bundle（发布工作流不运行测试）
 bash Tools/Testing/run-tests.sh full --configuration Release
 
 # 集成/压力场景；设备间手动互通需单独选择 manual
@@ -31,7 +31,7 @@ bash Tools/Testing/run-tests.sh stress
 - `Kind=Stress`：大规模真实文件、长期/大量重复操作。
 - `Kind=Manual`：需要人工操作其他应用或设备的验证；`full` 不包含这些用例。
 
-完整页面 UI、Integration、Stress 和 Manual 用例为显式测试。直接 `dotnet test` 默认只运行所属项目的非显式用例；推荐使用统一入口，确保两个测试程序集都被运行。发布 CI 使用 `full`，无区域过滤时每个测试程序集都必须有通过的用例。
+完整页面 UI、Integration、Stress 和 Manual 用例为显式测试。直接 `dotnet test` 默认只运行所属项目的非显式用例；推荐使用统一入口，确保两个测试程序集都被运行。手动全量验证使用 `full`，无区域过滤时每个测试程序集都必须有通过的用例。
 
 `MacExplorer.UnitTests` 通过显式编译列表收纳不使用 dispatcher、全局语言服务或共享应用状态的测试，最多 4 个集合并行。其余测试保持串行和 Avalonia PerTest 隔离。异步 Avalonia 用例在测试入口保存 `TestContext.Current.CancellationToken`，并传给等待与子进程，避免等待过程中重新读取已释放的测试上下文。不要直接对 UI 程序集打开集合并行或改成 PerAssembly。
 
@@ -39,11 +39,11 @@ bash Tools/Testing/run-tests.sh stress
 
 每个测试进程都经过 `run-isolated.sh`，使用独立 `MACEXPLORER_TEST_ROOT`。平台/发行渠道不匹配的用例报告为 Skip；可选 SFTP、真实相机 RAW、签名 Store sandbox 验证仍需要原有环境。
 
-`full` 和 `integration` 按类分配并行进程，较慢的类参考发布 CI 的 XML 耗时，其余按用例数估算。`Serial=true` 用例在并行分片全部结束后运行，包括需要固定端口的 LocalSend 回归。控制台记录每个分片的起止和退出码，原始 XML、日志及合并报告保留在结果目录。分片报告缺失时整次检查失败，并输出其他已完成分片的失败详情。
+`full` 和 `integration` 按类分配并行进程，较慢的类参考历史全量 XML 耗时，其余按用例数估算。`Serial=true` 用例在并行分片全部结束后运行，包括需要固定端口的 LocalSend 回归。控制台记录每个分片的起止和退出码，原始 XML、日志及合并报告保留在结果目录。分片报告缺失时整次检查失败，并输出其他已完成分片的失败详情。
 
 ## 构建与时间控制
 
-日常入口设置 `SkipMacOSBundle=true`、`SkipMacOSNativeHelpers=true`、`SkipMacOSReleaseDMG=true`，不为逻辑测试重新打包签名；文件路径与访问检查所需的轻量 macOS 平台桥仍按输入/输出增量构建并复制，图片/文档等独立 helper 仅在完整检查中构建。完整检查保留 bundle 构建。原生目标按源文件、共享 helper、脚本及构建配置的输入/输出做增量判断。快速构建跳过常规分析器，仍运行必须的源码生成器；发布 CI 的干净完整构建开启全部分析器。
+日常入口设置 `SkipMacOSBundle=true`、`SkipMacOSNativeHelpers=true`、`SkipMacOSReleaseDMG=true`，不为逻辑测试重新打包签名；文件路径与访问检查所需的轻量 macOS 平台桥仍按输入/输出增量构建并复制，图片/文档等独立 helper 仅在完整检查中构建。完整检查保留 bundle 构建。原生目标按源文件、共享 helper、脚本及构建配置的输入/输出做增量判断。快速构建跳过常规分析器，仍运行必须的源码生成器；`full` 的干净完整构建开启全部分析器。
 
 LocalSend 的手动连接、接收端口生命周期及 HTTP/TLS 传输由集成组验证。首页动画也使用可推进时钟；侧栏悬停测试注入可取消调度并核对默认 600ms，取消后无需固定等待 700/750ms。RAW 排队使用明确的排队信号；插件崩溃由进程退出通知结束 RPC，不能让超时冒充崩溃处理成功。
 

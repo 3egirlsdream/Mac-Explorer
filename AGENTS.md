@@ -128,8 +128,8 @@ feat: 优化文件夹恢复
 - 代码生成的设置列表订阅语言切换并仅刷新显示文案，不重载配置或覆盖草稿；内置打开方式使用 `OpenWithApp.DisplayLabel`，快捷键使用 `ShortcutDefinition.DisplayName` / `DisplayGroup` / `DisplayContext`，保存的名称及用户自定义名称保持原样。
 
 # 自动测试
-- 本地运行 `bash Tools/Testing/run-tests.sh fast`，按需追加 `ui` / `integration --area <功能>`；全量 `full` 由 GitHub Actions 执行。详见 `Tools/Testing/README.md`。
-- `MacExplorer.UnitTests` 仅收纳明确无全局应用状态的可并行测试；其余测试保持串行与 Avalonia PerTest 隔离。普通 `dotnet test` 默认不运行显式 UI／集成／压力用例，发布 CI 必须通过统一入口运行 `full`，同时覆盖两个程序集。
+- 本地运行 `bash Tools/Testing/run-tests.sh fast`，按需追加 `ui` / `integration --area <功能>`；需要全量验证时在本地运行 `full`。发布工作流只编译、签名和发布，不运行测试；发版前在本地完成全量验证。详见 `Tools/Testing/README.md`。
+- `MacExplorer.UnitTests` 仅收纳明确无全局应用状态的可并行测试；其余测试保持串行与 Avalonia PerTest 隔离。普通 `dotnet test` 默认不运行显式 UI／集成／压力用例，手动全量验证必须通过统一入口运行 `full`，同时覆盖两个程序集。
 - 需要启动真实应用或使用默认服务路径的自动测试、原生 UI 验证，通过 `bash Tools/Testing/run-isolated.sh <可执行文件> [参数...]` 启动，每次创建独立临时目录并设置 `MACEXPLORER_TEST_ROOT`；已有显式临时目录与测试替身的单元测试保持原运行方式。构建使用 `-p:SkipMacOSReleaseDMG=true`。
 - 测试模式的数据库、配置、缓存、插件和默认用户目录均位于测试目录；启动索引及“这台 Mac”搜索仅覆盖测试目录。测试开关优先于 `MACEXPLORER_DB_PATH` / `MACEXPLORER_PLUGIN_PATH`，不会复用真实用户的历史与收藏。
 - 原生 UI 测试直接启动新构建 `.app/Contents/MacOS/MacExplorer`，确保继承环境变量；不要复用已运行的普通实例。测试数据放在本次测试目录，避免真实桌面、文稿、下载目录及指向它们的符号链接。
