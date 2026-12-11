@@ -5,7 +5,7 @@
 </p>
 
 <h1 align="center">Mac Explorer</h1>
-<p align="center">A file workspace for macOS — browse, search, preview, organize, and share in one window.</p>
+<p align="center">A native file workspace for macOS — split panes, five views, global search, mind map previews, direct ZIP editing, Git Workbench, and fast LAN sharing in one window.</p>
 
 <p align="center">
   <a href="https://github.com/3egirlsdream/Mac-Explorer/releases/latest"><img src="https://img.shields.io/github/v/release/3egirlsdream/Mac-Explorer?color=3b82f6&label=Download" alt="Latest release"></a>
@@ -22,15 +22,15 @@
   <a href="https://github.com/3egirlsdream/Mac-Explorer/issues">Feedback</a>
 </p>
 
-Finding Finder a bit cramped? Mac Explorer brings split panes, instant previews, full-text and image OCR search, batch renaming, and remote/LAN file transfers into a single macOS workspace. It is a standalone app that **never modifies or replaces Finder**, so you can try it alongside Finder without affecting your files.
+Finding Finder a bit cramped? Built with NativeAOT for fast startup and low memory use, Mac Explorer brings split panes, Miller Columns, instant previews, full-text and image OCR search, batch renaming, direct ZIP editing, a dedicated Git Workbench, and LAN/remote transfers into a single macOS workspace. It is a standalone app that **never modifies or replaces Finder**, so you can try it alongside Finder without affecting your files.
 
-![Mac Explorer workspace with tab groups and side-by-side list and icon views](.github/assets/readme-workspace.png)
+![Mac Explorer workspace showing colored tab groups, redesigned sidebar with expandable folder tree, and split panes with list view on the left and icon grid with a 48px icon rail on the right](.github/assets/readme-workspace.png)
 
-<p align="center"><sub>Tab groups and split panes: list view on one side, icon grid on the other, without juggling windows.</sub></p>
+<p align="center"><sub>Tab groups and split panes: list view with an expandable sidebar folder tree on the left, icon grid with a 48px icon rail on the right, and draggable split ratios.</sub></p>
 
 ## Performance vs Finder
 
-Measured across 8 everyday benchmarks comparing Mac Explorer 2.0.3 against macOS Finder (Apple M5 · 32 GB):
+Measured across 8 everyday benchmarks comparing Mac Explorer 2.0.3 against macOS Finder (Apple M5 · 32 GB); starting in 2.0.17, Mac Explorer also compiles natively with NativeAOT for faster launches and cleaner memory reclamation:
 
 - **Faster on large folders**: 0.10 s for 1,000 files (Finder: 0.93 s), and 0.59 s for 100,000 files (Finder: 1.69 s).
 - **Near-instant Space preview**: 0.09 s for a 12 MP JPEG and 0.07 s for a 20-page PDF (Finder: ~0.5–0.6 s).
@@ -40,49 +40,58 @@ Measured across 8 everyday benchmarks comparing Mac Explorer 2.0.3 against macOS
 
 ## Features
 
-### 1. Multi-Folder Workspace: Split Panes, Groups & Workbench
+### 1. Multi-Folder Workspace: Five Views, Split Panes & Redesigned Sidebar
 
-- **Split panes and tab groups**: Work across 2 to 4 panes (or a main-plus-side layout) with top tabs or a hover-to-expand **vertical tab bar**. Group related folders by project and save presets to restore an entire layout in one click.
-- **Four views, instant filtering**: Switch between list, icon grid, tree list, and gallery views. Narrow large folders quickly with grouping, multi-column filters, and type-to-jump navigation.
-- **Workbench & organization without moving files**: Start from a Workbench showing disks, tab groups, frequent folders, and recent files. Collect scattered items with nested tags, favorites, and star ratings while leaving source files where they are.
-- **File details & disk management**: Check camera EXIF metadata or copy a local file's SHA-256 hash in the info panel, and open Disk Management right from the sidebar to check mounted volumes and eject drives.
+![Miller Columns view drilling across nested folders with live Markdown preview and file metadata on the right](.github/assets/readme-columns.webp)
 
-### 2. Find Fast, See Clearly: Global Search & Instant Preview
+<p align="center"><sub>Switch smoothly between five views — including Miller Columns with inline preview and metadata on the right.</sub></p>
+
+- **Five views & customizable columns**: Switch between **list, icon grid, tree list, Miller Columns, and gallery** views. Toggle visible columns (date modified, size, kind) right from the toolbar's More popover, drag any column edge to resize, and narrow large folders quickly with the two-column sort/group popover, multi-column filters, and type-to-jump navigation.
+- **Resizable split panes & tab groups**: Work across 2 to 4 panes (or a main-plus-side layout) and **drag the divider to adjust pane ratios** — remembered per tab group and layout. Pair with colored top tab groups or a hover-to-expand **vertical tab bar**, and save entire layouts as one-click presets.
+- **Redesigned tree sidebar & 48px icon rail**: Expand pinned folders directly into a **multi-level directory tree**, drag to reorder custom groups, collapse the sidebar to a **48px icon rail** at any window size, or drag its right edge to adjust width.
+- **Workbench, nested collections & disk management**: Start from a Workbench showing disks, tab groups, frequent folders, and recent files. Organize scattered items without moving source files using the outline **nested collection manager**, tags, and star ratings. Inspect camera EXIF and SHA-256 hashes in the info panel, and open Disk Management straight from the sidebar to check and eject mounted volumes.
+
+### 2. Find Fast, See Clearly: Global Search & Interactive Preview
 
 ![Global quick search panel showing keyword search and live Markdown preview on the right](.github/assets/readme-search.webp)
 
-<p align="center"><sub>Press <code>⌘ K</code> for global search with live side-by-side preview — no need to open another app first.</sub></p>
+<p align="center"><sub>Press <code>⌘ K</code> to open (or close) global search with live side-by-side preview — no need to launch another app first.</sub></p>
 
-- **Search names and contents with `⌘ K`**: Find indexed filenames, PDF text, and OCR text inside images. Preview any selected result right beside the list or jump straight to its folder.
+- **Search names and contents with `⌘ K`**: Find indexed filenames, PDF text, and OCR text inside images. Preview any selected result beside the list or jump straight to its folder; indexing resumes from previous progress to avoid redundant scans.
 - **On-device photo analysis**: Browse photos by people, recognized text, scenes, dates, and places, and name people groups — all analyzed locally on your Mac.
-- **Preview in place with `Space`**: Inspect images, PDFs, Office documents, native video, folders, and nested archives without leaving the window. Edit Markdown with live rendering and compare code changes with a side-by-side Diff view.
+- **Preview in place with `Space` (including mind maps)**: Inspect images, PDFs, Office documents, native video, folders, and nested archives without leaving the window. Interactively browse **XMind, FreeMind/Freeplane, OPML, MindManager, and ProcessOn mind maps** (zoom, pan, fold branches, switch sheets; thumbnail previews for EdrawMind), edit Markdown with live rendering, and compare code with side-by-side diffs.
 
-### 3. Clean Up Effortlessly: Batch Rename, Archives & Conversion
+### 3. Clean Up Effortlessly: Batch Rename, Direct ZIP Editing & Conversion
 
-![Batch rename workbench showing the rule sequence on the left and highlighted before/after filenames on the right](.github/assets/readme-batch-rename.webp)
+![Batch rename workbench showing the floating rule card sequence on the left and highlighted before/after filenames on the right](.github/assets/readme-batch-rename.webp)
 
-<p align="center"><sub>Batch rename workbench: stack rules on the left and inspect every filename diff before applying.</sub></p>
+<p align="center"><sub>Batch rename workbench: stack rules in the left card, inspect every highlighted diff before applying, save presets, or undo an entire batch.</sub></p>
 
 - **Batch rename workbench**: Rename local files and folders across directories by combining replace, regex, numbering, date, case, cleanup, and template rules. Preview every diff, catch name conflicts upfront, save presets, and undo an entire batch if needed.
-- **Browse archives like folders**: Double-click ZIP, TAR, or 7Z archives to inspect contents and extract just the single file you need, or create password-protected ZIP, TAR.GZ, and TAR.BZ2 archives.
+- **Browse archives like folders — and edit ZIPs in place**: Double-click ZIP, TAR, or 7Z archives to inspect contents and extract individual files, or create password-protected ZIP, TAR.GZ, and TAR.BZ2 archives with smart extraction (optionally opening the extracted folder automatically). **Unencrypted local ZIP archives also support creating, copying, pasting, dragging, deleting, and editing text/Markdown files directly inside the archive**, streaming changes back safely on save.
 - **Right-click file conversion**: Convert Markdown, text, or Word documents to PDF or Word, and batch-convert SVG, WebP, ICO, or ICNS images to PNG or JPG at custom sizes.
-- **Controllable background tasks**: Copies, moves, and extractions run in a dedicated queue with pause and resume. When names collide, compare file sizes and timestamps side by side before choosing to skip, replace, or keep both.
+- **Controllable background tasks & post-paste focus**: Copies, moves, deletions, and extractions run in a dedicated progress window and compact status-bar task popover with pause, resume, and undo. Resolve name collisions side by side and automatically select and reveal pasted items when finished.
 
-### 4. Remote & Cross-Device: Servers, LocalSend & File Delivery
+### 4. Dev & Remote: Git Workbench, Servers & Cross-Device Sharing
+
+![Git Workbench showing managed repositories on the left, staged and unstaged changes with commit controls in the middle, and side-by-side diff on the right](.github/assets/readme-git-workspace.webp)
+
+<p align="center"><sub>Dedicated Git Workbench: manage multiple repositories, stage, commit, pull, and push with side-by-side or unified diffs.</sub></p>
+
+- **Dedicated Git Workbench**: Press `⌘ Shift G` or open from the sidebar to track multiple local repositories, browse working-tree changes and commit history, and stage, commit, pull, push, or refresh in one place. Toggle between **side-by-side and unified diff views** with dedicated workbench shortcuts that never clash with file commands. Folder lists continue to show inline Git badges and context-menu diffs.
+- **Local and remote in one place**: Built-in SFTP client (password, private key, and fingerprint verification) that automatically uploads changes when you edit a remote file locally, plus macOS-mounted SMB and WebDAV with LAN server discovery.
+- **Direct LocalSend & AirDrop**: Send files and folders via **LocalSend** by entering the recipient's IP address and port. To receive, open the on-demand receiving window under Settings → Transfer & Integration to display your local IP and port — closing it stops listening immediately, with zero background network scanning. Share between Apple devices via **AirDrop** as well.
 
 <p align="center">
-  <img src=".github/assets/readme-localsend.webp" width="760" alt="Right-click to send local files via LocalSend to a phone or computer on the same network">
+  <img src=".github/assets/readme-localsend.webp" width="760" alt="LocalSend direct IP transfer: enter target IP and port on the left, and open the on-demand receiving window on the right">
 </p>
 
-<p align="center"><sub>Send files or folders straight from the context menu to nearby phones and computers via LocalSend.</sub></p>
+<p align="center"><sub>Direct LocalSend transfer: connect by IP and port to send, and open the receiving window only when needed.</sub></p>
 
-- **Local and remote in one place**: Built-in SFTP client (password, private key, and fingerprint verification) that automatically uploads changes when you edit a remote file locally, plus macOS-mounted SMB and WebDAV with LAN server discovery.
-- **Git-aware browsing**: See Git status badges beside repository files, and view diffs, commit history, or stage changes right from the context menu.
-- **Quick LAN & Apple sharing**: Send files and folders via **LocalSend** by entering the recipient’s IP address and port. To receive, open the receiving window in Settings → Send to. You can also share via **AirDrop**.
 - **Menu bar File Delivery & Staging**: Pull down Downloads, Desktop, or custom folders from the macOS menu bar even when the main window is closed. Drop scattered files into **Staging** to preview them together and drag them out to chat, email, or web uploads.
 
 <p align="center">
-  <img src=".github/assets/readme-delivery-en.webp" width="520" alt="Menu bar File Delivery and Staging panel showing Downloads, Desktop, and staged items">
+  <img src=".github/assets/readme-delivery-en.webp" width="560" alt="Menu bar File Delivery and Staging panel showing staged files, Downloads, and Desktop">
 </p>
 
 <p align="center"><sub>Menu bar File Delivery & Staging: keep downloads, desktop, and staged files one click away.</sub></p>
@@ -93,18 +102,23 @@ Measured across 8 everyday benchmarks comparing Mac Explorer 2.0.3 against macOS
 - **Always asks before acting**: Before changing files or sending document contents to a model, Copilot shows its plan for your approval. Rename proposals can also open straight in the batch-rename workbench for fine-tuning.
 - Turn it on in **Settings → Copilot** using your own OpenAI-compatible API endpoint, model name, and API key (disabled by default).
 
-### 6. Make It Yours: Themes, Shortcuts & Extensions
+### 6. Make It Yours: Themes, Tabbed Settings & Shortcuts
 
-![Five Mac Explorer windows in different background themes, with a file conversion menu open in front](.github/assets/readme-themes.webp)
+![Five Mac Explorer windows in different built-in background themes, showing the redesigned frosted sidebar, five-view toolbar, and info panel](.github/assets/readme-themes.webp)
 
-<p align="center"><sub>Nine built-in background themes with frosted glass surfaces, shown with the right-click conversion menu.</sub></p>
+<p align="center"><sub>Nine built-in background themes with light and dark frosted glass across the sidebar, file list, and info panel.</sub></p>
+
+![Tabbed Settings inside the main window with a floating rounded navigation rail and borderless frosted setting cards](.github/assets/readme-settings.webp)
+
+<p align="center"><sub>Tabbed Settings: opens cleanly as a main-window tab that blends naturally with your active background theme.</sub></p>
 
 - **Themes & folder styles**: Enable **More themes** under **Settings → Appearance** to pick from nine tintable patterns or your own wallpaper with adjustable opacity, paired with light/dark frosted glass and Default, Frosted, Skeuomorphic, or photo-cover folders.
-- **Localization, shortcuts & file conversion**: Available in English, Simplified Chinese, Traditional Chinese, and French. Customize shortcuts with conflict checks and hold `⌘` for an on-screen cheat sheet. Both editions include built-in file conversion. The external plugin system is being redesigned. The website edition supports custom Workbench scripts.
+- **Tabbed Settings & one-click diagnostics**: Settings opens directly as a reusable main-window tab. **About & Updates** includes a collapsible diagnostic report builder that redacts local paths and optionally attaches recent logs before opening a prefilled GitHub Issue.
+- **Localization, shortcuts & custom scripts**: Available in English, Simplified Chinese, Traditional Chinese, and French. Customize file and Git Workbench shortcuts with conflict checks and hold `⌘` for an on-screen cheat sheet. Both editions include built-in file conversion, and the website edition supports custom Workbench scripts (the external plugin system is being redesigned).
 
 ## Installation & Editions
 
-Requires **macOS 14 or later** on **Apple Silicon or Intel**. Downloads bundle the runtime — no separate .NET installation is required.
+Requires **macOS 14 or later** on **Apple Silicon or Intel**. Downloads are natively compiled with NativeAOT and bundle the runtime — no separate .NET installation is required.
 
 1. Open the [latest release](https://github.com/3egirlsdream/Mac-Explorer/releases/latest).
 2. Download the Apple Silicon DMG (`macos`) or Intel DMG (`macos-intel`) for your Mac (ZIP builds are also listed when available).
@@ -117,7 +131,7 @@ Requires **macOS 14 or later** on **Apple Silicon or Intel**. Downloads bundle t
 | File access | Standard macOS file permissions | Authorize folders via the system picker; manage in Settings |
 | Updates | In-app update checks and downloads | Managed through the App Store |
 | Conversion & scripts | Built-in conversion, custom scripts, and terminal actions | Built-in file conversion |
-| Git status | Uses your installed system Git | Available when Git and the repository are within authorized scope; some setups unsupported |
+| Git status & workbench | Uses your installed system Git | Available when Git and the repository are within authorized scope; some setups unsupported |
 
 ## Default Shortcuts
 
@@ -127,8 +141,10 @@ Requires **macOS 14 or later** on **Apple Silicon or Intel**. Downloads bundle t
 | `Control Tab` / `Control Shift Tab` | Next / previous tab |
 | `⌘ L` | Focus the path bar |
 | `⌘ F` | Search in the active folder |
-| `⌘ K` / `⌘ Shift F` | Open global search |
-| `Space` | Preview the selected file or folder |
+| `⌘ K` / `⌘ Shift F` | Toggle global search |
+| `⌘ Shift G` | Open Git Workbench |
+| `⌘ Shift R` | Open Batch Rename Workbench |
+| `Space` | Preview the selected file, folder, archive, or mind map |
 | `Esc` | Close a preview or popup |
 | `⌘ Z` | Undo a supported file operation |
 | Hold `⌘` | Show shortcut hints (when enabled) |
@@ -143,7 +159,7 @@ Copilot asks for confirmation before sharing file details, sending file contents
 
 ## Development & Feedback
 
-See the [build guide](doc/BUILD.md) for compiling, packaging, signing, and notarization, and [testing instructions](AGENTS.md#自动测试) for isolated app tests. To report a bug or suggest a feature, open a [GitHub Issue](https://github.com/3egirlsdream/Mac-Explorer/issues) with your macOS version, app version, and steps to reproduce.
+See the [build guide](doc/BUILD.md) for compiling, packaging, signing, and notarization, and [testing instructions](AGENTS.md#自动测试) for isolated app tests. To report a bug or suggest a feature, open a [GitHub Issue](https://github.com/3egirlsdream/Mac-Explorer/issues) (or generate a path-redacted diagnostic report straight from **Settings → About & Updates**).
 
 **QQ group `1106162306`**
 
