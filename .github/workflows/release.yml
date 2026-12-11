@@ -420,16 +420,20 @@ jobs:
       needs.detect-version.outputs.mode == 'publish' ||
       needs.detect-version.outputs.mode == 'republish' ||
       needs.detect-version.outputs.mode == 'verify_only'
-    runs-on: macos-15
-    timeout-minutes: 40
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
         include:
           - rid: osx-arm64
+            runner: macos-15
+            dotnet_arch: arm64
             artifact: mac-explorer-app-osx-arm64
             optimization: Speed
           - rid: osx-x64
+            runner: macos-15-intel
+            dotnet_arch: x64
             artifact: mac-explorer-app-osx-x64
             optimization: Size
     steps:
@@ -440,7 +444,7 @@ jobs:
         uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
-          architecture: arm64
+          architecture: ${{ matrix.dotnet_arch }}
 
       - name: Publish ${{ matrix.rid }}
         shell: bash
@@ -480,7 +484,7 @@ jobs:
       needs.detect-version.outputs.mode == 'publish' ||
       needs.detect-version.outputs.mode == 'republish' ||
       needs.detect-version.outputs.mode == 'verify_only'
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 30
     steps:
       - name: Check out repository
