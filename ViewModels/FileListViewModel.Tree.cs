@@ -164,10 +164,32 @@ public partial class FileListViewModel
 
     internal async Task RefreshExpandedDirectoryFromNotificationAsync(string path)
     {
-        if (_directoryNotificationsPaused || !CanShowTreeChildren
-            || !_treeBranches.TryGetValue(path, out var branch)) return;
+        if (_directoryNotificationsPaused) return;
+        if (ViewMode == ViewMode.Column)
+        {
+            await RefreshColumnDirectoryFromNotificationAsync(path);
+            return;
+        }
+        if (!CanShowTreeChildren || !_treeBranches.TryGetValue(path, out var branch)) return;
         await LoadTreeBranchAsync(path, branch);
     }
+
+    private string? FindExpandedTreeBranchPath(string directoryPath)
+    {
+        if (!CanShowTreeChildren || string.IsNullOrEmpty(directoryPath)) return null;
+        var normalized = Path.TrimEndingDirectorySeparator(directoryPath);
+        foreach (var path in _treeBranches.Keys)
+        {
+            if (string.Equals(Path.TrimEndingDirectorySeparator(path), normalized, StringComparison.Ordinal))
+                return path;
+        }
+        return null;
+    }
+
+    private Task RefreshTreeBranchAsync(string path)
+        => CanShowTreeChildren && _treeBranches.TryGetValue(path, out var branch)
+            ? LoadTreeBranchAsync(path, branch)
+            : Task.CompletedTask;
 
     private async Task RefreshOpenTreeBranchesAsync()
     {

@@ -438,7 +438,9 @@ public partial class FileListView
 
     private void ApplyThumbnailZoom()
     {
-        var showGallery = FastList.IsVisible && ViewModel?.IsGalleryMode == true;
+        var visible = ViewModel is { IsHomePage: false };
+        var showGallery = visible && ViewModel?.IsGalleryMode == true;
+        var showColumns = visible && ViewModel?.ViewMode == ViewMode.Column;
         var wasGallery = IsGalleryVisible;
         if (wasGallery != showGallery) _typeAhead.Reset();
         if (showGallery && !wasGallery)
@@ -458,7 +460,8 @@ public partial class FileListView
         }
 
         GalleryHost.IsVisible = showGallery;
-        FastListHost.IsVisible = FastList.IsVisible && !showGallery;
+        FastListHost.IsVisible = visible && !showGallery && !showColumns;
+        FastList.IsVisible = FastListHost.IsVisible;
         if (showGallery)
         {
             QueueGalleryRefresh();
@@ -529,8 +532,28 @@ public partial class FileListView
     internal bool TryExitGallery()
     {
         if (!IsGalleryVisible || ViewModel == null) return false;
-        ViewModel.SetThumbnailZoomLevel(FileThumbnailSizing.LargestGridLevel);
+        ViewModel.SetViewMode(ViewMode.Grid);
         return true;
+    }
+
+    private IReadOnlyList<FileSystemEntry> GetGalleryRows()
+    {
+        var vm = ViewModel;
+        if (vm == null) return [];
+        if (vm.GroupField != GroupField.None && vm.Groups.Count > 0)
+            return vm.Groups.SelectMany(g => g.Entries).ToArray();
+        return vm.Entries;
+    }
+
+    private static int IndexOfGalleryPath(IReadOnlyList<FileSystemEntry> rows, string? fullPath)
+    {
+        if (string.IsNullOrEmpty(fullPath)) return -1;
+        for (var i = 0; i < rows.Count; i++)
+        {
+            if (string.Equals(rows[i].FullPath, fullPath, StringComparison.Ordinal))
+                return i;
+        }
+        return -1;
     }
 
     private bool TryHandleGalleryKey(KeyEventArgs e)
@@ -555,7 +578,8 @@ public partial class FileListView
             return e.Handled;
         }
 
-        if (IsTextInputSource(e.Source) || FastList.Rows.Count == 0) return false;
+        var galleryRows = GetGalleryRows();
+        if (IsTextInputSource(e.Source) || galleryRows.Count == 0) return false;
 
         if (e.KeyModifiers == KeyModifiers.Shift && e.Key == Key.R && _galleryPreview?.HasGalleryImage == true)
         {
@@ -581,7 +605,7 @@ public partial class FileListView
                 SelectGalleryItem(0);
                 return e.Handled = true;
             case Key.End:
-                SelectGalleryItem(FastList.Rows.Count - 1);
+                SelectGalleryItem(galleryRows.Count - 1);
                 return e.Handled = true;
             case Key.R when _galleryPreview?.HasGalleryImage == true:
                 _galleryPreview.RotateGalleryImage(90);
@@ -612,8 +636,9 @@ public partial class FileListView
 
     private void StepGallery(int delta)
     {
-        if (!IsGalleryVisible || FastList.Rows.Count == 0) return;
-        var next = Math.Clamp(_galleryIndex + delta, 0, FastList.Rows.Count - 1);
+        var rows = GetGalleryRows();
+        if (!IsGalleryVisible || rows.Count == 0) return;
+        var next = Math.Clamp(_galleryIndex + delta, 0, rows.Count - 1);
         if (next != _galleryIndex) SelectGalleryItem(next);
     }
 
@@ -651,8 +676,8 @@ public partial class FileListView
             _galleryEntry = null;
             ReleaseGalleryContent();
         }
-        var rows = FastList.Rows;
-        if (vm.IsDirectoryLoading || _fastRowsPath != vm.CurrentPath || rows.Count == 0)
+        var rows = GetGalleryRows();
+        if (vm.IsDirectoryLoading || rows.Count == 0)
         {
             ReleaseGalleryContent();
             return;
@@ -667,9 +692,9 @@ public partial class FileListView
 
         var selected = vm.SelectedEntries.FirstOrDefault(entry => entry.FullPath == vm.SelectionAnchorPath)
             ?? vm.SelectedEntries.LastOrDefault();
-        var index = selected == null ? -1 : FastList.IndexOfPath(selected.FullPath);
+        var index = selected == null ? -1 : IndexOfGalleryPath(rows, selected.FullPath);
         var preserveSelection = vm.SelectedEntries.Count > 1 && index >= 0;
-        if (index < 0 && _galleryEntry != null) index = FastList.IndexOfPath(_galleryEntry.FullPath);
+        if (index < 0 && _galleryEntry != null) index = IndexOfGalleryPath(rows, _galleryEntry.FullPath);
         SelectGalleryItem(index < 0 ? Math.Clamp(_galleryIndex, 0, rows.Count - 1) : index, preserveSelection);
     }
 
@@ -680,13 +705,13 @@ public partial class FileListView
     {
         if (_syncingGallerySelection || !IsGalleryVisible || ViewModel?.IsDirectoryLoading != false
             || GalleryStrip.SelectedItem is not FileSystemEntry entry) return;
-        var index = FastList.IndexOfPath(entry.FullPath);
+        var index = IndexOfGalleryPath(GetGalleryRows(), entry.FullPath);
         if (index >= 0) SelectGalleryItem(index);
     }
 
     private void SelectGalleryItem(int index, bool preserveSelection = false)
     {
-        var rows = FastList.Rows;
+        var rows = GetGalleryRows();
         if (rows.Count == 0) return;
         index = Math.Clamp(index, 0, rows.Count - 1);
         var entry = rows[index];
@@ -744,7 +769,7 @@ public partial class FileListView
     private void UpdateGalleryStepButtons()
     {
         if (_gallery == null) return;
-        var count = FastList.Rows.Count;
+        var count = GetGalleryRows().Count;
         var hasNative = _galleryPreview?.HasNativePreview == true && _gallery.GalleryPreviewHost.IsVisible;
         _gallery.GalleryPreviousSlot.IsVisible = !hasNative && count > 1 && _galleryIndex > 0;
         _gallery.GalleryNextSlot.IsVisible = !hasNative && count > 1 && _galleryIndex >= 0 && _galleryIndex < count - 1;
@@ -754,7 +779,7 @@ public partial class FileListView
     {
         if (_gallery == null) return;
         var entry = _galleryEntry;
-        var count = FastList.Rows.Count;
+        var count = GetGalleryRows().Count;
         if (entry == null || count == 0)
         {
             _gallery.GalleryActionBar.IsVisible = false;

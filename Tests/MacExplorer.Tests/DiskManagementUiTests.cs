@@ -162,11 +162,14 @@ public sealed class DiskManagementUiTests : FileListViewModelTestBase
         try
         {
             window.Show(); Dispatcher.UIThread.RunJobs(); window.UpdateLayout();
+            Assert.False(workspace.FindControl<Border>("ToolbarMaterialHost")!.IsVisible);
+            Assert.False(workspace.FindControl<Grid>("NavigationRow")!.IsVisible);
             Assert.False(workspace.FindControl<Border>("ToolbarSurface")!.IsVisible);
             Assert.False(workspace.FindControl<Border>("StatusBar")!.IsVisible);
             Assert.False(workspace.FileListView.IsVisible);
             Assert.False(workspace.FindControl<SplitView>("InfoDrawer")!.IsPaneOpen);
             var diskPage = Assert.IsType<DiskManagementView>(workspace.FindControl<ContentControl>("DiskManagementViewHost")!.Content);
+            Assert.True(diskPage.FindControl<Button>("RefreshDisksButton")!.IsEffectivelyVisible);
             Assert.Single(diskPage.ViewModel.Disks);
         }
         finally

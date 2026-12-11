@@ -115,8 +115,8 @@ public sealed class TypographyTests
 
         Assert.Equal(13, fileName.FontSize);
         Assert.Equal("System Font", fileName.FontFamily.Name);
-        Assert.Equal(TextRenderingMode.Antialias, TextOptions.GetTextRenderingMode(window));
-        Assert.Equal(TextHintingMode.Strong, TextOptions.GetTextHintingMode(window));
+        Assert.Equal(TextRenderingMode.Unspecified, TextOptions.GetTextRenderingMode(window));
+        Assert.Equal(TextHintingMode.Unspecified, TextOptions.GetTextHintingMode(window));
         Assert.True(window.TryFindResource("TextPrimaryBrush", window.ActualThemeVariant, out var primaryBrush));
         Assert.Equal(Assert.IsAssignableFrom<ISolidColorBrush>(primaryBrush).Color,
             Assert.IsAssignableFrom<ISolidColorBrush>(fileName.Foreground).Color);
@@ -171,8 +171,8 @@ public sealed class TypographyTests
             Dispatcher.UIThread.RunJobs();
             var price = subscription.FindControl<TextBlock>("PriceText")!;
             Assert.Equal(12, sectionTitle.FontSize);
-            Assert.Equal(FontWeight.Normal, sectionTitle.FontWeight);
-            Assert.Equal(new Thickness(10, 0, 0, 0), sectionTitle.Margin);
+            Assert.Equal(FontWeight.SemiBold, sectionTitle.FontWeight);
+            Assert.Equal(new Thickness(2, 0, 0, 2), sectionTitle.Margin);
             Assert.Equal("Menlo", command.FontFamily.Name);
             Assert.Equal(FontWeight.Normal, command.FontWeight);
             Assert.Equal("System Font", toolTitle.FontFamily.Name);

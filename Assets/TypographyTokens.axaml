@@ -21,7 +21,7 @@
 
     <!-- Fixed glyph metrics. These represent icon geometry and never scale. -->
     <sys:Double x:Key="FontSizeBadgeTiny">6</sys:Double>
-    <sys:Double x:Key="FontSizeIconGlyph">9</sys:Double>
+    <sys:Double x:Key="FontSizeIconGlyph">10</sys:Double>
 
     <!-- Scalable semantic type ramp. -->
     <sys:Double x:Key="FontSizeMeta">10</sys:Double>

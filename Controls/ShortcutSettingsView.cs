@@ -39,7 +39,11 @@ internal sealed class ShortcutSettingsView : StackPanel
         _hintLabel = new TextBlock { Classes = { "settings-label" }, VerticalAlignment = VerticalAlignment.Center };
         hintRow.Children.Add(_hintLabel);
         Grid.SetColumn(_hints, 1); hintRow.Children.Add(_hints);
-        Children.Add(new Border { Classes = { "settings-group", "settings-compact-row" }, Child = hintRow });
+        Children.Add(new Border
+        {
+            Classes = { "settings-group" },
+            Child = new Border { Classes = { "settings-compact-row" }, Child = hintRow }
+        });
         ToolTip.SetTip(hintRow, MacExplorer.Services.Impl.LocalizationText.Get("单独按住 Cmd 700 毫秒显示全部快捷键；松开或执行操作后消失。"));
         _hints.IsCheckedChanged += (_, _) => { if (!_updating) shortcuts.HintsEnabled = _hints.IsChecked == true; };
 

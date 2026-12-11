@@ -4,11 +4,12 @@
     <!-- Gallery stage: symmetrically inset rounded mat matching floating sidebar geometry -->
     <Style Selector="Border.gallery-stage">
         <Setter Property="Background" Value="{DynamicResource GalleryStageBrush}"/>
-        <Setter Property="BorderBrush" Value="{DynamicResource GalleryCardBorderBrush}"/>
-        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
         <Setter Property="CornerRadius" Value="{DynamicResource RadiusLg}"/>
         <Setter Property="Margin" Value="10,8,10,0"/>
-        <Setter Property="ClipToBounds" Value="True"/>
+        <Setter Property="BoxShadow" Value="{DynamicResource SettingsSurfaceShadow}"/>
+        <Setter Property="ClipToBounds" Value="False"/>
     </Style>
 
     <!-- Floating liquid-glass control & metadata pill (concentric 38px pill around 30px circular buttons) -->
@@ -66,41 +67,45 @@
     <!-- Folder collage & non-previewable file cards -->
     <Style Selector="Border.gallery-folder-card">
         <Setter Property="Background" Value="{DynamicResource GalleryCardSurfaceBrush}"/>
-        <Setter Property="BorderBrush" Value="{DynamicResource GalleryCardBorderBrush}"/>
-        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
         <Setter Property="CornerRadius" Value="{DynamicResource RadiusXl}"/>
         <Setter Property="Padding" Value="20,18"/>
         <Setter Property="MaxWidth" Value="420"/>
         <Setter Property="MinWidth" Value="300"/>
         <Setter Property="BoxShadow" Value="{DynamicResource GalleryStageShadow}"/>
+        <Setter Property="ClipToBounds" Value="False"/>
     </Style>
     <Style Selector="Border.gallery-folder-collage">
         <Setter Property="Background" Value="{DynamicResource GalleryTileSurfaceBrush}"/>
-        <Setter Property="BorderBrush" Value="{DynamicResource GalleryTileBorderBrush}"/>
-        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
         <Setter Property="CornerRadius" Value="{DynamicResource RadiusLg}"/>
         <Setter Property="Padding" Value="8"/>
         <Setter Property="Width" Value="240"/>
         <Setter Property="Height" Value="164"/>
-        <Setter Property="ClipToBounds" Value="True"/>
+        <Setter Property="BoxShadow" Value="{DynamicResource ShadowSm}"/>
+        <Setter Property="ClipToBounds" Value="False"/>
     </Style>
     <Style Selector="Border.gallery-collage-tile">
         <Setter Property="Background" Value="{DynamicResource GalleryCardSurfaceBrush}"/>
-        <Setter Property="BorderBrush" Value="{DynamicResource GalleryTileBorderBrush}"/>
-        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
         <Setter Property="CornerRadius" Value="{DynamicResource RadiusMd}"/>
         <Setter Property="Padding" Value="4"/>
-        <Setter Property="ClipToBounds" Value="True"/>
+        <Setter Property="BoxShadow" Value="{DynamicResource ShadowSm}"/>
+        <Setter Property="ClipToBounds" Value="False"/>
     </Style>
     <Style Selector="Border.gallery-placeholder-card">
         <Setter Property="Background" Value="{DynamicResource GalleryCardSurfaceBrush}"/>
-        <Setter Property="BorderBrush" Value="{DynamicResource GalleryCardBorderBrush}"/>
-        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
         <Setter Property="CornerRadius" Value="{DynamicResource RadiusXl}"/>
         <Setter Property="Padding" Value="26,22"/>
         <Setter Property="MinWidth" Value="260"/>
         <Setter Property="MaxWidth" Value="420"/>
         <Setter Property="BoxShadow" Value="{DynamicResource GalleryStageShadow}"/>
+        <Setter Property="ClipToBounds" Value="False"/>
     </Style>
 
     <!-- Resizable splitter between rounded stage and filmstrip -->

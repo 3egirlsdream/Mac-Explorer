@@ -4,20 +4,20 @@ using Avalonia.Interactivity;
 using MacExplorer.Models;
 using MacExplorer.Services;
 
-namespace MacExplorer.Views.Dialogs;
+namespace MacExplorer.Views;
 
-public partial class SettingsDialog
+public partial class SettingsView
 {
     private void LoadArchiveSettings()
     {
-        GetPageControl<ComboBox>("general", "ArchiveDoubleClickCombo").SelectedIndex =
+        GetPageControl<ComboBox>("files", "ArchiveDoubleClickCombo").SelectedIndex =
             _settingsService.Get(ArchivePreferences.ExtractOnDoubleClick, false) ? 1 : 0;
-        GetPageControl<ComboBox>("general", "ArchiveFormatCombo").SelectedIndex = (int)ArchivePreferences.ReadFormat(_settingsService);
-        GetPageControl<ToggleSwitch>("general", "ArchiveOpenNamedFolderToggle").IsChecked =
+        GetPageControl<ComboBox>("files", "ArchiveFormatCombo").SelectedIndex = (int)ArchivePreferences.ReadFormat(_settingsService);
+        GetPageControl<ToggleSwitch>("files", "ArchiveOpenNamedFolderToggle").IsChecked =
             _settingsService.Get(ArchivePreferences.OpenNamedFolderAfterExtraction, false);
-        GetPageControl<ToggleSwitch>("general", "ArchiveThumbnailsToggle").IsChecked =
+        GetPageControl<ToggleSwitch>("files", "ArchiveThumbnailsToggle").IsChecked =
             _settingsService.Get(ArchivePreferences.ShowThumbnails, true);
-        GetPageControl<ToggleSwitch>("general", "ArchivePasswordsToggle").IsChecked =
+        GetPageControl<ToggleSwitch>("files", "ArchivePasswordsToggle").IsChecked =
             _settingsService.Get(ArchivePreferences.SavePasswords, false);
     }
 

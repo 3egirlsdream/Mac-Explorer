@@ -1,3 +1,5 @@
+using System;
+using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
@@ -7,9 +9,9 @@ using MacExplorer.Services.Impl;
 using MacExplorer.Services.Plugins;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace MacExplorer.Views.Dialogs;
+namespace MacExplorer.Views;
 
-public partial class SettingsDialog
+public partial class SettingsView
 {
     private PluginManager? _plugins;
     private bool _pluginsClosed;
@@ -18,18 +20,21 @@ public partial class SettingsDialog
     {
         _plugins = App.Services?.GetService<PluginManager>();
         if (_plugins == null) return;
+        _plugins.Changed -= OnPluginRegistryChanged;
         _plugins.Changed += OnPluginRegistryChanged;
-        Closed += (_, _) =>
-        {
-            _pluginsClosed = true;
-            _plugins.Changed -= OnPluginRegistryChanged;
-        };
         await RunPluginActionAsync(() => _plugins.InitializeAsync());
+    }
+
+    private void DisposePlugins()
+    {
+        _pluginsClosed = true;
+        if (_plugins != null)
+            _plugins.Changed -= OnPluginRegistryChanged;
     }
 
     private void OnPluginRegistryChanged() => Dispatcher.UIThread.Post(() =>
     {
-        if (!_pluginsClosed) RenderPlugins();
+        if (!_pluginsClosed && IsPageLoaded("integrations")) RenderPlugins();
     });
 
     private void RenderPlugins()
@@ -67,7 +72,7 @@ public partial class SettingsDialog
                 cancel.Click += async (_, _) => await RunPluginActionAsync(() => _plugins.CancelAsync(plugin.Manifest.Id));
                 details.Children.Add(cancel);
             }
-            PluginRows.Children.Add(new Border { Padding = new Thickness(12), Child = details, Classes = { "settings-group" } });
+            PluginRows.Children.Add(new Border { Padding = new Thickness(16, 12), Child = details, Classes = { "settings-group" } });
         }
     }
 

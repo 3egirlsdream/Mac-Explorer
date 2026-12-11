@@ -1,0 +1,49 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="using:MacExplorer.Controls">
+    <Style Selector="Border.miller-column-pane">
+        <Setter Property="Background" Value="{DynamicResource WorkspaceContentBrush}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource WorkspaceDividerBrush}"/>
+        <Setter Property="BorderThickness" Value="0,0,1,0"/>
+    </Style>
+
+    <Style Selector="Border.miller-column-resize-handle">
+        <Setter Property="Width" Value="6"/>
+        <Setter Property="HorizontalAlignment" Value="Right"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Cursor" Value="SizeWestEast"/>
+    </Style>
+
+    <Style Selector="Border.miller-column-resize-handle:pointerover">
+        <Setter Property="Background" Value="{DynamicResource InteractionHoverBrush}"/>
+        <Setter Property="Opacity" Value="0.6"/>
+    </Style>
+
+    <Style Selector="TextBlock.miller-column-status">
+        <Setter Property="FontSize" Value="{DynamicResource FontSizeLabel}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
+        <Setter Property="TextAlignment" Value="Center"/>
+        <Setter Property="TextWrapping" Value="Wrap"/>
+        <Setter Property="HorizontalAlignment" Value="Center"/>
+    </Style>
+
+    <Style Selector="controls|FastColumnList">
+        <Setter Property="Background" Value="{DynamicResource WorkspaceContentBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+        <Setter Property="Secondary" Value="{DynamicResource TextMutedBrush}"/>
+        <Setter Property="Hover" Value="{DynamicResource InteractionHoverBrush}"/>
+        <Setter Property="Selected" Value="{DynamicResource InteractionSelectedBrush}"/>
+        <Setter Property="SelectedHover" Value="{DynamicResource InteractionSelectedHoverBrush}"/>
+        <Setter Property="InactiveSelected" Value="{DynamicResource SurfaceMutedBrush}"/>
+        <Setter Property="DropBrush" Value="{DynamicResource ColorAccentLight}"/>
+        <Setter Property="FocusRing" Value="{DynamicResource FocusRingBrush}"/>
+        <Setter Property="SelectionOutline" Value="{DynamicResource SelectionOutlineShadow}"/>
+        <Setter Property="InactiveSelectionOutline" Value="{DynamicResource InactiveSelectionOutlineShadow}"/>
+        <Setter Property="FocusOutline" Value="{DynamicResource FocusOutlineShadow}"/>
+        <Setter Property="ThumbnailShadow" Value="{DynamicResource ThumbnailShadow}"/>
+        <Setter Property="FontFamily" Value="{DynamicResource FontFamilyUi}"/>
+        <Setter Property="FontSize" Value="{DynamicResource FontSizeBody}"/>
+        <Setter Property="FontWeight" Value="{StaticResource FontWeightRegular}"/>
+        <Setter Property="RowCornerRadius" Value="{DynamicResource InteractionCornerRadius}"/>
+    </Style>
+</Styles>

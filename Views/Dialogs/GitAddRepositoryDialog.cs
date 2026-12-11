@@ -124,7 +124,7 @@ internal sealed partial class GitAddRepositoryDialog : DialogWindow
                     Spacing = 4,
                     Children =
                     {
-                        new PathIcon { Data = Geometry.Parse(Assets.Icons.GitBranch), Width = 11, Height = 11, VerticalAlignment = VerticalAlignment.Center },
+                        new PathIcon { Data = Geometry.Parse(Assets.Icons.GitBranch), Width = 12, Height = 12, VerticalAlignment = VerticalAlignment.Center },
                         branchText
                     }
                 }

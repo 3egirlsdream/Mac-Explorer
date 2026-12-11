@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Net;
 using System.Text;
+using Avalonia;
 using Avalonia.Headless.XUnit;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
@@ -38,6 +39,8 @@ public sealed class CopilotCapabilityStateViewModelTests : FileListViewModelTest
         var toolbar = new FinderToolbar { DataContext = pane };
         toolbar.Styles.Add((Avalonia.Styling.Styles)Avalonia.Markup.Xaml.AvaloniaXamlLoader.Load(
             new Uri("avares://MacExplorer/Assets/Styles.axaml")));
+        toolbar.Styles.Add((Avalonia.Styling.Styles)Avalonia.Markup.Xaml.AvaloniaXamlLoader.Load(
+            new Uri("avares://MacExplorer/Assets/ComponentStyles.axaml")));
         var window = new Window { Width = 600, Height = 650, Content = toolbar };
         try
         {
@@ -45,19 +48,20 @@ public sealed class CopilotCapabilityStateViewModelTests : FileListViewModelTest
             var popup = toolbar.FindControl<Avalonia.Controls.Primitives.Popup>("SortDropdown")!;
             var buttons = popup.Child!.GetLogicalDescendants().OfType<Button>().ToArray();
             Assert.Equal(SortPriority.Files, pane.SortPriority);
+            toolbar.ToggleMenu(ToolbarMenuKind.Sort);
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(popup.IsOpen);
             foreach (var priority in Enum.GetValues<SortPriority>())
             {
-                toolbar.ToggleMenu(ToolbarMenuKind.Sort);
-                Dispatcher.UIThread.RunJobs();
                 var button = Assert.Single(buttons, b => b.Classes.Contains("sort-priority")
                     && b.Tag as string == priority.ToString());
                 button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Dispatcher.UIThread.RunJobs();
+                Assert.True(popup.IsOpen);
                 Assert.Equal(priority, pane.SortPriority);
                 Assert.Equal(SortField.Size, pane.SortField);
                 Assert.False(pane.SortAscending);
-                foreach (var (section, selected) in new[] { ("sort-field", "Size"),
-                    ("sort-group", "None"), ("sort-priority", priority.ToString()) })
+                foreach (var (section, selected) in new[] { ("sort-field", "Size"), ("sort-group", "None") })
                 {
                     var items = buttons.Where(b => b.Classes.Contains(section)).ToArray();
                     Assert.Equal(selected, Assert.Single(items, b => b.Classes.Contains("selected")).Tag);
@@ -67,7 +71,35 @@ public sealed class CopilotCapabilityStateViewModelTests : FileListViewModelTest
                         Assert.Equal(item.Classes.Contains("selected") ? 1d : 0d, icon.Opacity);
                     }
                 }
+                foreach (var (section, selected) in new[] { ("sort-priority", priority.ToString()), ("sort-direction", "Descending") })
+                {
+                    var items = buttons.Where(b => b.Classes.Contains(section)).ToArray();
+                    var active = Assert.Single(items, b => b.Classes.Contains("selected"));
+                    Assert.Equal(selected, active.Tag);
+                    Assert.Contains("active", active.Classes);
+                }
             }
+
+            var ascButton = Assert.Single(buttons, b => b.Classes.Contains("sort-direction") && b.Tag as string == "Ascending");
+            ascButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(pane.SortAscending);
+            Assert.True(popup.IsOpen);
+
+            var nameButton = Assert.Single(buttons, b => b.Classes.Contains("sort-field") && b.Tag as string == "Name");
+            nameButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(SortField.Name, pane.SortField);
+            Assert.True(pane.SortAscending);
+            Assert.True(popup.IsOpen);
+
+            popup.Child!.RaiseEvent(new Avalonia.Input.KeyEventArgs
+            {
+                RoutedEvent = Avalonia.Input.InputElement.KeyDownEvent,
+                Key = Avalonia.Input.Key.Escape
+            });
+            Dispatcher.UIThread.RunJobs();
+            Assert.False(popup.IsOpen);
         }
         finally
         {
@@ -75,6 +107,98 @@ public sealed class CopilotCapabilityStateViewModelTests : FileListViewModelTest
             window.Close();
             App.Services = previousServices;
             Avalonia.Application.Current!.Styles.Remove(theme);
+        }
+    }
+
+    [AvaloniaFact(Explicit = true)]
+    public void SortPopoverUsesCompactBalancedLayoutInLightAndDarkThemes()
+    {
+        var app = Avalonia.Application.Current!;
+        var theme = new Avalonia.Themes.Fluent.FluentTheme();
+        var tokens = (Avalonia.Styling.Styles)Avalonia.Markup.Xaml.AvaloniaXamlLoader.Load(
+            new Uri("avares://MacExplorer/Assets/ThemeTokens.axaml"));
+        var styles = (Avalonia.Styling.Styles)Avalonia.Markup.Xaml.AvaloniaXamlLoader.Load(
+            new Uri("avares://MacExplorer/Assets/Styles.axaml"));
+        var components = (Avalonia.Styling.Styles)Avalonia.Markup.Xaml.AvaloniaXamlLoader.Load(
+            new Uri("avares://MacExplorer/Assets/ComponentStyles.axaml"));
+        var typography = (Avalonia.Controls.ResourceDictionary)Avalonia.Markup.Xaml.AvaloniaXamlLoader.Load(
+            new Uri("avares://MacExplorer/Assets/TypographyTokens.axaml"));
+        app.Resources.MergedDictionaries.Add(typography);
+        app.Styles.Insert(0, theme);
+        app.Styles.Add(tokens);
+        app.Styles.Add(styles);
+        app.Styles.Add(components);
+
+        using var pane = CreateViewModel(new FakeFileService("/tmp/FKFinderSortCompact"),
+            sortFilter: new SortFilterViewModel
+            {
+                SortField = SortField.Modified,
+                SortAscending = false,
+                SortPriority = SortPriority.None,
+                GroupField = GroupField.None
+            });
+        var toolbar = new FinderToolbar { DataContext = pane };
+        var window = new Window { Width = 520, Height = 460, Content = toolbar };
+        try
+        {
+            foreach (var variant in new[] { Avalonia.Styling.ThemeVariant.Light, Avalonia.Styling.ThemeVariant.Dark })
+            {
+                window.RequestedThemeVariant = variant;
+                if (!window.IsVisible) window.Show();
+                toolbar.ToggleMenu(ToolbarMenuKind.Sort);
+                Dispatcher.UIThread.RunJobs();
+                var popup = toolbar.FindControl<Avalonia.Controls.Primitives.Popup>("SortDropdown")!;
+                Assert.True(popup.IsOpen);
+                var border = Assert.IsType<Border>(popup.Child);
+                border.UpdateLayout();
+                Assert.InRange(border.Bounds.Width, 320, 360);
+                Assert.InRange(border.Bounds.Height, 220, 340);
+
+                var buttons = border.GetLogicalDescendants().OfType<Button>().ToArray();
+                var sortFields = buttons.Where(b => b.Classes.Contains("sort-field")).ToArray();
+                var groupFields = buttons.Where(b => b.Classes.Contains("sort-group")).ToArray();
+                var directions = buttons.Where(b => b.Classes.Contains("sort-direction")).ToArray();
+                var priorities = buttons.Where(b => b.Classes.Contains("sort-priority")).ToArray();
+                var reset = Assert.Single(buttons, b => b.Classes.Contains("sort-reset-btn"));
+
+                Assert.Equal(4, sortFields.Length);
+                Assert.Equal(4, groupFields.Length);
+                Assert.Equal(2, directions.Length);
+                Assert.Equal(3, priorities.Length);
+
+                // Sort-by and Group-by sit side-by-side in two symmetric columns.
+                var leftRightEdge = sortFields[0].TranslatePoint(new Avalonia.Point(sortFields[0].Bounds.Width, 0), border)!.Value.X;
+                var rightLeftEdge = groupFields[0].TranslatePoint(new Avalonia.Point(0, 0), border)!.Value.X;
+                Assert.True(leftRightEdge < rightLeftEdge, "Sort and group columns should sit side by side without overlap.");
+                Assert.InRange(Math.Abs(sortFields[0].Bounds.Width - groupFields[0].Bounds.Width), 0, 2);
+
+                // Direction and priority segments sit on single horizontal rows with equal widths.
+                var dirY0 = directions[0].TranslatePoint(new Avalonia.Point(0, 0), border)!.Value.Y;
+                var dirY1 = directions[1].TranslatePoint(new Avalonia.Point(0, 0), border)!.Value.Y;
+                Assert.InRange(Math.Abs(dirY0 - dirY1), 0, 1);
+                Assert.InRange(Math.Abs(directions[0].Bounds.Width - directions[1].Bounds.Width), 0, 2);
+
+                var priY0 = priorities[0].TranslatePoint(new Avalonia.Point(0, 0), border)!.Value.Y;
+                var priY2 = priorities[2].TranslatePoint(new Avalonia.Point(0, 0), border)!.Value.Y;
+                Assert.InRange(Math.Abs(priY0 - priY2), 0, 1);
+                Assert.InRange(Math.Abs(priorities[0].Bounds.Width - priorities[2].Bounds.Width), 0, 2);
+
+                var resetTop = reset.TranslatePoint(new Avalonia.Point(0, 0), border)!.Value.Y;
+                Assert.True(resetTop > priY0, "Reset button should appear below the priority bar.");
+
+                toolbar.CloseDropdowns();
+                Dispatcher.UIThread.RunJobs();
+            }
+        }
+        finally
+        {
+            toolbar.CloseDropdowns();
+            window.Close();
+            app.Styles.Remove(components);
+            app.Styles.Remove(styles);
+            app.Styles.Remove(tokens);
+            app.Styles.Remove(theme);
+            app.Resources.MergedDictionaries.Remove(typography);
         }
     }
 

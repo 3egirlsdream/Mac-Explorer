@@ -1,11 +1,12 @@
+using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 
-namespace MacExplorer.Views.Dialogs;
+namespace MacExplorer.Views;
 
-public partial class SettingsDialog
+public partial class SettingsView
 {
-    private Button CheckGitButton => GetPageControl<Button>("version-control", "CheckGitButton");
+    private Button CheckGitButton => GetPageControl<Button>("integrations", "CheckGitButton");
     private string? _gitVersion;
     private bool _checkingGit;
 
@@ -28,11 +29,11 @@ public partial class SettingsDialog
 
     private void RefreshGitStatus()
     {
-        GetPageControl<TextBlock>("version-control", "GitAvailabilityStatus").Text = _checkingGit
+        GetPageControl<TextBlock>("integrations", "GitAvailabilityStatus").Text = _checkingGit
             ? _localizationService["settings.git.checking"]
             : _gitVersion is { } version
                 ? _localizationService.Get("settings.git.available", version)
                 : _localizationService["git.unavailable"];
-        GetPageControl<TextBlock>("version-control", "GitInstallHint").IsVisible = !_checkingGit && _gitVersion == null;
+        GetPageControl<TextBlock>("integrations", "GitInstallHint").IsVisible = !_checkingGit && _gitVersion == null;
     }
 }

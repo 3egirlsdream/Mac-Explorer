@@ -9,8 +9,7 @@ public partial class FileListViewModel
     private int? _thumbnailZoomLevel;
 
     public int ThumbnailZoomLevel => _thumbnailZoomLevel ??= ReadThumbnailZoomLevel();
-    public bool IsGalleryMode => ViewMode == ViewMode.Grid && !IsBrowseOnly
-        && ThumbnailZoomLevel == FileThumbnailSizing.GalleryLevel;
+    public bool IsGalleryMode => ViewMode == ViewMode.Gallery && !IsBrowseOnly;
 
     private int ReadThumbnailZoomLevel()
     {
@@ -22,13 +21,10 @@ public partial class FileListViewModel
     internal void SetThumbnailZoomLevel(int level)
     {
         if (ViewMode != ViewMode.Grid || IsBrowseOnly) return;
-        level = Math.Clamp(level, 0, FileThumbnailSizing.GalleryLevel);
+        level = Math.Clamp(level, 0, FileThumbnailSizing.LargestGridLevel);
         if (level == ThumbnailZoomLevel) return;
-        var wasGallery = IsGalleryMode;
         _thumbnailZoomLevel = level;
-        if (level != FileThumbnailSizing.GalleryLevel)
-            _settingsService?.SetDeferred(ThumbnailZoomSetting, level.ToString(CultureInfo.InvariantCulture));
+        _settingsService?.SetDeferred(ThumbnailZoomSetting, level.ToString(CultureInfo.InvariantCulture));
         OnPropertyChanged(nameof(ThumbnailZoomLevel));
-        if (wasGallery != IsGalleryMode) OnPropertyChanged(nameof(IsGalleryMode));
     }
 }

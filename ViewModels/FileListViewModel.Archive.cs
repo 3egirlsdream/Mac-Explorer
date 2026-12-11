@@ -66,9 +66,55 @@ public partial class FileListViewModel
             {
                 onOpenFolder?.Invoke();
                 await NavigateToAsync(folder);
+                return;
             }
-            else if (CurrentPath == options.Directory || (atStartLocation && options.EntryKeys == null))
-                await RefreshAsync();
+
+            var isCurrentDirectory = SameArchivePath(CurrentPath, options.Directory);
+            var treeBranchPath = !isCurrentDirectory ? FindExpandedTreeBranchPath(options.Directory) : null;
+            if (isCurrentDirectory || treeBranchPath != null || (atStartLocation && options.EntryKeys == null))
+            {
+                if (treeBranchPath != null)
+                    await RefreshTreeBranchAsync(treeBranchPath);
+                else
+                    await RefreshAsync();
+
+                if (!_disposed && folder != null && atStartLocation
+                    && CurrentPath == startPath && _navigation.CurrentHistoryEntry == startLocation)
+                {
+                    SelectExtractedFolder(folder);
+                }
+            }
         }, PromptPasswordAsync, name);
     }
+
+    private void SelectExtractedFolder(string folder)
+    {
+        var target = FindSelectableEntry(folder);
+        if (target == null) return;
+        SetSelection([target], target);
+        ScrollBehaviorAfterLoad = ScrollMode.ScrollToSelected;
+        ScrollToSelectionRequested?.Invoke();
+    }
+
+    private FileSystemEntry? FindSelectableEntry(string path)
+    {
+        var normalized = Path.TrimEndingDirectorySeparator(path);
+        FileSystemEntry? caseInsensitive = null;
+        foreach (var entry in GetSelectableEntries())
+        {
+            var candidate = Path.TrimEndingDirectorySeparator(entry.FullPath);
+            if (string.Equals(candidate, normalized, StringComparison.Ordinal))
+                return entry;
+            if (caseInsensitive == null && string.Equals(candidate, normalized, StringComparison.OrdinalIgnoreCase))
+                caseInsensitive = entry;
+        }
+        return caseInsensitive;
+    }
+
+    private static bool SameArchivePath(string? left, string? right)
+        => !string.IsNullOrEmpty(left) && !string.IsNullOrEmpty(right)
+           && string.Equals(
+               Path.TrimEndingDirectorySeparator(left),
+               Path.TrimEndingDirectorySeparator(right),
+               StringComparison.Ordinal);
 }

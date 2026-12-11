@@ -23,6 +23,7 @@ public sealed partial class WindowBackgroundTheme : AvaloniaObject, IDisposable,
         "ViewModeToggleSelectedBg", "WorkspacePreviewBrush", "WorkspaceControlHoverBrush", "WorkspaceControlPressedBrush", "WorkspaceControlSelectedBrush",
         "WorkspaceControlBorderBrush", "WorkspaceDividerBrush", "WorkspaceInfoTagBrush", "WorkspacePreviewBadgeBrush", "WorkspacePreviewActionBrush",
         "HomeCardBrush", "HomeCardSubtleBrush", "HomeCardBorderBrush", "HomeMiniSegBgBrush",
+        "DialogGroupBrush", "DialogDividerBrush", "SettingsCardHoverBrush", "SettingsInsetBrush",
         "TextSecondaryBrush", "TextMutedBrush", "TextSubtleBrush"];
     private readonly HashSet<string> _surfaceResources = [];
     private readonly AppWindow _window;
@@ -240,6 +241,10 @@ public sealed partial class WindowBackgroundTheme : AvaloniaObject, IDisposable,
         SetBrush("HomeCardSubtleBrush", dark ? "#D62B303A" : "#E8FFFFFF");
         SetBrush("HomeCardBorderBrush", dark ? "#28FFFFFF" : "#66FFFFFF");
         SetBrush("HomeMiniSegBgBrush", dark ? "#99242830" : "#99FFFFFF");
+        SetBrush("DialogGroupBrush", dark ? "#CC20232A" : "#CCFFFFFF");
+        SetBrush("DialogDividerBrush", dark ? "#24FFFFFF" : "#18000000");
+        SetBrush("SettingsCardHoverBrush", dark ? "#24FFFFFF" : "#12000000");
+        SetBrush("SettingsInsetBrush", dark ? "#3814161A" : "#10000000");
         UpdateControlSurfaces(dark);
         var tint = colors[1];
         var badge = Color.FromArgb(220, (byte)(tint.R * 0.3), (byte)(tint.G * 0.3), (byte)(tint.B * 0.3));

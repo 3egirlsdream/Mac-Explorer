@@ -577,8 +577,8 @@ public partial class HomeDashboard : UserControl
         Child = new PathIcon
         {
             Data = Geometry.Parse(IsNetworkDisk(disk) ? Icons.Network : Icons.ExternalDrive),
-            Width = 15,
-            Height = 15,
+            Width = 16,
+            Height = 16,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
         }
@@ -603,7 +603,7 @@ public partial class HomeDashboard : UserControl
         var ejectBtn = new AppButton
         {
             Classes = { "ghost", "home-disk-eject" },
-            Content = new PathIcon { Data = Geometry.Parse(Icons.Eject), Width = 13, Height = 13 }
+            Content = new PathIcon { Data = Geometry.Parse(Icons.Eject), Width = 12, Height = 12 }
         };
         ToolTip.SetTip(ejectBtn, LocalizationText.Get("home.disk.eject_tooltip", disk.Name));
         AutomationProperties.SetName(ejectBtn, LocalizationText.Get("home.disk.eject_tooltip", disk.Name));

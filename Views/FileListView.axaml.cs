@@ -175,6 +175,7 @@ public partial class FileListView : UserControl
         InitializeSnapshotAnchoring();
         InitializeFastFileList();
         InitializeGallery();
+        InitializeColumnsView();
         SizeChanged += (_, _) =>
         {
             if (_sizeRefreshQueued) return;
@@ -206,6 +207,9 @@ public partial class FileListView : UserControl
         GalleryHost.IsVisible = false;
         GalleryHost.Content = null;
         _galleryEntry = null;
+        ReleaseColumnsViewContent();
+        ColumnHost.IsVisible = false;
+        ColumnHost.Content = null;
         CancelActiveRename();
         ResetDragState();
         CloseHeaderPopups();
@@ -218,6 +222,9 @@ public partial class FileListView : UserControl
             _subscribedViewModel.ScrollToSelectionRequested -= OnScrollToSelectionRequested;
             _subscribedViewModel.CaptureNavigationAnchorRequested -= OnCaptureNavigationAnchorRequested;
             _subscribedViewModel.FolderCoversRefreshRequested -= OnFolderCoversRefreshRequested;
+            _subscribedViewModel.MillerColumnsChanged -= OnMillerColumnsChanged;
+            _subscribedViewModel.MillerColumnFocusRequested -= OnMillerColumnFocusRequested;
+            _subscribedViewModel.TransientInteractionStarted -= OnTransientInteractionStarted;
         }
         SubscribeEntriesCollection(null);
 
@@ -226,6 +233,9 @@ public partial class FileListView : UserControl
         FastList.ThumbnailProvider = _subscribedViewModel == null ? null : _subscribedViewModel.GetListThumbnailAsync;
         FastList.ShowArchiveThumbnails = _subscribedViewModel?.ShowArchiveThumbnails ?? true;
         FastList.FolderCoverProvider = _subscribedViewModel == null ? null : _subscribedViewModel.GetFolderPhotoCoverAsync;
+        FastList.PortfolioCardsProvider = _subscribedViewModel == null ? null : _subscribedViewModel.GetPortfolioCardsAsync;
+        if (_columnsView != null)
+            _columnsView.Images.ThumbnailProvider = _subscribedViewModel == null ? null : _subscribedViewModel.GetColumnThumbnailAsync;
         if (_subscribedViewModel != null)
         {
             _subscribedViewModel.PropertyChanged += OnViewModelPropertyChanged;
@@ -234,6 +244,9 @@ public partial class FileListView : UserControl
             _subscribedViewModel.ScrollToSelectionRequested += OnScrollToSelectionRequested;
             _subscribedViewModel.CaptureNavigationAnchorRequested += OnCaptureNavigationAnchorRequested;
             _subscribedViewModel.FolderCoversRefreshRequested += OnFolderCoversRefreshRequested;
+            _subscribedViewModel.MillerColumnsChanged += OnMillerColumnsChanged;
+            _subscribedViewModel.MillerColumnFocusRequested += OnMillerColumnFocusRequested;
+            _subscribedViewModel.TransientInteractionStarted += OnTransientInteractionStarted;
             SubscribeEntriesCollection(_subscribedViewModel.Entries);
             _columnLayoutService = _subscribedViewModel.ColumnLayoutService;
             SubscribeColumnLayoutService();
@@ -297,12 +310,13 @@ public partial class FileListView : UserControl
             Dispatcher.UIThread.Post(ApplyListColumnWidths);
     }
 
+    private void OnTransientInteractionStarted() => CancelSlowRename();
+
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(FileListViewModel.CurrentPath) or nameof(FileListViewModel.ViewMode))
         {
             _typeAhead.Reset();
-            ColumnVisibilityPopup.IsOpen = false;
             if (_resizingColumn != null)
             {
                 _resizingColumn = null;
@@ -326,6 +340,8 @@ public partial class FileListView : UserControl
         if (e.PropertyName is nameof(FileListViewModel.ShowFolderPhotoCovers) or nameof(FileListViewModel.PhotoCoverStyle))
         {
             FastList.InvalidateFolderCovers();
+            if (_columnsView != null)
+                _columnsView.FolderIconStyle = ViewModel?.PhotoCoverStyle ?? Models.FolderPhotoCoverStyle.Default;
             UpdateViewMode();
         }
 
@@ -372,6 +388,8 @@ public partial class FileListView : UserControl
             {
                 UpdateEmptyState();
                 UpdateCutStates();
+                SyncColumnsView();
+                QueueGalleryRefresh();
                 return;
             }
 
@@ -380,6 +398,8 @@ public partial class FileListView : UserControl
             var preservedOffset = GetActiveScrollViewer()?.Offset ?? default;
             UpdateEmptyState();
             SyncFastListRows();
+            SyncColumnsView();
+            QueueGalleryRefresh();
             Dispatcher.UIThread.Post(() =>
             {
                 ApplyListColumnWidths();
@@ -404,8 +424,11 @@ public partial class FileListView : UserControl
         if (e.PropertyName is nameof(FileListViewModel.IsLoading) or nameof(FileListViewModel.IsDirectoryLoading))
         {
             UpdateFastListLoading();
+            SyncColumnsView();
             QueueGalleryRefresh();
         }
+        if (e.PropertyName == nameof(FileListViewModel.IsColumnInlinePreviewVisible))
+            SyncColumnsView();
 
         if (e.PropertyName == nameof(FileListViewModel.CutPaths))
             Dispatcher.UIThread.Post(UpdateCutStates);
@@ -430,6 +453,8 @@ public partial class FileListView : UserControl
     private void OnEntriesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         if (FastListActive) SyncFastListRows(force: true);
+        SyncColumnsView();
+        QueueGalleryRefresh();
         UpdateEmptyState();
         QueueEntriesVisualRefresh();
     }
@@ -558,51 +583,11 @@ public partial class FileListView : UserControl
         e.Handled = true;
     }
 
-    internal bool IsColumnVisibilityPopupOpen => ColumnVisibilityPopup.IsOpen;
-    private bool HasOpenHeaderPopup => IsColumnVisibilityPopupOpen || ColumnFilterPopup.IsOpen;
+    private bool HasOpenHeaderPopup => ColumnFilterPopup.IsOpen;
 
     private void CloseHeaderPopups()
     {
-        ColumnVisibilityPopup.IsOpen = false;
         ColumnFilterPopup.IsOpen = false;
-    }
-
-    private void OnListColumnsClicked(object? sender, RoutedEventArgs e)
-    {
-        e.Handled = true;
-        if (IsColumnVisibilityPopupOpen)
-        {
-            ColumnVisibilityPopup.IsOpen = false;
-            return;
-        }
-        if (_columnLayoutService is not { } service || ViewModel is not { } vm) return;
-
-        CancelSlowRename();
-        ColumnFilterPopup.IsOpen = false;
-        vm.NotifyTransientInteractionStarted();
-        var hidden = service.HiddenColumns;
-        ShowModifiedColumn.IsChecked = (hidden & FileListColumns.Modified) == 0;
-        ShowSizeColumn.IsChecked = (hidden & FileListColumns.Size) == 0;
-        ShowTypeColumn.IsChecked = (hidden & FileListColumns.Type) == 0;
-        ColumnVisibilityPopup.IsOpen = true;
-        ShowModifiedColumn.Focus();
-    }
-
-    private void OnListColumnToggled(object? sender, RoutedEventArgs e)
-    {
-        if (sender is CheckBox { Tag: string tag } check && Enum.TryParse<FileListColumn>(tag, out var column))
-            _columnLayoutService?.SetVisible(column, check.IsChecked == true);
-    }
-
-    private void OnColumnVisibilityPopupClosed(object? sender, EventArgs e) => RequestFileListFocus();
-
-    private void OnColumnVisibilityKeyDown(object? sender, KeyEventArgs e)
-    {
-        if (e.Key == Key.Escape)
-        {
-            ColumnVisibilityPopup.IsOpen = false;
-        }
-        e.Handled = e.Key != Key.Tab;
     }
 
     private void ApplyListColumnWidths()
@@ -616,10 +601,9 @@ public partial class FileListView : UserControl
             resized |= FileListColumnLayoutService.Mask(resizedColumn);
         }
 
-        const double columnsButtonWidth = 24;
         var headerWidth = ListHeaderPanel.IsVisible && ListHeaderViewport.Bounds.Width > 0
             ? ListHeaderViewport.Bounds.Width
-            : Bounds.Width - (ListColumnsButton.Bounds.Width > 0 ? ListColumnsButton.Bounds.Width : columnsButtonWidth) - FastFileList.Inset * 2;
+            : Bounds.Width - FastFileList.Inset * 2;
         var available = headerWidth - FastFileList.IconSlot;
         var effective = FileListColumnLayoutService.CalculateEffective(preferred, available,
             service?.HiddenColumns ?? FileListColumns.None, resized);
@@ -811,19 +795,41 @@ public partial class FileListView : UserControl
     {
         var owner = ViewModel;
         if (owner?.SelectedEntries.FirstOrDefault() is not { } first) return;
+        _snapshotAnchorVersion++;
+        _snapshotAnchor = null;
         Dispatcher.UIThread.Post(() =>
         {
             if (!ReferenceEquals(owner, ViewModel) || owner.SelectionAnchorPath != first.FullPath) return;
             _fastFocusedPath = FastList.KeyboardFocusPath = first.FullPath;
-            if (IsGalleryVisible) { RefreshGallery(); return; }
+            if (IsGalleryVisible)
+            {
+                RefreshGallery();
+                FocusSelectionIfNotTyping();
+                return;
+            }
             BringSelectedEntryIntoView();
+            FocusSelectionIfNotTyping();
             Dispatcher.UIThread.Post(SynchronizeSelectionControls, DispatcherPriority.Background);
         }, DispatcherPriority.Background);
     }
 
+    private void FocusSelectionIfNotTyping()
+    {
+        var focused = TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement();
+        if (IsTextInputSource(focused)) return;
+        RequestFileListFocus();
+    }
+
     private void OnRenameRequested(FileSystemEntry entry)
     {
-        if (ViewModel?.IsBrowseOnly == true || !FastListActive) return;
+        if (ViewModel?.IsBrowseOnly == true) return;
+        if (IsColumnViewVisible)
+        {
+            CancelActiveRename();
+            BeginColumnRename(entry);
+            return;
+        }
+        if (!FastListActive && !IsGalleryVisible) return;
         TryExitGallery();
         CancelActiveRename();
         BeginFastRename(entry);
@@ -893,10 +899,15 @@ public partial class FileListView : UserControl
         var editor = _renameEditor;
         _renameEditor = null;
         _activeRenamePath = null;
+        if (_columnRenameHost != null)
+        {
+            ClearColumnRenameState(editor);
+            return;
+        }
         if (editor != null) FastRenameOverlay.Children.Remove(editor);
         FastList.EditingPath = null;
         FastList.InvalidateVisual();
-        FastList.Focus();
+        if (FastListActive) FastList.Focus();
     }
 
     private void SuppressImmediateSlowRename(string path)
@@ -968,7 +979,7 @@ public partial class FileListView : UserControl
                         btnContent.Children.Add(new PathIcon
                         {
                             Data = Geometry.Parse(qa.IconSvg),
-                            Width = 16, Height = 16,
+                            Width = 14, Height = 14,
                             HorizontalAlignment = global::Avalonia.Layout.HorizontalAlignment.Center
                         });
                     }
@@ -1068,7 +1079,7 @@ public partial class FileListView : UserControl
         {
             try
             {
-                var icon = new PathIcon { Data = Geometry.Parse(action.IconSvg), Width = 16, Height = 16 };
+                var icon = new PathIcon { Data = Geometry.Parse(action.IconSvg), Width = 14, Height = 14, Margin = new Thickness(1) };
                 if (action.IconColor != null) icon.Foreground = Brush.Parse(action.IconColor);
                 item.Icon = icon;
             }
@@ -1955,7 +1966,8 @@ public partial class FileListView : UserControl
             return;
         }
 
-        var target = FindDropTarget(e);
+        var (columnFolderTarget, columnTargetDir) = IsColumnViewVisible ? ResolveColumnDropTarget(e) : (null, null);
+        var target = IsColumnViewVisible ? columnFolderTarget : FindDropTarget(e);
         if (ViewModel.IsArchiveView)
         {
             var canAdd = paths.Length > 0 && paths.All(Path.IsPathFullyQualified)
@@ -1976,7 +1988,7 @@ public partial class FileListView : UserControl
             return;
         }
         _dragOverTargetEntry = target;
-        var targetDirectory = target?.FullPath ?? ViewModel?.CurrentPath;
+        var targetDirectory = target?.FullPath ?? (IsColumnViewVisible ? columnTargetDir : ViewModel?.CurrentPath);
         var effect = string.IsNullOrWhiteSpace(targetDirectory)
             || ViewModel?.IsDirectoryLoading == true || FastListActive && FastList.IsLoading
             || ViewModel?.IsRemoteLocationDisconnected == true
@@ -1994,7 +2006,8 @@ public partial class FileListView : UserControl
             return;
         }
 
-        if (FastListActive) FastList.DropTargetPath = target?.FullPath;
+        if (IsColumnViewVisible) UpdateColumnDropVisual(target);
+        else if (FastListActive) FastList.DropTargetPath = target?.FullPath;
 
         e.DragEffects = effect;
         e.Handled = true;
@@ -2012,7 +2025,9 @@ public partial class FileListView : UserControl
         var allowedEffects = e.DragEffects;
         // Re-hit-test the release position. A previously hovered folder must not
         // receive files after the pointer has moved onto blank space or another tab.
-        var target = FindDropTarget(e);
+        var (columnFolderTarget, columnTargetDir) = IsColumnViewVisible ? ResolveColumnDropTarget(e) : (null, null);
+        var target = IsColumnViewVisible ? columnFolderTarget : FindDropTarget(e);
+        var fallbackDirectory = IsColumnViewVisible ? (columnTargetDir ?? ViewModel?.ActiveOperationDirectory) : ViewModel?.CurrentPath;
         _dragOverTargetEntry = null;
         ClearDragOverVisual();
         var viewModel = ViewModel;
@@ -2037,7 +2052,7 @@ public partial class FileListView : UserControl
             // pasteboard is current, before any await or file lookup.
             if (Platforms.MacOS.MacNativeFileDrop.HasIncomingContent)
             {
-                var directory = target?.FullPath ?? viewModel.CurrentPath;
+                var directory = target?.FullPath ?? fallbackDirectory ?? viewModel.CurrentPath;
                 if (target == null && viewModel.IsTagView
                     || viewModel.IsDirectoryLoading || FastListActive && FastList.IsLoading
                     || target?.IsWritable == false || GetIncomingContentEffect(directory, allowedEffects) == DragDropEffects.None
@@ -2059,7 +2074,7 @@ public partial class FileListView : UserControl
                 return;
             }
             if (viewModel.IsDirectoryLoading || FastListActive && FastList.IsLoading) return;
-            var targetDirectory = target?.FullPath ?? viewModel.CurrentPath;
+            var targetDirectory = target?.FullPath ?? fallbackDirectory ?? viewModel.CurrentPath;
             if (target?.IsWritable == false || !VirtualPath.IsRemotePath(targetDirectory) && !Directory.Exists(targetDirectory)) return;
             var effect = FileDropPolicy.GetEffect(paths, targetDirectory, allowedEffects);
             if (effect == DragDropEffects.None) return;
@@ -2115,7 +2130,11 @@ public partial class FileListView : UserControl
         return entry?.IsDirectory == true ? entry : null;
     }
 
-    private void ClearDragOverVisual() => FastList.DropTargetPath = null;
+    private void ClearDragOverVisual()
+    {
+        FastList.DropTargetPath = null;
+        ClearColumnDropVisual();
+    }
 
     internal static string[] GetDroppedPaths(IDataTransfer data)
     {
@@ -2128,7 +2147,7 @@ public partial class FileListView : UserControl
 
     private void OnEmptyAreaPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (ViewModel == null || IsGalleryVisible || IsTextInputSource(e.Source)) return;
+        if (ViewModel == null || IsGalleryVisible || IsColumnViewVisible || IsTextInputSource(e.Source)) return;
         var wasRenaming = _renameEditor != null;
         CancelSlowRename();
 
@@ -2391,7 +2410,11 @@ public partial class FileListView : UserControl
         }, DispatcherPriority.Render);
     }
 
-    private void SynchronizeSelectionControls() => FastList.InvalidateVisual();
+    private void SynchronizeSelectionControls()
+    {
+        FastList.InvalidateVisual();
+        _columnsView?.RefreshVisuals();
+    }
 
     private void QueueSelectionSynchronization()
     {
@@ -2413,12 +2436,15 @@ public partial class FileListView : UserControl
     private void UpdateViewMode()
     {
         var visible = ViewModel is { IsHomePage: false };
-        if (visible != FastListActive) CancelActiveRename();
-        FastList.IsVisible = visible;
+        var isColumns = visible && ViewModel?.ViewMode == ViewMode.Column;
+        var isGallery = visible && ViewModel?.IsGalleryMode == true;
+        var showFastList = visible && !isColumns && !isGallery;
+        if (showFastList != FastListActive) CancelActiveRename();
+        FastList.IsVisible = showFastList;
         var nextIsGrid = ViewModel?.ViewMode == ViewMode.Grid;
-        if (visible && !nextIsGrid) ApplyListColumnWidths();
+        if (showFastList && !nextIsGrid) ApplyListColumnWidths();
         var headerWasVisible = ListHeaderPanel.IsVisible;
-        var headerWillBeVisible = visible && !nextIsGrid;
+        var headerWillBeVisible = showFastList && !nextIsGrid;
         if (headerWasVisible != headerWillBeVisible && FastList.IsGrid != nextIsGrid)
         {
             var headerHeight = (ListHeaderPanel.Bounds.Height > 0 ? ListHeaderPanel.Bounds.Height : ListHeaderPanel.Height)
@@ -2429,13 +2455,15 @@ public partial class FileListView : UserControl
         FastList.IsGrid = nextIsGrid;
         FastList.PendingMorphStartOffsetY = 0;
         FastList.FolderIconStyle = ViewModel?.PhotoCoverStyle ?? Models.FolderPhotoCoverStyle.Default;
-        FastList.FolderCoversEnabled = visible && FastList.IsGrid
-            && ViewModel?.ShowFolderPhotoCovers == true
+        FastList.FolderCoversEnabled = showFastList && FastList.IsGrid
+            && (ViewModel?.ShowFolderPhotoCovers == true || ViewModel?.PhotoCoverStyle == Models.FolderPhotoCoverStyle.Portfolio)
             && ViewModel.IsRemoteView == false && ViewModel.IsArchiveView == false;
         SyncFastListRows();
+        UpdateColumnsViewPresentation();
         ApplyThumbnailZoom();
         ListHeaderPanel.IsVisible = headerWillBeVisible;
         UpdateSortHeaders();
+        UpdateEmptyState();
     }
 
     private async void ClearEmptySearch(object? sender, RoutedEventArgs e)
@@ -2447,7 +2475,11 @@ public partial class FileListView : UserControl
     private void UpdateEmptyState()
     {
         if (ViewModel == null) return;
-        EmptyState.IsVisible = !ViewModel.IsLoading && ViewModel.Entries.Count == 0;
+        var suppressForColumns = IsColumnViewVisible
+            && string.IsNullOrWhiteSpace(ViewModel.ReadErrorMessage)
+            && !ViewModel.HasFileListFilters
+            && !ViewModel.IsSearchMode;
+        EmptyState.IsVisible = !suppressForColumns && !ViewModel.IsLoading && ViewModel.Entries.Count == 0;
         var readFailed = !string.IsNullOrWhiteSpace(ViewModel.ReadErrorMessage) && !ViewModel.IsSearchMode;
         var searchFailed = ViewModel.IsSearchMode && ViewModel.StatusText.StartsWith(MacExplorer.Services.Impl.LocalizationText.Get("搜索失败:"), StringComparison.Ordinal);
         var disconnected = ViewModel.IsRemoteView && ViewModel.StatusText == MacExplorer.Services.Impl.LocalizationText.Get("服务器未连接");
@@ -2489,6 +2521,7 @@ public partial class FileListView : UserControl
         if (HasOpenHeaderPopup) return;
         if (TryHandleGalleryKey(e)) return;
         TryHandleFileShortcut(e);
+        if (TryHandleColumnKeyDown(e)) return;
         HandleFastListNavigation(e);
     }
 

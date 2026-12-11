@@ -109,24 +109,26 @@ public sealed class BreadcrumbBarViewModelTests : FileListViewModelTestBase
         var input = host.Bar.FindControl<TextBox>("PathInput")!;
         var arrow = host.Arrow(host.Root);
 
+        var restingShadow = surface.BoxShadow;
+        Assert.True(restingShadow.Count > 0);
         host.Click(arrow);
         await host.WaitForDirectories(1);
         Assert.True(arrow.IsVisible);
-        Assert.Equal(default, surface.BoxShadow);
+        Assert.Equal(restingShadow, surface.BoxShadow);
         host.Click(arrow);
 
         Assert.True(arrow.IsFocused);
         Assert.True(arrow.IsVisible);
         Assert.False(host.Popup.IsOpen);
         Assert.False(input.IsVisible);
-        Assert.Equal(default, surface.BoxShadow);
+        Assert.Equal(restingShadow, surface.BoxShadow);
 
         host.Bar.FocusPathInput();
         Dispatcher.UIThread.RunJobs();
         Assert.True(input.IsFocused);
-        Assert.Equal(default, surface.BoxShadow);
+        Assert.Equal(restingShadow, surface.BoxShadow);
         host.Bar.CloseTransientUi();
-        Assert.Equal(default, surface.BoxShadow);
+        Assert.Equal(restingShadow, surface.BoxShadow);
     }
 
     [AvaloniaTheory(Explicit = true)]
@@ -448,9 +450,12 @@ public sealed class BreadcrumbBarViewModelTests : FileListViewModelTestBase
 
         var search = host.Bar.FindControl<TextBox>("DirectoryDropdownSearch")!;
         Assert.True(search.IsFocused);
+        var breadcrumbSurface = Assert.IsType<Border>(host.Bar.Content);
+        var restingShadow = breadcrumbSurface.BoxShadow;
+        Assert.True(restingShadow.Count > 0);
         host.Click(search);
         Assert.True(host.Popup.IsOpen);
-        Assert.Equal(default, Assert.IsType<Border>(host.Bar.Content).BoxShadow);
+        Assert.Equal(restingShadow, breadcrumbSurface.BoxShadow);
         var readCount = host.Service.EnumerateDirectoryCallCount;
 
         search.Text = "ALP";

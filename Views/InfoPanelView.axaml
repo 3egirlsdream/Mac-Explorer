@@ -12,11 +12,11 @@
             BorderBrush="{DynamicResource WorkspaceDividerBrush}" BorderThickness="1,0,0,0">
         <Grid RowDefinitions="Auto,*">
                 <!-- Header with preview controls -->
-                <DockPanel Grid.Row="0" Margin="16,0" MinHeight="40" LastChildFill="True">
+                <DockPanel x:Name="InfoPanelHeader" Grid.Row="0" Margin="16,0" MinHeight="40" LastChildFill="True">
                     <controls:AppButton DockPanel.Dock="Right" x:Name="ClosePanelBtn" AutomationProperties.Name="{loc:Loc ui.569}" ToolTip.Tip="{loc:Loc ui.569}"
                             Classes="ghost info-panel-icon" Click="ClosePanel" HorizontalAlignment="Right"
                             VerticalAlignment="Center">
-                        <PathIcon Data="{x:Static icons:Icons.Close}" Width="11" Height="11"
+                        <PathIcon Data="{x:Static icons:Icons.Close}" Width="12" Height="12"
                                   Foreground="{DynamicResource TextMutedBrush}"/>
                     </controls:AppButton>
                     <controls:AppButton DockPanel.Dock="Right" x:Name="ExpandPreviewBtn" AutomationProperties.Name="{loc:Loc ui.570}"
@@ -25,7 +25,7 @@
                             VerticalAlignment="Center">
                         <PathIcon x:Name="ExpandPreviewIcon"
                                   Data="{x:Static icons:Icons.ExpandPreview}"
-                                  Width="11" Height="11"
+                                  Width="12" Height="12"
                                   Foreground="{DynamicResource TextMutedBrush}"/>
                     </controls:AppButton>
                     <TextBlock x:Name="PanelTitle" Text="{loc:Loc ui.571}" FontWeight="{StaticResource FontWeightMedium}" FontSize="{DynamicResource FontSizeBodyLarge}"
@@ -130,7 +130,7 @@
                                     AutomationProperties.Name="{loc:Loc ui.579}" ToolTip.Tip="{loc:Loc ui.579}"
                                     Classes="ghost info-panel-icon" Margin="2,0,0,0"
                                     VerticalAlignment="Center" Click="CopyHash">
-                                <PathIcon Data="{x:Static icons:Icons.Copy}" Width="11" Height="11"
+                                <PathIcon Data="{x:Static icons:Icons.Copy}" Width="12" Height="12"
                                           Foreground="{DynamicResource TextMutedBrush}"/>
                             </controls:AppButton>
                         </Grid>

@@ -61,7 +61,7 @@
                                             <Border Width="28" Height="28" CornerRadius="6"
                                                     Background="{DynamicResource ColorBgHover}">
                                                 <PathIcon Data="{Binding IconData}"
-                                                          Width="15" Height="15"
+                                                          Width="16" Height="16"
                                                           Foreground="{Binding IconColor}"
                                                           HorizontalAlignment="Center"
                                                           VerticalAlignment="Center"/>

@@ -1,10 +1,37 @@
 <UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:loc="using:MacExplorer.Controls" x:Class="MacExplorer.Views.NetworkView">
+             xmlns:loc="using:MacExplorer.Controls" xmlns:controls="using:MacExplorer.Controls"
+             xmlns:icons="using:MacExplorer.Assets" x:Class="MacExplorer.Views.NetworkView">
     <UserControl.Styles>
         <StyleInclude Source="avares://MacExplorer/Assets/FileListHeaderStyles.axaml"/>
     </UserControl.Styles>
-    <Grid RowDefinitions="*,Auto" Background="{DynamicResource WorkspaceContentBrush}">
-        <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+    <Grid RowDefinitions="Auto,*,Auto" Background="{DynamicResource WorkspaceContentBrush}">
+        <Border Grid.Row="0" Height="40" Padding="14,0" BorderBrush="{DynamicResource WorkspaceDividerBrush}" BorderThickness="0,0,0,1">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" VerticalAlignment="Center">
+                <TextBlock Text="{loc:Loc network.title}"
+                           FontSize="{DynamicResource FontSizeBody}"
+                           FontWeight="{DynamicResource FontWeightSemibold}"
+                           Foreground="{DynamicResource TextPrimaryBrush}"
+                           VerticalAlignment="Center"/>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <controls:AppButton x:Name="NetworkRefreshButton" Classes="ghost icon-action small"
+                                        Click="OnRefreshClick"
+                                        ToolTip.Tip="{loc:Loc ui.344}"
+                                        AutomationProperties.Name="{loc:Loc ui.344}">
+                        <PathIcon Data="{x:Static icons:Icons.Refresh}" Width="14" Height="14"/>
+                    </controls:AppButton>
+                    <controls:AppButton x:Name="ConnectServerButton" Classes="secondary compact"
+                                        Click="OnConnectServerClick"
+                                        ToolTip.Tip="{loc:Loc network.connect}"
+                                        AutomationProperties.Name="{loc:Loc network.connect}">
+                        <StackPanel Orientation="Horizontal" Spacing="5">
+                            <PathIcon Data="{x:Static icons:Icons.PlugConnected}" Width="12" Height="12" VerticalAlignment="Center"/>
+                            <TextBlock Text="{loc:Loc network.connect}" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </controls:AppButton>
+                </StackPanel>
+            </Grid>
+        </Border>
+        <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
             <Grid MinWidth="900" RowDefinitions="Auto,*" x:Name="TableSurface">
                 <Border Classes="file-list-header" Background="{DynamicResource WorkspaceContentBrush}" BorderBrush="{DynamicResource WorkspaceDividerBrush}"
                         BorderThickness="0,0,0,1" Margin="0,0,0,6" Height="38" Padding="13,0">
@@ -26,6 +53,6 @@
                 </Grid>
             </Grid>
         </ScrollViewer>
-        <TextBlock Grid.Row="1" x:Name="DiscoveryStatus" Margin="12,6" Text="{loc:Loc network.searching}" Foreground="{DynamicResource TextMutedBrush}" FontSize="{DynamicResource FontSizeLabel}" TextWrapping="Wrap"/>
+        <TextBlock Grid.Row="2" x:Name="DiscoveryStatus" Margin="12,6" Text="{loc:Loc network.searching}" Foreground="{DynamicResource TextMutedBrush}" FontSize="{DynamicResource FontSizeLabel}" TextWrapping="Wrap"/>
     </Grid>
 </UserControl>

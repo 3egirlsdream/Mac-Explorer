@@ -52,9 +52,8 @@ internal static class GalleryPreviewSmoke
                 await tagService.SetTagAsync([heroEntry.FullPath], FileTagCatalog.FinderColors[4], true);
             }
 
-            fileList.SetViewMode(ViewMode.Grid);
             fileList.SelectEntry(heroEntry);
-            fileList.SetThumbnailZoomLevel(FileThumbnailSizing.GalleryLevel);
+            fileList.SetViewMode(ViewMode.Gallery);
             await Task.Delay(500);
 
             var fileListView = owner.GetVisualDescendants().OfType<FileListView>().First(v => v.IsGalleryVisible);

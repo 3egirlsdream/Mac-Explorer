@@ -135,12 +135,11 @@ public sealed class FileListTypeAheadTests : FileListViewModelTestBase
     public void GalleryTextInputSelectsAndRevealsVirtualizedFilmstripItem()
     {
         using var vm = CreateViewModel(new FakeFileService(Root));
-        vm.SetViewMode(ViewMode.Grid);
+        vm.SetViewMode(ViewMode.Gallery);
         for (var i = 0; i < 100; i++) vm.Entries.Add(TreeEntry(Root, $"Note-{i:D2}.txt", readable: false));
         var target = TreeEntry(Root, "Zulu.txt", readable: false);
         vm.Entries.Add(target);
         using var host = new ListHost(vm);
-        vm.SetThumbnailZoomLevel(FileThumbnailSizing.GalleryLevel);
         Dispatcher.UIThread.RunJobs();
         var strip = host.View.GalleryFilmstrip!;
         Assert.True(strip.Focus());

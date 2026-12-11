@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Reflection;
+using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
@@ -8,6 +9,7 @@ using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml;
 using Avalonia.Styling;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using MacExplorer.Controls;
 using MacExplorer.Models;
 using MacExplorer.Services;
@@ -25,42 +27,42 @@ public sealed class TaskProgressRingTests : FileListViewModelTestBase
     [Trait("Smoke", "UI")]
     public void RingStopsForHiddenAncestorsMinimizedWindowAndDetach()
     {
-        var ring = new AnimatedProgressRing { Value = 37, IsAnimating = true };
-        var host = new Border { Child = ring };
-        var window = new Window { Content = host, Width = 100, Height = 100 };
+        var bar = new AnimatedProgressBar { Value = 37, IsAnimating = true };
+        var host = new Border { Child = bar };
+        var window = new Window { Content = host, Width = 160, Height = 80 };
         try
         {
             window.Show(); window.UpdateLayout();
-            Assert.True(ring.IsAnimationActive);
+            Assert.True(bar.IsAnimationActive);
             host.IsVisible = false;
-            Assert.False(ring.IsAnimationActive);
+            Assert.False(bar.IsAnimationActive);
             host.IsVisible = true;
-            Assert.True(ring.IsAnimationActive);
+            Assert.True(bar.IsAnimationActive);
             window.WindowState = WindowState.Minimized;
-            Assert.False(ring.IsAnimationActive);
+            Assert.False(bar.IsAnimationActive);
             window.WindowState = WindowState.Normal;
-            Assert.True(ring.IsAnimationActive);
-            ring.IsAnimating = false;
-            Assert.False(ring.IsAnimationActive);
-            ring.IsAnimating = true;
+            Assert.True(bar.IsAnimationActive);
+            bar.IsAnimating = false;
+            Assert.False(bar.IsAnimationActive);
+            bar.IsAnimating = true;
             host.Child = null;
-            Assert.False(ring.IsAnimationActive);
-            host.Child = ring; window.UpdateLayout();
-            Assert.True(ring.IsAnimationActive);
-            window.Hide(); Assert.False(ring.IsAnimationActive);
-            window.Show(); Assert.True(ring.IsAnimationActive);
-            window.Close(); Assert.False(ring.IsAnimationActive);
+            Assert.False(bar.IsAnimationActive);
+            host.Child = bar; window.UpdateLayout();
+            Assert.True(bar.IsAnimationActive);
+            window.Hide(); Assert.False(bar.IsAnimationActive);
+            window.Show(); Assert.True(bar.IsAnimationActive);
+            window.Close(); Assert.False(bar.IsAnimationActive);
         }
         finally { window.Close(); }
     }
 
     [AvaloniaTheory(Explicit = true)]
-    [InlineData(false, "zh-CN", "未结束任务：2", "总体进度 50%")]
-    [InlineData(true, "zh-Hant", "未結束任務：2", "整體進度 50%")]
-    [InlineData(false, "en", "Unfinished tasks: 2", "Overall progress 50%")]
-    [InlineData(true, "fr", "Tâches en cours : 2", "Progression globale 50%")]
+    [InlineData(false, "zh-CN", "未结束任务：2", "总体进度 50%", "任务完成")]
+    [InlineData(true, "zh-Hant", "未結束任務：2", "整體進度 50%", "任務完成")]
+    [InlineData(false, "en", "Unfinished tasks: 2", "Overall progress 50%", "Tasks completed")]
+    [InlineData(true, "fr", "Tâches en cours : 2", "Progression globale 50%", "Tâches terminées")]
     public async Task ButtonUsesAggregateProgressAndRefreshesLanguageWithoutTaskUpdates(
-        bool dark, string language, string count, string progress)
+        bool dark, string language, string count, string progress, string completedText)
     {
         using var theme = new FastListTestTheme();
         using var localization = new LocalizationService(new ShortcutMemorySettings());
@@ -73,51 +75,147 @@ public sealed class TaskProgressRingTests : FileListViewModelTestBase
         window.Styles.Add((Styles)AvaloniaXamlLoader.Load(new Uri("avares://MacExplorer/Assets/ComponentStyles.axaml")));
         window.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
         window.MinWidth = 0; window.Width = 620;
-        var button = window.FindControl<Button>("TaskButton")!;
-        var ring = window.FindControl<AnimatedProgressRing>("TaskProgressRing")!;
+        // Top-right titlebar task button has been removed in favor of the bottom status bar.
+        Assert.Null(window.FindControl<Button>("TaskButton"));
+        var button = window.StatusTaskButton!;
+        var bar = window.StatusTaskProgressBar!;
+        var completedIcon = button.FindControl<PathIcon>("TaskCompletedIcon")!;
+        var statusLabel = button.FindControl<TextBlock>("TaskStatusLabel")!;
         var panel = window.FindControl<Border>("TaskOverlayPanel")!;
         Assert.False(button.IsVisible);
         var first = manager.AddTask("Copy", BackgroundTaskKind.Copy);
         var second = manager.AddTask("Download", BackgroundTaskKind.RemoteDownload);
         manager.UpdateProgress(first.Id, 20, ""); manager.UpdateProgress(second.Id, 80, "");
-        await PumpUntilAsync(() => ring.Value == 50);
+        await PumpUntilAsync(() => bar.Value == 50);
         localization.SetLanguage(language);
         await PumpUntilAsync(() => ToolTip.GetTip(button)?.ToString()?.Contains(count) == true);
         Assert.Contains(progress, ToolTip.GetTip(button)!.ToString());
         Assert.Equal(ToolTip.GetTip(button), AutomationProperties.GetName(button));
         window.UpdateLayout();
-        Assert.Equal(16, ring.Bounds.Width); Assert.Equal(16, ring.Bounds.Height);
-        Assert.Equal(2, ring.StrokeThickness);
-        Assert.True(ring.IsAnimating);
+        Assert.Equal(72, bar.Bounds.Width); Assert.Equal(5, bar.Bounds.Height);
+        Assert.True(bar.IsVisible);
+        Assert.False(completedIcon.IsVisible);
+        Assert.Equal("50%", statusLabel.Text);
+        Assert.True(bar.IsAnimating);
         Assert.False(panel.IsVisible);
         button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Assert.True(panel.IsVisible);
 
         first.IsIndeterminate = true; manager.UpdateProgress(first.Id, 20, "");
-        await PumpUntilAsync(() => ring.IsIndeterminate);
+        await PumpUntilAsync(() => bar.IsIndeterminate);
         Assert.DoesNotContain("%", ToolTip.GetTip(button)!.ToString());
+        Assert.False(statusLabel.IsVisible);
         first.IsIndeterminate = false;
         first.State = second.State = BackgroundTaskState.Paused;
         manager.UpdateProgress(first.Id, 20, "");
-        await PumpUntilAsync(() => !ring.IsAnimating);
-        Assert.Contains("muted", ring.Classes);
+        await PumpUntilAsync(() => !bar.IsAnimating);
+        Assert.Contains("muted", bar.Classes);
         manager.CompleteTask(first.Id); manager.CompleteTask(second.Id);
-        await PumpUntilAsync(() => ring.Classes.Contains("completed"));
-        Assert.Equal(100, ring.Value); Assert.False(ring.IsIndeterminate);
+        await PumpUntilAsync(() => button.Classes.Contains("completed"));
+        Assert.Equal(100, bar.Value); Assert.False(bar.IsIndeterminate);
+        Assert.False(bar.IsVisible);
+        Assert.True(completedIcon.IsVisible);
+        Assert.True(statusLabel.IsVisible);
+        Assert.Equal(completedText, statusLabel.Text);
         Assert.True(panel.IsVisible);
         await PumpUntilAsync(() => !(bool)typeof(Views.MainWindow)
             .GetField("_isTaskPanelAnimating", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(window)!);
         button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await PumpUntilAsync(() => !panel.IsVisible);
+        // Clicking the completed button re-opens the task panel.
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await PumpUntilAsync(() => panel.IsVisible && !(bool)typeof(Views.MainWindow)
+            .GetField("_isTaskPanelAnimating", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(window)!);
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await PumpUntilAsync(() => !panel.IsVisible);
         var next = manager.AddTask("Another copy", BackgroundTaskKind.Copy);
         manager.UpdateProgress(next.Id, 37, "");
-        await PumpUntilAsync(() => ring.Value == 37 && ring.IsAnimating);
+        await PumpUntilAsync(() => bar.Value == 37 && bar.IsAnimating && bar.IsVisible);
         Assert.False(panel.IsVisible);
         manager.CompleteTask(next.Id);
-        await PumpUntilAsync(() => !ring.IsAnimating);
+        await PumpUntilAsync(() => !bar.IsAnimating && button.Classes.Contains("completed"));
         Assert.False(panel.IsVisible);
         manager.RemoveTask(first.Id); manager.RemoveTask(second.Id); manager.RemoveTask(next.Id);
         await PumpUntilAsync(() => !button.IsVisible);
+    }
+
+    [AvaloniaFact(Explicit = true)]
+    public async Task StatusBarKeepsTextLeftButtonsRightAndStaysAccessibleOnHomeWithTasks()
+    {
+        using var theme = new FastListTestTheme();
+        using var localization = new LocalizationService(new ShortcutMemorySettings());
+        localization.SetLanguage("zh-CN");
+        var manager = new BackgroundTaskManager();
+        await using var fixture = await TabCacheFixture.CreateAsync(entries: 4,
+            configureServices: services => services.AddSingleton<IBackgroundTaskManager>(manager)
+                .AddSingleton<ILocalizationService>(localization));
+        var window = fixture.Window;
+        window.Width = 900;
+        var workspace = window.GetVisualDescendants().OfType<Views.ExplorerWorkspaceView>().Single(w => w.IsVisible);
+        var tab = workspace.Tab!;
+        typeof(ViewModels.FileListViewModel).GetProperty(nameof(ViewModels.FileListViewModel.LocationStatusText))!
+            .SetValue(tab.FileList, "可用 120 GB");
+        tab.FileList.StatusText = "已复制 1 项";
+        var task = manager.AddTask("Copy", BackgroundTaskKind.Copy);
+        manager.UpdateProgress(task.Id, 42, "");
+        var taskButton = window.StatusTaskButton!;
+        await PumpUntilAsync(() => taskButton.IsVisible);
+        window.UpdateLayout();
+
+        var summary = workspace.FindControl<TextBlock>("StatusSummaryTextBlock")!;
+        var location = workspace.FindControl<Border>("LocationStatusHost")!;
+        var actions = workspace.FindControl<StackPanel>("StatusBarActionsPanel")!;
+        var summaryX = summary.TranslatePoint(default, window)!.Value.X;
+        var locationX = location.TranslatePoint(default, window)!.Value.X;
+        var actionsX = actions.TranslatePoint(default, window)!.Value.X;
+        Assert.True(summaryX < locationX, $"Expected summary ({summaryX}) left of location ({locationX}).");
+        Assert.True(locationX + location.Bounds.Width <= actionsX, $"Expected location text left of right action buttons ({actionsX}).");
+
+        var statusBar = workspace.FindControl<Border>("StatusBar")!;
+        var rootLayout = window.FindControl<Border>("RootLayout")!;
+        var sidebarMaterialHost = workspace.FindControl<Grid>("SidebarMaterialHost")!;
+        var paneLayoutHost = window.FindControl<Grid>("PaneLayoutHost")!;
+        var rootBottom = rootLayout.TranslatePoint(new Point(0, rootLayout.Bounds.Height), window)!.Value.Y;
+        var statusTop = statusBar.TranslatePoint(default, window)!.Value.Y;
+        var statusBottom = statusBar.TranslatePoint(new Point(0, statusBar.Bounds.Height), window)!.Value.Y;
+        Assert.Equal(rootBottom, statusBottom, 1);
+
+        var visualMidY = (statusTop + statusBar.BorderThickness.Top + rootBottom) / 2.0;
+        var summaryMidY = summary.TranslatePoint(new Point(0, summary.Bounds.Height / 2.0), window)!.Value.Y;
+        var taskButtonMidY = taskButton.TranslatePoint(new Point(0, taskButton.Bounds.Height / 2.0), window)!.Value.Y;
+        Assert.InRange(Math.Abs(summaryMidY - visualMidY), 0, 1);
+        Assert.InRange(Math.Abs(taskButtonMidY - visualMidY), 0, 1);
+        var sidebarBottom = sidebarMaterialHost.TranslatePoint(new Point(0, sidebarMaterialHost.Bounds.Height), window)!.Value.Y;
+        Assert.Equal(12, rootBottom - sidebarBottom, 1);
+        Assert.Equal(new Thickness(8, 8, 8, 0), paneLayoutHost.Margin);
+
+        // Split mode restores the 8px bottom window inset for pane shadows.
+        fixture.AddTab();
+        fixture.Model.SetPaneLayout(ViewModels.PaneLayout.TwoColumns);
+        Dispatcher.UIThread.RunJobs();
+        window.UpdateLayout();
+        Assert.Equal(new Thickness(8), paneLayoutHost.Margin);
+        Assert.Equal(4, sidebarMaterialHost.Margin.Bottom);
+
+        fixture.Model.SetPaneLayout(ViewModels.PaneLayout.Single);
+        Dispatcher.UIThread.RunJobs();
+        window.UpdateLayout();
+        Assert.Equal(new Thickness(8, 8, 8, 0), paneLayoutHost.Margin);
+
+        // Switch to Home page: status bar stays visible for active tasks with file text hidden.
+        tab.FileList.GoHome();
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(statusBar.IsVisible);
+        Assert.False(summary.IsVisible);
+        Assert.True(taskButton.IsVisible);
+
+        // Removing the task hides the Home page status bar again.
+        manager.CompleteTask(task.Id);
+        await PumpUntilAsync(() => taskButton.Classes.Contains("completed"));
+        Assert.True(statusBar.IsVisible);
+        manager.RemoveTask(task.Id);
+        await PumpUntilAsync(() => !taskButton.IsVisible);
+        Assert.False(statusBar.IsVisible);
     }
 
     private static async Task PumpUntilAsync(Func<bool> done)

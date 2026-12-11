@@ -19,7 +19,7 @@ public sealed class CopilotThinkingCard : Border
     };
     private readonly PathIcon _chevron = new()
     {
-        Data = Geometry.Parse(Icons.ChevronUp), Width = 13, Height = 13,
+        Data = Geometry.Parse(Icons.ChevronUp), Width = 12, Height = 12,
         [!PathIcon.ForegroundProperty] = new Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("TextMutedBrush")
     };
     private readonly Border _detailContainer;

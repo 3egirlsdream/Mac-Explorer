@@ -14,8 +14,8 @@
         </Style>
     </c:DialogWindow.Styles>
     <Grid Margin="18,32,15,8" RowDefinitions="Auto,6,*,Auto,Auto">
-        <Grid ColumnDefinitions="43,*,Auto" ColumnSpacing="13" Margin="1,0,4,7">
-            <Border x:Name="IconTile" Background="{DynamicResource SelectionBrush}" Width="43" Height="43"
+        <Grid ColumnDefinitions="44,*,Auto" ColumnSpacing="13" Margin="1,0,4,7">
+            <Border x:Name="IconTile" Background="{DynamicResource SelectionBrush}" Width="44" Height="44"
                     CornerRadius="{DynamicResource RadiusLg}" VerticalAlignment="Top" Margin="0,3,0,0">
                 <PathIcon x:Name="OperationIcon" Width="26" Height="26" Foreground="{DynamicResource AccentBrush}"/>
             </Border>

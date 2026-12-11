@@ -441,7 +441,7 @@ internal sealed class CollectionManagerDialog : DialogWindow
         dragGrip.Bind(ForegroundProperty, new DynamicResourceExtension("TextMutedBrush"));
         rowGrid.Children.Add(dragGrip);
 
-        var arrowIcon = CreateIcon(isExpanded ? Icons.ChevronDown : Icons.ChevronRight, 11);
+        var arrowIcon = CreateIcon(isExpanded ? Icons.ChevronDown : Icons.ChevronRight, 12);
         var arrow = new AppButton
         {
             Classes = { "ghost", "compact", "tag-tree-arrow" },
@@ -478,7 +478,7 @@ internal sealed class CollectionManagerDialog : DialogWindow
             {
                 Name = "CommitInlineEditButton",
                 Classes = { "ghost", "icon-action", "small" },
-                Content = CreateIcon(Icons.Checkmark, 13),
+                Content = CreateIcon(Icons.Checkmark, 12),
                 VerticalAlignment = VerticalAlignment.Center
             };
             ToolTip.SetTip(confirmBtn, LocalizationText.Get("保存"));
@@ -594,7 +594,7 @@ internal sealed class CollectionManagerDialog : DialogWindow
 
             if (tag.IsPinned)
             {
-                var pinnedBadge = CreateIcon(Icons.Pin, 11);
+                var pinnedBadge = CreateIcon(Icons.Pin, 12);
                 pinnedBadge.Bind(ForegroundProperty, new DynamicResourceExtension("AccentBrush"));
                 pinnedBadge.Margin = new Thickness(2, 0, 2, 0);
                 pinnedBadge.VerticalAlignment = VerticalAlignment.Center;
@@ -729,7 +729,7 @@ internal sealed class CollectionManagerDialog : DialogWindow
         {
             Name = "CommitInlineEditButton",
             Classes = { "ghost", "icon-action", "small" },
-            Content = CreateIcon(Icons.Checkmark, 13),
+            Content = CreateIcon(Icons.Checkmark, 12),
             VerticalAlignment = VerticalAlignment.Center
         };
         ToolTip.SetTip(confirmBtn, LocalizationText.Get("collections.create"));
@@ -814,7 +814,7 @@ internal sealed class CollectionManagerDialog : DialogWindow
             var item = new MenuItem
             {
                 Header = LocalizationText.Get(text),
-                Icon = CreateIcon(icon, 16),
+                Icon = CreateIcon(icon, 14),
                 IsEnabled = enabled
             };
             item.Click += (_, _) => action();

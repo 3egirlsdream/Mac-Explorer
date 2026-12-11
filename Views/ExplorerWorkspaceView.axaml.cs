@@ -16,6 +16,7 @@ using LiquidGlassAvaloniaUI;
 using MacExplorer.Controls;
 using MacExplorer.Models;
 using MacExplorer.Services;
+using MacExplorer.Services.Impl;
 using MacExplorer.ViewModels;
 
 namespace MacExplorer.Views;
@@ -53,8 +54,12 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
     private int _sidebarWidth;
     private int? _sidebarDragWidth;
     private bool _appliedForceCompact;
+    private bool _hasVisibleTaskButton;
 
     public event Action<ExplorerTabViewModel>? WorkspaceActivated;
+    internal event Action? TaskPanelRequested;
+    internal AppButton StatusTaskButton => TaskButton;
+    internal AnimatedProgressBar StatusTaskProgressBar => TaskProgressBar;
 
     public ExplorerWorkspaceView() : this(null) { }
 
@@ -139,6 +144,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         }
     }
     private HomeView HomeViewControl => LoadPage<HomeView>(HomeViewHost, "HomeViewControl");
+    private AiView AiViewControl => LoadPage<AiView>(AiViewHost, "AiViewControl");
     private NetworkView NetworkViewControl => LoadPage<NetworkView>(NetworkViewHost, "NetworkViewControl");
     private DiskManagementView? _diskManagement;
     private DiskManagementView DiskManagementControl
@@ -164,6 +170,19 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
                 ? window.OpenNewTabAsync(path) : _tab?.FileList.NavigateToAsync(path) ?? Task.CompletedTask;
             _gitWorkspace.ViewModel.ActiveRepositoryNameChanged += OnGitActiveRepositoryChanged;
             return _gitWorkspace;
+        }
+    }
+
+    private SettingsView? _settingsView;
+    private SettingsView SettingsViewControl
+    {
+        get
+        {
+            if (_settingsView != null) return _settingsView;
+            _settingsView = LoadPage<SettingsView>(SettingsViewHost, "SettingsViewControl");
+            _settingsView.OpenDirectory = path => TopLevel.GetTopLevel(this) is MainWindow window
+                ? window.OpenNewTabAsync(path) : _tab?.FileList.NavigateToAsync(path) ?? Task.CompletedTask;
+            return _settingsView;
         }
     }
 
@@ -217,6 +236,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
             _tab.FileList.PropertyChanged -= OnFileListPropertyChanged;
             _tab.FileList.DiskManagementRefreshRequested -= OnRefreshDisks;
             _tab.FileList.GitWorkspaceRefreshRequested -= OnRefreshGitWorkspace;
+            _tab.FileList.SettingsTargetRequested -= OnSettingsTargetRequested;
         }
 
         base.OnDataContextChanged(e);
@@ -230,6 +250,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
             _tab.FileList.PropertyChanged += OnFileListPropertyChanged;
             _tab.FileList.DiskManagementRefreshRequested += OnRefreshDisks;
             _tab.FileList.GitWorkspaceRefreshRequested += OnRefreshGitWorkspace;
+            _tab.FileList.SettingsTargetRequested += OnSettingsTargetRequested;
             _normalPreviewWidth = _tab.InfoPanelWidth;
             _infoPanel?.RestorePreviewExpanded(_tab.IsPreviewExpanded);
         }
@@ -247,9 +268,11 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
     {
         if (e.PropertyName is nameof(FileListViewModel.IsHomePage)
             or nameof(FileListViewModel.IsAiView)
+            or nameof(FileListViewModel.IsAiTextSearchPage)
             or nameof(FileListViewModel.IsNetworkPage)
             or nameof(FileListViewModel.IsDiskManagementPage)
             or nameof(FileListViewModel.IsGitWorkspacePage)
+            or nameof(FileListViewModel.IsSettingsPage)
             or nameof(FileListViewModel.AiViewMode))
         {
             UpdateContentVisibility();
@@ -257,7 +280,8 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         }
         else if (e.PropertyName is nameof(FileListViewModel.IsPreviewPaneVisible)
                  or nameof(FileListViewModel.IsMetadataPanelVisible)
-                 or nameof(FileListViewModel.IsInfoPanelVisible))
+                 or nameof(FileListViewModel.IsInfoPanelVisible)
+                 or nameof(FileListViewModel.ViewMode))
         {
             UpdateInfoPanelVisibility();
         }
@@ -278,14 +302,15 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
     private void UpdateContentVisibility()
     {
         var fileList = _tab?.FileList;
-        var showAiSearch = fileList?.IsAiView == true && fileList.AiViewMode == AiViewMode.TextSearch;
-        FileListControl.IsVisible = fileList != null && !fileList.IsHomePage && !fileList.IsNetworkPage && !fileList.IsDiskManagementPage && !fileList.IsGitWorkspacePage && !showAiSearch;
+        var showAiSearch = fileList?.IsAiTextSearchPage == true;
+        var isCustomPage = fileList?.IsCustomWorkspacePage == true;
+        FileListControl.IsVisible = fileList != null && !isCustomPage;
         HomeViewHost.IsVisible = fileList?.IsHomePage == true;
         if (HomeViewHost.IsVisible) _ = HomeViewControl;
         if (HomeViewHost.Content is Control home) home.IsVisible = HomeViewHost.IsVisible;
         WorkspaceSurface.Classes.Set("home", fileList?.IsHomePage == true);
         AiViewHost.IsVisible = showAiSearch;
-        if (AiViewHost.IsVisible) LoadPage<AiView>(AiViewHost, "AiViewControl");
+        if (AiViewHost.IsVisible) _ = AiViewControl;
         if (AiViewHost.Content is Control ai) ai.IsVisible = AiViewHost.IsVisible;
         NetworkViewHost.IsVisible = fileList?.IsNetworkPage == true;
         if (NetworkViewHost.IsVisible) _ = NetworkViewControl;
@@ -310,11 +335,103 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
             _gitWorkspace.IsVisible = GitWorkspaceViewHost.IsVisible;
             _gitWorkspace.UpdateActivity();
         }
-        StatusBar.IsVisible = fileList != null && !fileList.IsHomePage && !fileList.IsNetworkPage && !fileList.IsDiskManagementPage && !fileList.IsGitWorkspacePage;
-        ToolbarSurface.IsVisible = fileList != null && !fileList.IsHomePage && !fileList.IsNetworkPage && !fileList.IsDiskManagementPage && !fileList.IsGitWorkspacePage;
+        var showSettings = fileList?.IsSettingsPage == true;
+        SidebarSplitView.IsVisible = !showSettings;
+        SettingsViewHost.IsVisible = showSettings;
+        if (showSettings)
+        {
+            var view = SettingsViewControl;
+            ApplyPendingSettingsRequest(view, fileList!);
+        }
+        if (_settingsView != null) _settingsView.IsVisible = showSettings;
+        UpdateStatusBarVisibility();
+        ToolbarSurface.IsVisible = fileList != null && !isCustomPage;
         SyncThumbnailZoomSlider();
         UpdatePageSearchPresentation();
     }
+
+    private void UpdateStatusBarVisibility()
+    {
+        var fileList = _tab?.FileList;
+        var showSettings = fileList?.IsSettingsPage == true;
+        var showFileStatus = fileList != null
+            && !fileList.IsHomePage
+            && !fileList.IsNetworkPage
+            && !fileList.IsDiskManagementPage
+            && !fileList.IsGitWorkspacePage
+            && !showSettings;
+
+        StatusSummaryTextBlock.IsVisible = showFileStatus;
+        LocationStatusSlot.IsVisible = showFileStatus;
+        StatusDetailSlot.IsVisible = showFileStatus;
+        StatusBar.IsVisible = !showSettings && (showFileStatus || _hasVisibleTaskButton);
+    }
+
+    internal void UpdateTaskSummary(TaskProgressSummary summary, string description, bool isHost, bool panelOpen)
+    {
+        var showButton = isHost && summary.TaskCount > 0;
+        var isCompleted = showButton && summary.ActiveCount == 0 && summary.Appearance == TaskProgressAppearance.Completed;
+        var isDanger = summary.Appearance is TaskProgressAppearance.Attention or TaskProgressAppearance.Failed;
+
+        _hasVisibleTaskButton = showButton;
+        TaskButton.IsVisible = showButton;
+        TaskButton.Classes.Set("completed", isCompleted);
+        TaskButton.Classes.Set("danger", showButton && isDanger);
+        TaskButton.Classes.Set("panel-open", showButton && panelOpen);
+
+        TaskProgressBar.IsVisible = showButton && !isCompleted;
+        TaskProgressBar.Value = summary.Value;
+        TaskProgressBar.IsIndeterminate = summary.IsIndeterminate;
+        TaskProgressBar.IsAnimating = showButton && !isCompleted && summary.IsAnimating;
+        TaskProgressBar.Classes.Set("muted", summary.Appearance == TaskProgressAppearance.Muted);
+        TaskProgressBar.Classes.Set("attention", summary.Appearance == TaskProgressAppearance.Attention);
+        TaskProgressBar.Classes.Set("failed", summary.Appearance == TaskProgressAppearance.Failed);
+        TaskProgressBar.Classes.Set("completed", summary.Appearance == TaskProgressAppearance.Completed);
+
+        TaskCompletedIcon.IsVisible = isCompleted;
+
+        string label;
+        if (!showButton)
+        {
+            label = string.Empty;
+        }
+        else if (isCompleted)
+        {
+            label = LocalizationText.Get("tasks.button.completed");
+        }
+        else if (summary.Appearance == TaskProgressAppearance.Failed)
+        {
+            label = LocalizationText.Get("失败");
+        }
+        else if (summary.Appearance == TaskProgressAppearance.Attention)
+        {
+            label = LocalizationText.Get("需要处理");
+        }
+        else if (summary.ActiveCount > 0)
+        {
+            if (summary.Appearance == TaskProgressAppearance.Running)
+                label = summary.IsIndeterminate ? string.Empty : $"{summary.Value:0}%";
+            else
+                label = summary.PausedCount > 0 ? LocalizationText.Get("已暂停") : LocalizationText.Get("等待开始");
+        }
+        else
+        {
+            label = LocalizationText.Get("已取消");
+        }
+
+        TaskStatusLabel.Text = label;
+        TaskStatusLabel.IsVisible = !string.IsNullOrEmpty(label);
+        TaskStatusLabel.Classes.Set("completed", isCompleted);
+        TaskStatusLabel.Classes.Set("danger", isDanger);
+
+        ToolTip.SetTip(TaskButton, description);
+        Avalonia.Automation.AutomationProperties.SetName(TaskButton, description);
+
+        UpdateStatusBarVisibility();
+    }
+
+    private void OnTaskButtonClick(object? sender, RoutedEventArgs e)
+        => TaskPanelRequested?.Invoke();
 
     private void SyncThumbnailZoomSlider()
     {
@@ -357,9 +474,8 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         FileListControl.KeepThumbnailZoomFocus = true;
         for (var level = 0; level < ThumbnailZoomLabels.Children.Count; level++)
         {
-            ((TextBlock)ThumbnailZoomLabels.Children[level]).Text = level == FileThumbnailSizing.GalleryLevel
-                ? Services.Impl.LocalizationText.Get("file_gallery.title")
-                : Services.Impl.LocalizationText.Get("file_gallery.zoom_value", FileThumbnailSizing.GetGridSize(level));
+            ((TextBlock)ThumbnailZoomLabels.Children[level]).Text =
+                Services.Impl.LocalizationText.Get("file_gallery.zoom_value", FileThumbnailSizing.GetGridSize(level));
         }
         UpdateThumbnailZoomSelection();
         ThumbnailZoomSlider.Focus();
@@ -388,7 +504,9 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
     private void UpdateInfoPanelVisibility()
     {
         var fileList = _tab?.FileList;
-        var canShow = fileList != null && !fileList.IsHomePage && !fileList.IsAiView && !fileList.IsNetworkPage && !fileList.IsDiskManagementPage && !fileList.IsGitWorkspacePage;
+        var canShow = fileList != null && fileList.ViewMode != ViewMode.Column
+            && !fileList.IsHomePage && !fileList.IsAiView && !fileList.IsNetworkPage
+            && !fileList.IsDiskManagementPage && !fileList.IsGitWorkspacePage && !fileList.IsSettingsPage;
         var shouldOpen = canShow && fileList!.IsInfoPanelVisible;
         var wasOpen = InfoDrawer.IsPaneOpen;
         InfoDrawer.Classes.Set("reduced-motion", ViewMotion.PrefersReducedMotion);
@@ -428,7 +546,9 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
     {
         if (_tab?.FileList.IsHomePage == true)
             HomeViewControl.FocusOmnibox();
-        else
+        else if (_tab?.FileList.IsAiTextSearchPage == true)
+            AiViewControl.FocusSearchBox();
+        else if (_tab?.FileList.IsCustomWorkspacePage != true)
             BreadcrumbControl.FocusPathInput();
     }
 
@@ -450,6 +570,13 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
             HomeViewControl.FocusOmnibox();
             return;
         }
+        if (_tab?.FileList.IsAiTextSearchPage == true)
+        {
+            AiViewControl.FocusSearchBox();
+            return;
+        }
+        if (_tab?.FileList.IsCustomWorkspacePage == true)
+            return;
         if (!IsCompact)
         {
             SearchBox.Focus();
@@ -474,29 +601,29 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
 
     private void UpdatePageSearchPresentation()
     {
-        var isHome = _tab?.FileList.IsHomePage == true;
-        if (_tab?.FileList.IsNetworkPage == true || _tab?.FileList.IsDiskManagementPage == true || _tab?.FileList.IsGitWorkspacePage == true)
+        var isCustomPage = _tab?.FileList.IsCustomWorkspacePage == true;
+        if (isCustomPage)
         {
             SearchToggleButton.IsVisible = SearchHost.IsVisible = false;
-            BreadcrumbControl.IsVisible = true;
+            BreadcrumbControl.IsVisible = false;
             return;
         }
-        var expanded = !isHome && IsCompact && _isPageSearchExpanded;
+        var expanded = IsCompact && _isPageSearchExpanded;
         Grid.SetColumn(SearchControls, expanded ? 1 : 2);
         Grid.SetColumnSpan(SearchControls, expanded ? 2 : 1);
         SearchHost.Classes.Set("expanded", expanded);
-        SearchToggleButton.IsVisible = !isHome && IsCompact && !_isPageSearchExpanded;
-        SearchHost.IsVisible = !isHome && (!IsCompact || _isPageSearchExpanded);
-        BreadcrumbControl.IsVisible = isHome || !IsCompact || !_isPageSearchExpanded;
+        SearchToggleButton.IsVisible = IsCompact && !_isPageSearchExpanded;
+        SearchHost.IsVisible = !IsCompact || _isPageSearchExpanded;
+        BreadcrumbControl.IsVisible = !IsCompact || !_isPageSearchExpanded;
     }
+
+    public bool HasOpenToolbarPopup => ToolbarControl.IsAnyDropdownOpen;
 
     public void ToggleToolbarMenu(ToolbarMenuKind kind) => ToolbarControl.ToggleMenu(kind);
 
     public void ToggleInfoPanel()
     {
-        if (_tab?.FileList == null)
-            return;
-        _tab.FileList.IsInfoPanelVisible = !_tab.FileList.IsInfoPanelVisible;
+        _tab?.FileList?.ToggleInfoPanel();
     }
 
     public void CloseTransientUi(object? source)
@@ -561,7 +688,41 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
     }
 
     public bool TryHandleFileShortcut(KeyEventArgs e)
-        => FileListControl.IsVisible && FileListControl.TryHandleFileShortcut(e);
+    {
+        if (FileListControl.IsVisible)
+            return FileListControl.TryHandleFileShortcut(e);
+        if (e.Handled || _tab?.FileList is not { } fileList)
+            return false;
+        var shortcuts = ShortcutService.Resolve();
+        if (shortcuts.IsRecording || IsInsideTextInput(e.Source as Visual))
+            return false;
+        if (shortcuts.Matches(ShortcutIds.Back, e))
+        {
+            e.Handled = true;
+            if (fileList.CanGoBack) _ = fileList.NavigateBackAsync();
+            return true;
+        }
+        if (shortcuts.Matches(ShortcutIds.Forward, e))
+        {
+            e.Handled = true;
+            if (fileList.CanGoForward) _ = fileList.NavigateForwardAsync();
+            return true;
+        }
+        if (!fileList.IsHomePage && !fileList.IsGitWorkspacePage && shortcuts.Matches(ShortcutIds.Refresh, e))
+        {
+            e.Handled = true;
+            _ = fileList.RefreshAsync();
+            return true;
+        }
+        return false;
+    }
+
+    private static bool IsInsideTextInput(Visual? visual)
+    {
+        for (; visual != null; visual = visual.GetVisualParent())
+            if (visual is TextBox) return true;
+        return false;
+    }
 
     public void MarkDetaching()
     {
@@ -783,12 +944,6 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
             await _tab.FileList.NavigateUpAsync();
     }
 
-    private async void OnConnectNetworkServer(object? sender, RoutedEventArgs e)
-    {
-        ActivateWorkspace();
-        await NetworkViewControl.ConnectServerAsync();
-    }
-
     private async void RefreshView(object? sender, RoutedEventArgs e)
     {
         if (_tab?.FileList != null)
@@ -805,13 +960,27 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         if (_gitWorkspace != null) _ = _gitWorkspace.RefreshAsync(showProgress: true);
     }
 
+    private void OnSettingsTargetRequested()
+    {
+        if (_tab?.FileList is { IsSettingsPage: true } fileList)
+            ApplyPendingSettingsRequest(SettingsViewControl, fileList);
+    }
+
+    private static void ApplyPendingSettingsRequest(SettingsView view, FileListViewModel fileList)
+    {
+        var request = fileList.ConsumeSettingsRequest();
+        if (request == null) return;
+        view.PrepareForDisplay();
+        if (request.AvailableVersion != null)
+            view.ShowAvailableUpdate(request.AvailableVersion);
+        else if (!string.IsNullOrWhiteSpace(request.PageKey))
+            view.SelectPage(request.PageKey);
+    }
+
     private void OnGitActiveRepositoryChanged(string? repoName)
     {
         _tab?.FileList.UpdateGitWorkspaceBreadcrumb(repoName);
     }
-
-    private async void OnGitPullAll(object? sender, RoutedEventArgs e) => await GitWorkspaceControl.PullAllAsync();
-    private async void OnGitAddRepository(object? sender, RoutedEventArgs e) => await GitWorkspaceControl.ShowAddRepositoryAsync();
 
     private async void OnSearchKeyDown(object? sender, KeyEventArgs e)
     {
@@ -893,6 +1062,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
             _gitWorkspace.ViewModel.ActiveRepositoryNameChanged -= OnGitActiveRepositoryChanged;
             _gitWorkspace.Dispose();
         }
+        _settingsView?.Dispose();
         SizeChanged -= OnWorkspaceSizeChanged;
         if (_infoPanel != null) _infoPanel.PreviewExpandedChanged -= OnPreviewExpandedChanged;
         if (_tab != null)
@@ -901,6 +1071,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
             _tab.FileList.PropertyChanged -= OnFileListPropertyChanged;
             _tab.FileList.DiskManagementRefreshRequested -= OnRefreshDisks;
             _tab.FileList.GitWorkspaceRefreshRequested -= OnRefreshGitWorkspace;
+            _tab.FileList.SettingsTargetRequested -= OnSettingsTargetRequested;
         }
         ToolbarControl.CloseDropdowns();
         BreadcrumbControl.CloseTransientUi();

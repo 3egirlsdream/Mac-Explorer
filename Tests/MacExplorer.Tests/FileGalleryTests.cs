@@ -45,7 +45,7 @@ public sealed class FileGalleryTests : FileListViewModelTestBase
 
         Click(fixture.Window, buttonPoint);
         Assert.True(fixture.Popup.IsOpen);
-        Assert.Equal(new[] { "32 pt", "56 pt", "96 pt", "128 pt", LocalizationText.Get("file_gallery.title") },
+        Assert.Equal(new[] { "32 pt", "56 pt", "96 pt", "128 pt" },
             fixture.Labels.Select(label => label.Text));
         var firstLabelBaseline = fixture.Labels[0].TranslatePoint(default, fixture.Window)!.Value.Y + fixture.Labels[0].TextLayout.Baseline;
         Assert.All(fixture.Labels, label =>
@@ -68,15 +68,13 @@ public sealed class FileGalleryTests : FileListViewModelTestBase
         Assert.Equal(3, fixture.Slider.Value);
         Assert.Equal(128, fixture.List.GridIconSize);
 
-        fixture.Window.MouseWheel(fixture.List.TranslatePoint(new Point(40, 40), fixture.Window)!.Value,
-            new Vector(0, 1), RawInputModifiers.Control);
+        fixture.Vm.SetViewMode(ViewMode.Gallery);
         Dispatcher.UIThread.RunJobs();
-        Assert.Equal(FileThumbnailSizing.GalleryLevel, fixture.Slider.Value);
         Assert.True(fixture.View.IsGalleryVisible);
         Assert.False(otherPane.IsGalleryMode);
 
-        fixture.Window.MouseWheel(fixture.View.GalleryFilmstrip!.TranslatePoint(new Point(40, 40), fixture.Window)!.Value,
-            new Vector(0, -1), RawInputModifiers.Control);
+        fixture.Vm.SetViewMode(ViewMode.Grid);
+        Dispatcher.UIThread.RunJobs();
         Assert.False(fixture.View.IsGalleryVisible);
         Assert.Equal(3, fixture.Slider.Value);
         Assert.Equal(128, fixture.List.GridIconSize);
@@ -94,7 +92,7 @@ public sealed class FileGalleryTests : FileListViewModelTestBase
     {
         using var fixture = CreateFixture(1000);
         fixture.Vm.SelectEntry(fixture.Rows[1]);
-        fixture.Vm.SetThumbnailZoomLevel(FileThumbnailSizing.GalleryLevel);
+        fixture.Vm.SetViewMode(ViewMode.Gallery);
         Dispatcher.UIThread.RunJobs();
 
         Assert.True(fixture.View.IsGalleryVisible);
@@ -137,7 +135,7 @@ public sealed class FileGalleryTests : FileListViewModelTestBase
     public void ZoomSliderDragSnapsOnReleaseAndEscapeClosesPopupBeforeGallery()
     {
         using var fixture = CreateFixture(20);
-        fixture.Vm.SetThumbnailZoomLevel(3);
+        fixture.Vm.SetThumbnailZoomLevel(2);
         Dispatcher.UIThread.RunJobs();
 
         var buttonPoint = CenterIn(fixture.Button, fixture.Window);
@@ -148,7 +146,7 @@ public sealed class FileGalleryTests : FileListViewModelTestBase
         var rail = fixture.Slider.GetVisualDescendants().OfType<Border>().Single(border => border.Name == "SliderRail");
         var fill = fixture.Slider.GetVisualDescendants().OfType<Border>().Single(border => border.Name == "SliderFill");
         var stops = rail.GetVisualDescendants().OfType<Ellipse>().ToArray();
-        Assert.Equal(5, stops.Length);
+        Assert.Equal(4, stops.Length);
         foreach (var (label, stop) in fixture.Labels.Zip(stops))
             Assert.Equal(CenterIn(label, fixture.Window).X, CenterIn(stop, fixture.Window).X, precision: 1);
         Assert.True(fixture.Window.TryFindResource("SliderFillBrush", fixture.Window.ActualThemeVariant, out var expectedFill));
@@ -160,27 +158,27 @@ public sealed class FileGalleryTests : FileListViewModelTestBase
         var fillEnd = fill.TranslatePoint(new Point(fill.Bounds.Width, 0), fixture.Window)!.Value;
         Assert.Equal(thumbPoint.X, fillEnd.X, precision: 1);
 
-        var lastStop = CenterIn(stops[4], fixture.Window);
+        var lastStop = CenterIn(stops[3], fixture.Window);
         var dragPoint = new Point(thumbPoint.X + (lastStop.X - thumbPoint.X) * 0.75, thumbPoint.Y);
         fixture.Window.MouseDown(thumbPoint, MouseButton.Left, RawInputModifiers.LeftMouseButton);
         fixture.Window.MouseMove(dragPoint, RawInputModifiers.LeftMouseButton);
         Dispatcher.UIThread.RunJobs();
-        Assert.InRange(fixture.Slider.Value, 3.74, 3.76);
+        Assert.InRange(fixture.Slider.Value, 2.74, 2.76);
         Assert.Equal(dragPoint.X, fill.TranslatePoint(new Point(fill.Bounds.Width, 0), fixture.Window)!.Value.X, precision: 1);
-        Assert.True(fixture.Labels[4].Classes.Contains("active"));
-        Assert.Equal(3, fixture.Vm.ThumbnailZoomLevel);
-        Assert.False(fixture.View.IsGalleryVisible);
+        Assert.True(fixture.Labels[3].Classes.Contains("active"));
+        Assert.Equal(2, fixture.Vm.ThumbnailZoomLevel);
 
         fixture.Window.MouseUp(dragPoint, MouseButton.Left, RawInputModifiers.None);
         Dispatcher.UIThread.RunJobs();
-        Assert.Equal(FileThumbnailSizing.GalleryLevel, fixture.Slider.Value);
+        Assert.Equal(FileThumbnailSizing.LargestGridLevel, fixture.Slider.Value);
         Assert.Equal(rail.Bounds.Width, fill.Bounds.Width);
         Assert.True(fixture.Popup.IsOpen);
-        Assert.True(fixture.View.IsGalleryVisible);
 
         fixture.Window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
         Assert.False(fixture.Popup.IsOpen);
         Assert.True(fixture.Button.IsFocused);
+        fixture.Vm.SetViewMode(ViewMode.Gallery);
+        Dispatcher.UIThread.RunJobs();
         Assert.True(fixture.View.IsGalleryVisible);
         Assert.True(fixture.Workspace.TryHandleEscape());
         Assert.False(fixture.View.IsGalleryVisible);
@@ -198,7 +196,7 @@ public sealed class FileGalleryTests : FileListViewModelTestBase
     {
         using var fixture = CreateFixture(8);
         fixture.Vm.SelectEntry(fixture.Rows[0]);
-        fixture.Vm.SetThumbnailZoomLevel(FileThumbnailSizing.GalleryLevel);
+        fixture.Vm.SetViewMode(ViewMode.Gallery);
         Dispatcher.UIThread.RunJobs();
 
         var gallery = fixture.View.GalleryView!;
@@ -281,7 +279,7 @@ public sealed class FileGalleryTests : FileListViewModelTestBase
                 window.Show();
                 Dispatcher.UIThread.RunJobs();
                 vm.SelectEntry(folderEntry);
-                vm.SetThumbnailZoomLevel(FileThumbnailSizing.GalleryLevel);
+                vm.SetViewMode(ViewMode.Gallery);
                 Dispatcher.UIThread.RunJobs();
 
                 var gallery = workspace.FileListView.GalleryView!;
@@ -345,7 +343,7 @@ public sealed class FileGalleryTests : FileListViewModelTestBase
                 window.Show();
                 Dispatcher.UIThread.RunJobs();
                 vm.SelectEntry(entry);
-                vm.SetThumbnailZoomLevel(FileThumbnailSizing.GalleryLevel);
+                vm.SetViewMode(ViewMode.Gallery);
                 Dispatcher.UIThread.RunJobs();
 
                 var ready = await workspace.FileListView.GalleryPreviewReady;

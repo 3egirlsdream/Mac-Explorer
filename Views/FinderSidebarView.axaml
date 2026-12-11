@@ -277,8 +277,8 @@
                                             PointerPressed="OnUnpinPointerPressed"
                                             Click="OnSidebarToggleClick">
                             <Panel>
-                                <PathIcon Classes="expand-icon" Width="15" Height="15" Data="{x:Static icons:Icons.PanelLeftExpand}"/>
-                                <PathIcon Classes="contract-icon" Width="15" Height="15" Data="{x:Static icons:Icons.PanelLeftContract}"/>
+                                <PathIcon Classes="expand-icon" Width="14" Height="14" Data="{x:Static icons:Icons.PanelLeftExpand}"/>
+                                <PathIcon Classes="contract-icon" Width="14" Height="14" Data="{x:Static icons:Icons.PanelLeftContract}"/>
                             </Panel>
                         </controls:AppButton>
                     </Grid>

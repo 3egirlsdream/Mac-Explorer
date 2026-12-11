@@ -16,6 +16,8 @@ internal sealed class FolderPhotoCoverService(IThumbnailService thumbnails)
         await CoverGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            if (style == FolderPhotoCoverStyle.Portfolio)
+                return await CreatePortfolioAsync(folderPath, pixels, cancellationToken).ConfigureAwait(false);
             var paths = SelectPhotoPaths(folderPath, thumbnails.IsImageFile, cancellationToken);
             if (paths.Length == 0) return null;
 
@@ -54,13 +56,81 @@ internal sealed class FolderPhotoCoverService(IThumbnailService thumbnails)
         finally { CoverGate.Release(); }
     }
 
+    /// <summary>Portfolio covers render the shared cards; empty folders return null and keep the plain icon.</summary>
+    private async Task<ThumbnailResult?> CreatePortfolioAsync(string folderPath, int pixels, CancellationToken token)
+    {
+        var cards = await LoadPortfolioCardsAsync(folderPath, pixels, token).ConfigureAwait(false);
+        if (cards is not { Count: > 0 }) return null;
+        try { return new ThumbnailResult(Controls.FrostedFolderControl.RenderIconPng(pixels, cards, token), folderPath); }
+        finally { foreach (var card in cards) card.Image?.Dispose(); }
+    }
+
+    /// <summary>
+    /// Cards prefer up to three photos, then other files' thumbnails with type icons as fallback; an empty folder
+    /// yields no cards. Callers that keep the cards for live drawing must not dispose images still being rendered.
+    /// </summary>
+    internal async Task<IReadOnlyList<Controls.FrostedFolderCard>?> LoadPortfolioCardsAsync(string folderPath, int pixels,
+        CancellationToken token)
+    {
+        if (!Path.IsPathFullyQualified(folderPath) || !DirectoryAccess.Current.CanAccess(folderPath)) return null;
+        string[] paths;
+        bool hasPhotos;
+        try
+        {
+            paths = SelectPhotoPaths(folderPath, thumbnails.IsImageFile, token);
+            hasPhotos = paths.Length > 0;
+            if (!hasPhotos) paths = SelectPreviewPaths(folderPath, token);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+
+        var cards = new List<Controls.FrostedFolderCard>(paths.Length);
+        foreach (var path in paths)
+        {
+            token.ThrowIfCancellationRequested();
+            SKBitmap? bitmap = null;
+            try
+            {
+                var result = await thumbnails.GetThumbnailResultAsync(path, pixels, token).ConfigureAwait(false);
+                if (result?.Bytes is { Length: > 0 } bytes) bitmap = BoundedImageDecoder.DecodeSkia(bytes, pixels, token);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                // Unreadable files fall back to their type icon instead of hiding the card.
+            }
+            var isTypeIcon = false;
+            if (bitmap == null)
+            {
+                if (hasPhotos) continue;
+                bitmap = RenderFileTypeIcon(path, pixels);
+                isTypeIcon = true;
+            }
+            if (bitmap == null) continue;
+            using (bitmap)
+                cards.Add(new Controls.FrostedFolderCard { Image = SKImage.FromBitmap(bitmap), FitImage = isTypeIcon });
+        }
+        return cards;
+    }
+
+    private static SKBitmap? RenderFileTypeIcon(string path, int pixels)
+    {
+        var extension = Path.GetExtension(path);
+        var iconKey = FileIconResolver.ResolveIconKey(extension, Path.GetFileName(path));
+        return SKBitmap.Decode(SvgIconCache.RenderFileIconPng(iconKey, extension, Math.Clamp(pixels, 32, 256)));
+    }
+
+    internal static string[] SelectPreviewPaths(string folderPath, CancellationToken token)
+        => SelectFirstPaths(folderPath, path => !Path.GetFileName(path).StartsWith('.'), token);
+
     internal static string[] SelectPhotoPaths(string folderPath, Func<string, bool> isImageFile, CancellationToken token)
+        => SelectFirstPaths(folderPath, path => isImageFile(Path.GetExtension(path)), token);
+
+    private static string[] SelectFirstPaths(string folderPath, Func<string, bool> include, CancellationToken token)
     {
         var first = new List<string>(3);
         foreach (var path in Directory.EnumerateFiles(folderPath, "*", SearchOption.TopDirectoryOnly))
         {
             token.ThrowIfCancellationRequested();
-            if (!isImageFile(Path.GetExtension(path))) continue;
+            if (!include(path)) continue;
             var insert = first.FindIndex(existing => CompareNames(path, existing) < 0);
             if (insert < 0) insert = first.Count;
             if (insert >= 3) continue;
@@ -87,8 +157,16 @@ internal sealed class FolderPhotoCoverService(IThumbnailService thumbnails)
         {
             FolderPhotoCoverStyle.Frosted => FrostedFolderRenderer.RenderPng(photos[0], photos.Count > 1 ? photos[1] : null, pixels, token: token),
             FolderPhotoCoverStyle.Skeuomorphic => SkeuomorphicFolderRenderer.RenderPng(pixels, photos, token),
+            FolderPhotoCoverStyle.Portfolio => ComposePortfolio(photos, pixels, token),
             _ => Compose(photos, pixels)
         };
+    }
+
+    private static byte[] ComposePortfolio(IReadOnlyList<SKBitmap> photos, int pixels, CancellationToken token)
+    {
+        var cards = photos.Take(3).Select(photo => new Controls.FrostedFolderCard { Image = SKImage.FromBitmap(photo) }).ToArray();
+        try { return Controls.FrostedFolderControl.RenderIconPng(pixels, cards, token); }
+        finally { foreach (var card in cards) card.Image?.Dispose(); }
     }
 
     private static byte[] Compose(IReadOnlyList<SKBitmap> photos, int pixels)

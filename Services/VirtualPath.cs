@@ -14,6 +14,9 @@ public static class VirtualPath
     /// <summary>Multi-repository Git workspace.</summary>
     public const string Git = "__git__";
 
+    /// <summary>In-tab application settings view.</summary>
+    public const string Settings = "__settings__";
+
     public const string Home = "__home__";
 
     /// <summary>Prefix for AI view paths: __ai:face:123, __ai:categories, etc.</summary>

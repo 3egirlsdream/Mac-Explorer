@@ -216,6 +216,8 @@ public partial class FileDeliveryWindow : AppWindow
         ViewModeIcon.Data = Geometry.Parse(_files.ViewMode switch
         {
             ViewMode.Grid => Icons.Grid,
+            ViewMode.Column => Icons.Columns,
+            ViewMode.Gallery => Icons.Gallery,
             ViewMode.Tree => Icons.ListTree,
             _ => Icons.List
         });
@@ -236,6 +238,7 @@ public partial class FileDeliveryWindow : AppWindow
         AddMode("图标视图", Icons.Grid, ViewMode.Grid);
         AddMode("列表视图", Icons.List, ViewMode.List);
         AddMode("树形列表", Icons.ListTree, ViewMode.Tree);
+        AddMode("分栏视图", Icons.Columns, ViewMode.Column);
         _viewModeMenu = menu;
         ViewModeButton.ContextMenu = menu;
         menu.Open(ViewModeButton);
@@ -245,7 +248,7 @@ public partial class FileDeliveryWindow : AppWindow
             var item = new MenuItem
             {
                 Header = title,
-                Icon = new PathIcon { Data = Geometry.Parse(icon), Width = 16, Height = 16 },
+                Icon = new PathIcon { Data = Geometry.Parse(icon), Width = 14, Height = 14, Margin = new Thickness(1) },
                 ToggleType = MenuItemToggleType.Radio,
                 IsChecked = _files.ViewMode == mode
             };

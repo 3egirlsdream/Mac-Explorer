@@ -8,6 +8,7 @@
     <Grid RowDefinitions="*,Auto,Auto">
         <!-- Main Symmetrical Rounded Gallery Stage -->
         <Border Grid.Row="0" x:Name="GalleryStage" Classes="gallery-stage">
+            <Border CornerRadius="{DynamicResource RadiusLg}" ClipToBounds="True">
             <Grid>
                 <!-- Main Preview Host (leaves bottom breathing room for floating glass bar + shadow) -->
                 <ContentControl x:Name="GalleryPreviewHost" Margin="16,14,16,68"
@@ -95,6 +96,7 @@
                                         HorizontalAlignment="Center" VerticalAlignment="Bottom"
                                         Margin="14,0,14,14" IsVisible="False"/>
             </Grid>
+            </Border>
         </Border>
 
         <!-- Resizable Splitter Between Stage and Filmstrip -->

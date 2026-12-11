@@ -85,7 +85,7 @@ public sealed class AppCapabilityRegistry(
         new("ui.file-delivery", "打开文件速递", "显示已有的文件速递面板", "{}", "FileDeliveryController.ShowPanelAsync", CapabilityImpact.Read, "无需确认"),
         new("ui.refresh", "刷新", "刷新当前窗格", "{}", "FileListViewModel.RefreshAsync", CapabilityImpact.Read, "无需确认"),
         new("ui.search", "当前窗格搜索", "在当前窗格显示文件搜索结果", "{\"query\":\"搜索关键词\"}", "FileListViewModel.SearchAsync", CapabilityImpact.Read, "无需确认"),
-        new("ui.view-mode", "切换视图", "设置当前窗格的列表、图标或树形视图", "{\"mode\":\"List|Grid|Tree\"}", "FileListViewModel.SetViewMode", CapabilityImpact.Read, "无需确认"),
+        new("ui.view-mode", "切换视图", "设置当前窗格的图标、列表、分栏、画廊或树形视图", "{\"mode\":\"List|Grid|Column|Gallery|Tree\"}", "FileListViewModel.SetViewMode", CapabilityImpact.Read, "无需确认"),
         new("ui.sort", "排序", "设置当前窗格排序字段、方向和文件优先顺序", "{\"field\":\"Name|Modified|Size|Type\",\"ascending\":true,\"priority\":\"Files|Folders|None\"}", "FileListViewModel.SetSort", CapabilityImpact.Read, "无需确认"),
         new("ui.preview-pane", "预览侧栏", "显示或隐藏当前窗格的预览面板", "{\"visible\":true}", "FileListViewModel.TogglePreviewPane", CapabilityImpact.Read, "无需确认"),
         new("ui.metadata-panel", "元数据面板", "显示或隐藏当前窗格的元数据面板", "{\"visible\":true}", "FileListViewModel.ToggleMetadataPanel", CapabilityImpact.Read, "无需确认"),
@@ -367,8 +367,10 @@ public sealed class AppCapabilityRegistry(
             case "ui.info-panel":
                 if (pane == null) throw new InvalidOperationException("请先激活文件窗格。");
                 var visible = !args.TryGetProperty("visible", out _) || Boolean(args, "visible");
-                if (pane.IsInfoPanelVisible != visible) pane.ToggleInfoPanel();
-                return new(true, pane.IsInfoPanelVisible ? "已显示信息面板。" : "已隐藏信息面板。");
+                var currentVisible = pane.ViewMode == ViewMode.Column ? pane.IsColumnInlinePreviewVisible : pane.IsInfoPanelVisible;
+                if (currentVisible != visible) pane.ToggleInfoPanel();
+                var nowVisible = pane.ViewMode == ViewMode.Column ? pane.IsColumnInlinePreviewVisible : pane.IsInfoPanelVisible;
+                return new(true, nowVisible ? "已显示信息面板。" : "已隐藏信息面板。");
             case "ui.task-panel":
                 if (pane == null) throw new InvalidOperationException("请先激活文件窗格。");
                 pane.RaiseRequestShowTaskPanel();

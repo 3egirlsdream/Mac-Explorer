@@ -20,7 +20,7 @@ using MacExplorer.Services.Impl;
 namespace MacExplorer.Controls;
 
 /// <summary>Visible files and group headers share geometry for painting, selection and scrolling.</summary>
-public sealed class FastFileList : Control, ILogicalScrollable
+public sealed partial class FastFileList : Control, ILogicalScrollable
 {
     public const double RowHeight = 30;
     internal const double Inset = 13;
@@ -198,6 +198,7 @@ public sealed class FastFileList : Control, ILogicalScrollable
     internal void InvalidateFolderCovers()
     {
         _images.InvalidateFolderCovers();
+        ResetPortfolioHover();
         ScheduleVisibleUpdate();
     }
     internal FolderPhotoCoverStyle FolderIconStyle
@@ -207,6 +208,7 @@ public sealed class FastFileList : Control, ILogicalScrollable
         {
             if (_images.FolderStyle == value) return;
             _images.FolderStyle = value;
+            ResetPortfolioHover();
             ScheduleVisibleUpdate();
             InvalidateVisual();
         }
@@ -364,6 +366,7 @@ public sealed class FastFileList : Control, ILogicalScrollable
             CancelLayoutMorph();
         _rows = rows;
         _groups = groups;
+        ResetPortfolioHover();
         ClearHeaderTexts();
         _hasVirtualRows = rows.Any(entry => entry.IsVirtual);
         _indices.Clear();
@@ -416,7 +419,11 @@ public sealed class FastFileList : Control, ILogicalScrollable
             var movedVertically = _offset != y;
             _horizontalOffset = x;
             _offset = y;
-            if (movedVertically) ScheduleVisibleUpdate();
+            if (movedVertically)
+            {
+                ScheduleVisibleUpdate();
+                UpdatePortfolioHover();
+            }
             if (movedHorizontally && _pointerPosition is { } position) ToolTip.SetTip(this, GetPointerTip(position));
             InvalidateVisual();
             ViewportChanged?.Invoke();
@@ -475,11 +482,12 @@ public sealed class FastFileList : Control, ILogicalScrollable
             else
                 ClearGridNames();
         }
+        if (change.Property == IsGridProperty) ResetPortfolioHover();
         if (change.Property == IsGridProperty)
             RenderOptions.SetBitmapInterpolationMode(this, !willMorph && IsGrid ? BitmapInterpolationMode.HighQuality : BitmapInterpolationMode.LowQuality);
         if (change.Property == IsLoadingProperty)
         {
-            if (IsLoading) CancelLayoutMorph();
+            if (IsLoading) { CancelLayoutMorph(); ResetPortfolioHover(); }
             _pointerPosition = null;
             ToolTip.SetTip(this, null);
             ScheduleVisibleUpdate();
@@ -521,7 +529,7 @@ public sealed class FastFileList : Control, ILogicalScrollable
         }
         if (change.Property == IsVisibleProperty)
         {
-            if (!IsVisible) CancelLayoutMorph();
+            if (!IsVisible) { CancelLayoutMorph(); ResetPortfolioHover(); }
             ScheduleVisibleUpdate();
         }
     }
@@ -542,6 +550,7 @@ public sealed class FastFileList : Control, ILogicalScrollable
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         CancelLayoutMorph();
+        ResetPortfolioHover();
         _attached = false;
         if (_topLevel != null) _topLevel.ScalingChanged -= OnScalingChanged;
         _topLevel = null;
@@ -755,12 +764,14 @@ public sealed class FastFileList : Control, ILogicalScrollable
     internal void UpdatePointerPosition(Point point)
     {
         _pointerPosition = point;
+        UpdatePortfolioHover();
         InvalidateVisual();
     }
     protected override void OnPointerExited(PointerEventArgs e)
     {
         base.OnPointerExited(e);
         _pointerPosition = null;
+        UpdatePortfolioHover();
         InvalidateVisual();
     }
 
@@ -899,6 +910,7 @@ public sealed class FastFileList : Control, ILogicalScrollable
             FileListPerformanceMetrics.FastListRendered(LastRenderMilliseconds, LastRenderedRowCount);
             return;
         }
+        _deferPortfolioIcon = IsGrid;
         for (var index = first; index < end; index++)
         {
             var entry = _rows[index];
@@ -938,6 +950,7 @@ public sealed class FastFileList : Control, ILogicalScrollable
             if (entry.FullPath != EditingPath) DrawRowCell(context, text.Name, NameX(index), row.Y);
             if (DrawFileDetails) DrawDetailCells(context, text, row.Y);
         }
+        DrawDeferredPortfolioIcon(context);
         LastRenderedRowCount = end - first;
         LastRenderMilliseconds = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         FileListPerformanceMetrics.FastListRendered(LastRenderMilliseconds, LastRenderedRowCount);
@@ -1549,8 +1562,10 @@ public sealed class FastFileList : Control, ILogicalScrollable
             context.DrawGeometry(Secondary, null, DetailIcon);
             return;
         }
+        if (TryDeferPortfolioIcon(entry, bounds)) return;
         var image = _images.Get(entry, IsGrid && _folderCoversEnabled, out var isThumbnail);
-        if (image != null)
+        if (TryDrawPortfolioLive(context, entry, bounds)) { }
+        else if (image != null)
         {
             var scale = Math.Min(bounds.Width / image.Size.Width, bounds.Height / image.Size.Height);
             var size = new Size(image.Size.Width * scale, image.Size.Height * scale);

@@ -1,3 +1,7 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -6,15 +10,15 @@ using Avalonia.Threading;
 using MacExplorer.Models;
 using MacExplorer.Services.Impl;
 
-namespace MacExplorer.Views.Dialogs;
+namespace MacExplorer.Views;
 
-public partial class SettingsDialog
+public partial class SettingsView
 {
     private Task? _folderCoverPreviewsTask;
     private readonly List<Bitmap> _folderCoverPreviewImages = [];
     private static readonly string[] FolderStylePreviewNames =
         ["DefaultFolderIconPreview", "DefaultFolderCoverPreview", "FrostedFolderIconPreview", "FrostedFolderCoverPreview",
-         "SkeuomorphicFolderIconPreview", "SkeuomorphicFolderCoverPreview"];
+         "SkeuomorphicFolderIconPreview", "SkeuomorphicFolderCoverPreview", "PortfolioFolderCoverPreview"];
     internal Task FolderCoverPreviewsReady => _folderCoverPreviewsTask ?? Task.CompletedTask;
 
     private void InitializeFolderStylePicker()
@@ -41,7 +45,7 @@ public partial class SettingsDialog
     private void OnFolderCoverStyleChanged(object? sender, SelectionChangedEventArgs e)
     {
         if (_initializing || !ReferenceEquals(e.Source, FolderCoverStylePicker)) return;
-        if (FolderCoverStylePicker.SelectedIndex is not (0 or 1 or 2)) return;
+        if (FolderCoverStylePicker.SelectedIndex is not (>= 0 and <= (int)FolderPhotoCoverStyle.Portfolio)) return;
         var style = (FolderPhotoCoverStyle)FolderCoverStylePicker.SelectedIndex;
         _settingsService.Set(FolderPhotoCoverStyles.SettingKey, FolderPhotoCoverStyles.Value(style));
     }
@@ -57,11 +61,16 @@ public partial class SettingsDialog
             {
                 FolderCoverStylePicker.SelectedIndex = (int)FolderPhotoCoverStyles.Read(_settingsService);
                 FolderPhotoCoversToggle.IsChecked = _settingsService.Get(ViewModels.FileListViewModel.FolderPhotoCoverSettingKey, false);
+                SyncFolderPhotoCoversToggleState();
             }
             finally { _initializing = initializing; }
         }
         if (Dispatcher.UIThread.CheckAccess()) Sync(); else Dispatcher.UIThread.Post(Sync);
     }
+
+    // Portfolio always previews folder contents, so the separate photo cover switch does not apply.
+    private void SyncFolderPhotoCoversToggleState()
+        => FolderPhotoCoversToggle.IsEnabled = FolderPhotoCoverStyles.Read(_settingsService) != FolderPhotoCoverStyle.Portfolio;
 
     private async Task LoadFolderCoverPreviewsAsync()
     {
@@ -72,7 +81,7 @@ public partial class SettingsDialog
             await Task.Run(async () =>
             {
                 foreach (var style in Enum.GetValues<FolderPhotoCoverStyle>())
-                foreach (var photo in new[] { false, true })
+                foreach (var photo in style == FolderPhotoCoverStyle.Portfolio ? new[] { true } : new[] { false, true })
                 {
                     var bytes = await FolderCoverPreviewService.GetAsync(style, token, photo).ConfigureAwait(false);
                     token.ThrowIfCancellationRequested();

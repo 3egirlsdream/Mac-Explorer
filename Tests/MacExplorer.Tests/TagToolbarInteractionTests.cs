@@ -262,8 +262,8 @@ public sealed class TagToolbarInteractionTests : FileListViewModelTestBase
             var buttonContent = Assert.IsType<StackPanel>(parentButton.Content);
             var tagIcon = Assert.IsType<PathIcon>(buttonContent.Children[0]);
             var tagLabel = Assert.IsType<TextBlock>(buttonContent.Children[1]);
-            Assert.Equal(13, tagIcon.Width);
-            Assert.Equal(13, tagIcon.Height);
+            Assert.Equal(12, tagIcon.Width);
+            Assert.Equal(12, tagIcon.Height);
             Assert.Equal(parentButton.FontFamily, tagLabel.FontFamily);
             Assert.Equal(parentButton.FontSize, tagLabel.FontSize);
             Assert.Equal(Avalonia.Media.FontWeight.Normal, tagLabel.FontWeight);

@@ -20,27 +20,33 @@
     </UserControl.Styles>
 
     <Grid RowDefinitions="Auto,*" Background="{DynamicResource WorkspaceContentBrush}">
-        <Border Grid.Row="0" Padding="16,12,16,0" Background="Transparent">
-            <Border Classes="ai-search-box">
-            <Grid ColumnDefinitions="Auto,*,Auto">
-                <PathIcon Grid.Column="0" Data="{x:Static icons:Icons.Search}"
-                          Width="16" Height="16" Margin="0,0,6,0" VerticalAlignment="Center"
-                          Foreground="{DynamicResource TextSecondaryBrush}"/>
-                <TextBox Grid.Column="1" x:Name="AiSearchBox"
-                         Classes="search-input"
-                         MinHeight="30" Padding="0,3" VerticalContentAlignment="Center"
-                         FontSize="{DynamicResource FontSizeLabel}"
-                         AutomationProperties.Name="{loc:Loc ui.423}"
-                         PlaceholderText="{loc:Loc ui.424}"
-                         KeyDown="OnAiSearchKeyDown"/>
-                <controls:AppButton Grid.Column="2" x:Name="ClearSearchButton" AutomationProperties.Name="{loc:Loc ui.425}" ToolTip.Tip="{loc:Loc ui.425}"
-                        Classes="ghost close-btn search-clear-btn" IsVisible="False"
-                        Click="ClearSearch">
-                    <PathIcon Data="{x:Static icons:Icons.Close}" Width="16" Height="16"/>
-                </controls:AppButton>
-            </Grid>
+        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="16,12,16,0">
+            <Border Grid.Column="0" Classes="ai-search-box">
+                <Grid ColumnDefinitions="Auto,*,Auto">
+                    <PathIcon Grid.Column="0" Data="{x:Static icons:Icons.Search}"
+                              Width="16" Height="16" Margin="0,0,6,0" VerticalAlignment="Center"
+                              Foreground="{DynamicResource TextSecondaryBrush}"/>
+                    <TextBox Grid.Column="1" x:Name="AiSearchBox"
+                             Classes="search-input"
+                             MinHeight="30" Padding="0,3" VerticalContentAlignment="Center"
+                             FontSize="{DynamicResource FontSizeLabel}"
+                             AutomationProperties.Name="{loc:Loc ui.423}"
+                             PlaceholderText="{loc:Loc ui.424}"
+                             KeyDown="OnAiSearchKeyDown"/>
+                    <controls:AppButton Grid.Column="2" x:Name="ClearSearchButton" AutomationProperties.Name="{loc:Loc ui.425}" ToolTip.Tip="{loc:Loc ui.425}"
+                            Classes="ghost close-btn search-clear-btn" IsVisible="False"
+                            Click="ClearSearch">
+                        <PathIcon Data="{x:Static icons:Icons.Close}" Width="16" Height="16"/>
+                    </controls:AppButton>
+                </Grid>
             </Border>
-        </Border>
+            <controls:AppButton Grid.Column="1" x:Name="AiRefreshButton" Classes="ghost icon-action small"
+                                VerticalAlignment="Center" Click="OnRefreshClick"
+                                ToolTip.Tip="{loc:Loc ui.344}"
+                                AutomationProperties.Name="{loc:Loc ui.344}">
+                <PathIcon Data="{x:Static icons:Icons.Refresh}" Width="14" Height="14"/>
+            </controls:AppButton>
+        </Grid>
 
         <Grid Grid.Row="1">
             <local:FileListView x:Name="ResultsView" DataContext="{Binding}" IsVisible="False"/>

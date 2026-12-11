@@ -79,7 +79,7 @@ public sealed class FileListViewLayoutViewModelTests : FileListViewModelTestBase
     }
 
     [AvaloniaFact(Explicit = true)]
-    public void HeaderCheckboxesStayOpenAcrossTogglesAndRestoreColumnWidth()
+    public void MorePanelColumnTogglesStayOpenAcrossTogglesAndRestoreColumnWidth()
     {
         using var theme = new FastListTestTheme();
         using var vm = CreateViewModel(new FakeFileService("/tmp/layout"),
@@ -88,46 +88,59 @@ public sealed class FileListViewLayoutViewModelTests : FileListViewModelTestBase
         vm.Entries.Add(entry);
         vm.ColumnLayoutService.Preview(FileListColumn.Name, 320);
         vm.ColumnLayoutService.Preview(FileListColumn.Type, 190);
+        var toolbar = new FinderToolbar { DataContext = vm };
         var view = new FileListView { DataContext = vm };
-        var window = new Window { Width = 1000, Height = 480, Content = view };
+        var layout = new Grid { RowDefinitions = new RowDefinitions("Auto,*") };
+        layout.Children.Add(toolbar);
+        Grid.SetRow(view, 1);
+        layout.Children.Add(view);
+        var window = new Window { Width = 1000, Height = 520, Content = layout };
         try
         {
             window.Show();
             Settle(window);
             var list = view.FindControl<FastFileList>("FastList")!;
             var header = view.FindControl<Grid>("ListHeaderGrid")!;
-            var button = view.FindControl<AppButton>("ListColumnsButton")!;
-            var popup = view.FindControl<Popup>("ColumnVisibilityPopup")!;
-            var modified = view.FindControl<CheckBox>("ShowModifiedColumn")!;
-            var size = view.FindControl<CheckBox>("ShowSizeColumn")!;
-            var kind = view.FindControl<CheckBox>("ShowTypeColumn")!;
+            var button = toolbar.FindControl<AppButton>("MoreBtn")!;
+            var popup = toolbar.FindControl<Popup>("MoreDropdown")!;
+            var modified = toolbar.FindControl<AppToggleButton>("ShowModifiedColumn")!;
+            var size = toolbar.FindControl<AppToggleButton>("ShowSizeColumn")!;
+            var kind = toolbar.FindControl<AppToggleButton>("ShowTypeColumn")!;
             var kindPoint = new Point(list.ListRowRight - 185, 15);
             Assert.Same(entry, list.EntryAt(kindPoint, contentOnly: true));
 
+            Assert.True(button.Focus());
             Click(window, Center(button, window));
             Assert.True(popup.IsOpen);
             Assert.All(new[] { modified, size, kind }, item => Assert.True(item.IsChecked));
             Assert.Same(modified, window.FocusManager!.GetFocusedElement());
-            Click(window, Center(kind, window));
+            var popupRoot = Assert.IsAssignableFrom<TopLevel>(TopLevel.GetTopLevel(kind));
+            Assert.True(kind.Focus());
+            popupRoot.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+            popupRoot.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+            Settle(window);
             Assert.True(popup.IsOpen);
             Assert.Equal(0, header.ColumnDefinitions[4].Width.Value);
             Assert.Equal(0, list.ColumnWidths.Type);
             Assert.False(view.FindControl<Border>("TypeResizeHandle")!.IsVisible);
             Assert.Null(list.EntryAt(kindPoint, contentOnly: true));
 
-            Click(window, Center(size, window));
+            Assert.True(size.Focus());
+            popupRoot.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+            popupRoot.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+            Settle(window);
             Assert.True(popup.IsOpen);
             Assert.Equal(0, list.ColumnWidths.Size);
-            window.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
-            window.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+            popupRoot.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+            popupRoot.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
             Settle(window);
             Assert.True(popup.IsOpen);
             Assert.Equal(110, list.ColumnWidths.Size);
 
-            window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+            popupRoot.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
             Settle(window);
             Assert.False(popup.IsOpen);
-            Assert.Same(list, window.FocusManager.GetFocusedElement());
+            Assert.Same(button, window.FocusManager.GetFocusedElement());
             var sizeHandle = view.FindControl<Border>("SizeResizeHandle")!;
             Drag(window, sizeHandle, 20);
             Assert.Equal(130, list.ColumnWidths.Size);
@@ -137,7 +150,10 @@ public sealed class FileListViewLayoutViewModelTests : FileListViewModelTestBase
             Click(window, Center(button, window));
             Assert.True(popup.IsOpen);
             Assert.False(kind.IsChecked);
-            Click(window, Center(kind, window));
+            Assert.True(kind.Focus());
+            popupRoot.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+            popupRoot.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+            Settle(window);
             Assert.True(popup.IsOpen);
             Assert.Equal(190, list.ColumnWidths.Type);
             Assert.Same(entry, list.EntryAt(kindPoint, contentOnly: true));
@@ -148,24 +164,29 @@ public sealed class FileListViewLayoutViewModelTests : FileListViewModelTestBase
     }
 
     [AvaloniaFact(Explicit = true)]
-    public async Task HeaderCheckboxPopupCancelsPendingRenameAndConsumesDismissalClick()
+    public async Task MorePanelCancelsPendingRenameAndAdaptsToNarrowWidth()
     {
         using var theme = new FastListTestTheme();
         using var vm = CreateViewModel(new FakeFileService("/tmp/layout"),
             sortFilter: new SortFilterViewModel { ViewMode = ViewMode.List });
         var entry = new FileSystemEntry { Name = "report.pdf", FullPath = "/tmp/layout/report.pdf" };
         vm.Entries.Add(entry);
+        var toolbar = new FinderToolbar { DataContext = vm };
         var view = new FileListView { DataContext = vm };
-        var window = new Window { Width = 1000, Height = 480, Content = view };
+        var layout = new Grid { RowDefinitions = new RowDefinitions("Auto,*") };
+        layout.Children.Add(toolbar);
+        Grid.SetRow(view, 1);
+        layout.Children.Add(view);
+        var window = new Window { Width = 1000, Height = 520, Content = layout };
         var cancellationToken = TestContext.Current.CancellationToken;
         try
         {
             window.Show();
             Settle(window);
             var list = view.FindControl<FastFileList>("FastList")!;
-            var popup = view.FindControl<Popup>("ColumnVisibilityPopup")!;
-            var button = view.FindControl<AppButton>("ListColumnsButton")!;
-            var kind = view.FindControl<CheckBox>("ShowTypeColumn")!;
+            var popup = toolbar.FindControl<Popup>("MoreDropdown")!;
+            var button = toolbar.FindControl<AppButton>("MoreBtn")!;
+            var columnsSection = toolbar.FindControl<StackPanel>("ColumnsSection")!;
             var name = list.TranslatePoint(list.NameBounds(0).Center, window)!.Value;
             vm.SelectEntry(entry);
             Click(window, name);
@@ -174,23 +195,41 @@ public sealed class FileListViewLayoutViewModelTests : FileListViewModelTestBase
             window.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
             Settle(window);
             Assert.True(popup.IsOpen);
+            Assert.True(columnsSection.IsVisible);
             await Task.Delay(500, cancellationToken);
             Assert.Null(list.EditingPath);
-            Assert.Same(view.FindControl<CheckBox>("ShowModifiedColumn"), window.FocusManager!.GetFocusedElement());
+            Assert.Same(toolbar.FindControl<AppToggleButton>("ShowModifiedColumn"), window.FocusManager!.GetFocusedElement());
 
-            Click(window, Center(kind, window));
-            Assert.True(popup.IsOpen);
-            Click(window, name);
-            Assert.False(popup.IsOpen);
-            await Task.Delay(500, cancellationToken);
-            Assert.Null(list.EditingPath);
-            Assert.Same(entry, Assert.Single(vm.SelectedEntries));
+            vm.SetViewMode(ViewMode.Grid);
+            Settle(window);
+            Assert.False(columnsSection.IsVisible);
+            vm.SetViewMode(ViewMode.List);
+            Settle(window);
+            Assert.True(columnsSection.IsVisible);
+            popup.IsOpen = false;
+            Settle(window);
 
-            // Both clicks target the same row, outside Avalonia's double-click area.
-            var renamePoint = name + new Vector(12, 0);
-            Click(window, renamePoint);
-            await TestTime.WaitUntilAsync(() => list.EditingPath != null);
-            Assert.Equal(entry.FullPath, list.EditingPath);
+            // Narrow down to split-pane width: Info, Sort, and ViewMode fold cleanly into More panel.
+            window.Width = 220;
+            Settle(window);
+            Assert.False(toolbar.FindControl<Button>("InfoButton")!.IsVisible);
+            Assert.False(toolbar.FindControl<Button>("SortButton")!.IsVisible);
+            Assert.False(toolbar.FindControl<Grid>("ViewModeControls")!.IsVisible);
+            Assert.True(toolbar.FindControl<StackPanel>("OverflowActionsSection")!.IsVisible);
+            Assert.True(toolbar.FindControl<StackPanel>("ViewModeOverflowSection")!.IsVisible);
+            Assert.True(toolbar.FindControl<Grid>("OverflowChipsRow")!.IsVisible);
+            Assert.True(toolbar.FindControl<Button>("SortOverflowButton")!.IsVisible);
+            Assert.True(toolbar.FindControl<ToggleButton>("InfoOverflowButton")!.IsVisible);
+
+            // Restore wide width: all inline controls return and overflow sections collapse.
+            window.Width = 1000;
+            Settle(window);
+            Assert.True(toolbar.FindControl<Button>("InfoButton")!.IsVisible);
+            Assert.True(toolbar.FindControl<Button>("SortButton")!.IsVisible);
+            Assert.True(toolbar.FindControl<Grid>("ViewModeControls")!.IsVisible);
+            Assert.False(toolbar.FindControl<StackPanel>("OverflowActionsSection")!.IsVisible);
+            Assert.False(toolbar.FindControl<StackPanel>("ViewModeOverflowSection")!.IsVisible);
+            Assert.False(toolbar.FindControl<Grid>("OverflowChipsRow")!.IsVisible);
         }
         finally { window.Close(); }
     }
@@ -218,10 +257,8 @@ public sealed class FileListViewLayoutViewModelTests : FileListViewModelTestBase
             var handle = view.FindControl<Border>(name + "ResizeHandle")!;
             var last = view.FindControl<Border>("TypeResizeHandle")!;
             var header = view.FindControl<Grid>("ListHeaderGrid")!;
-            var button = view.FindControl<AppButton>("ListColumnsButton")!;
             var originalWidth = header.ColumnDefinitions[index].Width.Value;
             var originalNamePosition = list.NameBounds(0).X;
-            var originalButtonPosition = Center(button, window);
             Assert.True(list.NameBounds(0).Width > 140);
             Assert.Equal(0, host.Offset.X);
 
@@ -238,7 +275,6 @@ public sealed class FileListViewLayoutViewModelTests : FileListViewModelTestBase
             var lastRight = last.TranslatePoint(new Point(last.Bounds.Width, last.Bounds.Height / 2), window)!.Value;
             var rowRight = list.TranslatePoint(new Point(list.ListRowRight, 15), window)!.Value;
             Assert.Equal(rowRight.X, lastRight.X, 0);
-            Assert.Equal(originalButtonPosition, Center(button, window));
 
             host.Offset = default;
             Settle(window);
@@ -253,7 +289,6 @@ public sealed class FileListViewLayoutViewModelTests : FileListViewModelTestBase
             window.Width += 150;
             Settle(window);
             Assert.Equal(oldLast.X + 150, Center(last, window).X, 0);
-            Assert.Equal(originalButtonPosition.X + 150, Center(button, window).X, 0);
         }
         finally { window.Close(); }
     }

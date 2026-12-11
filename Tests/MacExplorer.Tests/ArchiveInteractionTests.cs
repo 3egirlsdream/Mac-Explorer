@@ -7,6 +7,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using MacExplorer.Controls;
 using MacExplorer.Models;
+using MacExplorer.Platforms.MacCatalyst.Services;
 using MacExplorer.Services;
 using MacExplorer.Services.Impl;
 using MacExplorer.ViewModels;
@@ -119,6 +120,180 @@ public sealed class ArchiveInteractionTests : FileListViewModelTestBase
         finally { root.Delete(true); }
     }
 
+    [AvaloniaTheory(Explicit = true)]
+    [InlineData(ViewMode.List, false)]
+    [InlineData(ViewMode.Grid, false)]
+    [InlineData(ViewMode.Grid, true)]
+    [InlineData(ViewMode.Tree, false)]
+    public async Task DoubleClickExtractionSelectsScrollsAndFocusesExtractedFolder(ViewMode mode, bool gallery)
+    {
+        using var theme = new FastListTestTheme();
+        var root = Directory.CreateTempSubdirectory("fk-archive-focus-");
+        var files = new MacFileService();
+        var settings = new ShortcutMemorySettings();
+        settings.Set(ArchivePreferences.ExtractOnDoubleClick, true);
+        settings.Set(ArchivePreferences.OpenNamedFolderAfterExtraction, false);
+        var manager = new BackgroundTaskManager();
+        using var vm = CreateViewModel(files, archiveService: new ArchiveService(),
+            settingsService: settings, backgroundTaskManager: manager,
+            navigation: new NavigationViewModel(files) { CurrentPath = root.FullName, IsHomePage = false });
+        var view = new FileListView { DataContext = vm };
+        var window = new Window { Width = 720, Height = 320, Content = view };
+        try
+        {
+            for (var index = 0; index < 80; index++)
+                await File.WriteAllTextAsync(Path.Combine(root.FullName, $"file-{index:000}.txt"), string.Empty);
+            var archivePath = Path.Combine(root.FullName, "zzz-资料.tar.gz");
+            File.Copy(ArchiveFormatTests.Fixture("sample.tar.gz"), archivePath);
+
+            vm.SetViewMode(gallery ? ViewMode.Gallery : mode);
+            vm.SetSort(SortField.Name, ascending: true);
+            await vm.RefreshAsync();
+            window.Show();
+            RenderIssue11(window);
+
+            var list = view.FindControl<FastFileList>("FastList")!;
+            var archiveEntry = Assert.Single(vm.Entries, entry => entry.FullPath == archivePath);
+            vm.SetSelection([archiveEntry], archiveEntry);
+            if (!gallery)
+            {
+                list.ScrollToEntry(archiveEntry);
+                RenderIssue11(window);
+                Assert.True(list.Offset.Y > 0);
+            }
+
+            Assert.True(vm.TryExtractOnArchiveDoubleClick(archiveEntry));
+            var task = Assert.Single(manager.Tasks);
+            await manager.WaitForCompletionAsync(task.Id).WaitAsync(TimeSpan.FromSeconds(8));
+            await WaitForExtractedSelectionAsync(vm, Path.Combine(root.FullName, "zzz-资料"), window);
+
+            var extracted = Path.Combine(root.FullName, "zzz-资料");
+            Assert.Equal(BackgroundTaskState.Completed, task.State);
+            Assert.Equal(root.FullName, vm.CurrentPath);
+            var selected = Assert.Single(vm.SelectedEntries);
+            Assert.Equal(extracted, selected.FullPath);
+            Assert.Equal(extracted, vm.SelectionAnchorPath);
+            if (gallery)
+            {
+                var strip = Assert.IsType<ListBox>(view.GalleryFilmstrip);
+                Assert.Same(selected, strip.SelectedItem);
+                Assert.True(strip.IsFocused);
+            }
+            else
+            {
+                Assert.Equal(extracted, list.KeyboardFocusPath);
+                Assert.True(list.IsFocused);
+                var bounds = list.RowBounds(list.IndexOf(selected));
+                Assert.InRange(bounds.Top, -1, list.Viewport.Height);
+                Assert.InRange(bounds.Bottom, 0, list.Viewport.Height + 1);
+            }
+        }
+        finally { window.Close(); root.Delete(true); }
+    }
+
+    [AvaloniaFact(Explicit = true)]
+    public async Task DoubleClickExtractionInExpandedTreeBranchSelectsAndFocusesExtractedFolder()
+    {
+        using var theme = new FastListTestTheme();
+        var root = Directory.CreateTempSubdirectory("fk-archive-tree-focus-");
+        var sub = root.CreateSubdirectory("sub");
+        var archivePath = Path.Combine(sub.FullName, "资料.tar.gz");
+        File.Copy(ArchiveFormatTests.Fixture("sample.tar.gz"), archivePath);
+
+        var files = new MacFileService();
+        var settings = new ShortcutMemorySettings();
+        settings.Set(ArchivePreferences.ExtractOnDoubleClick, true);
+        settings.Set(ArchivePreferences.OpenNamedFolderAfterExtraction, false);
+        var manager = new BackgroundTaskManager();
+        using var vm = CreateViewModel(files, archiveService: new ArchiveService(),
+            settingsService: settings, backgroundTaskManager: manager,
+            navigation: new NavigationViewModel(files) { CurrentPath = root.FullName, IsHomePage = false });
+        var view = new FileListView { DataContext = vm };
+        var window = new Window { Width = 720, Height = 320, Content = view };
+        try
+        {
+            vm.SetViewMode(ViewMode.Tree);
+            await vm.RefreshAsync();
+            window.Show();
+            RenderIssue11(window);
+
+            var subEntry = Assert.Single(vm.TreeRows, row => row.Entry.FullPath == sub.FullName).Entry;
+            await vm.ExpandTreeDirectoryAsync(subEntry);
+            RenderIssue11(window);
+
+            var archiveEntry = Assert.Single(vm.TreeRows, row => row.Entry.FullPath == archivePath).Entry;
+            vm.SetSelection([archiveEntry], archiveEntry);
+
+            Assert.True(vm.TryExtractOnArchiveDoubleClick(archiveEntry));
+            var task = Assert.Single(manager.Tasks);
+            await manager.WaitForCompletionAsync(task.Id).WaitAsync(TimeSpan.FromSeconds(8));
+            var extracted = Path.Combine(sub.FullName, "资料");
+            await WaitForExtractedSelectionAsync(vm, extracted, window);
+
+            var list = view.FindControl<FastFileList>("FastList")!;
+            Assert.Equal(root.FullName, vm.CurrentPath);
+            var selected = Assert.Single(vm.SelectedEntries);
+            Assert.Equal(extracted, selected.FullPath);
+            Assert.Equal(extracted, vm.SelectionAnchorPath);
+            Assert.Equal(extracted, list.KeyboardFocusPath);
+            Assert.True(list.IsFocused);
+        }
+        finally { window.Close(); root.Delete(true); }
+    }
+
+    [AvaloniaFact(Explicit = true)]
+    public async Task DoubleClickExtractionDoesNotChangeSelectionAfterNavigatingAway()
+    {
+        var root = Directory.CreateTempSubdirectory("fk-archive-away-select-");
+        try
+        {
+            var path = Path.Combine(root.FullName, "资料.tar.gz");
+            File.Copy(ArchiveFormatTests.Fixture("sample.tar.gz"), path);
+            var other = root.CreateSubdirectory("其他").FullName;
+            var otherFile = Path.Combine(other, "keep.txt");
+            await File.WriteAllTextAsync(otherFile, "keep");
+
+            var files = new MacFileService();
+            var settings = new ShortcutMemorySettings();
+            settings.Set(ArchivePreferences.ExtractOnDoubleClick, true);
+            settings.Set(ArchivePreferences.OpenNamedFolderAfterExtraction, false);
+            var manager = new BackgroundTaskManager();
+            using var vm = CreateViewModel(files, archiveService: new ArchiveService(),
+                settingsService: settings, backgroundTaskManager: manager,
+                navigation: new NavigationViewModel(files) { CurrentPath = root.FullName, IsHomePage = false });
+            await vm.RefreshAsync();
+
+            var archiveEntry = Assert.Single(vm.Entries, entry => entry.FullPath == path);
+            Assert.True(vm.TryExtractOnArchiveDoubleClick(archiveEntry));
+            await vm.NavigateToAsync(other);
+            var kept = Assert.Single(vm.Entries, entry => entry.FullPath == otherFile);
+            vm.SetSelection([kept], kept);
+
+            var task = Assert.Single(manager.Tasks);
+            await manager.WaitForCompletionAsync(task.Id).WaitAsync(TimeSpan.FromSeconds(8));
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal(other, vm.CurrentPath);
+            Assert.Equal(otherFile, Assert.Single(vm.SelectedEntries).FullPath);
+        }
+        finally { root.Delete(true); }
+    }
+
+    private static async Task WaitForExtractedSelectionAsync(FileListViewModel vm, string expectedPath, Window window)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+        while (DateTime.UtcNow < deadline)
+        {
+            RenderIssue11(window);
+            if (vm.SelectedEntries.Count == 1
+                && vm.SelectedEntries[0].FullPath == expectedPath
+                && vm.SelectionAnchorPath == expectedPath)
+                return;
+            await Task.Delay(15);
+        }
+        RenderIssue11(window);
+    }
+
     [AvaloniaFact(Explicit = true)]
     public async Task CancelledPasswordPromptLeavesTheExistingNamedFolderClosed()
     {
@@ -178,7 +353,10 @@ public sealed class ArchiveInteractionTests : FileListViewModelTestBase
         {
             dialog.Show();
             Dispatcher.UIThread.RunJobs();
-            var page = Assert.Single(dialog.FindControl<TabControl>("SettingsTabs")!.Items.OfType<LazyTabItem>(), t => t.PageKey == "general");
+            var tabs = dialog.FindControl<TabControl>("SettingsTabs")!;
+            var page = Assert.Single(tabs.Items.OfType<LazyTabItem>(), t => t.PageKey == "files");
+            tabs.SelectedItem = page;
+            Dispatcher.UIThread.RunJobs();
             var mode = page.FindContentControl<ComboBox>("ArchiveDoubleClickCombo")!;
             var openFolder = page.FindContentControl<ToggleSwitch>("ArchiveOpenNamedFolderToggle")!;
             var format = page.FindContentControl<ComboBox>("ArchiveFormatCombo")!;

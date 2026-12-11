@@ -4,5 +4,6 @@ public enum FolderPhotoCoverStyle
 {
     Default,
     Frosted,
-    Skeuomorphic
+    Skeuomorphic,
+    Portfolio
 }

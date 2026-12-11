@@ -65,7 +65,7 @@
                                         VerticalAlignment="Center"
                                         Opacity="{Binding #VerticalTabBarRoot.RevealOpacity}"
                                         Click="OnPinToggleClick">
-                        <PathIcon x:Name="PinToggleIcon" Width="15" Height="15"/>
+                        <PathIcon x:Name="PinToggleIcon" Width="14" Height="14"/>
                     </controls:AppButton>
                 </Grid>
 
@@ -154,7 +154,7 @@
                                                                             Click="OnCloseTabClick"
                                                                             controls:ShortcutTip.Command="tab.close"
                                                                             AutomationProperties.Name="{loc:Loc ui.043}">
-                                                            <PathIcon Data="{x:Static icons:Icons.Close}" Width="9" Height="9"/>
+                                                            <PathIcon Data="{x:Static icons:Icons.Close}" Width="10" Height="10"/>
                                                         </controls:AppButton>
                                                     </Border>
                                                 </Grid>
@@ -204,7 +204,7 @@
                             PointerPressed="OnBlankAreaPointerPressed"/>
                 </controls:VerticalTabsLayoutPanel>
 
-                <!-- Row 2: Utility buttons (Group Presets, Pane Layout, Task Progress, Copilot) -->
+                <!-- Row 2: Utility buttons (Group Presets, Pane Layout, Copilot) -->
                 <StackPanel Grid.Row="2">
                     <Border Classes="vertical-tab-divider" Margin="11,0,11,0"/>
                     <StackPanel x:Name="UtilityBar" Classes="vertical-utility-bar">
@@ -221,12 +221,6 @@
                                             ToolTip.Tip="{loc:Loc ui.071}"
                                             AutomationProperties.Name="{loc:Loc ui.071}">
                             <PathIcon Data="{x:Static icons:Icons.SplitVertical}"/>
-                        </controls:AppButton>
-                        <controls:AppButton x:Name="VerticalTaskButton"
-                                            Classes="vertical-tab-utility"
-                                            IsVisible="False"
-                                            Click="OnTaskPanelClick">
-                            <controls:AnimatedProgressRing x:Name="VerticalTaskProgressRing"/>
                         </controls:AppButton>
                         <controls:AppButton x:Name="VerticalCopilotStatusButton"
                                             Classes="vertical-tab-utility"

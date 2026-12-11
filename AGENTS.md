@@ -42,31 +42,32 @@ feat: 优化文件夹恢复
 - 实现复用 `DialogWindow` / `AppWindow`、`SettingsStyles.axaml` 的分组与字段行，以及全局按钮、输入框和主题色；完成后检查浅色、深色、窄窗口、长文本和图标是否完整显示。
 
 # 组件样式
-- 磁盘管理从侧栏挂载分组标题右侧的 Fluent Settings 齿轮进入，复用 `sidebar-header-action` 悬停／聚焦显隐，空分组继续隐藏；页面样式集中在 `Assets/DiskManagementStyles.axaml`，详情复用紧凑设置分组与全局信息字段行，窄窗口采用列表与详情逐级进入。
+- 磁盘管理从侧栏挂载分组标题右侧的 Fluent Settings 齿轮进入，复用 `sidebar-header-action` 悬停／聚焦显隐，空分组继续隐藏；左侧磁盘列表与批量重命名规则栏同样采用带 12px 圆角留白、无实体外边框的悬浮轻阴影卡片（`SettingsSurfaceShadow`），页面样式集中在 `Assets/DiskManagementStyles.axaml`，详情复用紧凑设置分组与全局信息字段行，窄窗口采用列表与详情逐级进入。
 - 分屏复用全局 `workspace-surface` / `workspace-content` / `workspace-shadow` / `workspace-inactive-overlay`：无边框，内容按 `RadiusLg` 裁切，激活显示零偏移轻阴影，深色额外使用柔和的 0.5px 外轮廓光；未激活以浅／深色淡灰蒙层淡化 30%。侧栏左侧内缩 4px，与玻璃表面上下间距一致；阴影独立于内容裁切，分屏内缩 12px 并结合主窗口 8px 外边距保留阴影空间，蒙层不拦截输入并排除玻璃采样。窗格之间的 24px 空白复用透明的 `GridSplitter.workspace-splitter`，左右拖动调宽，上下拖动调高；当前窗口按工作组与布局记住比例。
 - LocalSend 发送入口复用全局紧凑 IP 弹窗，连接后直接发送当前选区。接收通过设置的紧凑字段行打开独立窗口，显示可复制的本机 IP 与端口，关闭即停止监听；启动、启用及浏览设置时保持空闲，接收服务器使用代码配置。
 - 商店高级功能通过 `FeatureAccessService` 按功能授权，仅在触发高级入口时使用 `AppWindow.SubscriptionHost` 与可关闭的 `SubscriptionView`，复用紧凑设置分组和全局按钮；应用体验与 Apple 权益独立管理，价格及实际订阅优惠来自 StoreKit。
 - 官网版更新使用自有版本接口及下载安装流程；App Store 版通过 Apple Lookup 查询商店已发布版本，启动提示与关于页复用现有入口，点击“前往 App Store”打开应用详情页，由商店安装，不运行官网更新工作进程。
-- 文件列表视图切换复用全局 `view-mode-segmented`；三项工具栏追加 `three` 样式和 `ViewModeTrackThreeGeometry`，保持统一高度、圆角及选中态。
+- 文件列表视图切换复用全局 `view-mode-segmented`；五项主工具栏（网格／列表／树形／分栏／画廊）追加 `five` 样式和 `ViewModeTrackFiveGeometry`，图标复用 Fluent `LayoutColumnThree`（分栏）与 `LayoutRowTwoSplitBottom`（画廊），三项工具栏继续保留 `three` 与 `ViewModeTrackThreeGeometry`。
+- 分栏视图（Miller Columns）通过 `MillerColumnsView`、`FastColumnList` 与全局 `Assets/ColumnBrowserStyles.axaml`（`miller-column-pane` / `miller-column-resize-handle` / `miller-column-status`）实现：列间由 1px `WorkspaceDividerBrush` 分隔，支持单列拖拽调宽、Alt 拖拽等宽同步（持久化 `column_view_width`）与双击自动适配；跨列统一汇总可见行到共享 `FastFileListImages`，适配全局文件夹样式系统（`FolderPhotoCoverStyle` / `SvgIconCache.FolderStyleChanged`），图片显示带 `ThumbnailShadow` 的 18px 缩略图、文本与代码保留清晰的文件类型图标；选中终端文件时在最后一列右侧空白区直接平铺内嵌无关闭栏的 `InfoPanelView`（随剩余宽度自适应且最小 320px，不弹出浮动抽屉遮挡列区）。
 - 文字搜索页使用紧凑间距；热门文字复用全局 `Button.tag-chip` 胶囊标签，`tag-label` 与 `tag-count` / `tag-count-text` 分别显示文字和文件数，内容双向居中，长标签省略并通过提示显示完整文字。
 - 脚本命令编辑复用 `SettingsStyles.axaml` 的分组和紧凑字段行；组内输入使用 `settings-inline-input` 透明表面，命令使用 `settings-command-editor` 等宽多行编辑，分隔线使用 `settings-divider-row`。标题栏透明并与窗口表面一体，说明放入提示，不重复显示标题与完整路径。
 - `ComboBox.icon-picker` 宽 64px、内边距 `8,0`，为 Fluent 模板的 32px 箭头列与 16px 图标保留完整空间。
 - 首页脚本命令的右键菜单图标在名称左侧通过全局 `ComboBox.icon-picker` 选择，收起时仅显示图标，下拉项显示图标与文字，支持不配置／启动／中断，启动与中断复用 Fluent Play／Stop 图标及 `SuccessBrush`／`DangerBrush` 主题色，配置选项与菜单共用图标渲染；不配置在选择器中显示灰色横线，菜单不显示图标。多行编辑复用 `TextBox.multiline`，文字左上对齐并自动换行。
 - 文件列表的文件名使用 `TextPrimaryBrush`；日期、大小、类型、数量及普通列标题／分组标题使用 `TextMutedBrush`，统一由 FastFileList 绘制，排序／筛选状态保留强调色。
 - 文件列表「种类」与信息面板共用 `FileSystemEntry.KindText`，通过 `FileKindNames` 和四语资源显示格式全名，未知后缀显示「后缀 文件」，无后缀显示「文件」；普通目录、应用和已知项目包分别标识。种类列沿用全局列宽布局与单行省略，默认 230px，悬停显示完整名称。
-- 列表／树形表头最右侧使用全局 `AppButton.ghost.icon-action.small`、Fluent Table 图标打开与列筛选同样式的 `context-submenu-surface` / `CheckBox.file-filter-option` 面板，勾选日期、大小和种类时即时更新，保持面板打开，点击外部或按 Escape 收起；文件名常驻。隐藏列在表头与 FastFileList 的布局、命中和绘制前排除，保留用户列宽。列右缘均可双向拖动，默认文件名随窗口伸缩，双击其右缘恢复自动宽度；溢出时表头与文件行同步横向滚动，菜单按钮固定。
+- 文件列表／树形列表的显示列配置与工具栏右上角「更多」面板统一整合在 `FinderToolbar` 的模块化弹层（`Border.toolbar-popup.more-panel`）中，不再在表头右侧单独放置列按钮：按场景分段展示横向快捷操作条（`more-panel-dock` / `Button.more-dock-btn`）、窄宽溢出的紧凑五视图切换条（`more-view-track` / `ToggleButton.more-view-btn`）与排序／信息胶囊（`more-overflow-chip`）、列表／树形视图下的显示列勾选胶囊（`ToggleButton.more-column-chip`，即时更新并保持面板打开，文件名常驻），以及 2 列 Bento 工具卡片（`Button.more-tool-tile`，3 项为 2+1 宽卡、收藏夹溢出时自动排为 2×2）。隐藏列在表头与 FastFileList 的布局、命中和绘制前排除，保留用户列宽；列右缘均可双向拖动，默认文件名随窗口伸缩，双击其右缘恢复自动宽度，溢出时表头与文件行同步横向滚动。
 - 自定义的组件全局通用，新增或者编辑代码都统一使用全局统一UI库组件，扫描到全局自定义组件样式以简洁语言自动归纳到本文件。
-- 通用按钮使用 `primary`、`secondary`、`ghost`，紧凑操作追加 `compact`；对话框复用 `DialogWindow` / `AppWindow`。
+- 通用按钮使用 `primary`、`secondary`、`ghost`，紧凑操作追加 `compact`；`secondary` 按钮及 `SplitButton.secondary` 复用 `ShadowButtonTheme` / `ShadowToggleButtonTheme`，不使用实体边框，统一使用四周均匀轻阴影 `ControlSurfaceShadow`；对话框复用 `DialogWindow` / `AppWindow`。
 - 有窗口关闭入口的预览、说明及只读弹窗不再单独添加底部“关闭”按钮或占位，正文铺满可用区域，保留标题栏关闭与 Escape；底部仅保留保存、取消、重试等实际操作，无操作时整组收起并移除分隔线与间距。
-- 关于页产品信息使用透明的 `settings-about-card`，更新、隐私与反馈入口复用 `settings-group` / `settings-row` 和 `secondary compact`；反馈下方“给个好评”按渠道显示“跳转商店”或“github star”，分别打开 App Store 评分页或项目 GitHub 首页。反馈群文字与二维码并排，二维码通过 `CroppedBitmap` 展示原图码面与白色边距，不缩放整张海报。
+- 关于与更新页位于设置导航最底部（`settings-about-nav`）：产品信息使用透明的 `settings-about-card`，按钮按渠道显示“跳转商店”或“github star”；更新、隐私／订阅与可折叠诊断反馈卡片复用 `settings-group` / `settings-row` / `settings-expand-header` 与只读等宽 `settings-report-preview`，支持脱敏路径与附加最近日志后直接带正文跳转 GitHub Issue（超长自动复制剪贴板），并提供复制、保存文本及定位日志目录操作；反馈群文字与二维码并排，二维码通过 `CroppedBitmap` 展示原图码面与白色边距，不缩放整张海报。
 - 隐私与主机信任确认复用 `ConfirmDialog` / `DialogWindow`、紧凑全局按钮与设置文字样式；标题栏透明，正文只显示数据接收方、用途或需要核对的指纹。
 - 应用内确认弹窗打开时默认聚焦确认按钮，回车确认，Escape 取消；同名冲突默认聚焦「保留两者」。
-- Copilot 对话与输入框复用 `ComponentStyles.axaml` 的 `copilot-*` 样式：助手气泡靠左、用户气泡靠右，过程用左侧细线，工具与确认用轻边框卡片；输入框和卡片使用全局 `RadiusLg`，发送按钮使用全局 `RadiusFull`。
+- Copilot 对话与输入框复用 `ComponentStyles.axaml` / `CopilotStyles.axaml` 的 `copilot-*` 样式：助手气泡靠左、用户气泡靠右，过程用左侧细线，卡片、输入框、面板与历史侧栏均不使用实体外边框，统一使用四周均匀轻阴影（`SettingsSurfaceShadow` / `SurfaceCardShadow` / `WindowShadow`）与全局 `RadiusLg`，发送按钮使用全局 `RadiusFull`。
 - Copilot 同轮工具调用收在可展开的 `copilot-tool-card`，思考过程使用 `copilot-thinking-card` 和 Fluent Brain 图标；两者标题复用内容宽度的 `ghost compact copilot-tool-toggle`，展开明细沿左侧细线紧凑缩进，执行时展开，完成后自动收起。用户消息只显示右侧气泡，不显示“你”。
 - Copilot 历史列表复用全局 `copilot-history-row` / `copilot-history-title` / `copilot-history-more` 样式；悬停、聚焦和当前会话统一使用主题选中色。默认收起，展开按钮使用 `copilot-history-toggle`，关闭按钮使用居中的 `copilot-close`。
 - Copilot 附件区复用全局 `copilot-attachment-drop-zone` 和 `copilot-attachment-chip`；输入区与对话列表中的短附件标签统一使用 `RadiusSm` 和四边等距内边距，附件行与输入框留 4px 间距。右上角的红色圆形移除按钮仅在悬停或键盘聚焦时显示，悬停不变色。拖入文件或文件夹只记录路径，发送后清空暂存区，历史消息只显示只读附件标签。
 - 紧凑设置中的文字选项复用全局 `segmented-control` 容器和 `segment-btn` 按钮，等宽居中排布，选中项追加 `active`，使用主题选中色而非主要操作按钮色。
-- 设置页通过全局 `LazyTabItem.PageTemplate` 在首次进入时创建页面并缓存，首个页面在窗口首次布局前完成；插件、打开方式和快捷键按页面加载，语言切换仅刷新已创建页并保留草稿。设置页复用 `SettingsStyles.axaml` 的紧凑导航、分组和字段行，页面背景与工具栏统一使用 `TitleBarBackgroundBrush`；正文与说明分别使用主文字和次级文字资源。紧凑开关统一使用全局 `ToggleSwitch.compact`，轨道 36×20、滑块 16px，保留原生交互与焦点。
+- 设置通过可复用的 `SettingsView` 与虚拟路径 `VirtualPath.Settings` 接入主窗口页签（单实例复用，打开时隐藏文件侧栏／工具栏／状态栏铺满工作区，`settings-shell.in-tab` 去除弹窗顶部红绿灯留白并隐藏重复的应用品牌头）；通过全局 `LazyTabItem.PageTemplate` 在首次进入时创建页面并缓存，插件、打开方式和快捷键按页面加载，语言切换仅刷新已创建页并保留草稿。设置页在独立弹窗内使用 `DialogContentBrush` 底面，在主窗口页签内（`settings-shell.in-tab`）复用 `WorkspaceContentBrush` 与顶部激活页签无缝衔接；开启背景主题时底面自动透明透出主题背景，左侧悬浮圆角导航卡片（`PART_NavRail`，12px 圆角与留白，底部关于项使用 `SettingsAboutNavigationItem` 顶部细分隔线）与右侧按内容自适应高度的 `settings-group` 分组卡片同步切为半透磨砂表面（与首页卡片一致），分隔线切为低透明分隔线，卡片内悬停与内嵌预览框同步适配且不影响独立弹窗与页内确认框。卡片均不使用实体外边框，改用无偏移四周均匀的克制阴影 `SettingsSurfaceShadow`（`ClipToBounds=False` 并保留外边距防裁切），行内复用 `SettingsStyles.axaml` 等高 `settings-row` 字段行，正文与说明分别使用主文字和次级文字资源，状态提示为空时自动隐藏。紧凑开关统一使用全局 `ToggleSwitch.compact` 的精简 36×20 模板（滑块 16px，焦点框定位在 `OuterBorder` 上），保留原生拖拽、键盘与状态交互且右缘与其他控件齐平。
 - 主窗口顶部标题／标签栏统一复用 `TitleBarBackgroundBrush`，浅色主题使用浅雾灰 `#F7F7F8`，与白色内容区柔和衔接；采用上述紧凑设置风格的对话框使用透明标题栏，与窗口表面一体。
 - 文件工作区的首页、网络、AI 页面及右侧信息面板首次使用时创建并在当前页签内复用，隐藏时同步停止页面可见性相关工作；新窗口目标为目录时先准备目录视图，不创建随后会被替换的默认首页。
 - 首页收藏夹与图标格样式集中在 `Assets/HomeStyles.axaml`，颜色复用全局动态主题资源；文件展示复用 `HomeFileImage` 与文件列表缩略图服务，异步按可见范围加载，无法预览时回退 `FileEntryToIconConverter`。
@@ -74,7 +75,7 @@ feat: 优化文件夹恢复
 
 - 首页使用原有白色主题表面，侧栏保留自己的背景；卡片与启动台式居中展开页复用 `home-glass` 液态玻璃样式，内容层排除背景采样。收藏夹通过 `HomeFolderPanel` 自动填补缩放后的可用空位，并保留阴影外边距。
 - 首页与展开页通过 `HomeThumbnailCache` 复用已解码缩略图；栅格未满不显示展开入口，溢出时才在末格显示文件类型组合图标。
-- 首页工作区复用 `Assets/HomeStyles.axaml` 与 `Assets/ButtonStyles.axaml` 的分组卡片与行组件（`home-card-surface` / `home-disk-card` / `home-preset-card` / `home-row-container` / `home-tag-pill` / `home-mini-segmented` / `home-script-run`）：底面透明以与左侧浮层侧栏无缝衔接，默认使用柔和浅灰／深灰分组卡片与 1px 细边，背景主题下自动切为半透磨砂表面；包含顶部搜索与模块自定义弹层、存储与设备条（单盘横排）、工作组横条、等高常用目录（过滤侧栏默认与已固定目录，显示父路径与 Git 分支）与刚刚处理（过滤系统临时目录）、以及标签胶囊筛选的去重收藏与标签列表／网格视图，行尾时间贴右并在悬停时原地切换为快捷操作。
+- 首页工作区复用 `Assets/HomeStyles.axaml` 与 `Assets/ButtonStyles.axaml` 的分组卡片与行组件（`home-card-surface` / `home-disk-card` / `home-preset-card` / `home-row-container` / `home-tag-pill` / `home-mini-segmented` / `home-script-run`）：底面透明以与左侧浮层侧栏无缝衔接，默认使用柔和浅灰／深灰分组卡片与无实体线的四周均匀轻阴影（按钮卡片复用 `ShadowCardButtonTheme` 与 `SettingsSurfaceShadow`，微标签复用 `ShadowSm`），背景主题下自动切为半透磨砂表面；包含顶部搜索与模块自定义弹层、存储与设备条（单盘横排）、工作组横条、等高常用目录（过滤侧栏默认与已固定目录，显示父路径与 Git 分支）与刚刚处理（过滤系统临时目录）、以及标签胶囊筛选的去重收藏与标签列表／网格视图，行尾时间贴右并在悬停时原地切换为快捷操作。
 
 - 信息面板使用单页分区；标题、字段行统一复用全局 `info-section-title` / `info-field-row` / `info-field-label` / `info-field-value`，字段值右对齐，行底部使用主题细分割线。
 
@@ -90,7 +91,7 @@ feat: 优化文件夹恢复
 
 - 全局 CheckBox 使用 16px 无边框圆角色块；文本／搜索／数字输入复用 `ComponentStyles.axaml`，无边框和聚焦描边，蓝色 2px 输入光标由 `InputCaret` 统一绘制。
 - 输入框内部不单独绘制悬停或点击背景；搜索／地址输入保持透明，首页与文件列表搜索框的外层背景在悬停、点击和聚焦时均保持不变。
-- 面包屑与右侧搜索共用 `breadcrumb-bar`：透明背景、1px `ColorBorderSubtle` 浅色主题边框；单击面包屑空白处进入路径编辑，文字导航与箭头下拉保持独立。
+- 面包屑与右侧搜索共用 `breadcrumb-bar`：使用 `SurfaceElevatedBrush` 表面、无实体边框及四周均匀轻阴影 `ControlSurfaceShadow`；单击面包屑空白处进入路径编辑，文字导航与箭头下拉保持独立。
 - ComboBox 与输入框使用相同的无边框、无悬停／按下／聚焦变色样式；下拉面板与 `context-submenu-surface` 共用背景、圆角、内边距和阴影，保留阴影外边距。
 - 右键菜单、子菜单、ComboBox 下拉与工具栏弹出面板统一通过 `PopupGlass` / `popup-glass` 使用低折射、轻透明的液态玻璃，复用 `RadiusLg`；菜单 hover 与侧栏共用 `SidebarHoverBrush` / `SidebarHoverOutline`，内容层排除背景采样，原生菜单保留跨窗口边缘弹出。二级及更深菜单通过 `IsSubMenuOpen=True` 状态样式覆盖 Fluent 模板自身的实色背景、边框、圆角与内边距。菜单独立采样可见页面内容，不复用侧栏排除文件内容的背景快照；浅／深色表面底色不透明度统一约 95%，仅保留微弱透底效果，模糊半径为 8。阴影保留 12px 外边距，模糊半径为 3、偏移为 `0,2`；调整时须保证三倍模糊半径、偏移和抗锯齿余量均落在外边距内，阴影层不得被内容裁剪。
 
@@ -148,7 +149,7 @@ feat: 优化文件夹恢复
 
 - 快捷键设置复用紧凑设置字段行，Cmd 使用 `shortcut-fixed-key`，附加修饰键使用可切换的 `shortcut-modifier`，Control 直接显示文字，修饰键宽度随内容自适应；主键通过 `shortcut-binding shortcut-main-key` 点击录制，错误使用 `shortcut-error`；提示浮层复用窗口 `WindowOverlayHost`、`PopupGlass` 和全局 `shortcut-hint` / `shortcut-group-title` / `shortcut-name` / `shortcut-keys` 样式，不抢键盘焦点；命令按钮通过全局 `ShortcutTip.Command` 自动同步快捷键提示。
 
-- 排序菜单选中标记复用全局 `PathIcon.toolbar-popup-check` 与 `toolbar-popup-item.selected`，使用 Fluent Checkmark；未选中保留图标列占位，文字对齐。排序优先支持文件（默认）、文件夹和不区分，并保存偏好。
+- 排序和分组弹窗复用全局 `Border.toolbar-popup.sort-popover`（右对齐、宽 336px 紧凑面板）：顶部采用左右双列布局展示「排序方式」与「分组方式」（`Button.sort-option-item` 左对齐文字、右侧 `PathIcon.sort-option-check` Fluent Checkmark，选中态复用 `InteractionSelectedBrush` 与 `AccentBrush`），中间通过全局 `Border.segmented-control` + `Button.segment-btn.sort-segment` 提供「升序／降序」（带 Fluent `SortAsc`／`SortDesc` 图标）和「排序优先」（文件、文件夹、不区分），底部以细分隔线衔接 `Button.sort-reset-btn` 重置当前目录偏好；点选排序、方向、优先或分组时实时生效并保持弹窗打开，点击外部、按 Escape 或重置后收起。
 
 - 通用按钮使用 `FontFamilyButton` 的西文字体优先、中文苹方回退顺序，内容默认水平与垂直居中；菜单及行操作仍由对应样式显式指定对齐，不按语言添加固定像素偏移。
 - 界面常规文字统一复用 `FontWeightRegular`，侧栏、文件／网络列表及行内名称编辑器不使用细体；标题和分组保留原有中等／半粗字重。字号使用 `TypographyTokens.axaml` 的语义资源，XAML 使用动态资源，代码创建控件通过 `AppTypography.BindFontSize` 绑定；命令编辑统一使用 `FontFamilyMono`，固定图标字形和拖拽位图徽标保留几何字号。
@@ -252,9 +253,12 @@ feat: 优化文件夹恢复
 - 新建文件通过 `NewFileWriter` 先写隐藏暂存文件，优先使用独占改名发布；macOS 返回不支持独占改名时，以 `FileMode.CreateNew` 独占创建目标并复制内容，重名继续编号，不使用存在性检查后普通改名。复制失败或取消时，在关闭句柄前以 `fstat` 与路径身份比对后清理自身文件，兼容 exFAT 刷盘时 inode 变化；兼容复制期间目标可见，不承诺原子发布。
 
 - 磨砂玻璃的普通文件夹与照片封面共用 `FrostedFolderDepth` 的默认文件夹横向轮廓（约 1.27:1）、前片和圆角；照片纹理按前片实际宽高等比裁切，默认 11% 底部磨砂与细边材质独立于轮廓比例。
+- 第四种文件夹样式「PP 夹」（`FolderPhotoCoverStyle.Portfolio`）只有一套外观，空图标、网格封面与设置预览统一走 `FrostedFolderControl.RenderIconPng`（与 `--folder-preview` 同一绘制路径的静止态，暖调 Warm 配色 + 微斜透视，图标约占画布 94%）；内容卡片优先取前三张图片缩略图，没有图片取其他文件缩略图并以类型图标兜底，空文件夹显示无卡片的空夹，选中时照片封面开关不生效。网格视图悬停复用 `FrostedFolderControl.HoverMotion` 与 `CreateIconDrawOperation`：仅悬停的 PP 夹改为实时绘制（卡片按需经 `LoadPortfolioCardsAsync` 加载并缓存最近 6 个），翻盖与三卡错峰展开，绘制延后到其他格子之后以免被遮挡，收起后回到缓存位图；选中／悬停高亮沿用文件列表样式，减少动态效果时直接切换。
 
 - 文件复制、粘贴、移动和删除共用独立非模态 `FileOperationWindow`，操作复用全局 `AppButton.secondary.small`，以 24px 按钮高度换算附件比例，默认宽 617px；横条随屏幕逐帧过渡至已完成量，失败时直接显示错误与逐项结果。操作超过 800ms 才显示进度窗，等待同名确认的时间单独扣除；整批递归预检后复用现有同名弹窗，完成全部确认后才写入。
 
 - 收藏夹配置与嵌套编辑统一进入独立单栏大纲弹窗 `CollectionManagerDialog`（继承 `DialogWindow`、透明标题栏与 `SettingsStyles.axaml`），复用 `Border.collection-tree-row`、`PathIcon.collection-drag-grip`、`StackPanel.collection-row-actions` 与全局 `TextBox.inline-rename-editor.bordered`，支持树内拖拽排序／嵌套／空白区移回顶层、键盘 `Tab`／`Shift+Tab` 缩进、原地对齐行内重命名及草稿式新建，展开收起保持滚动位置不跳动；顶栏通过 `FileTagTree.BuildForToolbar` 保留自定义与置顶收藏夹，图标按 `FileTagTree.IconGeometry` 统一（有子项用文件夹、叶子项用标签）；文件右键「标签」菜单使用 `CollectionAssignmentMenu` 的无限级联标准二级菜单（无搜索框），顶部标题栏（`TagMenuHeader`）右侧统一为管理齿轮按钮，点击打开 `CollectionManagerDialog`。
 
 - 本地未加密 ZIP 的包内文件列表复用全局新建、复制、粘贴、拖放、删除确认与文件操作进度窗。普通文本和 ZIP 包内文本共用内置编辑器与右键「编辑」快速操作，Markdown 保留双栏预览。ZIP 修改后台流式写入，成功后替换原包并刷新相关页签。
+
+- 底部状态栏左侧集中展示项目数、空间／远程状态与操作提示，右侧为功能按钮区（网格缩放与后台任务按钮 `Button.status-task-button`）；后台任务入口复用合成线程横条进度条 `AnimatedProgressBar`（沿用 `AccentBrush` 到 `ProgressRingEndBrush` 及暂停／失败／完成配色），全部完成后切换为绿色「任务完成」按钮，点击展开宽 360px、采用紧凑行（`Border.file-task-row.compact`）与 `TaskPanelShadow` 的右下角任务面板，弹出收起由 `TaskPanelMotion` 以一次性位图快照在合成线程驱动。

@@ -46,7 +46,6 @@ public partial class MainWindow
         VerticalTabBarControl.GroupRenameRequested += group => _ = RenameGroupAsync(group);
         VerticalTabBarControl.GroupPresetsRequested += ShowGroupPresetsForControl;
         VerticalTabBarControl.PaneLayoutRequested += TogglePaneLayoutPopupForControl;
-        VerticalTabBarControl.TaskPanelRequested += ToggleTaskPanel;
         VerticalTabBarControl.CopilotRequested += ToggleCopilotCore;
         VerticalTabBarControl.PinStateChanged += OnVerticalTabBarPinChanged;
         VerticalTabBarControl.ExpandedWidthPreviewChanged += OnVerticalTabBarWidthPreviewChanged;

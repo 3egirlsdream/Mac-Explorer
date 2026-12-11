@@ -116,15 +116,15 @@
                             <StackPanel Orientation="Horizontal" Spacing="2">
                                 <controls:AppToggleButton x:Name="SourceMode" Classes="view-mode-toggle editor-mode" Tag="Source"
                                               ToolTip.Tip="{loc:Loc ui.308}" AutomationProperties.Name="{loc:Loc ui.308}" Click="OnMode">
-                                    <PathIcon Data="{x:Static icons:Icons.CodeEditor}" Width="13" Height="13"/>
+                                    <PathIcon Data="{x:Static icons:Icons.CodeEditor}" Width="12" Height="12"/>
                                 </controls:AppToggleButton>
                                 <controls:AppToggleButton x:Name="SplitMode" Classes="view-mode-toggle editor-mode" Tag="Split"
                                               ToolTip.Tip="{loc:Loc ui.284}" AutomationProperties.Name="{loc:Loc ui.284}" Click="OnMode">
-                                    <PathIcon Data="{x:Static icons:Icons.SplitVertical}" Width="13" Height="13"/>
+                                    <PathIcon Data="{x:Static icons:Icons.SplitVertical}" Width="12" Height="12"/>
                                 </controls:AppToggleButton>
                                 <controls:AppToggleButton x:Name="PreviewMode" Classes="view-mode-toggle editor-mode" Tag="Preview"
                                               ToolTip.Tip="{loc:Loc ui.314}" AutomationProperties.Name="{loc:Loc ui.314}" Click="OnMode">
-                                    <PathIcon Data="{x:Static icons:Icons.Preview}" Width="13" Height="13"/>
+                                    <PathIcon Data="{x:Static icons:Icons.Preview}" Width="12" Height="12"/>
                                 </controls:AppToggleButton>
                             </StackPanel>
                         </Border>

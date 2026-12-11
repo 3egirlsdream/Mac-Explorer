@@ -58,7 +58,7 @@ public partial class InfoPanelView
             var bitmap = await FileListView.GetEntryBitmapAsync(source, request.Token);
             if (bitmap != null && !request.IsCancellationRequested && ReferenceEquals(_fileIconCts, request)
                 && ReferenceEquals(_fileIconEntry, entry) && entry.IconUrl == source && PreviewFileIcon.IsVisible
-                && ViewModel is { IsInfoPanelVisible: true, SelectedEntries.Count: 1 } viewModel
+                && IsPanelActive && ViewModel is { SelectedEntries.Count: 1 } viewModel
                 && ReferenceEquals(viewModel.SelectedEntries[0], entry))
                 PreviewFileIcon.Source = bitmap; // Borrow the shared cache bitmap; this panel does not dispose it.
         }

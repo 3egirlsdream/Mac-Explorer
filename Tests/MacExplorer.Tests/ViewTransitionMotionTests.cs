@@ -1,9 +1,11 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless.XUnit;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Rendering.Composition;
+using Avalonia.VisualTree;
 using LiquidGlassAvaloniaUI;
 using MacExplorer.Controls;
 using MacExplorer.Models;
@@ -111,6 +113,75 @@ public sealed class ViewTransitionMotionTests : FileListViewModelTestBase
             toolbar.IsVisible = true;
             window.UpdateLayout();
             Assert.Equal(32d, Assert.IsType<TranslateTransform>(thumb.RenderTransform).X, 3);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void ToolbarViewModesPlaceTreeNextToListAndUseCrispEvenIcons()
+    {
+        using var theme = new FastListTestTheme();
+        using var vm = CreateViewModel(new FakeFileService("/tmp/motion-test"));
+        var toolbar = new FinderToolbar { DataContext = vm };
+        var window = new Window { Width = 960, Height = 120, Content = toolbar };
+        window.Show();
+        try
+        {
+            window.UpdateLayout();
+
+            var inlineControls = toolbar.FindControl<Grid>("ViewModeControls")!;
+            var inlineOrder = inlineControls.GetVisualDescendants()
+                .OfType<ToggleButton>()
+                .Select(b => b.Name ?? string.Empty)
+                .ToArray();
+            Assert.Equal(
+                ["GridViewToggle", "ListViewToggle", "TreeViewToggle", "ColumnViewToggle", "GalleryViewToggle"],
+                inlineOrder);
+
+            var overflowSection = toolbar.FindControl<StackPanel>("ViewModeOverflowSection")!;
+            var overflowOrder = overflowSection.GetVisualDescendants()
+                .OfType<ToggleButton>()
+                .Select(b => b.Name ?? string.Empty)
+                .ToArray();
+            Assert.Equal(
+                ["GridOverflowToggle", "ListOverflowToggle", "TreeOverflowToggle", "ColumnOverflowToggle", "GalleryOverflowToggle"],
+                overflowOrder);
+
+            var thumb = toolbar.FindControl<Border>("ViewModeSliderThumb")!;
+            var thumbTransform = Assert.IsType<TranslateTransform>(thumb.RenderTransform);
+            (ViewMode Mode, double ExpectedX)[] cases =
+            [
+                (ViewMode.Grid, 0d),
+                (ViewMode.List, 32d),
+                (ViewMode.Tree, 64d),
+                (ViewMode.Column, 96d),
+                (ViewMode.Gallery, 128d)
+            ];
+            foreach (var (mode, expectedX) in cases)
+            {
+                vm.SetViewMode(mode);
+                Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                Assert.Equal(expectedX, thumbTransform.X, 3);
+            }
+
+            foreach (var toggle in inlineControls.GetVisualDescendants().OfType<ToggleButton>())
+            {
+                Assert.True(toggle.UseLayoutRounding);
+                Assert.Null(toggle.Transitions);
+                var icon = Assert.IsType<PathIcon>(toggle.Content);
+                Assert.Equal(12d, icon.Width, 3);
+                Assert.Equal(12d, icon.Height, 3);
+            }
+
+            var newBtn = toolbar.FindControl<Button>("NewBtn")!;
+            var newIcon = Assert.Single(newBtn.GetVisualDescendants().OfType<PathIcon>());
+            var newLabel = Assert.Single(newBtn.GetVisualDescendants().OfType<TextBlock>());
+            Assert.Equal(10d, newIcon.Width, 3);
+            Assert.Equal(10d, newIcon.Height, 3);
+            Assert.True(newIcon.Width < newLabel.FontSize);
         }
         finally
         {

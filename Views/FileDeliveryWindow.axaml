@@ -33,7 +33,7 @@
                     <controls:AppButton Grid.Column="2" x:Name="UpButton" Classes="workspace-nav-button" Click="OnUp" ToolTip.Tip="{loc:Loc ui.554}" AutomationProperties.Name="{loc:Loc ui.554}">
                         <PathIcon Data="{x:Static icons:Icons.Up}"/>
                     </controls:AppButton>
-                    <views:BreadcrumbBar Grid.Column="3" x:Name="LocationBreadcrumb" Margin="4,0" VerticalAlignment="Center"/>
+                    <views:BreadcrumbBar Grid.Column="3" x:Name="LocationBreadcrumb" Margin="0" VerticalAlignment="Center"/>
                     <controls:AppButton Grid.Column="4" x:Name="ViewModeButton" Classes="workspace-nav-button" Click="OnViewMode" ToolTip.Tip="{loc:Loc ui.555}" AutomationProperties.Name="{loc:Loc ui.555}">
                         <PathIcon x:Name="ViewModeIcon" Data="{x:Static icons:Icons.Grid}"/>
                     </controls:AppButton>

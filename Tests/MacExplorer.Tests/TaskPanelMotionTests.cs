@@ -87,8 +87,23 @@ public sealed class TaskPanelMotionTests : FileListViewModelTestBase
         await reopening;
         Assert.True(panel.IsVisible);
         Assert.True(panel.IsHitTestVisible);
+        Assert.Equal(1, panel.Opacity);
         Assert.Equal(rows, panel.GetVisualDescendants().OfType<Border>().Where(row => row.Classes.Contains("file-task-row")));
-        Assert.InRange(panel.Width, 280, Math.Min(560, width - 32));
+        Assert.All(rows, row => Assert.Contains("compact", row.Classes));
+        Assert.True(window.FindControl<Button>("ClearCompletedButton")!.IsVisible);
+        Assert.InRange(panel.Width, 280, Math.Min(360, width - 32));
+        Assert.Equal(Avalonia.Layout.HorizontalAlignment.Right, panel.HorizontalAlignment);
+        Assert.Equal(Avalonia.Layout.VerticalAlignment.Bottom, panel.VerticalAlignment);
+
+        // Mid-flight reversal settles cleanly without getting stuck.
+        var closingAgain = Slide(window, false);
+        var reopenMidFlight = Slide(window, true);
+        await PumpUntilAsync(() => closingAgain.IsCompleted && reopenMidFlight.IsCompleted);
+        await closingAgain;
+        await reopenMidFlight;
+        Assert.True(panel.IsVisible);
+        Assert.True(panel.IsHitTestVisible);
+        Assert.Equal(1, panel.Opacity);
     }
 
     private static FieldInfo Field(string name) => typeof(MainWindow).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!;

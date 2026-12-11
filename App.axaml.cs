@@ -69,7 +69,7 @@ public partial class App : Application
         {
             Directory.CreateDirectory(RuntimePaths.LogDirectory);
             File.AppendAllText(logPath,
-                $"[{DateTime.Now:HH:mm:ss.fff}] UI Thread Exception: {e.Exception}\n\n");
+                $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] UI Thread Exception: {e.Exception}\n\n");
         }
         catch { }
         e.Handled = true;
@@ -95,6 +95,16 @@ public partial class App : Application
         MainWindow? mainWindow = null;
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
+            if (desktop.Args is { Length: > 0 } args &&
+                Array.Exists(args, static a => string.Equals(a, "--folder-preview", StringComparison.OrdinalIgnoreCase)))
+            {
+                _desktop = desktop;
+                desktop.ShutdownMode = ShutdownMode.OnMainWindowClose;
+                desktop.MainWindow = new FrostedFolderPreviewWindow();
+                base.OnFrameworkInitializationCompleted();
+                return;
+            }
+
             _desktop = desktop;
             desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
             var startupPath = RuntimePaths.TestRoot
@@ -232,6 +242,11 @@ public partial class App : Application
             var smokeWindow = mainWindow;
             DispatcherTimer.RunOnce(() => _ = Tools.Testing.GalleryPreviewSmoke.RunAsync(smokeWindow), TimeSpan.FromSeconds(1));
         }
+        if (RuntimePaths.TestRoot != null && Environment.GetEnvironmentVariable("MACEXPLORER_COLUMNS_SMOKE") == "1" && mainWindow != null)
+        {
+            var smokeWindow = mainWindow;
+            DispatcherTimer.RunOnce(() => _ = Tools.Testing.MillerColumnsSmoke.RunAsync(smokeWindow), TimeSpan.FromSeconds(1));
+        }
         if (RuntimePaths.TestRoot != null && Environment.GetEnvironmentVariable("MACEXPLORER_GROUP_PRESETS_SMOKE") == "1" && mainWindow != null)
         {
             var smokeWindow = mainWindow;
@@ -343,13 +358,11 @@ public partial class App : Application
 
     private static void ShowAbout()
     {
-        var owner = LocalSendOwner();
-        if (owner is MainWindow mainWindow) mainWindow.ShowAbout();
-        else
+        var owner = LocalSendOwner() ?? ShowMainWindow();
+        if (owner is MainWindow mainWindow)
         {
-            var dialog = new SettingsDialog();
-            dialog.ShowAbout();
-            dialog.Show();
+            mainWindow.ShowAndActivate();
+            mainWindow.ShowAbout();
         }
     }
 
@@ -896,7 +909,14 @@ public partial class App : Application
             return viewModel;
         });
         services.AddScoped<MainWindowViewModel>();
-        services.AddLogging(builder => { builder.AddDebug(); builder.SetMinimumLevel(LogLevel.Debug); });
+        services.AddLogging(builder =>
+        {
+            builder.AddDebug();
+            var fileLogger = new AppFileLoggerProvider(RuntimePaths.LogDirectory, LogLevel.Information);
+            fileLogger.AttachTraceErrorListener();
+            builder.AddProvider(fileLogger);
+            builder.SetMinimumLevel(LogLevel.Debug);
+        });
         return services.BuildServiceProvider();
     }
 }

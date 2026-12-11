@@ -88,6 +88,12 @@
         <Style Selector="Border#RootLayout">
             <Setter Property="Background" Value="{DynamicResource WorkspaceContentBrush}"/>
         </Style>
+        <Style Selector="Grid#PaneLayoutHost">
+            <Setter Property="Margin" Value="8,8,8,0"/>
+        </Style>
+        <Style Selector="Grid#PaneLayoutHost.split">
+            <Setter Property="Margin" Value="8"/>
+        </Style>
         <Style Selector="controls|ChromiumTabStripSurface">
             <Setter Property="ShadowColor" Value="{DynamicResource ActiveTabShadowColor}"/>
             <Setter Property="Fill" Value="{DynamicResource WorkspaceTabBrush}"/>
@@ -104,9 +110,9 @@
 
     <controls:AppWindow.TitleBarContent>
         <!-- Browser-style tabs share the native traffic-light row. -->
-        <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto"
+        <Grid ColumnDefinitions="*,Auto,Auto,Auto"
               chrome:WindowDecorationProperties.ElementRole="TitleBar">
-            <Border x:Name="TitleBarDragArea" Grid.ColumnSpan="5" Background="Transparent"
+            <Border x:Name="TitleBarDragArea" Grid.ColumnSpan="4" Background="Transparent"
                     PointerPressed="OnTitleBarBlankPointerPressed"/>
             <Grid x:Name="TabStripAvailableArea" Grid.Column="0">
                 <Grid x:Name="TabStripContent" ColumnDefinitions="*,Auto" HorizontalAlignment="Left">
@@ -167,7 +173,7 @@
                                                     Click="CloseTab"
                                                     controls:ShortcutTip.Command="tab.close"
                                                     AutomationProperties.Name="{loc:Loc ui.043}">
-                                                <PathIcon Data="{x:Static icons:Icons.Close}" Width="9" Height="9"/>
+                                                <PathIcon Data="{x:Static icons:Icons.Close}" Width="10" Height="10"/>
                                             </controls:AppButton>
                                         </Grid>
                                     </Grid>
@@ -195,12 +201,7 @@
                             AutomationProperties.Name="{loc:Loc ui.071}">
                         <PathIcon Data="{x:Static icons:Icons.SplitVertical}"/>
                     </controls:AppButton>
-                    <controls:AppButton Grid.Column="3" x:Name="TaskButton" IsVisible="False"
-                            Classes="title-nav-button"
-                            Click="ToggleTaskPanel">
-                        <controls:AnimatedProgressRing x:Name="TaskProgressRing"/>
-                    </controls:AppButton>
-                    <controls:AppButton Grid.Column="4" x:Name="CopilotStatusButton" IsVisible="False" Classes="title-nav-button"
+                    <controls:AppButton Grid.Column="3" x:Name="CopilotStatusButton" IsVisible="False" Classes="title-nav-button"
                             Click="ToggleCopilot"
                             ToolTip.Tip="Copilot" AutomationProperties.Name="{loc:Loc ui.060}">
                         <PathIcon Data="{x:Static icons:Icons.Copilot}"/>
@@ -219,7 +220,7 @@
                      Paint this band once so stacked translucent fills cannot create a dark seam. -->
                 <Border x:Name="TabContentJoin" Height="8" VerticalAlignment="Top"
                         Background="{DynamicResource WorkspaceTabBrush}" IsHitTestVisible="False"/>
-                <Grid Margin="8">
+                <Grid x:Name="PaneLayoutHost">
                     <controls:WorkspacePaneGrid x:Name="PaneLayoutRoot"/>
                 </Grid>
             </Grid>
@@ -324,13 +325,18 @@
             HorizontalAlignment="Right" VerticalAlignment="Bottom"
             Width="440" Height="570" Margin="0,0,12,46"
             Background="{DynamicResource SurfaceBrush}"
-            BorderBrush="{DynamicResource ColorBorderSubtle}" BorderThickness="1"
-            CornerRadius="{DynamicResource RadiusLg}" BoxShadow="{DynamicResource WindowShadow}">
+            BorderBrush="Transparent" BorderThickness="0"
+            CornerRadius="{DynamicResource RadiusLg}" BoxShadow="{DynamicResource WindowShadow}"
+            ClipToBounds="False">
         <Grid ColumnDefinitions="Auto,*">
           <Border x:Name="CopilotHistoryPane" IsVisible="False" Grid.Column="0"
-                  Width="224" Background="{DynamicResource SurfaceMutedBrush}"
-                  BorderBrush="{DynamicResource ColorBorderSubtle}" BorderThickness="0,0,1,0"
-                  CornerRadius="{DynamicResource RadiusLg}" Padding="12,14,10,12">
+                  Width="224" Margin="8,8,0,8"
+                  Background="{DynamicResource SurfaceMutedBrush}"
+                  BorderBrush="Transparent" BorderThickness="0"
+                  CornerRadius="{DynamicResource RadiusLg}"
+                  BoxShadow="{DynamicResource SettingsSurfaceShadow}"
+                  ClipToBounds="False"
+                  Padding="12,14,10,12">
             <Grid RowDefinitions="Auto,*">
               <TextBlock Text="{loc:Loc ui.045}" FontSize="{DynamicResource FontSizeLabel}" FontWeight="{StaticResource FontWeightSemibold}"
                          Foreground="{DynamicResource TextSecondaryBrush}" Margin="6,0,0,12"/>
@@ -343,7 +349,7 @@
           <Grid Grid.Column="1" RowDefinitions="Auto,*,Auto,Auto,Auto" Margin="14,12,14,14">
             <Grid ColumnDefinitions="*,Auto,Auto,Auto" Margin="2,0,0,12">
                 <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
-                    <PathIcon Data="{x:Static icons:Icons.Copilot}" Width="17" Height="17"
+                    <PathIcon Data="{x:Static icons:Icons.Copilot}" Width="16" Height="16"
                               Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
                     <TextBlock Text="Copilot" FontWeight="{StaticResource FontWeightSemibold}" VerticalAlignment="Center"/>
                 </StackPanel>
@@ -357,7 +363,7 @@
                 <controls:AppButton Grid.Column="3" Classes="ghost compact copilot-close"
                         Click="ToggleCopilot" ToolTip.Tip="{loc:Loc ui.042}"
                         AutomationProperties.Name="{loc:Loc ui.042}">
-                    <PathIcon Data="{x:Static icons:Icons.Close}" Width="11" Height="11"/>
+                    <PathIcon Data="{x:Static icons:Icons.Close}" Width="12" Height="12"/>
                 </controls:AppButton>
             </Grid>
             <ScrollViewer Grid.Row="1" x:Name="CopilotTranscriptScroll"
@@ -386,7 +392,7 @@
                     ToolTip.Tip="{loc:Loc ui.053}">
                 <StackPanel Spacing="3">
                     <StackPanel x:Name="CopilotAttachmentEmptyHint" Orientation="Horizontal" Spacing="5">
-                        <PathIcon Data="{x:Static icons:Icons.File}" Width="13" Height="13"
+                        <PathIcon Data="{x:Static icons:Icons.File}" Width="12" Height="12"
                                   Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
                         <TextBlock Text="{loc:Loc ui.062}" VerticalAlignment="Center"
                                    Foreground="{DynamicResource TextMutedBrush}" FontSize="{DynamicResource FontSizeCaption}"/>
@@ -422,53 +428,67 @@
           </Grid>
         </Grid>
     </Border>
-    <!-- Task overlay panel — bottom-right overlay (before DialogHost so dialogs paint above it) -->
+    <!-- Task overlay panel — compact bottom-right popover above the status bar -->
     <Border x:Name="TaskOverlayPanel"
             IsVisible="False"
             glass:LiquidGlassBackdrop.IsExcludedFromCapture="True"
             HorizontalAlignment="Right" VerticalAlignment="Bottom"
-            Width="560" MaxHeight="420"
-            Margin="0,0,10,42">
-        <!-- Outer Grid with margin to make room for shadow (same pattern as ContextMenu template) -->
-        <Grid Margin="12">
-            <!-- Shadow layer — full-size, not clipped -->
+            Width="360" MaxHeight="340"
+            Margin="0,0,6,34">
+        <!-- Outer Grid with margin to make room for the popover shadow -->
+        <Grid Margin="10">
+            <!-- Shadow layer — lightweight popover shadow, full-size, not clipped -->
             <Border Background="{DynamicResource GlassMenuBg}"
-                    CornerRadius="12"
-                    BoxShadow="{DynamicResource WindowShadow}"/>
-            <!-- Content layer — clipped for rounded corners -->
+                    CornerRadius="{DynamicResource RadiusLg}"
+                    BoxShadow="{DynamicResource TaskPanelShadow}"/>
+            <!-- Content layer — clipped for rounded corners without solid outer border -->
             <Border Background="{DynamicResource GlassMenuBg}"
-                    CornerRadius="12"
+                    BorderBrush="Transparent"
+                    BorderThickness="0"
+                    CornerRadius="{DynamicResource RadiusLg}"
                     ClipToBounds="True">
                 <Grid RowDefinitions="Auto,*">
-                    <Border Grid.Row="0" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1"
-                            Padding="16,7,12,7">
+                    <Border Grid.Row="0" BorderBrush="{DynamicResource WorkspaceDividerBrush}" BorderThickness="0,0,0,1"
+                            Padding="12,7,8,7">
                         <Border.ContextMenu>
                             <ContextMenu>
                                 <MenuItem x:Name="CancelAllTasksMenuItem" Header="{loc:Loc tasks.literal.010}" Click="ClearAllPanelTasks"/>
                                 <MenuItem x:Name="ClearFinishedTasksMenuItem" Header="{loc:Loc ui.069}" Click="ClearCompletedPanel"/>
                             </ContextMenu>
                         </Border.ContextMenu>
-                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
+                        <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
                             <TextBlock x:Name="TaskPanelTitle" Text="{loc:Loc tasks.transfers}"
-                                       FontSize="{DynamicResource FontSizeHeading}" FontWeight="{StaticResource FontWeightSemibold}"
+                                       FontSize="{DynamicResource FontSizeBody}" FontWeight="{StaticResource FontWeightSemibold}"
                                        Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                             <TextBlock Grid.Column="1" x:Name="TaskRunningCountText" Classes="task-meta"
+                                       FontSize="{DynamicResource FontSizeCaption}"
                                        TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                            <controls:AppButton Grid.Column="2" x:Name="ClosePanelButton" Classes="icon-action"
+                            <controls:AppButton Grid.Column="2" x:Name="ClearCompletedButton"
+                                    Classes="ghost small task-panel-clear"
+                                    Content="{loc:Loc tasks.clear_finished_short}"
+                                    ToolTip.Tip="{loc:Loc ui.069}"
+                                    AutomationProperties.Name="{loc:Loc ui.069}"
+                                    IsVisible="False"
+                                    Click="ClearCompletedPanel"/>
+                            <controls:AppButton Grid.Column="3" x:Name="ClosePanelButton" Classes="ghost icon-action small"
                                     ToolTip.Tip="{loc:Loc tasks.collapse}" AutomationProperties.Name="{loc:Loc tasks.collapse}"
                                     Click="CloseTaskPanel">
-                                <PathIcon Data="{x:Static icons:Icons.ChevronDown}" Width="14" Height="14"/>
+                                <PathIcon Data="{x:Static icons:Icons.ChevronDown}" Width="12" Height="12"/>
                             </controls:AppButton>
                         </Grid>
                     </Border>
                     <ScrollViewer Grid.Row="1" x:Name="TaskListScrollViewer" HorizontalScrollBarVisibility="Disabled"
-                                  VerticalScrollBarVisibility="Auto" MaxHeight="360">
+                                  VerticalScrollBarVisibility="Auto" MaxHeight="284">
                         <StackPanel x:Name="TaskItemsPanel"/>
                     </ScrollViewer>
                 </Grid>
             </Border>
-	        </Grid>
-	    </Border>
+        </Grid>
+    </Border>
+    <!-- Compositor snapshot host for high-FPS bottom-right task panel emergence -->
+    <Border x:Name="TaskPanelMotionHost"
+            IsHitTestVisible="False"
+            glass:LiquidGlassBackdrop.IsExcludedFromCapture="True"/>
 	    <!-- App-wide quick search. It stays above content but below actual modal dialogs. -->
 	    <!-- Overlays paint above the sidebar glass; exclude them from its backdrop capture,
 	         otherwise the frame after they close replays their content inside the pane. -->
@@ -489,7 +509,7 @@
 	                <Grid ColumnDefinitions="Auto,*,Auto,Auto" Margin="2,0,2,11">
 	                    <Border Grid.Column="0" Width="28" Height="28" CornerRadius="8"
 	                            Background="{DynamicResource InteractionSelectedBrush}">
-	                        <PathIcon Data="{x:Static icons:Icons.Search}" Width="15" Height="15"
+	                        <PathIcon Data="{x:Static icons:Icons.Search}" Width="16" Height="16"
 	                                  Foreground="{DynamicResource AccentBrush}"
 	                                  HorizontalAlignment="Center" VerticalAlignment="Center"/>
 	                    </Border>
@@ -510,7 +530,9 @@
 	                </Grid>
 	                <Border Grid.Row="1" CornerRadius="10" Padding="10,7"
 	                        Background="{DynamicResource SurfaceElevatedBrush}"
-	                        BorderBrush="{DynamicResource ColorBorderSubtle}" BorderThickness="1">
+	                        BorderBrush="Transparent" BorderThickness="0"
+	                        BoxShadow="{DynamicResource SettingsSurfaceShadow}"
+	                        ClipToBounds="False">
 	                    <Grid ColumnDefinitions="Auto,*">
 	                        <PathIcon Grid.Column="0" Data="{x:Static icons:Icons.Search}" Width="16" Height="16"
 	                                  Margin="1,0,9,0" VerticalAlignment="Center"
@@ -564,12 +586,15 @@
                         </ListBox>
                     </Grid>
                     <Border Grid.Column="1" x:Name="GlobalSearchPreviewPanel"
-                            CornerRadius="{DynamicResource RadiusLg}" Padding="10"
+                            CornerRadius="{DynamicResource RadiusLg}"
                             Background="{DynamicResource SurfaceElevatedBrush}"
-                            BorderBrush="{DynamicResource ColorBorderSubtle}" BorderThickness="1"
-                            ClipToBounds="True">
-                        <ContentControl x:Name="GlobalSearchPreviewHost" Height="240"
-                                        HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+                            BorderBrush="Transparent" BorderThickness="0"
+                            BoxShadow="{DynamicResource SettingsSurfaceShadow}"
+                            ClipToBounds="False">
+                        <Border CornerRadius="{DynamicResource RadiusLg}" Padding="10" ClipToBounds="True">
+                            <ContentControl x:Name="GlobalSearchPreviewHost" Height="240"
+                                            HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+                        </Border>
                     </Border>
                 </Grid>
 	                <Grid Grid.Row="3" ColumnDefinitions="*,Auto" Margin="2,7,2,0">

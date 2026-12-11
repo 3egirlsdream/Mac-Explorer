@@ -11,6 +11,7 @@ using Avalonia.Threading;
 using MacExplorer.Models;
 using MacExplorer.Services;
 using MacExplorer.Services.Impl;
+using MacExplorer.Views;
 using MacExplorer.Views.Dialogs;
 using Xunit;
 using MacExplorer.Controls;
@@ -74,15 +75,11 @@ public sealed class AppUpdateTests
         };
         using var settingsServices = new SettingsTestServices(settings);
         // Exercise the real general-settings page without starting plugins and account services.
-        dialog.Opened -= (EventHandler)Delegate.CreateDelegate(typeof(EventHandler), dialog, "OnOpened");
-        typeof(SettingsDialog).GetMethod("LoadSettings", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
-            .Invoke(dialog, null);
-        typeof(SettingsDialog).GetField("_initializing", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
-            .SetValue(dialog, false);
+        dialog.View.PrepareForDisplay();
         dialog.Show();
         try
         {
-            SelectPage(dialog, "send");
+            SelectPage(dialog, "integrations");
             SelectPage(dialog, "openwith");
             Dispatcher.UIThread.RunJobs();
             SelectPage(dialog, "about");
@@ -92,10 +89,10 @@ public sealed class AppUpdateTests
                 new() { BundleId = BuiltInOpenWithActions.RevealInFinderBundleId, Label = "在 Finder 中显示", IsTopLevel = true },
                 new() { BundleId = "custom", Label = "我的应用", IsTopLevel = false }
             };
-            typeof(SettingsDialog).GetField("_openWithApps", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
-                .SetValue(dialog, configured);
-            typeof(SettingsDialog).GetMethod("RefreshLanguage", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
-                .Invoke(dialog, null);
+            typeof(SettingsView).GetField("_openWithApps", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                .SetValue(dialog.View, configured);
+            typeof(SettingsView).GetMethod("RefreshLanguage", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                .Invoke(dialog.View, null);
             var combo = dialog.FindControl<ComboBox>("LanguageCombo")!;
             Assert.Equal(new[] { "system" }.Concat(language.AvailableLanguages.Select(x => x.Id)),
                 combo.Items.OfType<ComboBoxItem>().Select(x => (string)x.Tag!));
@@ -319,22 +316,23 @@ public sealed class AppUpdateTests
         Avalonia.Application.Current!.Styles.Insert(0, theme);
         var tabs = dialog.FindControl<TabControl>("SettingsTabs")!;
         var pages = tabs.Items.OfType<LazyTabItem>().ToArray();
-        Assert.Equal(12, pages.Length);
+        Assert.Equal(11, pages.Length);
+        Assert.Equal("about", pages[^1].PageKey);
         Assert.All(pages, page => Assert.False(page.IsContentLoaded));
         Assert.Null(dialog.FindControl<ContentControl>("ShortcutSettingsHost"));
         dialog.Show();
         try
         {
             Assert.Equal("general", Assert.Single(pages.Where(p => p.IsContentLoaded)).PageKey);
-            SelectPage(dialog, "send");
+            SelectPage(dialog, "integrations");
             var draft = dialog.FindControl<TextBox>("LocalSendAliasBox")!;
             draft.Text = "unfinished alias";
             SelectPage(dialog, "general");
-            SelectPage(dialog, "send");
+            SelectPage(dialog, "integrations");
             Assert.Same(draft, dialog.FindControl<TextBox>("LocalSendAliasBox"));
             Assert.Equal("unfinished alias", draft.Text);
             Assert.Equal(2, pages.Count(p => p.IsContentLoaded));
-            Assert.False(pages.Single(p => p.PageKey == "plugins").IsContentLoaded);
+            Assert.False(pages.Single(p => p.PageKey == "openwith").IsContentLoaded);
             Assert.False(pages.Single(p => p.PageKey == "shortcuts").IsContentLoaded);
             dialog.UpdateLayout();
             var body = Assert.IsAssignableFrom<Control>(tabs.SelectedContent);
@@ -369,7 +367,7 @@ public sealed class AppUpdateTests
         try
         {
             Assert.Equal(0, checks);
-            SelectPage(dialog, "version-control");
+            SelectPage(dialog, "integrations");
             var status = dialog.FindControl<TextBlock>("GitAvailabilityStatus")!;
             var hint = dialog.FindControl<TextBlock>("GitInstallHint")!;
             var button = dialog.FindControl<Button>("CheckGitButton")!;
@@ -468,7 +466,8 @@ public sealed class AppUpdateTests
 
     private static void SelectPage(SettingsDialog dialog, string key) =>
         dialog.FindControl<TabControl>("SettingsTabs")!.SelectedItem =
-            dialog.FindControl<TabControl>("SettingsTabs")!.Items.OfType<LazyTabItem>().Single(p => p.PageKey == key);
+            dialog.FindControl<TabControl>("SettingsTabs")!.Items.OfType<LazyTabItem>()
+                .Single(p => p.PageKey == SettingsView.NormalizePageKey(key));
 
     private sealed class SettingsTestServices : IDisposable
     {
@@ -587,8 +586,10 @@ public sealed class AppUpdateTests
             var status = dialog.FindControl<TextBlock>("DefaultManagerStatus")!;
             Assert.True(toggle.IsChecked);
             Assert.Equal(language.Get("settings.default_manager.pending"), status.Text);
+            SelectPage(dialog, "files");
             var concurrency = dialog.FindControl<NumericUpDown>("FileTaskConcurrencyInput")!;
             concurrency.Value = 3;
+            SelectPage(dialog, "general");
             void Activate() => typeof(WindowBase).GetMethod("HandleActivated",
                 System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(dialog, null);
             defaults.Status = new(false, true);

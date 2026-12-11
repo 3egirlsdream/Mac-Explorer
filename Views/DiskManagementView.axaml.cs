@@ -96,6 +96,7 @@ public partial class DiskManagementView : UserControl, IDisposable
     private void OnVolumesChanged() => Dispatcher.UIThread.Post(() => { if (_listening) _ = RefreshAsync(showProgress: false); });
     private void OnLanguageChanged() => Dispatcher.UIThread.Post(ViewModel.RefreshLanguage);
     internal Task RefreshAsync(bool showProgress = true) => ViewModel.RefreshAsync(showProgress);
+    private async void OnRefreshClick(object? sender, RoutedEventArgs e) => await RefreshAsync(showProgress: true);
 
     private void OnDiskSelected(object? sender, SelectionChangedEventArgs e)
     {
@@ -134,8 +135,9 @@ public partial class DiskManagementView : UserControl, IDisposable
     {
         var compact = Bounds.Width < 720;
         if (compact != _compact) { _compact = compact; _showDetail = false; }
-        DiskLayout.ColumnDefinitions[0].Width = new GridLength(compact ? 1 : 220, compact ? GridUnitType.Star : GridUnitType.Pixel);
+        DiskLayout.ColumnDefinitions[0].Width = new GridLength(compact ? 1 : 232, compact ? GridUnitType.Star : GridUnitType.Pixel);
         DiskLayout.ColumnDefinitions[1].Width = new GridLength(compact ? 0 : 1, compact ? GridUnitType.Pixel : GridUnitType.Star);
+        DiskListPane.Margin = compact ? new Thickness(12) : new Thickness(12, 12, 8, 12);
         Grid.SetColumn(DiskDetailPane, compact ? 0 : 1);
         DiskListPane.IsVisible = !compact || !_showDetail;
         DiskDetailPane.IsVisible = !compact || _showDetail;

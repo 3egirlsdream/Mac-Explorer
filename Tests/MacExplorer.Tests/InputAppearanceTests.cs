@@ -107,7 +107,8 @@ public sealed class InputAppearanceTests
             var surface = home.FindControl<Border>("HomeSearchContainer")!;
             var border = input.GetVisualDescendants().OfType<Border>().Single(x => x.Name == "PART_BorderElement");
             Assert.Equal(38, surface.Height);
-            Assert.Equal(new Thickness(1), surface.BorderThickness);
+            Assert.Equal(new Thickness(0), surface.BorderThickness);
+            Assert.True(surface.BoxShadow.Count > 0);
             var resting = surface.Background;
             Assert.NotNull(resting);
 
@@ -260,11 +261,13 @@ public sealed class InputAppearanceViewModelTests : FileListViewModelTestBase
             var border = input.GetVisualDescendants().OfType<Border>().Single(x => x.Name == "PART_BorderElement");
             var resting = surface.Background;
             var breadcrumb = Assert.IsType<Border>(workspace.FindControl<BreadcrumbBar>("BreadcrumbControl")!.Content);
-            Assert.Equal(Colors.Transparent, ((ISolidColorBrush)resting!).Color);
-            Assert.Equal(new Thickness(1), surface.BorderThickness);
+            Assert.NotNull(resting);
+            Assert.Equal(new Thickness(0), surface.BorderThickness);
+            Assert.True(surface.BoxShadow.Count > 0);
             Assert.Equal(surface.Background, breadcrumb.Background);
             Assert.Equal(surface.BorderThickness, breadcrumb.BorderThickness);
             Assert.Equal(surface.BorderBrush, breadcrumb.BorderBrush);
+            Assert.Equal(surface.BoxShadow, breadcrumb.BoxShadow);
             var point = input.TranslatePoint(new Point(20, 15), window)!.Value;
             window.MouseMove(point);
             Assert.Equal(resting, surface.Background);

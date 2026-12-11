@@ -115,27 +115,34 @@
         <Setter Property="Height" Value="38"/>
         <Setter Property="CornerRadius" Value="{StaticResource RadiusLg}"/>
         <Setter Property="Background" Value="{DynamicResource HomeCardBrush}"/>
-        <Setter Property="BorderBrush" Value="{DynamicResource HomeCardBorderBrush}"/>
-        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="BoxShadow" Value="{DynamicResource SettingsSurfaceShadow}"/>
+        <Setter Property="ClipToBounds" Value="False"/>
     </Style>
 
     <Style Selector="Border.home-kbd-badge">
         <Setter Property="Background" Value="{DynamicResource HomeKbdBgBrush}"/>
-        <Setter Property="BorderBrush" Value="{DynamicResource HomeKbdBorderBrush}"/>
-        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
         <Setter Property="CornerRadius" Value="5"/>
         <Setter Property="Padding" Value="6,2"/>
         <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="BoxShadow" Value="{DynamicResource ShadowSm}"/>
+        <Setter Property="ClipToBounds" Value="False"/>
     </Style>
 
     <Style Selector="Border.home-card-surface">
         <Setter Property="Background" Value="{DynamicResource HomeCardBrush}"/>
-        <Setter Property="BorderBrush" Value="{DynamicResource HomeCardBorderBrush}"/>
-        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
         <Setter Property="CornerRadius" Value="{StaticResource RadiusLg}"/>
+        <Setter Property="BoxShadow" Value="{DynamicResource SettingsSurfaceShadow}"/>
+        <Setter Property="ClipToBounds" Value="False"/>
     </Style>
     <Style Selector="Border.home-card-surface.drop-target">
         <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+        <Setter Property="BorderThickness" Value="1"/>
     </Style>
 
     <Style Selector="Border.home-card-toolbar">
@@ -154,8 +161,10 @@
         <Setter Property="Height" Value="30"/>
         <Setter Property="CornerRadius" Value="8"/>
         <Setter Property="Background" Value="{DynamicResource HomeCardSubtleBrush}"/>
-        <Setter Property="BorderBrush" Value="{DynamicResource HomeCardDividerBrush}"/>
-        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="BoxShadow" Value="{DynamicResource ShadowSm}"/>
+        <Setter Property="ClipToBounds" Value="False"/>
     </Style>
 
     <Style Selector="Border.home-preset-icon-box">
@@ -163,8 +172,10 @@
         <Setter Property="Height" Value="28"/>
         <Setter Property="CornerRadius" Value="7"/>
         <Setter Property="Background" Value="{DynamicResource HomeCardSubtleBrush}"/>
-        <Setter Property="BorderBrush" Value="{DynamicResource HomeCardDividerBrush}"/>
-        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="BoxShadow" Value="{DynamicResource ShadowSm}"/>
+        <Setter Property="ClipToBounds" Value="False"/>
     </Style>
 
     <Style Selector="Border.home-disk-meter-track">
@@ -186,28 +197,34 @@
 
     <Style Selector="Border.home-mini-segmented">
         <Setter Property="Background" Value="{DynamicResource HomeMiniSegBgBrush}"/>
-        <Setter Property="BorderBrush" Value="{DynamicResource HomeCardBorderBrush}"/>
-        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
         <Setter Property="CornerRadius" Value="7"/>
         <Setter Property="Padding" Value="2"/>
+        <Setter Property="BoxShadow" Value="{DynamicResource ShadowSm}"/>
+        <Setter Property="ClipToBounds" Value="False"/>
     </Style>
 
     <Style Selector="Border.home-git-pill">
         <Setter Property="Background" Value="{DynamicResource HomeCardSubtleBrush}"/>
-        <Setter Property="BorderBrush" Value="{DynamicResource HomeCardDividerBrush}"/>
-        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
         <Setter Property="CornerRadius" Value="4"/>
         <Setter Property="Padding" Value="5,1"/>
         <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="BoxShadow" Value="{DynamicResource ShadowSm}"/>
+        <Setter Property="ClipToBounds" Value="False"/>
     </Style>
 
     <Style Selector="Border.home-item-tag-chip">
         <Setter Property="Background" Value="{DynamicResource HomeCardSubtleBrush}"/>
-        <Setter Property="BorderBrush" Value="{DynamicResource HomeCardDividerBrush}"/>
-        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
         <Setter Property="CornerRadius" Value="{StaticResource RadiusFull}"/>
         <Setter Property="Padding" Value="6,1"/>
         <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="BoxShadow" Value="{DynamicResource ShadowSm}"/>
+        <Setter Property="ClipToBounds" Value="False"/>
     </Style>
 
     <!-- Flush right-aligned timestamps that swap cleanly into quick actions on hover -->

@@ -246,7 +246,7 @@ public sealed class NetworkNavigationTests : FileListViewModelTestBase, IDisposa
     [AvaloniaTheory(Explicit = true)]
     [InlineData(640)]
     [InlineData(1200)]
-    public async Task NetworkUsesNavigationRefreshAndConnectionIconBesideBreadcrumb(int width)
+    public async Task NetworkHidesWorkspaceNavigationBarAndUsesBuiltInHeaderActions(int width)
     {
         using var theme = new FastListTestTheme();
         var previous = App.Services;
@@ -262,22 +262,19 @@ public sealed class NetworkNavigationTests : FileListViewModelTestBase, IDisposa
         try
         {
             window.Show(); window.UpdateLayout(); Dispatcher.UIThread.RunJobs();
-            var connect = workspace.FindControl<Button>("ConnectServerButton")!;
-            var breadcrumb = workspace.FindControl<BreadcrumbBar>("BreadcrumbControl")!;
+            Assert.False(workspace.FindControl<Border>("ToolbarMaterialHost")!.IsVisible);
+            Assert.False(workspace.FindControl<Grid>("NavigationRow")!.IsVisible);
+            var network = Assert.IsType<NetworkView>(workspace.FindControl<ContentControl>("NetworkViewHost")!.Content);
+            var connect = network.FindControl<Button>("ConnectServerButton")!;
+            var refresh = network.FindControl<Button>("NetworkRefreshButton")!;
             Assert.True(connect.IsEffectivelyVisible);
-            Assert.IsType<PathIcon>(connect.Content);
+            Assert.True(refresh.IsEffectivelyVisible);
             Assert.Equal(LocalizationText.Get("network.connect"), Avalonia.Automation.AutomationProperties.GetName(connect));
             Assert.Equal(LocalizationText.Get("network.connect"), ToolTip.GetTip(connect));
             Assert.True(connect.Focus());
             var connectPoint = connect.TranslatePoint(default, window)!.Value;
-            var breadcrumbPoint = breadcrumb.TranslatePoint(default, window)!.Value;
-            Assert.True(connectPoint.X >= breadcrumbPoint.X + breadcrumb.Bounds.Width);
-            Assert.InRange(Math.Abs(breadcrumbPoint.Y + breadcrumb.Bounds.Height / 2 - connectPoint.Y - connect.Bounds.Height / 2), 0, 1);
             Assert.True(connectPoint.X + connect.Bounds.Width <= window.ClientSize.Width);
-            var network = Assert.IsType<NetworkView>(workspace.FindControl<ContentControl>("NetworkViewHost")!.Content);
-            Assert.DoesNotContain(network.GetVisualDescendants().OfType<Button>(), button => button.Content is string);
             var reads = files.EnumerateDirectoryCallCount;
-            var refresh = workspace.FindControl<Button>("RefreshButton")!;
             var point = refresh.TranslatePoint(new Point(refresh.Bounds.Width / 2, refresh.Bounds.Height / 2), window)!.Value;
             window.MouseDown(point, MouseButton.Left); window.MouseUp(point, MouseButton.Left);
             Dispatcher.UIThread.RunJobs();
@@ -287,7 +284,8 @@ public sealed class NetworkNavigationTests : FileListViewModelTestBase, IDisposa
             Assert.Equal(reads, files.EnumerateDirectoryCallCount);
             await vm.NavigateToAsync(files.HomeDirectory);
             Dispatcher.UIThread.RunJobs();
-            Assert.False(connect.IsVisible);
+            Assert.True(workspace.FindControl<Border>("ToolbarMaterialHost")!.IsVisible);
+            Assert.True(workspace.FindControl<Grid>("NavigationRow")!.IsVisible);
         }
         finally
         {

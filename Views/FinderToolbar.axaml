@@ -9,8 +9,14 @@
 
     <UserControl.Styles>
         <Style Selector="PathIcon.toolbar-icon">
-            <Setter Property="Width" Value="13"/>
-            <Setter Property="Height" Value="13"/>
+            <Setter Property="Width" Value="12"/>
+            <Setter Property="Height" Value="12"/>
+        </Style>
+
+        <Style Selector="PathIcon.toolbar-icon.new-btn-icon">
+            <Setter Property="Width" Value="10"/>
+            <Setter Property="Height" Value="10"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
         </Style>
 
         <Style Selector="Image.new-item-icon">
@@ -54,7 +60,7 @@
                 <controls:AppButton Classes="ghost toolbar-btn w32" ToolTip.Tip="{loc:Loc ui.021}"
                         AutomationProperties.Name="{loc:Loc ui.021}" x:Name="NewBtn" IsEnabled="{Binding CanCreateItems}" Click="ToggleNewDropdown">
                     <StackPanel Orientation="Horizontal" Spacing="4">
-                        <PathIcon Classes="toolbar-icon" Data="{x:Static icons:Icons.Plus}"/>
+                        <PathIcon Classes="toolbar-icon new-btn-icon" Data="{x:Static icons:Icons.Plus}"/>
                         <TextBlock Classes="compact-label" Text="{loc:Loc ui.021}" FontSize="{DynamicResource FontSizeLabel}" VerticalAlignment="Center"/>
                     </StackPanel>
                 </controls:AppButton>
@@ -98,8 +104,8 @@
             </Grid>
 
             <!-- View mode toggle -->
-            <Grid x:Name="ViewModeControls" Grid.Column="2" Classes="view-mode-segmented three animated-thumb">
-                <Path Data="{DynamicResource ViewModeTrackThreeGeometry}"
+            <Grid x:Name="ViewModeControls" Grid.Column="2" Classes="view-mode-segmented five animated-thumb">
+                <Path Data="{DynamicResource ViewModeTrackFiveGeometry}"
                       Fill="{DynamicResource ViewModeToggleBg}" IsHitTestVisible="False"/>
                 <Border x:Name="ViewModeSliderThumb" Classes="view-mode-slider-thumb"/>
                 <StackPanel Orientation="Horizontal" Margin="2">
@@ -115,6 +121,14 @@
                                   ToolTip.Tip="{loc:Loc ui.023}" AutomationProperties.Name="{loc:Loc ui.023}" Click="ToggleTreeView">
                         <PathIcon Classes="toolbar-icon" Data="{x:Static icons:Icons.ListTree}"/>
                     </controls:AppToggleButton>
+                    <controls:AppToggleButton x:Name="ColumnViewToggle" Classes="view-mode-toggle"
+                                  ToolTip.Tip="{loc:Loc file_list.column_view}" AutomationProperties.Name="{loc:Loc file_list.column_view}" Click="ToggleColumnView">
+                        <PathIcon Classes="toolbar-icon" Data="{x:Static icons:Icons.Columns}"/>
+                    </controls:AppToggleButton>
+                    <controls:AppToggleButton x:Name="GalleryViewToggle" Classes="view-mode-toggle"
+                                  ToolTip.Tip="{loc:Loc file_list.gallery_view}" AutomationProperties.Name="{loc:Loc file_list.gallery_view}" Click="ToggleGalleryView">
+                        <PathIcon Classes="toolbar-icon" Data="{x:Static icons:Icons.Gallery}"/>
+                    </controls:AppToggleButton>
                 </StackPanel>
             </Grid>
 
@@ -129,87 +143,122 @@
                     <TextBlock Classes="compact-label" Text="{loc:Loc ui.015}" FontSize="{DynamicResource FontSizeLabel}" VerticalAlignment="Center"/>
                 </StackPanel>
             </controls:AppButton>
-            <Popup x:Name="SortDropdown" Placement="BottomEdgeAlignedLeft" PlacementTarget="SortButton"
+            <Popup x:Name="SortDropdown" Placement="BottomEdgeAlignedRight" PlacementTarget="SortButton"
                    IsOpen="False" IsLightDismissEnabled="True"
                    OverlayDismissEventPassThrough="True" WindowManagerAddShadowHint="False"
                    Opened="OnDropdownStateChanged" Closed="OnDropdownStateChanged">
-                <Border Classes="toolbar-popup" MinWidth="190">
-                    <StackPanel>
-                        <TextBlock Text="{loc:Loc ui.018}" Classes="toolbar-popup-header"/>
-                        <controls:AppButton Tag="Name" Classes="toolbar-popup-item sort-field" Click="SelectSortField" AutomationProperties.Name="{loc:Loc ui.010}">
-                            <StackPanel Orientation="Horizontal">
-                                <PathIcon Classes="toolbar-popup-check" Data="{x:Static icons:Icons.Checkmark}"/>
-                                <TextBlock Text="{loc:Loc ui.010}" VerticalAlignment="Center"/>
+                <Border Classes="toolbar-popup sort-popover" Width="336"
+                        KeyDown="OnSortPopoverKeyDown" KeyboardNavigation.TabNavigation="Cycle">
+                    <StackPanel Spacing="10">
+                        <Grid ColumnDefinitions="*,Auto,*">
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="{loc:Loc ui.018}" Classes="sort-section-header"/>
+                                <controls:AppButton Tag="Name" Classes="sort-option-item sort-field" Click="SelectSortField" AutomationProperties.Name="{loc:Loc ui.010}">
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                        <TextBlock Text="{loc:Loc ui.010}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                        <PathIcon Grid.Column="1" Classes="sort-option-check" Data="{x:Static icons:Icons.Checkmark}"/>
+                                    </Grid>
+                                </controls:AppButton>
+                                <controls:AppButton Tag="Modified" Classes="sort-option-item sort-field" Click="SelectSortField" AutomationProperties.Name="{loc:Loc ui.003}">
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                        <TextBlock Text="{loc:Loc ui.003}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                        <PathIcon Grid.Column="1" Classes="sort-option-check" Data="{x:Static icons:Icons.Checkmark}"/>
+                                    </Grid>
+                                </controls:AppButton>
+                                <controls:AppButton Tag="Size" Classes="sort-option-item sort-field" Click="SelectSortField" AutomationProperties.Name="{loc:Loc ui.013}">
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                        <TextBlock Text="{loc:Loc ui.013}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                        <PathIcon Grid.Column="1" Classes="sort-option-check" Data="{x:Static icons:Icons.Checkmark}"/>
+                                    </Grid>
+                                </controls:AppButton>
+                                <controls:AppButton Tag="Type" Classes="sort-option-item sort-field" Click="SelectSortField" AutomationProperties.Name="{loc:Loc ui.025}">
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                        <TextBlock Text="{loc:Loc ui.025}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                        <PathIcon Grid.Column="1" Classes="sort-option-check" Data="{x:Static icons:Icons.Checkmark}"/>
+                                    </Grid>
+                                </controls:AppButton>
                             </StackPanel>
-                        </controls:AppButton>
-                        <controls:AppButton Tag="Modified" Classes="toolbar-popup-item sort-field" Click="SelectSortField" AutomationProperties.Name="{loc:Loc ui.003}">
-                            <StackPanel Orientation="Horizontal">
-                                <PathIcon Classes="toolbar-popup-check" Data="{x:Static icons:Icons.Checkmark}"/>
-                                <TextBlock Text="{loc:Loc ui.003}" VerticalAlignment="Center"/>
+
+                            <Border Grid.Column="1" Classes="sort-v-divider"/>
+
+                            <StackPanel Grid.Column="2" Spacing="2">
+                                <TextBlock Text="{loc:Loc ui.004}" Classes="sort-section-header"/>
+                                <controls:AppButton Tag="None" Classes="sort-option-item sort-group" Click="SelectGroupField" AutomationProperties.Name="{loc:Loc ui.000}">
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                        <TextBlock Text="{loc:Loc ui.000}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                        <PathIcon Grid.Column="1" Classes="sort-option-check" Data="{x:Static icons:Icons.Checkmark}"/>
+                                    </Grid>
+                                </controls:AppButton>
+                                <controls:AppButton Tag="Type" Classes="sort-option-item sort-group" Click="SelectGroupField" AutomationProperties.Name="{loc:Loc ui.025}">
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                        <TextBlock Text="{loc:Loc ui.025}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                        <PathIcon Grid.Column="1" Classes="sort-option-check" Data="{x:Static icons:Icons.Checkmark}"/>
+                                    </Grid>
+                                </controls:AppButton>
+                                <controls:AppButton Tag="Modified" Classes="sort-option-item sort-group" Click="SelectGroupField" AutomationProperties.Name="{loc:Loc ui.003}">
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                        <TextBlock Text="{loc:Loc ui.003}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                        <PathIcon Grid.Column="1" Classes="sort-option-check" Data="{x:Static icons:Icons.Checkmark}"/>
+                                    </Grid>
+                                </controls:AppButton>
+                                <controls:AppButton Tag="Size" Classes="sort-option-item sort-group" Click="SelectGroupField" AutomationProperties.Name="{loc:Loc ui.013}">
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                        <TextBlock Text="{loc:Loc ui.013}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                        <PathIcon Grid.Column="1" Classes="sort-option-check" Data="{x:Static icons:Icons.Checkmark}"/>
+                                    </Grid>
+                                </controls:AppButton>
                             </StackPanel>
-                        </controls:AppButton>
-                        <controls:AppButton Tag="Size" Classes="toolbar-popup-item sort-field" Click="SelectSortField" AutomationProperties.Name="{loc:Loc ui.013}">
-                            <StackPanel Orientation="Horizontal">
-                                <PathIcon Classes="toolbar-popup-check" Data="{x:Static icons:Icons.Checkmark}"/>
-                                <TextBlock Text="{loc:Loc ui.013}" VerticalAlignment="Center"/>
-                            </StackPanel>
-                        </controls:AppButton>
-                        <controls:AppButton Tag="Type" Classes="toolbar-popup-item sort-field" Click="SelectSortField" AutomationProperties.Name="{loc:Loc ui.025}">
-                            <StackPanel Orientation="Horizontal">
-                                <PathIcon Classes="toolbar-popup-check" Data="{x:Static icons:Icons.Checkmark}"/>
-                                <TextBlock Text="{loc:Loc ui.025}" VerticalAlignment="Center"/>
-                            </StackPanel>
-                        </controls:AppButton>
-                        <Separator/>
-                        <controls:AppButton x:Name="SortDirectionButton" Content="{loc:Loc ui.008}" Classes="toolbar-popup-item" Click="ToggleSortDirection"/>
-                        <Separator/>
-                        <TextBlock Text="{loc:Loc ui.016}" Classes="toolbar-popup-header"/>
-                        <controls:AppButton Tag="Files" Classes="toolbar-popup-item sort-priority" Click="SelectPriorityField" AutomationProperties.Name="{loc:Loc ui.019}">
-                            <StackPanel Orientation="Horizontal">
-                                <PathIcon Classes="toolbar-popup-check" Data="{x:Static icons:Icons.Checkmark}"/>
-                                <TextBlock Text="{loc:Loc ui.019}" VerticalAlignment="Center"/>
-                            </StackPanel>
-                        </controls:AppButton>
-                        <controls:AppButton Tag="Folders" Classes="toolbar-popup-item sort-priority" Click="SelectPriorityField" AutomationProperties.Name="{loc:Loc ui.020}">
-                            <StackPanel Orientation="Horizontal">
-                                <PathIcon Classes="toolbar-popup-check" Data="{x:Static icons:Icons.Checkmark}"/>
-                                <TextBlock Text="{loc:Loc ui.020}" VerticalAlignment="Center"/>
-                            </StackPanel>
-                        </controls:AppButton>
-                        <controls:AppButton Tag="None" Classes="toolbar-popup-item sort-priority" Click="SelectPriorityField" AutomationProperties.Name="{loc:Loc ui.001}">
-                            <StackPanel Orientation="Horizontal">
-                                <PathIcon Classes="toolbar-popup-check" Data="{x:Static icons:Icons.Checkmark}"/>
-                                <TextBlock Text="{loc:Loc ui.001}" VerticalAlignment="Center"/>
-                            </StackPanel>
-                        </controls:AppButton>
-                        <Separator/>
-                        <TextBlock Text="{loc:Loc ui.004}" Classes="toolbar-popup-header"/>
-                        <controls:AppButton Tag="None" Classes="toolbar-popup-item sort-group" Click="SelectGroupField" AutomationProperties.Name="{loc:Loc ui.000}">
-                            <StackPanel Orientation="Horizontal">
-                                <PathIcon Classes="toolbar-popup-check" Data="{x:Static icons:Icons.Checkmark}"/>
-                                <TextBlock Text="{loc:Loc ui.000}" VerticalAlignment="Center"/>
-                            </StackPanel>
-                        </controls:AppButton>
-                        <controls:AppButton Tag="Type" Classes="toolbar-popup-item sort-group" Click="SelectGroupField" AutomationProperties.Name="{loc:Loc ui.025}">
-                            <StackPanel Orientation="Horizontal">
-                                <PathIcon Classes="toolbar-popup-check" Data="{x:Static icons:Icons.Checkmark}"/>
-                                <TextBlock Text="{loc:Loc ui.025}" VerticalAlignment="Center"/>
-                            </StackPanel>
-                        </controls:AppButton>
-                        <controls:AppButton Tag="Modified" Classes="toolbar-popup-item sort-group" Click="SelectGroupField" AutomationProperties.Name="{loc:Loc ui.003}">
-                            <StackPanel Orientation="Horizontal">
-                                <PathIcon Classes="toolbar-popup-check" Data="{x:Static icons:Icons.Checkmark}"/>
-                                <TextBlock Text="{loc:Loc ui.003}" VerticalAlignment="Center"/>
-                            </StackPanel>
-                        </controls:AppButton>
-                        <controls:AppButton Tag="Size" Classes="toolbar-popup-item sort-group" Click="SelectGroupField" AutomationProperties.Name="{loc:Loc ui.013}">
-                            <StackPanel Orientation="Horizontal">
-                                <PathIcon Classes="toolbar-popup-check" Data="{x:Static icons:Icons.Checkmark}"/>
-                                <TextBlock Text="{loc:Loc ui.013}" VerticalAlignment="Center"/>
-                            </StackPanel>
-                        </controls:AppButton>
-                        <Separator/>
-                        <controls:AppButton Classes="toolbar-popup-item" Content="{loc:Loc directory.reset}" Click="ResetDirectoryPreferences"/>
+                        </Grid>
+
+                        <Border Classes="segmented-control">
+                            <Grid ColumnDefinitions="*,*" ColumnSpacing="2">
+                                <controls:AppButton x:Name="SortAscendingButton" Tag="Ascending" Classes="segment-btn sort-segment sort-direction"
+                                                    Click="SelectSortDirection" AutomationProperties.Name="{loc:Loc sort.ascending}">
+                                    <StackPanel Orientation="Horizontal" Spacing="5" Margin="6,0" VerticalAlignment="Center">
+                                        <PathIcon Classes="sort-segment-icon" Data="{x:Static icons:Icons.SortAsc}"/>
+                                        <TextBlock Text="{loc:Loc sort.ascending}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                </controls:AppButton>
+                                <controls:AppButton Grid.Column="1" x:Name="SortDescendingButton" Tag="Descending" Classes="segment-btn sort-segment sort-direction"
+                                                    Click="SelectSortDirection" AutomationProperties.Name="{loc:Loc sort.descending}">
+                                    <StackPanel Orientation="Horizontal" Spacing="5" Margin="6,0" VerticalAlignment="Center">
+                                        <PathIcon Classes="sort-segment-icon" Data="{x:Static icons:Icons.SortDesc}"/>
+                                        <TextBlock Text="{loc:Loc sort.descending}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                </controls:AppButton>
+                            </Grid>
+                        </Border>
+
+                        <StackPanel>
+                            <TextBlock Text="{loc:Loc ui.016}" Classes="sort-section-header"/>
+                            <Border Classes="segmented-control">
+                                <Grid ColumnDefinitions="*,*,*" ColumnSpacing="2">
+                                    <controls:AppButton Tag="Files" Classes="segment-btn sort-segment sort-priority"
+                                                        Click="SelectPriorityField" AutomationProperties.Name="{loc:Loc ui.019}">
+                                        <TextBlock Text="{loc:Loc ui.019}" Margin="6,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                    </controls:AppButton>
+                                    <controls:AppButton Grid.Column="1" Tag="Folders" Classes="segment-btn sort-segment sort-priority"
+                                                        Click="SelectPriorityField" AutomationProperties.Name="{loc:Loc ui.020}">
+                                        <TextBlock Text="{loc:Loc ui.020}" Margin="6,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                    </controls:AppButton>
+                                    <controls:AppButton Grid.Column="2" Tag="None" Classes="segment-btn sort-segment sort-priority"
+                                                        Click="SelectPriorityField" AutomationProperties.Name="{loc:Loc ui.001}">
+                                        <TextBlock Text="{loc:Loc ui.001}" Margin="6,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                    </controls:AppButton>
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+
+                        <StackPanel Spacing="6">
+                            <Border Classes="sort-divider"/>
+                            <controls:AppButton x:Name="ResetSortPreferencesButton" Classes="sort-reset-btn"
+                                                Click="ResetDirectoryPreferences" AutomationProperties.Name="{loc:Loc directory.reset}">
+                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <PathIcon Classes="sort-reset-icon" Data="{x:Static icons:Icons.ArrowUndo}"/>
+                                    <TextBlock Text="{loc:Loc directory.reset}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                </StackPanel>
+                            </controls:AppButton>
+                        </StackPanel>
                     </StackPanel>
                 </Border>
             </Popup>
@@ -229,95 +278,187 @@
                 <PathIcon Classes="toolbar-icon" Data="{x:Static icons:Icons.MoreHorizontal}"/>
             </controls:AppButton>
 
-            <!-- More dropdown popup -->
+            <!-- More dropdown popup (unified Control Center / Bento popover) -->
             <Popup x:Name="MoreDropdown" Placement="BottomEdgeAlignedRight" PlacementTarget="MoreBtn"
                    IsOpen="False" IsLightDismissEnabled="True"
                    OverlayDismissEventPassThrough="True" WindowManagerAddShadowHint="False"
                    Opened="OnDropdownStateChanged" Closed="OnDropdownStateChanged">
-                <Border Classes="toolbar-popup" MinWidth="180">
-                    <StackPanel>
-                        <StackPanel x:Name="OverflowActions" IsVisible="False">
-                            <controls:AppButton x:Name="CutOverflowButton" AutomationProperties.Name="{loc:Loc ui.007}" Classes="toolbar-popup-item"
-                                    controls:ShortcutTip.Command="file.cut"
-                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                                    Click="CutSelected">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <PathIcon Classes="toolbar-icon" Data="{x:Static icons:Icons.Cut}"/>
-                                    <TextBlock Text="{loc:Loc ui.007}" FontSize="{DynamicResource FontSizeBody}"/>
-                                </StackPanel>
-                            </controls:AppButton>
-                            <controls:AppButton x:Name="CopyOverflowButton" AutomationProperties.Name="{loc:Loc ui.012}" Classes="toolbar-popup-item"
-                                    controls:ShortcutTip.Command="file.copy"
-                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                                    Click="CopySelected">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <PathIcon Classes="toolbar-icon" Data="{x:Static icons:Icons.Copy}"/>
-                                    <TextBlock Text="{loc:Loc ui.012}" FontSize="{DynamicResource FontSizeBody}"/>
-                                </StackPanel>
-                            </controls:AppButton>
-                            <controls:AppButton x:Name="PasteOverflowButton" AutomationProperties.Name="{loc:Loc ui.026}" Classes="toolbar-popup-item"
-                                    controls:ShortcutTip.Command="file.paste"
-                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                                    Click="PasteItems">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <PathIcon Classes="toolbar-icon" Data="{x:Static icons:Icons.Paste}"/>
-                                    <TextBlock Text="{loc:Loc ui.026}" FontSize="{DynamicResource FontSizeBody}"/>
-                                </StackPanel>
-                            </controls:AppButton>
-                            <controls:AppButton x:Name="DeleteOverflowButton" AutomationProperties.Name="{Binding DeleteSelectionDescription}" Classes="toolbar-popup-item"
-                                    controls:ShortcutTip.Command="file.trash"
-                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                                    Click="DeleteSelected">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <PathIcon Classes="toolbar-icon" Data="{x:Static icons:Icons.Delete}"/>
-                                    <TextBlock Text="{loc:Loc ui.006}" FontSize="{DynamicResource FontSizeBody}"/>
-                                </StackPanel>
-                            </controls:AppButton>
-                            <controls:AppButton x:Name="HomeOverflowButton" AutomationProperties.Name="{loc:Loc ui.029}" Classes="toolbar-popup-item"
-                                    controls:ShortcutTip.Command="navigation.home"
-                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                                    Click="GoHome">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <PathIcon Classes="toolbar-icon" Data="{x:Static icons:Icons.Workbench}"/>
-                                    <TextBlock Text="{loc:Loc ui.027}" FontSize="{DynamicResource FontSizeBody}"/>
-                                </StackPanel>
-                            </controls:AppButton>
-                            <Separator/>
+                <Border Classes="toolbar-popup more-panel" KeyDown="OnMorePanelKeyDown"
+                        KeyboardNavigation.TabNavigation="Cycle">
+                    <ScrollViewer MaxHeight="460" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                        <StackPanel Spacing="12">
+                            <!-- Overflowed quick actions dock -->
+                            <StackPanel x:Name="OverflowActionsSection" IsVisible="False">
+                                <TextBlock Text="{loc:Loc toolbar.more.quick_actions}" Classes="more-panel-section"/>
+                                <Border Classes="more-panel-dock">
+                                    <UniformGrid x:Name="OverflowActions" Rows="1">
+                                        <controls:AppButton x:Name="CutOverflowButton" AutomationProperties.Name="{loc:Loc ui.007}"
+                                                Classes="more-dock-btn" controls:ShortcutTip.Command="file.cut" Click="CutSelected">
+                                            <StackPanel Spacing="3" VerticalAlignment="Center">
+                                                <PathIcon Data="{x:Static icons:Icons.Cut}"/>
+                                                <TextBlock Text="{loc:Loc ui.007}"/>
+                                            </StackPanel>
+                                        </controls:AppButton>
+                                        <controls:AppButton x:Name="CopyOverflowButton" AutomationProperties.Name="{loc:Loc ui.012}"
+                                                Classes="more-dock-btn" controls:ShortcutTip.Command="file.copy" Click="CopySelected">
+                                            <StackPanel Spacing="3" VerticalAlignment="Center">
+                                                <PathIcon Data="{x:Static icons:Icons.Copy}"/>
+                                                <TextBlock Text="{loc:Loc ui.012}"/>
+                                            </StackPanel>
+                                        </controls:AppButton>
+                                        <controls:AppButton x:Name="PasteOverflowButton" AutomationProperties.Name="{loc:Loc ui.026}"
+                                                Classes="more-dock-btn" controls:ShortcutTip.Command="file.paste" Click="PasteItems">
+                                            <StackPanel Spacing="3" VerticalAlignment="Center">
+                                                <PathIcon Data="{x:Static icons:Icons.Paste}"/>
+                                                <TextBlock Text="{loc:Loc ui.026}"/>
+                                            </StackPanel>
+                                        </controls:AppButton>
+                                        <controls:AppButton x:Name="DeleteOverflowButton" AutomationProperties.Name="{Binding DeleteSelectionDescription}"
+                                                Classes="more-dock-btn" controls:ShortcutTip.Command="file.trash" Click="DeleteSelected">
+                                            <StackPanel Spacing="3" VerticalAlignment="Center">
+                                                <PathIcon Data="{x:Static icons:Icons.Delete}"/>
+                                                <TextBlock Text="{loc:Loc ui.006}"/>
+                                            </StackPanel>
+                                        </controls:AppButton>
+                                        <controls:AppButton x:Name="HomeOverflowButton" AutomationProperties.Name="{loc:Loc ui.029}"
+                                                Classes="more-dock-btn" controls:ShortcutTip.Command="navigation.home" Click="GoHome">
+                                            <StackPanel Spacing="3" VerticalAlignment="Center">
+                                                <PathIcon Data="{x:Static icons:Icons.Workbench}"/>
+                                                <TextBlock Text="{loc:Loc ui.029}"/>
+                                            </StackPanel>
+                                        </controls:AppButton>
+                                    </UniformGrid>
+                                </Border>
+                            </StackPanel>
+
+                            <!-- Overflowed view mode segmented track (very narrow widths) -->
+                            <StackPanel x:Name="ViewModeOverflowSection" IsVisible="False">
+                                <TextBlock Text="{loc:Loc toolbar.more.view}" Classes="more-panel-section"/>
+                                <Border Classes="more-view-track">
+                                    <UniformGrid Rows="1">
+                                        <controls:AppToggleButton x:Name="GridOverflowToggle" Classes="more-view-btn"
+                                                ToolTip.Tip="{loc:Loc ui.011}" AutomationProperties.Name="{loc:Loc ui.011}" Click="ToggleGridView">
+                                            <PathIcon Classes="toolbar-icon" Data="{x:Static icons:Icons.Grid}"/>
+                                        </controls:AppToggleButton>
+                                        <controls:AppToggleButton x:Name="ListOverflowToggle" Classes="more-view-btn"
+                                                ToolTip.Tip="{loc:Loc ui.005}" AutomationProperties.Name="{loc:Loc ui.005}" Click="ToggleListView">
+                                            <PathIcon Classes="toolbar-icon" Data="{x:Static icons:Icons.List}"/>
+                                        </controls:AppToggleButton>
+                                        <controls:AppToggleButton x:Name="TreeOverflowToggle" Classes="more-view-btn"
+                                                ToolTip.Tip="{loc:Loc ui.023}" AutomationProperties.Name="{loc:Loc ui.023}" Click="ToggleTreeView">
+                                            <PathIcon Classes="toolbar-icon" Data="{x:Static icons:Icons.ListTree}"/>
+                                        </controls:AppToggleButton>
+                                        <controls:AppToggleButton x:Name="ColumnOverflowToggle" Classes="more-view-btn"
+                                                ToolTip.Tip="{loc:Loc file_list.column_view}" AutomationProperties.Name="{loc:Loc file_list.column_view}" Click="ToggleColumnView">
+                                            <PathIcon Classes="toolbar-icon" Data="{x:Static icons:Icons.Columns}"/>
+                                        </controls:AppToggleButton>
+                                        <controls:AppToggleButton x:Name="GalleryOverflowToggle" Classes="more-view-btn"
+                                                ToolTip.Tip="{loc:Loc file_list.gallery_view}" AutomationProperties.Name="{loc:Loc file_list.gallery_view}" Click="ToggleGalleryView">
+                                            <PathIcon Classes="toolbar-icon" Data="{x:Static icons:Icons.Gallery}"/>
+                                        </controls:AppToggleButton>
+                                    </UniformGrid>
+                                </Border>
+                            </StackPanel>
+
+                            <!-- Overflowed sort / info chips (very narrow widths) -->
+                            <Grid x:Name="OverflowChipsRow" ColumnDefinitions="*,*" ColumnSpacing="6" IsVisible="False">
+                                <controls:AppButton x:Name="SortOverflowButton" Grid.Column="0" Classes="more-overflow-chip"
+                                        IsVisible="False" ToolTip.Tip="{loc:Loc ui.017}" AutomationProperties.Name="{loc:Loc ui.017}"
+                                        Click="OpenSortFromMore">
+                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                        <PathIcon Grid.Column="0" Classes="more-tile-icon" Data="{x:Static icons:Icons.SortUpDown}"/>
+                                        <TextBlock Grid.Column="1" Text="{loc:Loc ui.017}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                        <PathIcon Grid.Column="2" Width="10" Height="10" Data="{x:Static icons:Icons.ChevronRight}"
+                                                  Foreground="{DynamicResource TextSubtleBrush}" VerticalAlignment="Center"/>
+                                    </Grid>
+                                </controls:AppButton>
+                                <controls:AppToggleButton x:Name="InfoOverflowButton" Grid.Column="1" Classes="more-overflow-chip"
+                                        IsVisible="False" ToolTip.Tip="{loc:Loc ui.002}" AutomationProperties.Name="{loc:Loc ui.002}"
+                                        Click="ToggleInfoPanel">
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                        <PathIcon Grid.Column="0" Classes="more-tile-icon" Data="{x:Static icons:Icons.Info}"/>
+                                        <TextBlock Grid.Column="1" Text="{loc:Loc ui.002}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                    </Grid>
+                                </controls:AppToggleButton>
+                            </Grid>
+
+                            <!-- Unified list / tree visible columns toggle chips -->
+                            <StackPanel x:Name="ColumnsSection" IsVisible="True">
+                                <TextBlock Text="{loc:Loc file_list.columns}" Classes="more-panel-section"/>
+                                <Grid ColumnDefinitions="Auto,*,*" ColumnSpacing="6">
+                                    <controls:AppToggleButton x:Name="ShowModifiedColumn" Grid.Column="0" Classes="more-column-chip"
+                                            MinWidth="102" Tag="Modified" Click="OnListColumnToggled"
+                                            AutomationProperties.Name="{loc:Loc ui.003}">
+                                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                            <PathIcon Classes="more-chip-check" Data="{x:Static icons:Icons.Checkmark}"/>
+                                            <TextBlock Text="{loc:Loc ui.003}" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </controls:AppToggleButton>
+                                    <controls:AppToggleButton x:Name="ShowSizeColumn" Grid.Column="1" Classes="more-column-chip"
+                                            Tag="Size" Click="OnListColumnToggled"
+                                            AutomationProperties.Name="{loc:Loc ui.013}">
+                                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                            <PathIcon Classes="more-chip-check" Data="{x:Static icons:Icons.Checkmark}"/>
+                                            <TextBlock Text="{loc:Loc ui.013}" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </controls:AppToggleButton>
+                                    <controls:AppToggleButton x:Name="ShowTypeColumn" Grid.Column="2" Classes="more-column-chip"
+                                            Tag="Type" Click="OnListColumnToggled"
+                                            AutomationProperties.Name="{loc:Loc file_list.kind}">
+                                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                            <PathIcon Classes="more-chip-check" Data="{x:Static icons:Icons.Checkmark}"/>
+                                            <TextBlock Text="{loc:Loc file_list.kind}" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </controls:AppToggleButton>
+                                </Grid>
+                            </StackPanel>
+
+                            <!-- Workspace tools bento grid -->
+                            <StackPanel x:Name="ToolsSection">
+                                <TextBlock Text="{loc:Loc toolbar.more.tools}" Classes="more-panel-section"/>
+                                <Grid x:Name="ToolsGrid" ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="6" RowSpacing="6">
+                                    <controls:AppButton x:Name="TagsOverflowButton" Grid.Row="0" Grid.Column="0" Classes="more-tool-tile"
+                                            IsVisible="False" ToolTip.Tip="{loc:Loc tags.more}"
+                                            AutomationProperties.Name="{loc:Loc tags.more}" Click="OpenTagsFromMore">
+                                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                            <PathIcon Grid.Column="0" Classes="more-tile-icon" Data="{x:Static icons:Icons.Tag}"/>
+                                            <TextBlock Grid.Column="1" Text="{loc:Loc tags.more}" VerticalAlignment="Center"
+                                                       TextTrimming="CharacterEllipsis"/>
+                                        </Grid>
+                                    </controls:AppButton>
+                                    <controls:AppButton x:Name="ManageCollectionsButton" Grid.Row="0" Grid.Column="0" Classes="more-tool-tile"
+                                            ToolTip.Tip="{loc:Loc tags.manage}"
+                                            AutomationProperties.Name="{loc:Loc tags.manage}" Click="OnManageCollections">
+                                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                            <PathIcon Grid.Column="0" Classes="more-tile-icon" Data="{x:Static icons:Icons.StarOutline}"/>
+                                            <TextBlock Grid.Column="1" Text="{loc:Loc tags.manage}" VerticalAlignment="Center"
+                                                       TextTrimming="CharacterEllipsis"/>
+                                        </Grid>
+                                    </controls:AppButton>
+                                    <controls:AppButton x:Name="BatchRenameButton" Grid.Row="0" Grid.Column="1" Classes="more-tool-tile"
+                                            controls:ShortcutTip.Command="file.batch-rename"
+                                            AutomationProperties.Name="{loc:Loc ui.014}" Click="OnBatchRename">
+                                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                            <PathIcon Grid.Column="0" Classes="more-tile-icon" Data="{x:Static icons:Icons.Rename}"/>
+                                            <TextBlock Grid.Column="1" Text="{loc:Loc ui.014}" VerticalAlignment="Center"
+                                                       TextTrimming="CharacterEllipsis"/>
+                                        </Grid>
+                                    </controls:AppButton>
+                                    <controls:AppButton x:Name="ConnectServerButton" Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2"
+                                            Classes="more-tool-tile" ToolTip.Tip="{loc:Loc ui.028}"
+                                            AutomationProperties.Name="{loc:Loc ui.028}" Click="OnConnectRemoteServer">
+                                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                            <PathIcon Grid.Column="0" Classes="more-tile-icon" Data="{x:Static icons:Icons.ExternalDrive}"/>
+                                            <TextBlock Grid.Column="1" Text="{loc:Loc ui.028}" VerticalAlignment="Center"
+                                                       TextTrimming="CharacterEllipsis"/>
+                                            <PathIcon Grid.Column="2" x:Name="ConnectServerChevron" Classes="more-tile-chevron"
+                                                      Data="{x:Static icons:Icons.ChevronRight}"/>
+                                        </Grid>
+                                    </controls:AppButton>
+                                </Grid>
+                            </StackPanel>
                         </StackPanel>
-                        <controls:AppButton x:Name="TagsOverflowButton" Classes="toolbar-popup-item" IsVisible="False"
-                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                                AutomationProperties.Name="{loc:Loc tags.more}" Click="OpenTagsFromMore">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <PathIcon Classes="toolbar-icon" Data="{x:Static icons:Icons.Tag}"/>
-                                <TextBlock Text="{loc:Loc tags.more}" FontSize="{DynamicResource FontSizeBody}"/>
-                            </StackPanel>
-                        </controls:AppButton>
-                        <controls:AppButton x:Name="ManageCollectionsButton" Classes="toolbar-popup-item"
-                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                                AutomationProperties.Name="{loc:Loc tags.manage}" Click="OnManageCollections">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <PathIcon Classes="toolbar-icon" Data="{x:Static icons:Icons.StarOutline}"/>
-                                <TextBlock Text="{loc:Loc tags.manage}" FontSize="{DynamicResource FontSizeBody}"/>
-                            </StackPanel>
-                        </controls:AppButton>
-                        <controls:AppButton x:Name="BatchRenameButton" Classes="toolbar-popup-item"
-                                controls:ShortcutTip.Command="file.batch-rename"
-                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                                AutomationProperties.Name="{loc:Loc ui.014}" Click="OnBatchRename">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <PathIcon Classes="toolbar-icon" Data="{x:Static icons:Icons.Rename}"/>
-                                <TextBlock Text="{loc:Loc ui.014}" FontSize="{DynamicResource FontSizeBody}"/>
-                            </StackPanel>
-                        </controls:AppButton>
-                        <controls:AppButton Classes="toolbar-popup-item"
-                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                                AutomationProperties.Name="{loc:Loc ui.028}" Click="OnConnectRemoteServer">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <PathIcon Classes="toolbar-icon" Data="{x:Static icons:Icons.ExternalDrive}"/>
-                                <TextBlock Text="{loc:Loc ui.028}" FontSize="{DynamicResource FontSizeBody}"/>
-                            </StackPanel>
-                        </controls:AppButton>
-                    </StackPanel>
+                    </ScrollViewer>
                 </Border>
             </Popup>
         </Grid>

@@ -32,6 +32,18 @@ public partial class AiView : UserControl
 
     private FileListViewModel? ViewModel => DataContext as FileListViewModel;
 
+    public void FocusSearchBox()
+    {
+        AiSearchBox.Focus();
+        AiSearchBox.SelectAll();
+    }
+
+    private async void OnRefreshClick(object? sender, global::Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (ViewModel != null)
+            await ViewModel.RefreshCommand.ExecuteAsync(null);
+    }
+
     protected override void OnDataContextChanged(EventArgs e)
     {
         if (_subscribedViewModel != null)

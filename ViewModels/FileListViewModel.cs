@@ -105,7 +105,9 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         {
             _navigation.SetWatchedDirectory(CurrentPath);
             UpdateTreeSubscriptions();
+            UpdateColumnSubscriptions();
             _ = RestoreTreeBranchesAsync();
+            _ = RefreshOpenColumnBranchesAsync();
         }
     }
     private Window? _topLevelWindow;
@@ -252,6 +254,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     {
         if (location == VirtualPath.Disks) return AppIcons.ExternalDrive;
         if (location == VirtualPath.Git) return AppIcons.GitBranch;
+        if (location == VirtualPath.Settings) return AppIcons.Settings;
         if (location == FileDeliveryService.StagingPath) return AppIcons.Download;
         if (location == VirtualPath.Network || VirtualPath.IsRemotePath(location)) return AppIcons.Network;
         if (TagPathHelper.IsTagPath(location)) return AppIcons.Tag;
@@ -424,6 +427,8 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     // AI state forwarded
     public bool IsAiView => _navigation.IsAiView;
     public AiViewMode AiViewMode => _ai.AiViewMode;
+    public bool IsAiTextSearchPage => CurrentPath == VirtualPath.AiTextSearch;
+    public bool IsCustomWorkspacePage => IsHomePage || IsNetworkPage || IsDiskManagementPage || IsGitWorkspacePage || IsAiTextSearchPage || IsSettingsPage;
     public int? CurrentFaceClusterId => _ai.CurrentFaceClusterId;
     public string? CurrentAiContextLabel => _ai.CurrentAiContextLabel;
     public bool IsAiAnalysisEnabled
@@ -711,6 +716,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         value.CollectionChanged += OnEntriesCollectionChanged;
         OnPropertyChanged(nameof(StatusSummaryText));
         RebuildTreeRows();
+        SyncRootColumnFromEntries();
     }
 
     partial void OnStatusTextChanged(string value)
@@ -724,6 +730,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     {
         OnPropertyChanged(nameof(StatusSummaryText));
         RebuildTreeRows();
+        SyncRootColumnFromEntries();
     }
 
     private int _locationStatusGeneration;
@@ -1155,7 +1162,11 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(IsNetworkPage));
             OnPropertyChanged(nameof(IsDiskManagementPage));
             OnPropertyChanged(nameof(IsGitWorkspacePage));
+            OnPropertyChanged(nameof(IsSettingsPage));
+            OnPropertyChanged(nameof(IsAiTextSearchPage));
+            OnPropertyChanged(nameof(IsCustomWorkspacePage));
             OnTreeLocationChanged();
+            OnColumnLocationChanged();
             _restoredPreferencePath = null;
             _restoringDirectoryPreferences = true;
             try { ClearFileListFilters(); } finally { _restoringDirectoryPreferences = false; }
@@ -1164,6 +1175,12 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(IsTagView));
             OnPropertyChanged(nameof(CurrentTag));
             OnPropertyChanged(nameof(DeleteSelectionDescription));
+        }
+
+        if (e.PropertyName is nameof(NavigationViewModel.IsHomePage) or nameof(NavigationViewModel.IsAiView))
+        {
+            OnPropertyChanged(nameof(IsAiTextSearchPage));
+            OnPropertyChanged(nameof(IsCustomWorkspacePage));
         }
 
         if (e.PropertyName is nameof(NavigationViewModel.CurrentPath)
@@ -1189,6 +1206,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         {
             RefreshLocationStatus();
             RebuildTreeRows();
+            SyncRootColumnFromEntries();
         }
     }
 
@@ -1207,6 +1225,11 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             or nameof(AiViewModel.TextTokens))
         {
             OnPropertyChanged(e.PropertyName);
+            if (e.PropertyName == nameof(AiViewModel.AiViewMode))
+            {
+                OnPropertyChanged(nameof(IsAiTextSearchPage));
+                OnPropertyChanged(nameof(IsCustomWorkspacePage));
+            }
         }
     }
 
@@ -1242,6 +1265,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         if (e.PropertyName == nameof(SortFilterViewModel.ColumnFilters))
         {
             BeginTreeQueryChange();
+            BeginColumnQueryChange();
             var selection = CaptureEntryLoadSelectionState();
             SnapshotApplying?.Invoke();
             _sortFilter.ApplySortAndGroup(sortedEntries => Entries = sortedEntries);
@@ -1252,6 +1276,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(FileNameFilter));
             OnPropertyChanged(nameof(HasFileListFilters));
             _ = ReprojectTreeBranchesAsync();
+            _ = ReprojectColumnsAsync();
         }
 
         if (e.PropertyName is nameof(SortFilterViewModel.ViewMode)
@@ -1264,7 +1289,11 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             or nameof(SortFilterViewModel.HideDotFiles)
             or nameof(SortFilterViewModel.HideDotFolders))
         {
-            if (e.PropertyName == nameof(SortFilterViewModel.ViewMode)) OnTreeModeChanged();
+            if (e.PropertyName == nameof(SortFilterViewModel.ViewMode))
+            {
+                OnTreeModeChanged();
+                OnColumnModeChanged();
+            }
             if (e.PropertyName == nameof(SortFilterViewModel.Groups)) RebuildTreeRows();
             OnPropertyChanged(e.PropertyName);
         }
@@ -1279,8 +1308,10 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             or nameof(SortFilterViewModel.HideDotFolders))
         {
             BeginTreeQueryChange();
+            BeginColumnQueryChange();
             _sortFilter.ApplySortAndGroup(sortedEntries => Entries = sortedEntries);
             _ = ReprojectTreeBranchesAsync();
+            _ = ReprojectColumnsAsync();
         }
     }
 
@@ -1330,6 +1361,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     private async Task NavigateToCoreAsync(string path)
     {
         if (string.IsNullOrWhiteSpace(path)) return;
+        if (ViewMode == ViewMode.Column && !_forcingColumnRootNavigation && TryFocusExistingColumnPath(path)) return;
         if (!FeatureAccess.TryUse(FeatureAccess.ForPath(path))) return;
         if (IsBrowseOnly && !(path == FileDeliveryService.StagingPath && _deliveryStaging != null) && !TagPathHelper.IsTagPath(path) && !Path.IsPathFullyQualified(path)) return;
 
@@ -1372,6 +1404,12 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         if (path == VirtualPath.Git)
         {
             NavigateToGitWorkspace();
+            return;
+        }
+
+        if (path == VirtualPath.Settings)
+        {
+            NavigateToSettings();
             return;
         }
 
@@ -1498,7 +1536,8 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public async Task NavigateUpAsync()
     {
-        if (IsHomePage || IsDeliveryStaging) return;
+        if (IsHomePage || IsDeliveryStaging || IsSettingsPage) return;
+        if (ViewMode == ViewMode.Column && ActiveColumnIndex > 0 && MoveColumnFocusLeft()) return;
         if (IsNetworkPage || IsDiskManagementPage || IsGitWorkspacePage) { GoHome(); return; }
 
         if (IsTagView)
@@ -1590,6 +1629,10 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             else if (path == VirtualPath.Git)
             {
                 NavigateToGitWorkspace();
+            }
+            else if (path == VirtualPath.Settings)
+            {
+                NavigateToSettings();
             }
             else if (ArchivePathHelper.IsArchivePath(path))
             {
@@ -2122,7 +2165,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     public async Task RefreshAsync()
     {
         if (IsDeliveryStaging) { await LoadDeliveryStagingAsync(recordHistory: false); return; }
-        if (IsHomePage) return;
+        if (IsHomePage || IsSettingsPage) return;
         if (IsDiskManagementPage)
         {
             DiskManagementRefreshRequested?.Invoke();
@@ -2230,7 +2273,9 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     // ── Selection ──
 
     internal IReadOnlyList<FileSystemEntry> GetSelectableEntries() =>
-        ViewMode == ViewMode.Tree && IsTreeExpansionEnabled
+        ViewMode == ViewMode.Column
+            ? GetEntriesForColumn(ActiveColumnIndex)
+            : ViewMode == ViewMode.Tree && IsTreeExpansionEnabled
             ? _treeVisibleEntries
             : GroupField != GroupField.None
             ? Groups.SelectMany(g => g.Entries).ToList()
@@ -2270,7 +2315,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         if (IsSelectionPreviewSuppressed)
             return;
 
-        if (IsInfoPanelVisible)
+        if (IsInfoPanelVisible || IsColumnInlinePreviewVisible)
         {
             if (SelectedEntries.Count == 1)
                 QueueMetadataLoad(SelectedEntries[0]);
@@ -3656,9 +3701,9 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public async Task PasteAsync()
     {
-        if (IsBrowseOnly || IsNetworkPage || IsDiskManagementPage || IsGitWorkspacePage) return;
+        if (IsBrowseOnly || IsNetworkPage || IsDiskManagementPage || IsGitWorkspacePage || IsSettingsPage) return;
         if (_clipboardService == null) return;
-        var destination = CurrentPath;
+        var destination = ActiveOperationDirectory;
         var searchAtPaste = IsSearchMode ? SearchQuery : null;
         if (_clipboardService.PendingFileCopy is { } copy)
         {
@@ -3685,7 +3730,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             return;
         }
 
-        if (IsHomePage || IsNetworkPage || IsDiskManagementPage || IsGitWorkspacePage || string.IsNullOrWhiteSpace(_navigation.CurrentPath)) return;
+        if (IsHomePage || IsNetworkPage || IsDiskManagementPage || IsGitWorkspacePage || IsSettingsPage || string.IsNullOrWhiteSpace(_navigation.CurrentPath)) return;
 
         var kind = _clipboardService.GetPasteKind();
         if (kind == ClipboardPasteKind.None) return;
@@ -3734,7 +3779,10 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         if (!IsPasteDestinationVisible(destination, searchAtPaste)) return;
         try
         {
-            await RefreshPastedFilesAsync(result?.CompletedPaths ?? []);
+            if (ViewMode == ViewMode.Column && FindColumnIndexByDirectory(destination) > 0)
+                await RefreshDirectoryOrColumnAsync(destination);
+            else
+                await RefreshPastedFilesAsync(result?.CompletedPaths ?? []);
             if (IsPasteDestinationVisible(destination, searchAtPaste)) StatusText = status;
         }
         catch (Exception ex)
@@ -3744,7 +3792,9 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     }
 
     private bool IsPasteDestinationVisible(string destination, string? searchAtPaste = null)
-        => !_disposed && CurrentPath == destination && (!IsSearchMode || SearchQuery == searchAtPaste);
+        => !_disposed
+            && (CurrentPath == destination || (ViewMode == ViewMode.Column && FindColumnIndexByDirectory(destination) >= 0))
+            && (!IsSearchMode || SearchQuery == searchAtPaste);
 
     // Consume the request when the destination snapshot is published. A file watcher
     // can supersede the refresh started by paste while a large folder is still loading.
@@ -3940,75 +3990,10 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    public async Task CreateNewFolderAsync()
-    {
-        if (IsBrowseOnly || IsNetworkPage || IsDiskManagementPage || IsGitWorkspacePage) return;
-        if (IsArchiveView)
-        {
-            await CreateZipItemAsync(null, folder: true);
-            return;
-        }
-        try
-        {
-            var rawEntries = Entries.ToList();
-            await _fileOps.CreateNewFolderAsync(
-                _navigation.CurrentPath,
-                rawEntries,
-                msg => StatusText = msg,
-                async (createdName) =>
-                {
-                    ScrollBehaviorAfterLoad = ScrollMode.ScrollToSelected;
-                    await LoadDirectoryContentsAsync(forceRefresh: true);
-                    var newEntry = Entries.FirstOrDefault(e => e.Name == createdName);
-                    if (newEntry != null)
-                    {
-                        SelectedEntries.Clear();
-                        SelectedEntries.Add(newEntry);
-                        _fileOps.RaiseRequestRename(newEntry);
-                    }
-                    RefreshLocationStatus();
-                    _directoryChangeNotifier?.NotifyChanged([_navigation.CurrentPath], this);
-                }
-            );
-        }
-        catch (Exception ex) { StatusText = MacExplorer.Services.Impl.LocalizationText.Get("创建文件夹失败: {0}", ex.Message); }
-    }
+    public Task CreateNewFolderAsync() => CreateNewFolderInDirectoryAsync(ActiveOperationDirectory);
 
     [RelayCommand]
-    public async Task CreateNewFileAsync(string? extension = null)
-    {
-        if (IsBrowseOnly || IsNetworkPage || IsDiskManagementPage || IsGitWorkspacePage) return;
-        if (IsArchiveView)
-        {
-            await CreateZipItemAsync(extension, folder: false);
-            return;
-        }
-        try
-        {
-            var rawEntries = Entries.ToList();
-            await _fileOps.CreateNewFileAsync(
-                _navigation.CurrentPath,
-                rawEntries,
-                extension,
-                msg => StatusText = msg,
-                async (createdName) =>
-                {
-                    ScrollBehaviorAfterLoad = ScrollMode.ScrollToSelected;
-                    await LoadDirectoryContentsAsync(forceRefresh: true);
-                    var newEntry = Entries.FirstOrDefault(e => e.Name == createdName);
-                    if (newEntry != null)
-                    {
-                        SelectedEntries.Clear();
-                        SelectedEntries.Add(newEntry);
-                        _fileOps.RaiseRequestRename(newEntry);
-                    }
-                    RefreshLocationStatus();
-                    _directoryChangeNotifier?.NotifyChanged([_navigation.CurrentPath], this);
-                }
-            );
-        }
-        catch (Exception ex) { StatusText = MacExplorer.Services.Impl.LocalizationText.Get("创建文件失败: {0}", ex.Message); }
-    }
+    public Task CreateNewFileAsync(string? extension = null) => CreateNewFileInDirectoryAsync(ActiveOperationDirectory, extension);
 
     public async Task MoveEntryAsync(FileSystemEntry source, FileSystemEntry targetFolder)
     {
@@ -4727,7 +4712,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
 
     public void SetViewMode(ViewMode viewMode)
     {
-        if (IsGalleryMode) SetThumbnailZoomLevel(FileThumbnailSizing.LargestGridLevel);
+        if (IsBrowseOnly && viewMode == ViewMode.Gallery) return;
         if (_sortFilter.ViewMode == viewMode) return;
         _sortFilter.ViewMode = viewMode;
     }
@@ -4760,6 +4745,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public void ToggleInfoPanel()
     {
+        if (ToggleColumnInlinePreview()) return;
         IsInfoPanelVisible = !IsInfoPanelVisible;
         if (IsInfoPanelVisible && SelectedEntries.Count == 1)
             QueueMetadataLoad(SelectedEntries[0]);
@@ -4812,11 +4798,27 @@ public partial class FileListViewModel : ObservableObject, IDisposable
                 ?? Task.FromResult<ThumbnailResult?>(null)
             : Task.FromResult<ThumbnailResult?>(null);
 
+    /// <summary>
+    /// Column View uses 18px icons: render thumbnails only for image files so text/code/document
+    /// entries keep crisp color-coded file-type icons (matching macOS Finder Column View).
+    /// </summary>
+    internal Task<ThumbnailResult?> GetColumnThumbnailAsync(FileSystemEntry entry, int pixelSize, CancellationToken ct)
+        => _thumbnailService?.IsImageFile(entry.Extension) == true
+            ? GetListThumbnailAsync(entry, pixelSize, ct)
+            : Task.FromResult<ThumbnailResult?>(null);
+
     internal Task<ThumbnailResult?> GetFolderPhotoCoverAsync(FileSystemEntry entry, int pixelSize, CancellationToken ct)
         => entry.IsFolder && entry.IsReadable && !entry.IsSymbolicLink && !entry.IsVirtual && !IsRemoteView && !IsArchiveView
             && _folderPhotoCoverService != null
             ? _folderPhotoCoverService.CreateAsync(entry.FullPath, pixelSize, ct, PhotoCoverStyle)
             : Task.FromResult<ThumbnailResult?>(null);
+
+    internal Task<IReadOnlyList<Controls.FrostedFolderCard>?> GetPortfolioCardsAsync(FileSystemEntry entry, int pixelSize,
+        CancellationToken ct)
+        => entry.IsFolder && entry.IsReadable && !entry.IsSymbolicLink && !entry.IsVirtual && !IsRemoteView && !IsArchiveView
+            && PhotoCoverStyle == FolderPhotoCoverStyle.Portfolio && _folderPhotoCoverService != null
+            ? _folderPhotoCoverService.LoadPortfolioCardsAsync(entry.FullPath, pixelSize, ct)
+            : Task.FromResult<IReadOnlyList<Controls.FrostedFolderCard>?>(null);
 
     internal event Action? FolderCoversRefreshRequested;
 
@@ -4838,6 +4840,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     {
         MemoryDiagnostics.Operation(DiagnosticAction.InfoPanelVisibility, DiagnosticId, visible: value);
         if (_restoringDirectoryPreferences) return;
+        OnUserChangedInfoPanelVisibility(value);
         if (_directoryPreferences == null) _settingsService?.Set("IsInfoPanelVisible", value);
         else SaveDirectoryPreferences();
     }
@@ -4958,6 +4961,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             {
                 IsDirectoryLoading = false;
                 IsLoading = false;
+                SyncRootColumnFromEntries();
             }
         }
         if (!IsCurrentDirectoryWork(work)) { operation?.Complete(DiagnosticOutcome.Cancelled); return; }
@@ -4966,6 +4970,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         StartDirectoryBackgroundWork(entries, work, includeAnalysis: true);
         QueueDirectoryIndexUpdate(_navigation.CurrentPath, entries, work);
         _ = RefreshOpenTreeBranchesAsync();
+        _ = RefreshOpenColumnBranchesAsync();
         RefreshLocationStatus();
 
         // Batch load ratings for current directory
@@ -5239,6 +5244,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         CancelDirectoryWork();
         _navigation.SetWatchedDirectory(null);
         PauseTreeWork();
+        PauseColumnWork();
     }
 
     public void Dispose()
@@ -5256,6 +5262,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         if (_pluginManager != null) _pluginManager.Changed -= OnPluginsChanged;
         _pluginLifetime.Cancel();
         StopTreeWork();
+        StopColumnWork();
         _directoryChangeNotifier?.Unsubscribe(this);
 
         try
@@ -5428,7 +5435,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
 }
 
 // Enums - kept here for backward compatibility
-public enum ViewMode { Grid, List, Tree }
+public enum ViewMode { Grid, List, Column, Gallery, Tree }
 public enum SortField { Name, Modified, Size, Type }
 public enum SortPriority { Files, Folders, None }
 public enum GroupField { None, Type, Modified, Size }

@@ -47,7 +47,7 @@ public partial class MarkdownPreviewView : UserControl
         copyButton.Classes.Remove(MarkdownStyleKeys.CopyButton);
         copyButton.Classes.Add("markdown-copy");
         copyButton.Classes.Add("icon-action");
-        copyButton.Content = new PathIcon { Data = CopyIcon, Width = 13, Height = 13 };
+        copyButton.Content = new PathIcon { Data = CopyIcon, Width = 12, Height = 12 };
     }
 
     public void SetDocument(string text, string filePath)

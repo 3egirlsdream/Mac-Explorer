@@ -270,9 +270,10 @@ public sealed class FileTreeViewViewModelTests : FileListViewModelTestBase
             button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             var menu = button.ContextMenu!;
             Assert.True(menu.IsOpen);
-            Assert.Equal(["图标视图", "列表视图", "树形列表"],
+            Assert.Equal(["图标视图", "列表视图", "树形列表", "分栏视图"],
                 menu.Items.OfType<MenuItem>().Select(item => item.Header?.ToString()));
-            menu.Items.OfType<MenuItem>().Last().RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            menu.Items.OfType<MenuItem>().Single(item => item.Header?.ToString() == "树形列表")
+                .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             Assert.Equal(ViewMode.Tree, vm.ViewMode);
             Assert.True(vm.IsBrowseOnly);
             window.Suspend();

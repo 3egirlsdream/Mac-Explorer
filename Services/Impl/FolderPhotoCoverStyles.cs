@@ -11,6 +11,7 @@ internal static class FolderPhotoCoverStyles
         {
             "frosted" => FolderPhotoCoverStyle.Frosted,
             "skeuomorphic" => FolderPhotoCoverStyle.Skeuomorphic,
+            "portfolio" => FolderPhotoCoverStyle.Portfolio,
             _ => FolderPhotoCoverStyle.Default
         };
 
@@ -18,6 +19,7 @@ internal static class FolderPhotoCoverStyles
     {
         FolderPhotoCoverStyle.Frosted => "frosted",
         FolderPhotoCoverStyle.Skeuomorphic => "skeuomorphic",
+        FolderPhotoCoverStyle.Portfolio => "portfolio",
         _ => "default"
     };
 }

@@ -16,17 +16,28 @@
             </Setter>
         </ControlTheme>
         <ControlTheme x:Key="SecondarySplitButtonTheme" TargetType="SplitButton">
+            <Setter Property="ClipToBounds" Value="False"/>
             <Setter Property="Template">
                 <ControlTemplate>
-                    <Grid>
-                        <controls:AppButton Name="PART_PrimaryButton" Classes="secondary" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
-                            <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" Margin="0,0,29,0" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"/>
-                        </controls:AppButton>
-                        <Border Width="1" HorizontalAlignment="Right" Margin="0,5,28,5" Background="{DynamicResource DialogDividerBrush}" IsHitTestVisible="False"/>
-                        <controls:AppButton Name="PART_SecondaryButton" Classes="icon-action" AutomationProperties.Name="{loc:Loc ui.runtime.188}" HorizontalAlignment="Right" VerticalAlignment="Center">
-                            <PathIcon Data="{x:Static icons:Icons.ChevronDownGeometry}" Width="12" Height="12"/>
-                        </controls:AppButton>
-                    </Grid>
+                    <Border Name="PART_ShadowSurface"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            BoxShadow="{DynamicResource ControlSurfaceShadow}"
+                            ClipToBounds="False">
+                        <Grid ClipToBounds="False">
+                            <controls:AppButton Name="PART_PrimaryButton" Classes="ghost"
+                                                CornerRadius="{TemplateBinding CornerRadius}"
+                                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                                <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" Margin="0,0,29,0" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"/>
+                            </controls:AppButton>
+                            <Border Width="1" HorizontalAlignment="Right" Margin="0,5,28,5" Background="{DynamicResource DialogDividerBrush}" IsHitTestVisible="False"/>
+                            <controls:AppButton Name="PART_SecondaryButton" Classes="icon-action" AutomationProperties.Name="{loc:Loc ui.runtime.188}" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                <PathIcon Data="{x:Static icons:Icons.ChevronDownGeometry}" Width="12" Height="12"/>
+                            </controls:AppButton>
+                        </Grid>
+                    </Border>
                 </ControlTemplate>
             </Setter>
         </ControlTheme>
@@ -84,6 +95,79 @@
                 </ControlTemplate>
             </Setter>
         </ControlTheme>
+        <ControlTheme x:Key="SurfaceToggleButtonTheme" TargetType="ToggleButton">
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <ContentPresenter Name="PART_ContentPresenter" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}" Padding="{TemplateBinding Padding}" HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                </ControlTemplate>
+            </Setter>
+        </ControlTheme>
+        <ControlTheme x:Key="ShadowCardButtonTheme" TargetType="Button">
+            <Setter Property="ClipToBounds" Value="False"/>
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Name="PART_ShadowSurface"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            BoxShadow="{DynamicResource SettingsSurfaceShadow}"
+                            ClipToBounds="False">
+                        <ContentPresenter Name="PART_ContentPresenter"
+                                          Content="{TemplateBinding Content}"
+                                          ContentTemplate="{TemplateBinding ContentTemplate}"
+                                          Background="Transparent"
+                                          Padding="{TemplateBinding Padding}"
+                                          HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+        </ControlTheme>
+        <ControlTheme x:Key="ShadowButtonTheme" TargetType="Button">
+            <Setter Property="ClipToBounds" Value="False"/>
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Name="PART_ShadowSurface"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            BoxShadow="{DynamicResource ControlSurfaceShadow}"
+                            ClipToBounds="False">
+                        <ContentPresenter Name="PART_ContentPresenter"
+                                          Content="{TemplateBinding Content}"
+                                          ContentTemplate="{TemplateBinding ContentTemplate}"
+                                          Background="Transparent"
+                                          Padding="{TemplateBinding Padding}"
+                                          HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+        </ControlTheme>
+        <ControlTheme x:Key="ShadowToggleButtonTheme" TargetType="ToggleButton">
+            <Setter Property="ClipToBounds" Value="False"/>
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Name="PART_ShadowSurface"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            BoxShadow="{DynamicResource ControlSurfaceShadow}"
+                            ClipToBounds="False">
+                        <ContentPresenter Name="PART_ContentPresenter"
+                                          Content="{TemplateBinding Content}"
+                                          ContentTemplate="{TemplateBinding ContentTemplate}"
+                                          Background="Transparent"
+                                          Padding="{TemplateBinding Padding}"
+                                          HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+        </ControlTheme>
         <StreamGeometry x:Key="ViewModeTrackGeometry">
                     M 68.00000,16.00000
                     L 68.00000,16.00000
@@ -120,6 +204,23 @@
                     C 88.02661,0 90.44752,0 93.05357,0.82403
                     C 95.89894,1.85966 98.14034,4.10106 99.17597,6.94643
                     C 100,9.47782 100,11.77523 100,16 Z
+                </StreamGeometry>
+        <StreamGeometry x:Key="ViewModeTrackFiveGeometry">
+                    M 164,16 L 164,16
+                    C 164,20.22477 164,22.52218 163.17597,25.05357
+                    C 162.14034,27.89894 159.89894,30.14034 157.05357,31.17597
+                    C 154.44752,32 152.02661,32 147.18469,32
+                    L 16.81531,32
+                    C 11.97339,32 9.55248,32 6.94643,31.17597
+                    C 4.10106,30.14034 1.85966,27.89894 0.82403,25.05357
+                    C 0,22.52218 0,20.22477 0,16
+                    C 0,11.77523 0,9.47782 0.82403,6.94643
+                    C 1.85966,4.10106 4.10106,1.85966 6.94643,0.82403
+                    C 9.55248,0 11.97339,0 16.81531,0
+                    L 147.18469,0
+                    C 152.02661,0 154.44752,0 157.05357,0.82403
+                    C 159.89894,1.85966 162.14034,4.10106 163.17597,6.94643
+                    C 164,9.47782 164,11.77523 164,16 Z
                 </StreamGeometry>
         <StreamGeometry x:Key="ViewModeSegmentGeometry">
                     M 32.00000,14.00000
@@ -237,8 +338,11 @@
         <Setter Property="MinWidth" Value="32"/>
         <Setter Property="MinHeight" Value="28"/>
         <Setter Property="Padding" Value="0"/>
+        <Setter Property="UseLayoutRounding" Value="True"/>
         <!-- Let the continuous-corner shadow fade beyond the rectangular button bounds. -->
         <Setter Property="ClipToBounds" Value="False"/>
+        <Setter Property="RenderTransform" Value="none"/>
+        <Setter Property="Transitions" Value="{x:Null}"/>
         <Setter Property="Background" Value="Transparent"/>
         <Setter Property="BorderThickness" Value="0"/>
         <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
@@ -264,6 +368,9 @@
     </Style>
     <Style Selector="ToggleButton.view-mode-toggle:pointerover /template/ Path.view-mode-toggle-surface">
         <Setter Property="Fill" Value="{DynamicResource ViewModeToggleHoverBg}"/>
+    </Style>
+    <Style Selector="ToggleButton.view-mode-toggle:pressed">
+        <Setter Property="RenderTransform" Value="none"/>
     </Style>
     <Style Selector="ToggleButton.view-mode-toggle:checked">
         <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
@@ -317,6 +424,94 @@
     <Style Selector="Button.toolbar-popup-item:pointerover">
         <Setter Property="Background" Value="{DynamicResource InteractionHoverBrush}"/>
     </Style>
+    <Style Selector="TextBlock.sort-section-header">
+        <Setter Property="FontSize" Value="{DynamicResource FontSizeCaption}"/>
+        <Setter Property="FontWeight" Value="{StaticResource FontWeightSemibold}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextSubtleBrush}"/>
+        <Setter Property="Margin" Value="6,0,6,5"/>
+    </Style>
+    <Style Selector="Border.sort-divider">
+        <Setter Property="Height" Value="1"/>
+        <Setter Property="Background" Value="{DynamicResource DialogDividerBrush}"/>
+    </Style>
+    <Style Selector="Border.sort-v-divider">
+        <Setter Property="Width" Value="1"/>
+        <Setter Property="Background" Value="{DynamicResource DialogDividerBrush}"/>
+        <Setter Property="Margin" Value="8,2"/>
+    </Style>
+    <Style Selector="Button.sort-option-item">
+        <Setter Property="HorizontalAlignment" Value="Stretch"/>
+        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="MinHeight" Value="28"/>
+        <Setter Property="Padding" Value="8,0"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="CornerRadius" Value="{DynamicResource RadiusMd}"/>
+        <Setter Property="FontSize" Value="{DynamicResource FontSizeLabel}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+        <Setter Property="Cursor" Value="Hand"/>
+    </Style>
+    <Style Selector="Button.sort-option-item:pointerover">
+        <Setter Property="Background" Value="{DynamicResource InteractionHoverBrush}"/>
+    </Style>
+    <Style Selector="Button.sort-option-item:pressed">
+        <Setter Property="Background" Value="{DynamicResource InteractionSelectedBrush}"/>
+    </Style>
+    <Style Selector="Button.sort-option-item.selected">
+        <Setter Property="Background" Value="{DynamicResource InteractionSelectedBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+        <Setter Property="FontWeight" Value="{StaticResource FontWeightSemibold}"/>
+    </Style>
+    <Style Selector="Button.sort-option-item.selected:pointerover">
+        <Setter Property="Background" Value="{DynamicResource InteractionSelectedHoverBrush}"/>
+    </Style>
+    <Style Selector="PathIcon.sort-option-check">
+        <Setter Property="Width" Value="12"/>
+        <Setter Property="Height" Value="12"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+        <Setter Property="Opacity" Value="0"/>
+    </Style>
+    <Style Selector="Button.sort-option-item.selected PathIcon.sort-option-check">
+        <Setter Property="Opacity" Value="1"/>
+    </Style>
+    <Style Selector="Button.segment-btn.sort-segment">
+        <Setter Property="Cursor" Value="Hand"/>
+    </Style>
+    <Style Selector="Button.segment-btn.sort-segment.active">
+        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+    </Style>
+    <Style Selector="PathIcon.sort-segment-icon">
+        <Setter Property="Width" Value="12"/>
+        <Setter Property="Height" Value="12"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="Button.sort-reset-btn">
+        <Setter Property="HorizontalAlignment" Value="Stretch"/>
+        <Setter Property="HorizontalContentAlignment" Value="Center"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="MinHeight" Value="28"/>
+        <Setter Property="Padding" Value="8,0"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="CornerRadius" Value="{DynamicResource RadiusMd}"/>
+        <Setter Property="FontSize" Value="{DynamicResource FontSizeLabel}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+        <Setter Property="Cursor" Value="Hand"/>
+    </Style>
+    <Style Selector="Button.sort-reset-btn:pointerover">
+        <Setter Property="Background" Value="{DynamicResource InteractionHoverBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+    </Style>
+    <Style Selector="Button.sort-reset-btn:pressed">
+        <Setter Property="Background" Value="{DynamicResource InteractionSelectedBrush}"/>
+    </Style>
+    <Style Selector="PathIcon.sort-reset-icon">
+        <Setter Property="Width" Value="12"/>
+        <Setter Property="Height" Value="12"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
     <Style Selector="Button.toolbar-btn.dropdown-open">
         <Setter Property="Background" Value="{DynamicResource WorkspaceControlSelectedBrush}"/>
         <Setter Property="Foreground" Value="{DynamicResource ColorAccent}"/>
@@ -325,8 +520,8 @@
         <Setter Property="Opacity" Value="{DynamicResource InteractionDisabledOpacity}"/>
     </Style>
     <Style Selector="Button.toolbar-btn PathIcon">
-        <Setter Property="Width" Value="13"/>
-        <Setter Property="Height" Value="13"/>
+        <Setter Property="Width" Value="12"/>
+        <Setter Property="Height" Value="12"/>
     </Style>
     <Style Selector="Button.toolbar-btn.active">
         <Setter Property="Background" Value="{DynamicResource WorkspaceControlSelectedBrush}"/>
@@ -432,10 +627,10 @@
         <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
     </Style>
     <Style Selector="Button.search-clear-btn">
-        <Setter Property="Width" Value="15"/>
-        <Setter Property="Height" Value="15"/>
-        <Setter Property="MinWidth" Value="15"/>
-        <Setter Property="MinHeight" Value="15"/>
+        <Setter Property="Width" Value="16"/>
+        <Setter Property="Height" Value="16"/>
+        <Setter Property="MinWidth" Value="16"/>
+        <Setter Property="MinHeight" Value="16"/>
         <Setter Property="Padding" Value="0"/>
         <Setter Property="VerticalAlignment" Value="Center"/>
         <Setter Property="HorizontalContentAlignment" Value="Center"/>
@@ -498,16 +693,27 @@
         <Setter Property="Background" Value="{DynamicResource AccentHoverBrush}"/>
         <Setter Property="Foreground" Value="{DynamicResource ButtonPrimaryForegroundBrush}"/>
     </Style>
+    <Style Selector="Button.secondary">
+        <Setter Property="Theme" Value="{StaticResource ShadowButtonTheme}"/>
+    </Style>
+    <Style Selector="ToggleButton.secondary">
+        <Setter Property="Theme" Value="{StaticResource ShadowToggleButtonTheme}"/>
+    </Style>
     <Style Selector="Button.secondary, ToggleButton.secondary">
         <Setter Property="Background" Value="{DynamicResource SurfaceElevatedBrush}"/>
         <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
-        <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
-        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
         <Setter Property="VerticalAlignment" Value="Center"/>
         <Setter Property="HorizontalContentAlignment" Value="Center"/>
     </Style>
     <Style Selector="SplitButton.secondary">
         <Setter Property="Theme" Value="{StaticResource SecondarySplitButtonTheme}"/>
+        <Setter Property="Background" Value="{DynamicResource SurfaceElevatedBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="ClipToBounds" Value="False"/>
     </Style>
     <Style Selector="Button.secondary:pointerover, ToggleButton.secondary:pointerover">
         <Setter Property="Background" Value="{DynamicResource InteractionHoverBrush}"/>
@@ -813,8 +1019,8 @@
         <Setter Property="VerticalContentAlignment" Value="Center"/>
     </Style>
     <Style Selector="Button.workspace-nav-button PathIcon">
-        <Setter Property="Width" Value="13"/>
-        <Setter Property="Height" Value="13"/>
+        <Setter Property="Width" Value="12"/>
+        <Setter Property="Height" Value="12"/>
     </Style>
     <Style Selector="Button.workspace-nav-button:pointerover">
         <Setter Property="Background" Value="{DynamicResource WorkspaceControlHoverBrush}"/>
@@ -948,13 +1154,14 @@
 
     <!-- Plan A Home Workspace Button Variants -->
     <Style Selector="Button.home-header-action">
+        <Setter Property="Theme" Value="{StaticResource ShadowCardButtonTheme}"/>
         <Setter Property="Height" Value="38"/>
         <Setter Property="MinHeight" Value="38"/>
         <Setter Property="Padding" Value="12,0"/>
         <Setter Property="CornerRadius" Value="{StaticResource RadiusLg}"/>
         <Setter Property="Background" Value="{DynamicResource HomeCardBrush}"/>
-        <Setter Property="BorderBrush" Value="{DynamicResource HomeCardBorderBrush}"/>
-        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
         <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
         <Setter Property="FontSize" Value="{DynamicResource FontSizeLabel}"/>
         <Setter Property="FontWeight" Value="{StaticResource FontWeightMedium}"/>
@@ -965,7 +1172,6 @@
     </Style>
     <Style Selector="Button.home-header-action.active">
         <Setter Property="Background" Value="{DynamicResource SelectionBrush}"/>
-        <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
         <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
     </Style>
 
@@ -985,36 +1191,36 @@
     </Style>
 
     <Style Selector="Button.home-disk-card">
+        <Setter Property="Theme" Value="{StaticResource ShadowCardButtonTheme}"/>
         <Setter Property="MinHeight" Value="0"/>
         <Setter Property="Height" Value="NaN"/>
         <Setter Property="Padding" Value="13,11"/>
         <Setter Property="CornerRadius" Value="{StaticResource RadiusLg}"/>
         <Setter Property="Background" Value="{DynamicResource HomeCardBrush}"/>
-        <Setter Property="BorderBrush" Value="{DynamicResource HomeCardBorderBrush}"/>
-        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
         <Setter Property="HorizontalAlignment" Value="Stretch"/>
         <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
         <Setter Property="VerticalContentAlignment" Value="Stretch"/>
     </Style>
     <Style Selector="Button.home-disk-card:pointerover">
-        <Setter Property="Background" Value="{DynamicResource HomeCardBrush}"/>
-        <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+        <Setter Property="Background" Value="{DynamicResource HomeRowHoverBrush}"/>
     </Style>
 
     <Style Selector="Button.home-preset-card">
+        <Setter Property="Theme" Value="{StaticResource ShadowCardButtonTheme}"/>
         <Setter Property="MinHeight" Value="0"/>
         <Setter Property="Height" Value="NaN"/>
         <Setter Property="Padding" Value="12,10"/>
         <Setter Property="CornerRadius" Value="{StaticResource RadiusLg}"/>
         <Setter Property="Background" Value="{DynamicResource HomeCardBrush}"/>
-        <Setter Property="BorderBrush" Value="{DynamicResource HomeCardBorderBrush}"/>
-        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
         <Setter Property="HorizontalAlignment" Value="Stretch"/>
         <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
     </Style>
     <Style Selector="Button.home-preset-card:pointerover">
         <Setter Property="Background" Value="{DynamicResource HomeRowHoverBrush}"/>
-        <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
     </Style>
 
     <Style Selector="Button.home-row-hit">
@@ -1034,34 +1240,38 @@
     </Style>
 
     <Style Selector="Button.home-grid-tile">
+        <Setter Property="Theme" Value="{StaticResource ShadowCardButtonTheme}"/>
         <Setter Property="MinHeight" Value="54"/>
         <Setter Property="Height" Value="NaN"/>
         <Setter Property="Padding" Value="10,8"/>
         <Setter Property="CornerRadius" Value="{StaticResource RadiusLg}"/>
         <Setter Property="Background" Value="{DynamicResource HomeCardSubtleBrush}"/>
-        <Setter Property="BorderBrush" Value="{DynamicResource HomeCardDividerBrush}"/>
-        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
         <Setter Property="HorizontalAlignment" Value="Stretch"/>
         <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
         <Setter Property="VerticalContentAlignment" Value="Center"/>
     </Style>
     <Style Selector="Button.home-grid-tile:pointerover">
         <Setter Property="Background" Value="{DynamicResource HomeRowHoverBrush}"/>
-        <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
     </Style>
 
     <Style Selector="Button.home-tag-pill">
+        <Setter Property="Theme" Value="{StaticResource ShadowCardButtonTheme}"/>
         <Setter Property="Height" Value="26"/>
         <Setter Property="MinHeight" Value="26"/>
         <Setter Property="MinWidth" Value="0"/>
         <Setter Property="Padding" Value="10,0"/>
         <Setter Property="CornerRadius" Value="{StaticResource RadiusFull}"/>
         <Setter Property="Background" Value="{DynamicResource HomeCardSubtleBrush}"/>
-        <Setter Property="BorderBrush" Value="{DynamicResource HomeCardDividerBrush}"/>
-        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
         <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
         <Setter Property="FontSize" Value="{DynamicResource FontSizeLabel}"/>
         <Setter Property="FontWeight" Value="{StaticResource FontWeightMedium}"/>
+    </Style>
+    <Style Selector="Button.home-tag-pill /template/ Border#PART_ShadowSurface">
+        <Setter Property="BoxShadow" Value="{DynamicResource ShadowSm}"/>
     </Style>
     <Style Selector="Button.home-tag-pill:pointerover">
         <Setter Property="Background" Value="{DynamicResource InteractionHoverBrush}"/>
@@ -1237,11 +1447,12 @@
         <Setter Property="CornerRadius" Value="0,6,6,0"/>
     </Style>
     <Style Selector="Button.interaction-token-row">
+        <Setter Property="Theme" Value="{StaticResource ShadowButtonTheme}"/>
         <Setter Property="Height" Value="NaN"/>
         <Setter Property="MinHeight" Value="48"/>
-        <Setter Property="BorderBrush" Value="{DynamicResource DialogDividerBrush}"/>
-        <Setter Property="Background" Value="Transparent"/>
-        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
+        <Setter Property="Background" Value="{DynamicResource SurfaceElevatedBrush}"/>
+        <Setter Property="BorderThickness" Value="0"/>
         <Setter Property="Padding" Value="10,0"/>
         <Setter Property="HorizontalAlignment" Value="Stretch"/>
         <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
@@ -1262,8 +1473,7 @@
         <Setter Property="Background" Value="{DynamicResource InteractionHoverBrush}"/>
     </Style>
     <Style Selector="Button.interaction-token-row.selected">
-        <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
-        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="Background" Value="{DynamicResource InteractionSelectedBrush}"/>
     </Style>
     <Style Selector="Button.settings-location-action">
         <Setter Property="Width" Value="32"/>
@@ -1587,6 +1797,13 @@
         <Setter Property="BoxShadow" Value="0 0 0 0 Transparent"/>
         <Setter Property="ClipToBounds" Value="False"/>
     </Style>
+    <Style Selector="Border.toolbar-popup.sort-popover">
+        <Setter Property="Padding" Value="12,11,12,8"/>
+    </Style>
+    <Style Selector="Border.toolbar-popup.more-panel">
+        <Setter Property="Width" Value="300"/>
+        <Setter Property="Padding" Value="12,11,12,11"/>
+    </Style>
     <Style Selector="glass|LiquidGlassSurface.popup-glass">
         <Setter Property="TintColor" Value="Transparent"/>
         <Setter Property="SurfaceColor" Value="{DynamicResource PopupGlassColor}"/>
@@ -1826,8 +2043,8 @@
         <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
     </Style>
     <Style Selector="Button.vertical-tab-utility PathIcon">
-        <Setter Property="Width" Value="15"/>
-        <Setter Property="Height" Value="15"/>
+        <Setter Property="Width" Value="14"/>
+        <Setter Property="Height" Value="14"/>
     </Style>
     <Style Selector="Button.editor-header-action, Button.editor-icon">
         <Setter Property="CornerRadius" Value="{DynamicResource EditorButtonRadius}"/>
@@ -1880,6 +2097,294 @@
     </Style>
     <Style Selector="ToggleButton.editor-mode:checked /template/ Path.view-mode-toggle-surface">
         <Setter Property="Fill" Value="{DynamicResource EditorSurfaceBrush}"/>
+    </Style>
+    <Style Selector="Button.status-task-button">
+        <Setter Property="Height" Value="22"/>
+        <Setter Property="MinHeight" Value="22"/>
+        <Setter Property="Padding" Value="8,0"/>
+        <Setter Property="CornerRadius" Value="{DynamicResource RadiusSm}"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="Button.status-task-button.panel-open">
+        <Setter Property="Background" Value="{DynamicResource InteractionHoverBrush}"/>
+    </Style>
+    <Style Selector="Button.task-panel-clear">
+        <Setter Property="Height" Value="22"/>
+        <Setter Property="MinHeight" Value="22"/>
+        <Setter Property="Padding" Value="6,0"/>
+        <Setter Property="FontSize" Value="{DynamicResource FontSizeCaption}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
+        <Setter Property="CornerRadius" Value="{DynamicResource RadiusSm}"/>
+    </Style>
+    <Style Selector="Button.task-panel-clear:pointerover">
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+    </Style>
+
+    <!-- ═══ Unified Toolbar More Panel Controls ═══ -->
+    <Style Selector="Button.more-dock-btn">
+        <Setter Property="Theme" Value="{StaticResource SurfaceButtonTheme}"/>
+        <Setter Property="HorizontalAlignment" Value="Stretch"/>
+        <Setter Property="HorizontalContentAlignment" Value="Center"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="Height" Value="42"/>
+        <Setter Property="MinHeight" Value="42"/>
+        <Setter Property="MinWidth" Value="0"/>
+        <Setter Property="Padding" Value="2,4"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="CornerRadius" Value="5"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+        <Setter Property="Cursor" Value="Hand"/>
+    </Style>
+    <Style Selector="Button.more-dock-btn:pointerover">
+        <Setter Property="Background" Value="{DynamicResource MorePanelTileHoverBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+    </Style>
+    <Style Selector="Button.more-dock-btn:pressed">
+        <Setter Property="Background" Value="{DynamicResource MorePanelTilePressedBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+    </Style>
+    <Style Selector="Button.more-dock-btn:disabled">
+        <Setter Property="Opacity" Value="1"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextDisabledBrush}"/>
+        <Setter Property="Cursor" Value="Arrow"/>
+    </Style>
+    <Style Selector="Button.more-dock-btn PathIcon">
+        <Setter Property="Width" Value="14"/>
+        <Setter Property="Height" Value="14"/>
+        <Setter Property="HorizontalAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="Button.more-dock-btn TextBlock">
+        <Setter Property="FontSize" Value="{DynamicResource FontSizeCaption}"/>
+        <Setter Property="HorizontalAlignment" Value="Center"/>
+        <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+    </Style>
+
+    <Style Selector="ToggleButton.more-view-btn">
+        <Setter Property="Theme" Value="{StaticResource SurfaceToggleButtonTheme}"/>
+        <Setter Property="HorizontalAlignment" Value="Stretch"/>
+        <Setter Property="VerticalAlignment" Value="Stretch"/>
+        <Setter Property="HorizontalContentAlignment" Value="Center"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="Height" Value="30"/>
+        <Setter Property="MinHeight" Value="30"/>
+        <Setter Property="MinWidth" Value="0"/>
+        <Setter Property="Padding" Value="0"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="CornerRadius" Value="5"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+        <Setter Property="UseLayoutRounding" Value="True"/>
+        <Setter Property="RenderTransform" Value="none"/>
+        <Setter Property="Transitions" Value="{x:Null}"/>
+        <Setter Property="Cursor" Value="Hand"/>
+    </Style>
+    <Style Selector="ToggleButton.more-view-btn:pressed">
+        <Setter Property="RenderTransform" Value="none"/>
+    </Style>
+    <Style Selector="ToggleButton.more-view-btn:pointerover">
+        <Setter Property="Background" Value="{DynamicResource ViewModeToggleHoverBg}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+    </Style>
+    <Style Selector="ToggleButton.more-view-btn:checked">
+        <Setter Property="Background" Value="{DynamicResource ViewModeToggleSelectedBg}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+    </Style>
+    <Style Selector="ToggleButton.more-view-btn:checked:pointerover">
+        <Setter Property="Background" Value="{DynamicResource ViewModeToggleSelectedBg}"/>
+    </Style>
+
+    <Style Selector="ToggleButton.more-column-chip">
+        <Setter Property="Theme" Value="{StaticResource SurfaceToggleButtonTheme}"/>
+        <Setter Property="HorizontalAlignment" Value="Stretch"/>
+        <Setter Property="Height" Value="32"/>
+        <Setter Property="MinHeight" Value="32"/>
+        <Setter Property="MinWidth" Value="0"/>
+        <Setter Property="Padding" Value="10,0"/>
+        <Setter Property="Background" Value="{DynamicResource MorePanelTileBrush}"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="CornerRadius" Value="{DynamicResource RadiusMd}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+        <Setter Property="FontSize" Value="{DynamicResource FontSizeLabel}"/>
+        <Setter Property="FontWeight" Value="{StaticResource FontWeightMedium}"/>
+        <Setter Property="HorizontalContentAlignment" Value="Center"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="Cursor" Value="Hand"/>
+    </Style>
+    <Style Selector="ToggleButton.more-column-chip:pointerover">
+        <Setter Property="Background" Value="{DynamicResource MorePanelTileHoverBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+    </Style>
+    <Style Selector="ToggleButton.more-column-chip:checked">
+        <Setter Property="Background" Value="{DynamicResource WorkspaceControlSelectedBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+        <Setter Property="FontWeight" Value="{StaticResource FontWeightSemibold}"/>
+    </Style>
+    <Style Selector="ToggleButton.more-column-chip:checked:pointerover">
+        <Setter Property="Background" Value="{DynamicResource InteractionSelectedHoverBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+    </Style>
+    <Style Selector="ToggleButton.more-column-chip PathIcon.more-chip-check">
+        <Setter Property="Width" Value="10"/>
+        <Setter Property="Height" Value="10"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="IsVisible" Value="False"/>
+    </Style>
+    <Style Selector="ToggleButton.more-column-chip:checked PathIcon.more-chip-check">
+        <Setter Property="IsVisible" Value="True"/>
+    </Style>
+
+    <Style Selector="Button.more-overflow-chip">
+        <Setter Property="Theme" Value="{StaticResource SurfaceButtonTheme}"/>
+        <Setter Property="Height" Value="36"/>
+        <Setter Property="MinHeight" Value="36"/>
+        <Setter Property="MinWidth" Value="0"/>
+        <Setter Property="Padding" Value="11,0"/>
+        <Setter Property="HorizontalAlignment" Value="Stretch"/>
+        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="Background" Value="{DynamicResource MorePanelTileBrush}"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="CornerRadius" Value="{DynamicResource RadiusMd}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+        <Setter Property="FontSize" Value="{DynamicResource FontSizeLabel}"/>
+        <Setter Property="FontWeight" Value="{StaticResource FontWeightMedium}"/>
+        <Setter Property="Cursor" Value="Hand"/>
+    </Style>
+    <Style Selector="Button.more-overflow-chip:pointerover">
+        <Setter Property="Background" Value="{DynamicResource MorePanelTileHoverBrush}"/>
+    </Style>
+    <Style Selector="Button.more-overflow-chip:pressed">
+        <Setter Property="Background" Value="{DynamicResource MorePanelTilePressedBrush}"/>
+    </Style>
+    <Style Selector="Button.more-overflow-chip PathIcon.more-tile-icon">
+        <Setter Property="Width" Value="14"/>
+        <Setter Property="Height" Value="14"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="Button.more-overflow-chip:pointerover PathIcon.more-tile-icon">
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+    </Style>
+    <Style Selector="ToggleButton.more-overflow-chip">
+        <Setter Property="Theme" Value="{StaticResource SurfaceToggleButtonTheme}"/>
+        <Setter Property="Height" Value="36"/>
+        <Setter Property="MinHeight" Value="36"/>
+        <Setter Property="MinWidth" Value="0"/>
+        <Setter Property="Padding" Value="11,0"/>
+        <Setter Property="HorizontalAlignment" Value="Stretch"/>
+        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="Background" Value="{DynamicResource MorePanelTileBrush}"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="CornerRadius" Value="{DynamicResource RadiusMd}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+        <Setter Property="FontSize" Value="{DynamicResource FontSizeLabel}"/>
+        <Setter Property="FontWeight" Value="{StaticResource FontWeightMedium}"/>
+        <Setter Property="Cursor" Value="Hand"/>
+    </Style>
+    <Style Selector="ToggleButton.more-overflow-chip:pointerover">
+        <Setter Property="Background" Value="{DynamicResource MorePanelTileHoverBrush}"/>
+    </Style>
+    <Style Selector="ToggleButton.more-overflow-chip:checked">
+        <Setter Property="Background" Value="{DynamicResource WorkspaceControlSelectedBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+        <Setter Property="FontWeight" Value="{StaticResource FontWeightSemibold}"/>
+    </Style>
+    <Style Selector="ToggleButton.more-overflow-chip:checked:pointerover">
+        <Setter Property="Background" Value="{DynamicResource InteractionSelectedHoverBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+    </Style>
+    <Style Selector="ToggleButton.more-overflow-chip PathIcon.more-tile-icon">
+        <Setter Property="Width" Value="14"/>
+        <Setter Property="Height" Value="14"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="ToggleButton.more-overflow-chip:pointerover PathIcon.more-tile-icon">
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+    </Style>
+    <Style Selector="ToggleButton.more-overflow-chip:checked PathIcon.more-tile-icon">
+        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+    </Style>
+
+    <Style Selector="Button.more-tool-tile">
+        <Setter Property="Theme" Value="{StaticResource SurfaceButtonTheme}"/>
+        <Setter Property="HorizontalAlignment" Value="Stretch"/>
+        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="Height" Value="38"/>
+        <Setter Property="MinHeight" Value="38"/>
+        <Setter Property="MinWidth" Value="0"/>
+        <Setter Property="Padding" Value="11,0"/>
+        <Setter Property="Background" Value="{DynamicResource MorePanelTileBrush}"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="CornerRadius" Value="{DynamicResource RadiusMd}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+        <Setter Property="FontSize" Value="{DynamicResource FontSizeLabel}"/>
+        <Setter Property="FontWeight" Value="{StaticResource FontWeightMedium}"/>
+        <Setter Property="Cursor" Value="Hand"/>
+    </Style>
+    <Style Selector="Button.more-tool-tile:pointerover">
+        <Setter Property="Background" Value="{DynamicResource MorePanelTileHoverBrush}"/>
+    </Style>
+    <Style Selector="Button.more-tool-tile:pressed">
+        <Setter Property="Background" Value="{DynamicResource MorePanelTilePressedBrush}"/>
+    </Style>
+    <Style Selector="Button.more-tool-tile:disabled">
+        <Setter Property="Opacity" Value="1"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextDisabledBrush}"/>
+        <Setter Property="Cursor" Value="Arrow"/>
+    </Style>
+    <Style Selector="Button.more-tool-tile PathIcon.more-tile-icon">
+        <Setter Property="Width" Value="14"/>
+        <Setter Property="Height" Value="14"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="Button.more-tool-tile:pointerover PathIcon.more-tile-icon">
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+    </Style>
+    <Style Selector="Button.more-tool-tile:disabled PathIcon.more-tile-icon">
+        <Setter Property="Foreground" Value="{DynamicResource TextDisabledBrush}"/>
+    </Style>
+    <Style Selector="Button.more-tool-tile PathIcon.more-tile-chevron">
+        <Setter Property="Width" Value="10"/>
+        <Setter Property="Height" Value="10"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextSubtleBrush}"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="Button.more-tool-tile:pointerover PathIcon.more-tile-chevron">
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+    </Style>
+
+    <Style Selector="Button.settings-expand-header">
+        <Setter Property="Theme" Value="{StaticResource SurfaceButtonTheme}"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="Height" Value="NaN"/>
+        <Setter Property="MinHeight" Value="56"/>
+        <Setter Property="Padding" Value="16,12"/>
+        <Setter Property="HorizontalAlignment" Value="Stretch"/>
+        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="CornerRadius" Value="{DynamicResource RadiusLg}"/>
+        <Setter Property="FocusAdorner" Value="{StaticResource KeyboardFocusAdorner}"/>
+    </Style>
+    <Style Selector="Button.settings-expand-header.expanded">
+        <Setter Property="CornerRadius" Value="10,10,0,0"/>
+    </Style>
+    <Style Selector="Button.settings-expand-header:pointerover">
+        <Setter Property="Background" Value="{DynamicResource InteractionHoverBrush}"/>
+    </Style>
+    <Style Selector="Button.settings-expand-header:pressed">
+        <Setter Property="RenderTransform" Value="none"/>
+        <Setter Property="Background" Value="{DynamicResource InteractionHoverBrush}"/>
+    </Style>
+    <Style Selector=":is(loc|AppWindow).background-themed Button.settings-expand-header:pointerover, :is(loc|AppWindow).background-themed Button.settings-expand-header:pressed">
+        <Setter Property="Background" Value="{DynamicResource SettingsCardHoverBrush}"/>
     </Style>
 
 </Styles>

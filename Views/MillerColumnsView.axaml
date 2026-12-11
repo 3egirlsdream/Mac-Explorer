@@ -1,0 +1,24 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="MacExplorer.Views.MillerColumnsView"
+             Focusable="True">
+    <UserControl.Styles>
+        <StyleInclude Source="avares://MacExplorer/Assets/ColumnBrowserStyles.axaml"/>
+    </UserControl.Styles>
+
+    <ScrollViewer x:Name="ColumnsScrollViewer"
+                  Background="{DynamicResource WorkspaceContentBrush}"
+                  HorizontalScrollBarVisibility="Auto"
+                  VerticalScrollBarVisibility="Disabled">
+        <StackPanel x:Name="ColumnsPanel"
+                    Orientation="Horizontal"
+                    VerticalAlignment="Stretch"
+                    HorizontalAlignment="Left">
+            <Border x:Name="InlineDetailHost"
+                    IsVisible="False"
+                    VerticalAlignment="Stretch"
+                    Background="{DynamicResource WorkspaceContentBrush}"
+                    ClipToBounds="True"/>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

@@ -20,13 +20,13 @@
                     <Border Classes="settings-compact-row settings-divider">
                         <Grid ColumnDefinitions="72,*" ColumnSpacing="12">
                             <TextBlock Classes="settings-label" Text="{loc:Loc ui.495}" VerticalAlignment="Center"/>
-                            <SelectableTextBlock x:Name="ReceiveAddresses" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                            <SelectableTextBlock x:Name="ReceiveAddresses" Grid.Column="1" TextWrapping="Wrap" VerticalAlignment="Center"/>
                         </Grid>
                     </Border>
                     <Border Classes="settings-compact-row">
                         <Grid ColumnDefinitions="72,*" ColumnSpacing="12">
                             <TextBlock Classes="settings-label" Text="{loc:Loc ui.497}" VerticalAlignment="Center"/>
-                            <SelectableTextBlock x:Name="ReceivePort" VerticalAlignment="Center"/>
+                            <SelectableTextBlock x:Name="ReceivePort" Grid.Column="1" VerticalAlignment="Center"/>
                         </Grid>
                     </Border>
                 </StackPanel>

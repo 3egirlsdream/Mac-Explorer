@@ -188,7 +188,7 @@ public partial class MainWindow
     {
         if (geometry == null) return null;
         const double slotSize = 16;
-        var glyphSize = geometry == Icons.Close ? 12 : slotSize;
+        var glyphSize = geometry == Icons.Close ? 12 : 14;
         return new PathIcon
         {
             Data = Geometry.Parse(geometry),

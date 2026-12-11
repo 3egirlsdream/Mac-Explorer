@@ -229,8 +229,10 @@ public sealed class BatchRenameWorkbenchTests(ITestOutputHelper output)
         dialog.Width = 800; dialog.Height = 500; dialog.UpdateLayout(); Dispatcher.UIThread.RunJobs();
         Assert.Equal(2, dialog.FindControl<Grid>("BodyGrid")!.ColumnDefinitions.Count);
         var rail = dialog.FindControl<Border>("RulesSidebar")!;
-        Assert.Equal(0, rail.TranslatePoint(default, dialog)!.Value.Y);
-        Assert.Equal(dialog.ClientSize.Height, rail.Bounds.Height);
+        Assert.Equal(48, rail.TranslatePoint(default, dialog)!.Value.Y);
+        Assert.Equal(dialog.ClientSize.Height - 60, rail.Bounds.Height);
+        Assert.Equal(new Thickness(0), rail.BorderThickness);
+        Assert.True(rail.BoxShadow.Count > 0);
         dialog.FindControl<Button>("StatusButton")!.Content = new string('长', 200);
         dialog.UpdateLayout();
         foreach (var name in new[] { "ApplyButton", "CancelButton", "AddRuleButton" })

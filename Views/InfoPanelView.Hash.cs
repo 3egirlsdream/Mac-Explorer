@@ -75,7 +75,7 @@ public partial class InfoPanelView
 
     private bool IsCurrentHashRequest(string path, CancellationTokenSource request)
         => ReferenceEquals(_hashCts, request) && !request.IsCancellationRequested
-           && ViewModel?.IsInfoPanelVisible == true && ViewModel.SelectedEntries.Count == 1
+           && IsPanelActive && ViewModel?.SelectedEntries.Count == 1
            && ViewModel.SelectedEntries[0].FullPath == path;
 
     // Called on the UI thread: await resumes on the same Avalonia context. Only the

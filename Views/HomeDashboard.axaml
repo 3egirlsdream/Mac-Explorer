@@ -7,7 +7,7 @@
                   HorizontalScrollBarVisibility="Disabled"
                   VerticalScrollBarVisibility="Auto">
         <StackPanel x:Name="DashboardRoot"
-                    Margin="24,4,24,28"
+                    Margin="24,8,24,28"
                     Spacing="18"
                     SizeChanged="OnDashboardSizeChanged">
             <TextBlock x:Name="StatusMessage"

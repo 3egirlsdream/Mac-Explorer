@@ -84,7 +84,11 @@ public partial class FileListViewModel
             _restoringDirectoryPreferences = false;
             _sortFilter.SuppressSettingsPersistence = suppressPersistence;
         }
-        if (ViewMode != previousViewMode) OnTreeModeChanged();
+        if (ViewMode != previousViewMode)
+        {
+            OnTreeModeChanged();
+            OnColumnModeChanged();
+        }
     }
     public async Task ResetDirectoryPreferencesAsync()
     {

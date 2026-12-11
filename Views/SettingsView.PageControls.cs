@@ -1,16 +1,12 @@
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 
-namespace MacExplorer.Views.Dialogs;
+namespace MacExplorer.Views;
 
-public partial class SettingsDialog
+public partial class SettingsView
 {
+    // general
     private ToggleSwitch RestoreFolderTabsToggle => GetPageControl<ToggleSwitch>("general", "RestoreFolderTabsToggle");
-    private ToggleSwitch DoubleClickEmptyAreaGoUpToggle => GetPageControl<ToggleSwitch>("general", "DoubleClickEmptyAreaGoUpToggle");
-    private ToggleSwitch SelectAfterPasteToggle => GetPageControl<ToggleSwitch>("general", "SelectAfterPasteToggle");
-    private ToggleSwitch ConfirmBeforeTrashToggle => GetPageControl<ToggleSwitch>("general", "ConfirmBeforeTrashToggle");
-    private NumericUpDown FileTaskConcurrencyInput => GetPageControl<NumericUpDown>("general", "FileTaskConcurrencyInput");
-    private ToggleSwitch FileDeliveryToggle => GetPageControl<ToggleSwitch>("general", "FileDeliveryToggle");
     private TextBlock DirectoryAccessStatus => GetPageControl<TextBlock>("general", "DirectoryAccessStatus");
     private StackPanel DirectoryAccessRows => GetPageControl<StackPanel>("general", "DirectoryAccessRows");
     private StackPanel DirectoryAccessGroup => GetPageControl<StackPanel>("general", "DirectoryAccessGroup");
@@ -25,25 +21,8 @@ public partial class SettingsDialog
     private ComboBox LanguageCombo => GetPageControl<ComboBox>("general", "LanguageCombo");
     private TextBlock DatabaseStorageStatusText => GetPageControl<TextBlock>("general", "DatabaseStorageStatusText");
     private Button OptimizeDatabaseButton => GetPageControl<Button>("general", "OptimizeDatabaseButton");
-    private Button LocalSendReceiveButton => GetPageControl<Button>("send", "LocalSendReceiveButton");
-    private TextBlock LocalSendStatus => GetPageControl<TextBlock>("send", "LocalSendStatus");
-    private Button LocalSendRetryButton => GetPageControl<Button>("send", "LocalSendRetryButton");
-    private TextBlock LocalSendDirectoryText => GetPageControl<TextBlock>("send", "LocalSendDirectoryText");
-    private TextBox LocalSendAliasBox => GetPageControl<TextBox>("send", "LocalSendAliasBox");
-    private ToggleSwitch LocalSendEnabledToggle => GetPageControl<ToggleSwitch>("send", "LocalSendEnabledToggle");
-    private StackPanel PluginRows => GetPageControl<StackPanel>("plugins", "PluginRows");
-    private TextBlock PluginStatusText => GetPageControl<TextBlock>("plugins", "PluginStatusText");
-    private Button RemoveSearchLocationButton => GetPageControl<Button>("locations", "RemoveSearchLocationButton");
-    private ListBox SearchLocationsList => GetPageControl<ListBox>("locations", "SearchLocationsList");
-    private ListBox DefaultSearchLocationsList => GetPageControl<ListBox>("locations", "DefaultSearchLocationsList");
-    private StackPanel EmptySearchLocationsPanel => GetPageControl<StackPanel>("locations", "EmptySearchLocationsPanel");
-    private ToggleSwitch FolderPhotoCoversToggle => GetPageControl<ToggleSwitch>("display", "FolderPhotoCoversToggle");
-    private ListBox FolderCoverStylePicker => GetPageControl<ListBox>("display", "FolderCoverStylePicker");
-    private ToggleSwitch HideDotFoldersToggle => GetPageControl<ToggleSwitch>("display", "HideDotFoldersToggle");
-    private ToggleSwitch HideDotFilesToggle => GetPageControl<ToggleSwitch>("display", "HideDotFilesToggle");
-    private ToggleSwitch HideSystemFilesToggle => GetPageControl<ToggleSwitch>("display", "HideSystemFilesToggle");
-    private TextBlock UsernameSettingLabel => GetPageControl<TextBlock>("sidebar", "UsernameSettingLabel");
-    private StackPanel PanelSidebar => GetPageControl<StackPanel>("sidebar", "PanelSidebar");
+
+    // appearance
     private TextBlock InteractionStyleStatusText => GetPageControl<TextBlock>("appearance", "InteractionStyleStatusText");
     private MacExplorer.Controls.ColorPalette InteractionPalette => GetPageControl<MacExplorer.Controls.ColorPalette>("appearance", "InteractionPalette");
     private TextBlock InteractionSelectedTokenText => InteractionPalette.DescriptionBlock;
@@ -62,12 +41,50 @@ public partial class SettingsDialog
     private ComboBox InteractionThemeVariantCombo => GetPageControl<ComboBox>("appearance", "InteractionThemeVariantCombo");
     private ComboBox TypographyPresetCombo => GetPageControl<ComboBox>("appearance", "TypographyPresetCombo");
     private ComboBox ThemeModeCombo => GetPageControl<ComboBox>("appearance", "ThemeModeCombo");
+
+    // display
+    private ToggleSwitch FolderPhotoCoversToggle => GetPageControl<ToggleSwitch>("display", "FolderPhotoCoversToggle");
+    private ListBox FolderCoverStylePicker => GetPageControl<ListBox>("display", "FolderCoverStylePicker");
+    private ToggleSwitch HideDotFoldersToggle => GetPageControl<ToggleSwitch>("display", "HideDotFoldersToggle");
+    private ToggleSwitch HideDotFilesToggle => GetPageControl<ToggleSwitch>("display", "HideDotFilesToggle");
+    private ToggleSwitch HideSystemFilesToggle => GetPageControl<ToggleSwitch>("display", "HideSystemFilesToggle");
+
+    // sidebar
+    private TextBlock UsernameSettingLabel => GetPageControl<TextBlock>("sidebar", "UsernameSettingLabel");
+    private StackPanel PanelSidebar => GetPageControl<StackPanel>("sidebar", "PanelSidebar");
+
+    // files
+    private ToggleSwitch DoubleClickEmptyAreaGoUpToggle => GetPageControl<ToggleSwitch>("files", "DoubleClickEmptyAreaGoUpToggle");
+    private ToggleSwitch SelectAfterPasteToggle => GetPageControl<ToggleSwitch>("files", "SelectAfterPasteToggle");
+    private ToggleSwitch ConfirmBeforeTrashToggle => GetPageControl<ToggleSwitch>("files", "ConfirmBeforeTrashToggle");
+    private NumericUpDown FileTaskConcurrencyInput => GetPageControl<NumericUpDown>("files", "FileTaskConcurrencyInput");
+
+    // search
+    private Button RemoveSearchLocationButton => GetPageControl<Button>("search", "RemoveSearchLocationButton");
+    private ListBox SearchLocationsList => GetPageControl<ListBox>("search", "SearchLocationsList");
+    private ListBox DefaultSearchLocationsList => GetPageControl<ListBox>("search", "DefaultSearchLocationsList");
+    private StackPanel EmptySearchLocationsPanel => GetPageControl<StackPanel>("search", "EmptySearchLocationsPanel");
+
+    // openwith
     private StackPanel ConfiguredAppsPanel => GetPageControl<StackPanel>("openwith", "ConfiguredAppsPanel");
     private StackPanel EmptyApplicationsPanel => GetPageControl<StackPanel>("openwith", "EmptyApplicationsPanel");
     private StackPanel InstalledAppsPanel => GetPageControl<StackPanel>("openwith", "InstalledAppsPanel");
     private TextBlock InstalledAppsLoadingText => GetPageControl<TextBlock>("openwith", "InstalledAppsLoadingText");
     private TextBox ApplicationSearchBox => GetPageControl<TextBox>("openwith", "ApplicationSearchBox");
     private Popup AddApplicationPopup => GetPageControl<Popup>("openwith", "AddApplicationPopup");
+
+    // integrations
+    private ToggleSwitch FileDeliveryToggle => GetPageControl<ToggleSwitch>("integrations", "FileDeliveryToggle");
+    private Button LocalSendReceiveButton => GetPageControl<Button>("integrations", "LocalSendReceiveButton");
+    private TextBlock LocalSendStatus => GetPageControl<TextBlock>("integrations", "LocalSendStatus");
+    private Button LocalSendRetryButton => GetPageControl<Button>("integrations", "LocalSendRetryButton");
+    private TextBlock LocalSendDirectoryText => GetPageControl<TextBlock>("integrations", "LocalSendDirectoryText");
+    private TextBox LocalSendAliasBox => GetPageControl<TextBox>("integrations", "LocalSendAliasBox");
+    private ToggleSwitch LocalSendEnabledToggle => GetPageControl<ToggleSwitch>("integrations", "LocalSendEnabledToggle");
+    private StackPanel PluginRows => GetPageControl<StackPanel>("integrations", "PluginRows");
+    private TextBlock PluginStatusText => GetPageControl<TextBlock>("integrations", "PluginStatusText");
+
+    // copilot
     private TextBox CopilotSkillContentBox => GetPageControl<TextBox>("copilot", "CopilotSkillContentBox");
     private TextBox CopilotSkillNameBox => GetPageControl<TextBox>("copilot", "CopilotSkillNameBox");
     private ComboBox CopilotSkillPicker => GetPageControl<ComboBox>("copilot", "CopilotSkillPicker");
@@ -77,6 +94,11 @@ public partial class SettingsDialog
     private TextBox CopilotModelBox => GetPageControl<TextBox>("copilot", "CopilotModelBox");
     private TextBox CopilotEndpointBox => GetPageControl<TextBox>("copilot", "CopilotEndpointBox");
     private ToggleSwitch CopilotEnabledToggle => GetPageControl<ToggleSwitch>("copilot", "CopilotEnabledToggle");
+
+    // shortcuts
+    private ContentControl ShortcutSettingsHost => GetPageControl<ContentControl>("shortcuts", "ShortcutSettingsHost");
+
+    // about
     private Border SubscriptionSettings => GetPageControl<Border>("about", "SubscriptionSettings");
     private TextBlock PrivacyPolicyStatus => GetPageControl<TextBlock>("about", "PrivacyPolicyStatus");
     private Button ReviewButton => GetPageControl<Button>("about", "ReviewButton");
@@ -87,5 +109,10 @@ public partial class SettingsDialog
     private Button UpdateButton => GetPageControl<Button>("about", "UpdateButton");
     private TextBlock UpdateStatus => GetPageControl<TextBlock>("about", "UpdateStatus");
     private TextBlock AboutVersion => GetPageControl<TextBlock>("about", "AboutVersion");
-    private ContentControl ShortcutSettingsHost => GetPageControl<ContentControl>("shortcuts", "ShortcutSettingsHost");
+    private Button IssueReportToggleButton => GetPageControl<Button>("about", "IssueReportToggleButton");
+    private Border IssueReportBody => GetPageControl<Border>("about", "IssueReportBody");
+    private PathIcon IssueReportChevron => GetPageControl<PathIcon>("about", "IssueReportChevron");
+    private CheckBox RedactReportCheckBox => GetPageControl<CheckBox>("about", "RedactReportCheckBox");
+    private CheckBox IncludeLogsCheckBox => GetPageControl<CheckBox>("about", "IncludeLogsCheckBox");
+    private TextBox IssueReportPreviewBox => GetPageControl<TextBox>("about", "IssueReportPreviewBox");
 }

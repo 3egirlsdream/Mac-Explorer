@@ -147,7 +147,7 @@ public sealed class TagToolbar : UserControl
         var geometry = FileTagTree.IconGeometry(node);
         var icon = toolbar
             ? new PathIcon { Data = Geometry.Parse(geometry), Classes = { "toolbar-icon" } }
-            : TagTreePanel.Icon(geometry, 16);
+            : TagTreePanel.Icon(geometry, 14);
         if (node.Tag.ColorId != 0) icon.Foreground = Brush.Parse(node.Tag.ColorHex);
         return icon;
     }
@@ -260,7 +260,7 @@ public sealed class TagToolbar : UserControl
         var menu = new ContextMenu();
         void Add(string label, string icon, Action action, bool enabled = true)
         {
-            var item = new MenuItem { Header = label, Icon = TagTreePanel.Icon(icon, 16), IsEnabled = enabled };
+            var item = new MenuItem { Header = label, Icon = TagTreePanel.Icon(icon, 14), IsEnabled = enabled };
             item.Click += (_, e) => { e.Handled = true; CloseDropdown(); action(); };
             menu.Items.Add(item);
         }

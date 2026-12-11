@@ -14,8 +14,15 @@
   <StyleInclude Source="avares://MacExplorer/Views/Dialogs/SettingsStyles.axaml"/>
   <StyleInclude Source="avares://MacExplorer/Assets/BatchRenameStyles.axaml"/>
  </controls:DialogWindow.Styles>
- <Grid ColumnDefinitions="190,*">
-  <Border x:Name="RulesSidebar" Background="{DynamicResource TitleBarBackgroundBrush}" BorderBrush="{DynamicResource DialogDividerBrush}" BorderThickness="0,0,1,0" Padding="0,44,0,0">
+ <Grid ColumnDefinitions="206,*" Background="{DynamicResource DialogContentBrush}">
+  <Border x:Name="RulesSidebar"
+          Margin="12,48,8,12"
+          CornerRadius="12"
+          Background="{DynamicResource DialogGroupBrush}"
+          BorderThickness="0"
+          BoxShadow="{DynamicResource SettingsSurfaceShadow}"
+          ClipToBounds="False"
+          Padding="0">
    <Border x:Name="RulesPanel" Background="Transparent">
     <Grid RowDefinitions="Auto,*,Auto">
      <Grid Margin="12,10" ColumnDefinitions="*,Auto,Auto,Auto">

@@ -7,7 +7,8 @@
              xmlns:models="using:MacExplorer.Models"
              xmlns:local="using:MacExplorer.Views"
              x:Class="MacExplorer.Views.BreadcrumbBar"
-             x:DataType="vm:FileListViewModel">
+             x:DataType="vm:FileListViewModel"
+             ClipToBounds="False">
 
     <UserControl.Styles>
 
@@ -35,7 +36,7 @@
     </UserControl.Styles>
 
     <Border Classes="breadcrumb-bar" Classes.home-location="{Binding IsHomePage}"
-            Classes.path-editing="{Binding #PathInput.IsVisible}" Padding="4,2"
+            Classes.path-editing="{Binding #PathInput.IsVisible}" Margin="4,4" Padding="4,2"
             PointerPressed="OnBrowseModePointerPressed">
         <Grid ColumnDefinitions="*">
             <TextBlock Text="{loc:Loc ui.029}" IsVisible="{Binding IsHomePage}" Margin="8,0"
@@ -139,7 +140,7 @@
                         <Border Background="{DynamicResource ColorSurfaceSecondary}"
                                 CornerRadius="6" Margin="2,2,2,6" Padding="8,0">
                             <Grid ColumnDefinitions="Auto,*">
-                                <PathIcon Data="{x:Static icons:Icons.Search}" Width="13" Height="13"
+                                <PathIcon Data="{x:Static icons:Icons.Search}" Width="12" Height="12"
                                           Margin="0,0,6,0" VerticalAlignment="Center"
                                           Foreground="{DynamicResource TextMutedBrush}"
                                           IsHitTestVisible="False"/>
@@ -203,7 +204,7 @@
                                         <Border CornerRadius="6" IsVisible="{Binding !HasIconImage}"
                                                 Background="{DynamicResource ColorBgHover}">
                                             <PathIcon Data="{Binding IconData}"
-                                                      Width="15" Height="15"
+                                                      Width="16" Height="16"
                                                       Foreground="{Binding IconColor}"
                                                       HorizontalAlignment="Center"
                                                       VerticalAlignment="Center"/>

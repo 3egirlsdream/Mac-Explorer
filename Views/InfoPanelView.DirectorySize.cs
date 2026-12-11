@@ -60,7 +60,7 @@ public partial class InfoPanelView
 
     private bool IsCurrentDirectorySizeRequest(FileSystemEntry entry, CancellationTokenSource request)
         => ReferenceEquals(_directorySizeCts, request) && !request.IsCancellationRequested
-           && ViewModel?.IsInfoPanelVisible == true && ViewModel.SelectedEntries.Count == 1
+           && IsPanelActive && ViewModel?.SelectedEntries.Count == 1
            && ReferenceEquals(ViewModel.SelectedEntries[0], entry);
 
     private void RefreshDirectorySizeText(FileSystemEntry entry)

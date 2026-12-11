@@ -23,12 +23,12 @@ internal static class AppTypography
     private static int _globalTextOptionsRegistered;
 
     /// <summary>
-    /// Grayscale antialiasing with macOS CoreText font smoothing enabled so 1x displays stay crisp and solid.
+    /// Use Avalonia's platform default text rendering and hinting instead of forcing Strong hinting on macOS.
     /// </summary>
     public static TextOptions DefaultTextOptions { get; } = new()
     {
-        TextRenderingMode = TextRenderingMode.Antialias,
-        TextHintingMode = TextHintingMode.Strong,
+        TextRenderingMode = TextRenderingMode.Unspecified,
+        TextHintingMode = TextHintingMode.Unspecified,
     };
 
     public static void RegisterGlobalTextOptions()

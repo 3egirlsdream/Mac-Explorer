@@ -19,7 +19,7 @@ internal static class HomeScriptMenuIcons
         if (path == null) return null;
         return new PathIcon
         {
-            Data = Geometry.Parse(path), Width = 16, Height = 16,
+            Data = Geometry.Parse(path), Width = 14, Height = 14, Margin = new Thickness(1),
             [!PathIcon.ForegroundProperty] = new DynamicResourceExtension(
                 kind == HomeScriptMenuIcon.Start ? "SuccessBrush" : "DangerBrush")
         };

@@ -114,7 +114,7 @@ public sealed class TagTreePanel : UserControl
         };
 
         var searchGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 4 };
-        var searchIcon = Icon(Icons.Search, 13);
+        var searchIcon = Icon(Icons.Search, 12);
         searchIcon.Bind(ForegroundProperty, new DynamicResourceExtension("TextMutedBrush"));
         searchIcon.VerticalAlignment = VerticalAlignment.Center;
         searchGrid.Children.Add(searchIcon);

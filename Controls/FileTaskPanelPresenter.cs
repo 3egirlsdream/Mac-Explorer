@@ -18,6 +18,7 @@ internal sealed class FileTaskPanelPresenter
     private readonly IBackgroundTaskManager _tasks;
     private readonly IFileOperationHistoryService? _history;
     private readonly Func<string, Task>? _locate;
+    private readonly bool _compact;
     private readonly Dictionary<string, TaskRow> _rows = [];
     private readonly StackPanel _list = new();
     private string _order = "";
@@ -27,11 +28,12 @@ internal sealed class FileTaskPanelPresenter
         ProgressBar Progress, Grid Grid, string Actions, Action Arrange);
 
     internal FileTaskPanelPresenter(IBackgroundTaskManager tasks, IFileOperationHistoryService? history,
-        Func<string, Task>? locate = null)
+        Func<string, Task>? locate = null, bool compact = false)
     {
         _tasks = tasks;
         _history = history;
         _locate = locate;
+        _compact = compact;
         Refresh();
     }
 
@@ -78,7 +80,8 @@ internal sealed class FileTaskPanelPresenter
             foreach (var task in tasks) _list.Children.Add(_rows[task.Id].View);
             if (tasks.Count == 0)
                 _list.Children.Add(new TextBlock { Text = LocalizationText.Get("没有任务"), Classes = { "task-meta" },
-                    Margin = new Thickness(16, 24), HorizontalAlignment = HorizontalAlignment.Center });
+                    Margin = _compact ? new Thickness(12, 18) : new Thickness(16, 24),
+                    HorizontalAlignment = HorizontalAlignment.Center });
             _order = order;
         }
         foreach (var key in _rows.Keys.Except(tasks.Select(t => t.Id)).ToArray()) _rows.Remove(key);
@@ -86,6 +89,7 @@ internal sealed class FileTaskPanelPresenter
 
     private void AlignMetrics()
     {
+        if (_compact) return;
         var rows = _rows.Values.Where(row => row.View.Bounds.Width >= 540 && row.Progress.IsVisible).ToArray();
         if (rows.Length == 0) return;
         foreach (var row in rows) row.Metrics.Measure(Size.Infinity);
@@ -97,21 +101,22 @@ internal sealed class FileTaskPanelPresenter
 
     private TaskRow CreateTask(BackgroundTaskInfo task, bool undoable, string signature)
     {
-        var grid = new Grid { ColumnSpacing = 12, VerticalAlignment = VerticalAlignment.Center };
+        var grid = new Grid { ColumnSpacing = _compact ? 8 : 12, VerticalAlignment = VerticalAlignment.Center };
         var active = task.State is BackgroundTaskState.Running or BackgroundTaskState.Pausing;
         var kind = DisplayKind(task);
         Control icon;
         if (kind is BackgroundTaskKind.Copy or BackgroundTaskKind.Move or BackgroundTaskKind.Compress
             or BackgroundTaskKind.RemoteDownload or BackgroundTaskKind.RemoteUpload)
         {
-            var outline = FileTaskIcons.Create(TaskIcon(kind), 28);
+            var outline = FileTaskIcons.Create(TaskIcon(kind), _compact ? 18 : 28);
             var path = (Avalonia.Controls.Shapes.Path)outline.Child!;
             path.Bind(Shape.StrokeProperty, path.GetResourceObservable(active ? "AccentBrush" : "TextMutedBrush"));
             icon = outline;
         }
         else
         {
-            var filled = new PathIcon { Data = Geometry.Parse(TaskIcon(kind)), Width = 24, Height = 24 };
+            var iconSize = _compact ? 16 : 24;
+            var filled = new PathIcon { Data = Geometry.Parse(TaskIcon(kind)), Width = iconSize, Height = iconSize };
             filled.Bind(PathIcon.ForegroundProperty, filled.GetResourceObservable(active ? "AccentBrush" : "TextMutedBrush"));
             icon = filled;
         }
@@ -130,8 +135,11 @@ internal sealed class FileTaskPanelPresenter
         if (task.State is BackgroundTaskState.Failed or BackgroundTaskState.NeedsAttention && !ShowProgress(task))
             percentage.Bind(TextBlock.ForegroundProperty, percentage.GetResourceObservable("DangerBrush"));
         grid.Children.Add(metrics); grid.Children.Add(percentage);
-        var actions = new Grid { ColumnDefinitions = new("28,28"), ColumnSpacing = 8,
-            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+        Panel actions = _compact
+            ? new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2,
+                HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center }
+            : new Grid { ColumnDefinitions = new("28,28"), ColumnSpacing = 8,
+                HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         Grid.SetRowSpan(actions, 3); grid.Children.Add(actions);
         Button? primary = null;
         if (task.IsQueuedFileTask && task.State == BackgroundTaskState.Running)
@@ -145,8 +153,10 @@ internal sealed class FileTaskPanelPresenter
         if (primary == null && _locate is { } locate && task.Kind == BackgroundTaskKind.Extract && task.State == BackgroundTaskState.Completed
             && task.Items.LastOrDefault(item => item.State == FileTaskItemState.Completed && item.Destination != null)?.Destination is { } outputPath)
         {
+            var iconSize = _compact ? 14 : 16;
             var button = new AppButton { Classes = { "icon-action" },
-                Content = new PathIcon { Data = Geometry.Parse(Icons.Location), Width = 16, Height = 16 } };
+                Content = new PathIcon { Data = Geometry.Parse(Icons.Location), Width = iconSize, Height = iconSize } };
+            if (_compact) button.Classes.Add("small");
             var label = LocalizationText.Get("archive.locate_file");
             AutomationProperties.SetName(button, label);
             ToolTip.SetTip(button, label);
@@ -164,12 +174,17 @@ internal sealed class FileTaskPanelPresenter
             dismiss = ActionButton("取消任务", FileTaskIcons.Close, () => _tasks.CancelTask(task.Id));
         if (task.IsTerminal)
             dismiss = ActionButton("移除任务", FileTaskIcons.Close, () => _tasks.RemoveTask(task.Id));
-        if (dismiss != null) { Grid.SetColumn(dismiss, 1); actions.Children.Add(dismiss); }
+        if (dismiss != null)
+        {
+            if (!_compact) Grid.SetColumn(dismiss, 1);
+            actions.Children.Add(dismiss);
+        }
         var progress = new ProgressBar { Minimum = 0, Maximum = 100, Value = task.Progress,
-            Classes = { "task-progress" }, Margin = new Thickness(0, 6, 0, 0) };
+            Classes = { "task-progress" }, Margin = _compact ? new Thickness(0, 5, 0, 0) : new Thickness(0, 6, 0, 0) };
         if (!active) progress.Classes.Add("muted");
         grid.Children.Add(progress);
         var border = new Border { Child = grid, Classes = { "file-task-row" } };
+        if (_compact) border.Classes.Add("compact");
         if (task.State == BackgroundTaskState.Waiting)
         {
             border.ContextMenu = new ContextMenu();
@@ -181,13 +196,15 @@ internal sealed class FileTaskPanelPresenter
         var arranged = false;
         void ArrangeRow()
         {
-            var wide = border.Bounds.Width >= 540;
+            var wide = !_compact && border.Bounds.Width >= 540;
             var hasProgress = ShowProgress(task);
             if (arranged && layout == (wide, hasProgress, task.IsIndeterminate)) return;
             arranged = true; layout = (wide, hasProgress, task.IsIndeterminate);
             grid.RowDefinitions = new(hasProgress ? "Auto,Auto,Auto" : "Auto");
-            grid.ColumnSpacing = wide ? 16 : 10;
-            grid.ColumnDefinitions = new(wide ? hasProgress && !task.IsIndeterminate ? "38,*,Auto,56,72" : "38,*,Auto,Auto,72" : "28,*,Auto,64");
+            grid.ColumnSpacing = _compact ? 8 : wide ? 16 : 10;
+            grid.ColumnDefinitions = new(_compact
+                ? "20,*,Auto,Auto"
+                : wide ? hasProgress && !task.IsIndeterminate ? "38,*,Auto,56,72" : "38,*,Auto,Auto,72" : "28,*,Auto,64");
             Grid.SetRowSpan(icon, hasProgress ? 3 : 1);
             Grid.SetRowSpan(actions, hasProgress ? 3 : 1);
             Grid.SetColumn(actions, wide ? 4 : 3);
@@ -197,7 +214,7 @@ internal sealed class FileTaskPanelPresenter
             percentage.MaxWidth = wide ? double.PositiveInfinity : hasProgress && !task.IsIndeterminate ? 42 : 90;
             Grid.SetColumn(metrics, wide ? 2 : 1); Grid.SetRow(metrics, hasProgress && !wide ? 1 : 0);
             Grid.SetColumnSpan(metrics, wide || !hasProgress ? 1 : 2);
-            metrics.Margin = wide ? new Thickness(0, 0, 8, 0) : new Thickness(0, 3, 0, 0);
+            metrics.Margin = wide ? new Thickness(0, 0, 8, 0) : new Thickness(0, _compact ? 2 : 3, 0, 0);
             Grid.SetColumn(progress, 1); Grid.SetColumnSpan(progress, wide ? 3 : 2);
             Grid.SetRow(progress, hasProgress && !wide ? 2 : 1);
         }
@@ -208,8 +225,10 @@ internal sealed class FileTaskPanelPresenter
 
     private Button UndoButton(Guid id)
     {
-        var button = new AppButton { Content = new PathIcon { Data = Geometry.Parse(Icons.ArrowUndo), Width = 16, Height = 16 },
+        var iconSize = _compact ? 14 : 16;
+        var button = new AppButton { Content = new PathIcon { Data = Geometry.Parse(Icons.ArrowUndo), Width = iconSize, Height = iconSize },
             Classes = { "icon-action" } };
+        if (_compact) button.Classes.Add("small");
         AutomationProperties.SetName(button, LocalizationText.Get("撤销"));
         ToolTip.SetTip(button, LocalizationText.Get("撤销"));
         button.Click += async (_, _) =>
@@ -301,16 +320,17 @@ internal sealed class FileTaskPanelPresenter
             BackgroundTaskState.Failed => "失败", _ => "已完成" });
     }
 
-    private static Button IconButton(string label, string icon)
+    private Button IconButton(string label, string icon)
     {
-        var glyph = FileTaskIcons.Create(icon, 22);
+        var glyph = FileTaskIcons.Create(icon, _compact ? 16 : 22);
         var button = new AppButton { Content = glyph, Classes = { "icon-action" } };
+        if (_compact) button.Classes.Add("small");
         ((Avalonia.Controls.Shapes.Path)glyph.Child!).Bind(Shape.StrokeProperty, button.GetObservable(TemplatedControl.ForegroundProperty));
         AutomationProperties.SetName(button, LocalizationText.Get(label));
         ToolTip.SetTip(button, LocalizationText.Get(label));
         return button;
     }
-    private static Button ActionButton(string label, string icon, Action action)
+    private Button ActionButton(string label, string icon, Action action)
     {
         var button = IconButton(label, icon);
         button.Click += (_, _) => action();

@@ -71,8 +71,6 @@ public partial class VerticalTabBar : UserControl
     internal Border DropGuide => DropIndicator;
     internal AppButton GroupPresetsButton => VerticalGroupPresetsButton;
     internal AppButton PaneLayoutButton => VerticalPaneLayoutButton;
-    internal AppButton TaskButton => VerticalTaskButton;
-    internal AnimatedProgressRing TaskProgressRing => VerticalTaskProgressRing;
     internal AppButton CopilotStatusButton => VerticalCopilotStatusButton;
 
     internal Func<bool>? CanCollapseHover { get; set; }
@@ -84,7 +82,6 @@ public partial class VerticalTabBar : UserControl
     internal event Action<TabGroupViewModel>? GroupRenameRequested;
     internal event Action<Control>? GroupPresetsRequested;
     internal event Action<Control>? PaneLayoutRequested;
-    internal event Action? TaskPanelRequested;
     internal event Action? CopilotRequested;
     internal event Action<bool>? PinStateChanged;
     internal event Action<double>? ExpandedWidthPreviewChanged;
@@ -533,12 +530,6 @@ public partial class VerticalTabBar : UserControl
     {
         e.Handled = true;
         PaneLayoutRequested?.Invoke(VerticalPaneLayoutButton);
-    }
-
-    private void OnTaskPanelClick(object? sender, RoutedEventArgs e)
-    {
-        e.Handled = true;
-        TaskPanelRequested?.Invoke();
     }
 
     private void OnCopilotClick(object? sender, RoutedEventArgs e)

@@ -129,16 +129,13 @@ internal static class FileListFocusSmoke
         await WaitAsync(() => !menu.IsOpen, "closing the context menu");
         await VerifyAsync("context menu");
 
-        foreach (var (buttonName, popupName) in new[] { ("NameFilterButton", "ColumnFilterPopup"), ("ListColumnsButton", "ColumnVisibilityPopup") })
-        {
-            SelectFirst();
-            Click(view.FindControl<Button>(buttonName)!);
-            var popup = view.FindControl<Avalonia.Controls.Primitives.Popup>(popupName)!;
-            await WaitAsync(() => popup.IsOpen, $"opening {popupName}");
-            SendKey(TopLevel.GetTopLevel(popup.Child!) ?? window, 53, "\u001b");
-            await WaitAsync(() => !popup.IsOpen, $"closing {popupName}");
-            await VerifyAsync(popupName);
-        }
+        SelectFirst();
+        Click(view.FindControl<Button>("NameFilterButton")!);
+        var filterPopup = view.FindControl<Avalonia.Controls.Primitives.Popup>("ColumnFilterPopup")!;
+        await WaitAsync(() => filterPopup.IsOpen, "opening ColumnFilterPopup");
+        SendKey(TopLevel.GetTopLevel(filterPopup.Child!) ?? window, 53, "\u001b");
+        await WaitAsync(() => !filterPopup.IsOpen, "closing ColumnFilterPopup");
+        await VerifyAsync("ColumnFilterPopup");
 
         SelectFirst();
         App.Services.GetRequiredService<ISettingsService>().Set(CopilotSettings.EnabledKey, true);

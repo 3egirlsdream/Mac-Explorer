@@ -30,7 +30,7 @@ internal sealed class FileConflictDialog : DialogWindow
         SizeToContent = SizeToContent.Height;
         CanResize = true;
         ToolTip.SetTip(TitleBarContent, Title);
-        var body = new StackPanel { Spacing = 16 };
+        var body = new StackPanel { Spacing = 16, Margin = new Thickness(6, 0, 6, 4) };
         var heading = Text("conflict.heading");
         AppTypography.BindFontSize(heading, AppTypography.Title);
         heading.FontWeight = FontWeight.SemiBold;
@@ -108,7 +108,7 @@ internal sealed class FileConflictDialog : DialogWindow
         Grid.SetRow(cancel, 1); footer.Children.Add(cancel);
         Grid.SetRow(buttons, 1); Grid.SetColumn(buttons, 2); footer.Children.Add(buttons);
         var root = new Grid { Margin = new Thickness(16, 12, 16, 18), RowDefinitions = new("*,Auto"), RowSpacing = 6 };
-        var scroll = new ScrollViewer { Content = body, MaxHeight = 620, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
+        var scroll = new ScrollViewer { Content = body, Margin = new Thickness(-6, 0, -6, 0), MaxHeight = 620, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
         root.Children.Add(scroll); Grid.SetRow(footer, 1); root.Children.Add(footer); Content = root;
         bool? wasNarrow = null, wereActionsStacked = null;
         root.SizeChanged += (_, _) =>

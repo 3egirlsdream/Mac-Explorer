@@ -29,7 +29,7 @@ internal sealed class TagMenuHeader : Grid
         {
             Name = "ManageCollectionsButton",
             Classes = { "icon-action", "tag-tree-create" },
-            Content = TagTreePanel.Icon(Icons.Settings, 15),
+            Content = TagTreePanel.Icon(Icons.Settings, 14),
             VerticalAlignment = VerticalAlignment.Center
         };
         _manage.Click += (_, _) => manage();

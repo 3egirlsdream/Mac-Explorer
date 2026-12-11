@@ -55,6 +55,9 @@ public static class SvgIconCache
 
     // ── internal render helpers ──
 
+    internal static byte[] RenderFileIconPng(string iconKey, string? extension, int size)
+        => RenderSvgToPng(FileIconRenderer.Render(iconKey, FileIconRenderer.GetBadgeExtension(iconKey, extension), size), size);
+
     private static Bitmap RenderFileIcon(string iconKey, string extension, int size)
     {
         var svg = FileIconRenderer.Render(iconKey, extension, size);
@@ -68,7 +71,9 @@ public static class SvgIconCache
     }
 
     internal static byte[] RenderFolderPng(int size, FolderPhotoCoverStyle style)
-        => FolderArtwork.ReadIcon(size, style) ?? RenderFolderPng(size);
+        => style == FolderPhotoCoverStyle.Portfolio
+            ? Controls.FrostedFolderControl.RenderIconPng(size)
+            : FolderArtwork.ReadIcon(size, style) ?? RenderFolderPng(size);
 
     internal static byte[] RenderFolderPng(int size)
     {

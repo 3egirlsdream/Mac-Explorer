@@ -7,6 +7,9 @@
             <Setter Property="CornerRadius" Value="{DynamicResource RadiusLg}"/>
             <Setter Property="Padding" Value="12"/>
         </Style>
+        <Style Selector=":is(controls|AppWindow).background-themed controls|ColorPalette:not(.popover) Border.color-palette-surface">
+            <Setter Property="Background" Value="{DynamicResource SettingsInsetBrush}"/>
+        </Style>
         <Style Selector="PathIcon.color-palette-reset-icon">
             <Setter Property="IsVisible" Value="False"/>
         </Style>

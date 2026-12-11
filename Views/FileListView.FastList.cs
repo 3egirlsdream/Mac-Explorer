@@ -73,14 +73,16 @@ public partial class FileListView
         };
         list.TextInput += (_, e) =>
         {
+            var sourceRows = IsGalleryVisible ? GetGalleryRows() : FastList.Rows;
             if (!list.IsKeyboardFocusWithin || !list.IsEffectivelyVisible || _typeAheadShortcut || Shortcuts.IsRecording
                 || _renameEditor != null || HasOpenHeaderPopup || _openMenu?.IsOpen == true
-                || ViewModel is not { IsDirectoryLoading: false } vm || _fastRowsPath != vm.CurrentPath
-                || FastList.IsLoading || FastList.Rows.Count == 0
+                || ViewModel is not { IsDirectoryLoading: false } vm
+                || (!IsGalleryVisible && (_fastRowsPath != vm.CurrentPath || FastList.IsLoading))
+                || sourceRows.Count == 0
                 || string.IsNullOrWhiteSpace(e.Text) || e.Text.Any(char.IsControl)) return;
 
             var current = IsGalleryVisible ? GalleryStrip.SelectedIndex : CurrentFastRowIndex();
-            var index = _typeAhead.Find(FastList.Rows, current, e.Text, Environment.TickCount64);
+            var index = _typeAhead.Find(sourceRows, current, e.Text, Environment.TickCount64);
             if (index >= 0)
             {
                 if (IsGalleryVisible) SelectGalleryItem(index);
@@ -103,6 +105,8 @@ public partial class FileListView
         if (VisualRoot == null || !IsEffectivelyVisible || !IsEffectivelyEnabled
             || HasOpenHeaderPopup || _openMenu?.IsOpen == true || _renameEditor != null)
             return false;
+        if (IsColumnViewVisible && _columnsView != null && ViewModel != null)
+            return _columnsView.FocusColumn(ViewModel.ActiveColumnIndex, scrollIntoView: false);
         if (IsGalleryVisible && GalleryStrip.IsEffectivelyVisible)
             return GalleryStrip.Focus();
         if (FastListActive && FastList.IsEffectivelyVisible)

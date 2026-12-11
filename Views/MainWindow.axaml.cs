@@ -56,7 +56,6 @@ public partial class MainWindow : AppWindow
         ("SurfaceElevatedBrush", "GlassElevatedTint")
     ];
 
-    private SettingsDialog? _settingsDialog;
     private DatabaseOptimizationDialog? _storageOptimizationDialog;
     private WindowNotificationManager? _notifications;
     private MainWindowViewModel? _vm;
@@ -89,8 +88,11 @@ public partial class MainWindow : AppWindow
 
     // Task overlay panel opens only on an explicit user action.
     private bool _isTaskPanelAnimating;
-    private CancellationTokenSource? _taskPanelAnimCts;
-    private const double TaskPanelAnimDurationMs = 220;
+    private TaskPanelMotion? _taskPanelMotion;
+    private const double TaskPanelMaxWidth = 360;
+
+    internal AppButton? StatusTaskButton => ResolveTaskHostWorkspace()?.StatusTaskButton;
+    internal AnimatedProgressBar? StatusTaskProgressBar => ResolveTaskHostWorkspace()?.StatusTaskProgressBar;
 
     private long _paneLayoutGeneration;
     private bool _shutdownStarted;
@@ -132,6 +134,7 @@ public partial class MainWindow : AppWindow
         Closed += (_, _) => { _tabContextMenu?.Close(); _tabInteraction.Dispose(); DisposeVerticalTabBar(); };
         _dragDropBridge = App.Services.GetRequiredService<IDragDropBridge>();
         _taskManager = App.Services.GetRequiredService<IBackgroundTaskManager>();
+        _taskPanelMotion = new TaskPanelMotion(TaskOverlayPanel, TaskPanelMotionHost);
         _globalSearchScopeService = App.Services.GetRequiredService<IGlobalSearchScopeService>();
         _livePreviewCoordinator = new LivePreviewCoordinator(workspace =>
             workspace is ExplorerWorkspaceView view
@@ -369,7 +372,7 @@ public partial class MainWindow : AppWindow
         if (SuperPreviewControl.IsVisible)
             return;
 
-        if (ActiveWorkspace?.FileListView.IsColumnVisibilityPopupOpen == true)
+        if (ActiveWorkspace?.HasOpenToolbarPopup == true)
             return;
 
         // A Markdown preview can also have focus inside the gallery.
@@ -397,6 +400,13 @@ public partial class MainWindow : AppWindow
         if (e.Key == Key.Escape && ActiveWorkspace?.TryHandleEscape() == true)
         {
             e.Handled = true;
+            return;
+        }
+
+        if (e.Key == Key.Escape && (_taskPanelMotion?.TargetOpen ?? TaskOverlayPanel.IsVisible))
+        {
+            e.Handled = true;
+            _ = SlideTaskPanelAsync(show: false);
             return;
         }
 
@@ -912,7 +922,8 @@ public partial class MainWindow : AppWindow
         CloseHomeFolderImmediately();
         if (Application.Current != null)
             Application.Current.ActualThemeVariantChanged -= OnActualThemeVariantChanged;
-        _taskPanelAnimCts?.Cancel();
+        _taskPanelMotion?.Dispose();
+        _taskPanelMotion = null;
         _taskRefreshTimer?.Dispose();
         _globalSearchCts?.Cancel();
         _globalSearchCts?.Dispose();
@@ -1057,26 +1068,34 @@ public partial class MainWindow : AppWindow
             RebuildTaskPanelItems(tasks);
     }
 
+    private ExplorerWorkspaceView? ResolveTaskHostWorkspace()
+    {
+        ExplorerWorkspaceView? best = null;
+        var bestBottom = -1;
+        var bestRight = -1;
+        foreach (var workspace in _workspaceViews.Values)
+        {
+            if (!workspace.IsVisible || workspace.IsDetaching) continue;
+            var bottom = Grid.GetRow(workspace) + Grid.GetRowSpan(workspace);
+            var right = Grid.GetColumn(workspace) + Grid.GetColumnSpan(workspace);
+            if (best == null || bottom > bestBottom || (bottom == bestBottom && right > bestRight))
+            {
+                best = workspace;
+                bestBottom = bottom;
+                bestRight = right;
+            }
+        }
+        return best ?? ActiveWorkspace;
+    }
+
     private void UpdateTaskButton(IReadOnlyList<BackgroundTaskInfo>? tasks = null)
     {
         var summary = TaskProgressSummary.FromTasks(tasks ?? _taskManager.PanelTasks);
         var description = Services.Impl.TaskProgressText.Format(summary);
-        ApplyTaskButtonSummary(TaskButton, TaskProgressRing, summary, description);
-        ApplyTaskButtonSummary(VerticalTabBarControl.TaskButton, VerticalTabBarControl.TaskProgressRing, summary, description);
-    }
-
-    private static void ApplyTaskButtonSummary(AppButton button, AnimatedProgressRing ring, TaskProgressSummary summary, string description)
-    {
-        button.IsVisible = summary.TaskCount > 0;
-        ring.Value = summary.Value;
-        ring.IsIndeterminate = summary.IsIndeterminate;
-        ring.IsAnimating = summary.IsAnimating;
-        ring.Classes.Set("muted", summary.Appearance == TaskProgressAppearance.Muted);
-        ring.Classes.Set("attention", summary.Appearance == TaskProgressAppearance.Attention);
-        ring.Classes.Set("failed", summary.Appearance == TaskProgressAppearance.Failed);
-        ring.Classes.Set("completed", summary.Appearance == TaskProgressAppearance.Completed);
-        ToolTip.SetTip(button, description);
-        Avalonia.Automation.AutomationProperties.SetName(button, description);
+        var host = ResolveTaskHostWorkspace();
+        var panelOpen = _taskPanelMotion?.TargetOpen ?? TaskOverlayPanel.IsVisible;
+        foreach (var workspace in _workspaceViews.Values)
+            workspace.UpdateTaskSummary(summary, description, ReferenceEquals(workspace, host), panelOpen);
     }
 
     // ──────────────────────────────────────────────
@@ -1087,59 +1106,37 @@ public partial class MainWindow : AppWindow
 
     private void ToggleTaskPanel()
     {
-        if (_isTaskPanelAnimating) return;
-        _ = SlideTaskPanelAsync(show: !TaskOverlayPanel.IsVisible);
+        var targetOpen = !(_taskPanelMotion?.TargetOpen ?? TaskOverlayPanel.IsVisible);
+        _ = SlideTaskPanelAsync(show: targetOpen);
     }
 
     private void CloseTaskPanel(object? sender, RoutedEventArgs e)
     {
-        if (_isTaskPanelAnimating) return;
+        if (!(_taskPanelMotion?.TargetOpen ?? TaskOverlayPanel.IsVisible)) return;
         _ = SlideTaskPanelAsync(show: false);
     }
 
     private async Task SlideTaskPanelAsync(bool show)
     {
-        _taskPanelAnimCts?.Cancel();
-        _taskPanelAnimCts?.Dispose();
-        _taskPanelAnimCts = new CancellationTokenSource();
-        var animationCts = _taskPanelAnimCts;
-        var token = animationCts.Token;
+        if (_shutdownStarted || _taskPanelMotion == null) return;
         _isTaskPanelAnimating = true;
-        CompositionVisual? visual = null;
         try
         {
-            if (show)
+            var transition = _taskPanelMotion.TransitionAsync(show, () =>
             {
                 UpdateTaskPanelWidth();
                 RebuildTaskPanelItems(_taskManager.PanelTasks);
-                TaskOverlayPanel.IsVisible = true;
-                TaskOverlayPanel.UpdateLayout();
-            }
-            TaskOverlayPanel.IsHitTestVisible = show;
-            visual = ElementComposition.GetElementVisual(TaskOverlayPanel);
-            if (visual != null)
-            {
-                var distance = TaskOverlayPanel.Width + 24;
-                var animation = visual.Compositor.CreateVector3DKeyFrameAnimation();
-                animation.Duration = TimeSpan.FromMilliseconds(TaskPanelAnimDurationMs);
-                animation.InsertKeyFrame(0, new Vector3D(show ? distance : 0, 0, 0));
-                animation.InsertKeyFrame(1, new Vector3D(show ? 0 : distance, 0, 0), new CubicEaseOut());
-                // Translation runs on the compositor without per-frame UI/layout updates.
-                visual.Translation = new Vector3D(show ? 0 : distance, 0, 0);
-                visual.StartAnimation(nameof(CompositionVisual.Translation), animation);
-                await visual.Compositor.RequestCommitAsync().WaitAsync(token);
-                await Task.Delay(animation.Duration, token);
-            }
-            if (!show) TaskOverlayPanel.IsVisible = false;
+            });
+            UpdateTaskButton();
+            await transition;
         }
-        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         finally
         {
-            if (ReferenceEquals(_taskPanelAnimCts, animationCts))
+            _isTaskPanelAnimating = _taskPanelMotion?.IsAnimating == true;
+            if (!_isTaskPanelAnimating && !_shutdownStarted)
             {
-                visual?.StopAnimation(nameof(CompositionVisual.Translation));
-                _isTaskPanelAnimating = false;
-                if (show && !token.IsCancellationRequested && !_shutdownStarted)
+                UpdateTaskButton();
+                if (TaskOverlayPanel.IsVisible)
                     RebuildTaskPanelItems(_taskManager.PanelTasks);
             }
         }
@@ -1150,8 +1147,10 @@ public partial class MainWindow : AppWindow
         TaskPanelTitle.Text = Services.Impl.LocalizationText.Get("tasks.transfers");
         var running = tasks.Count(t => t.State is BackgroundTaskState.Running or BackgroundTaskState.Pausing);
         TaskRunningCountText.Text = running > 0 ? Services.Impl.LocalizationText.Get("{0} 项进行中", running) : "";
+        var hasTerminal = tasks.Any(t => t.IsTerminal);
         CancelAllTasksMenuItem.IsEnabled = tasks.Any(t => t.IsActive && t.CanCancel);
-        ClearFinishedTasksMenuItem.IsEnabled = tasks.Any(t => t.IsTerminal);
+        ClearFinishedTasksMenuItem.IsEnabled = hasTerminal;
+        ClearCompletedButton.IsVisible = hasTerminal;
         if (_fileTaskPresenter == null)
         {
             _fileTaskPresenter = new FileTaskPanelPresenter(_taskManager, _taskHistory, async path =>
@@ -1162,7 +1161,7 @@ public partial class MainWindow : AppWindow
                 {
                     FullPath = path, Name = Path.GetFileName(path), IsDirectory = Directory.Exists(path)
                 });
-            });
+            }, compact: true);
             TaskItemsPanel.Children.Clear(); TaskItemsPanel.Children.Add(_fileTaskPresenter.View);
         }
         else _fileTaskPresenter.Refresh();
@@ -1170,7 +1169,7 @@ public partial class MainWindow : AppWindow
 
     private void UpdateTaskPanelWidth()
     {
-        TaskOverlayPanel.Width = Math.Min(560, Math.Max(280, Bounds.Width - 32));
+        TaskOverlayPanel.Width = Math.Min(TaskPanelMaxWidth, Math.Max(280, Bounds.Width - 32));
     }
 
     private void ClearAllPanelTasks(object? sender, RoutedEventArgs e)
@@ -1214,7 +1213,7 @@ public partial class MainWindow : AppWindow
         try
         {
             var fileList = scope.ServiceProvider.GetRequiredService<FileListViewModel>();
-            if (navigate && loadDirectory && sourcePath == VirtualPath.Disks)
+            if (navigate && loadDirectory && sourcePath is VirtualPath.Disks or VirtualPath.Settings)
                 await fileList.NavigateToAsync(sourcePath);
             if (navigate && !string.IsNullOrWhiteSpace(sourcePath) && Path.IsPathFullyQualified(sourcePath))
                 fileList.PrepareInitialDirectoryView();
@@ -1226,7 +1225,7 @@ public partial class MainWindow : AppWindow
             // Finder opens a new tab at the current ordinary folder. Special
             // views start at Home because their virtual state cannot be safely
             // reconstructed from a filesystem path alone.
-            if (navigate && loadDirectory && sourcePath != VirtualPath.Disks)
+            if (navigate && loadDirectory && sourcePath is not VirtualPath.Disks and not VirtualPath.Settings)
                 await fileList.NavigateToAsync(sourcePath);
             return tab;
         }
@@ -1452,6 +1451,7 @@ public partial class MainWindow : AppWindow
                 }
             }
         }
+        PaneLayoutHost.Classes.Set("split", _vm.IsMultiPane);
         PaneLayoutRoot.ApplyLayout(_vm.PaneLayout, definition, _vm.SelectedTab?.Group);
 
         for (var index = 0; index < Math.Min(visible.Length, definition.Slots.Count); index++)
@@ -1462,6 +1462,7 @@ public partial class MainWindow : AppWindow
                 workspace = new ExplorerWorkspaceView(App.Services.GetRequiredService<ISettingsService>())
                     { DataContext = tab, IsVisible = false };
                 workspace.WorkspaceActivated += OnWorkspaceActivated;
+                workspace.TaskPanelRequested += ToggleTaskPanel;
                 _workspaceViews.Add(tab, workspace);
                 _workspaceRecency.AddLast(tab);
                 PaneLayoutRoot.Children.Add(workspace);
@@ -1469,6 +1470,7 @@ public partial class MainWindow : AppWindow
             var wasVisible = workspace.IsVisible;
             var slot = definition.Slots[index];
             workspace.ForceCompact = _vm.IsMultiPane;
+            workspace.Classes.Set("flush-bottom", !_vm.IsMultiPane);
             Grid.SetRow(workspace, slot.Row);
             Grid.SetColumn(workspace, slot.Column);
             Grid.SetRowSpan(workspace, slot.RowSpan);
@@ -1499,6 +1501,7 @@ public partial class MainWindow : AppWindow
         }
 
         TouchSelectedWorkspace();
+        UpdateTaskButton();
         foreach (var tab in _workspaceRecency.Where(tab => !visibleSet.Contains(tab))
                      .Skip(BackgroundWorkspaceLimit).ToArray())
             _ = DetachWorkspaceAsync(tab, "cache-eviction");
@@ -1552,6 +1555,7 @@ public partial class MainWindow : AppWindow
         PaneLayoutRoot.Children.Remove(workspace);
         releaseNative?.Invoke();
         workspace.WorkspaceActivated -= OnWorkspaceActivated;
+        workspace.TaskPanelRequested -= ToggleTaskPanel;
         var task = DetachWorkspaceCoreAsync(workspace, reason);
         _workspaceDetachTasks.Add(workspace, task);
         _ = RemoveDetachTaskWhenCompleteAsync(workspace, task);
@@ -2076,41 +2080,27 @@ public partial class MainWindow : AppWindow
 
     internal void ShowAbout() => _ = OpenSettingsAsync(showAbout: true);
 
-    private async Task OpenSettingsAsync(VersionInfo? availableVersion = null, bool showAbout = false)
+    internal async Task OpenSettingsAsync(VersionInfo? availableVersion = null, bool showAbout = false)
     {
-        if (_settingsDialog?.IsVisible == true)
+        if (_vm == null) return;
+        var targetPage = showAbout || availableVersion != null ? "about" : null;
+        var group = _vm.SelectedTab?.Group;
+        var existing = _vm.Tabs.FirstOrDefault(tab => tab.Group == group && tab.FileList.IsSettingsPage)
+            ?? _vm.Tabs.FirstOrDefault(tab => tab.FileList.IsSettingsPage);
+        ExplorerTabViewModel? settingsTab;
+        if (existing != null)
         {
-            if (showAbout) _settingsDialog.ShowAbout();
-            if (availableVersion != null)
-                _settingsDialog.ShowAvailableUpdate(availableVersion);
-            _settingsDialog.Activate();
-            return;
+            if (existing.Group is { IsCollapsed: true } existingGroup)
+                existingGroup.IsCollapsed = false;
+            _vm.SelectedTab = existing;
+            settingsTab = existing;
+        }
+        else
+        {
+            settingsTab = await AddTabAsync(directoryPath: VirtualPath.Settings, group: group);
         }
 
-        var dialog = new SettingsDialog
-        {
-            DataContext = _vm?.FileList
-        };
-        if (showAbout) dialog.ShowAbout();
-        if (availableVersion != null)
-            dialog.ShowAvailableUpdate(availableVersion);
-
-        _settingsDialog = dialog;
-        dialog.Closed += (_, _) =>
-        {
-            if (ReferenceEquals(_settingsDialog, dialog))
-                _settingsDialog = null;
-        };
-
-        using var modalBlock = BlockModalParentInteraction();
-        try
-        {
-            await dialog.ShowDialog(this);
-        }
-        finally
-        {
-            if (ReferenceEquals(_settingsDialog, dialog))
-                _settingsDialog = null;
-        }
+        if (settingsTab != null && (targetPage != null || availableVersion != null))
+            settingsTab.FileList.RequestSettingsTarget(targetPage, availableVersion);
     }
 }

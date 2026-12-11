@@ -15,7 +15,7 @@ internal static class FolderCoverPreviewService
 
     private static byte[] Create(FolderPhotoCoverStyle style, bool withPhoto)
     {
-        if (style != FolderPhotoCoverStyle.Default)
+        if (style is FolderPhotoCoverStyle.Frosted or FolderPhotoCoverStyle.Skeuomorphic)
             return (withPhoto ? FolderArtwork.ReadPreview(style) : FolderArtwork.ReadIcon(256, style))
                 ?? SvgIconCache.RenderFolderPng(256);
         if (!withPhoto) return SvgIconCache.RenderFolderPng(256, style);

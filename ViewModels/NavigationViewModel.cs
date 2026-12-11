@@ -490,6 +490,10 @@ public partial class NavigationViewModel : ObservableObject, IMemoryDiagnosticSo
         {
             segments.Add(new BreadcrumbSegment { DisplayName = MacExplorer.Services.Impl.LocalizationText.Get("gitw.title"), FullPath = path, HasDropdown = false });
         }
+        else if (path == VirtualPath.Settings)
+        {
+            segments.Add(new BreadcrumbSegment { DisplayName = MacExplorer.Services.Impl.LocalizationText.Get("ui.072"), FullPath = path, HasDropdown = false });
+        }
         else if (TagPathHelper.TryParse(CurrentPath, out var currentTag))
         {
             currentTag = ResolveTag(currentTag);
@@ -544,24 +548,24 @@ public partial class NavigationViewModel : ObservableObject, IMemoryDiagnosticSo
             // Breadcrumbs updated by AiViewModel separately
             return;
         }
-        else if (IsRemoteView && VirtualPath.IsRemotePath(CurrentPath))
+        else if (IsRemoteView && VirtualPath.IsRemotePath(path))
         {
-            var (_, remotePath) = VirtualPath.ParseRemotePath(CurrentPath);
+            var (_, remotePath) = VirtualPath.ParseRemotePath(path);
             UpdateBreadcrumbsForRemote(remotePath);
             return;
         }
-        else if (CurrentPath == _fileService.TrashDirectory)
+        else if (path == _fileService.TrashDirectory)
         {
-            segments.Add(new BreadcrumbSegment { Name = "废纸篓", DisplayName = Localize(Path.Combine(_fileService.HomeDirectory, ".Trash"), "废纸篓"), FullPath = CurrentPath, HasDropdown = false });
+            segments.Add(new BreadcrumbSegment { Name = "废纸篓", DisplayName = Localize(Path.Combine(_fileService.HomeDirectory, ".Trash"), "废纸篓"), FullPath = path, HasDropdown = false });
         }
-        else if (CurrentPath == "/")
+        else if (path == "/")
         {
             segments.Add(new BreadcrumbSegment { Name = "/", DisplayName = Localize("/", "/"), FullPath = "/", HasDropdown = true });
         }
         else
         {
             segments.Add(new BreadcrumbSegment { Name = "/", DisplayName = Localize("/", "/"), FullPath = "/", HasDropdown = true });
-            var parts = CurrentPath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            var parts = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
             var buildPath = "";
             for (int i = 0; i < parts.Length; i++)
             {
@@ -676,6 +680,11 @@ public partial class NavigationViewModel : ObservableObject, IMemoryDiagnosticSo
     public void UpdateBreadcrumbs()
     {
         UpdateBreadcrumbs(CurrentPath);
+    }
+
+    internal void UpdateBreadcrumbsForPath(string path)
+    {
+        UpdateBreadcrumbs(path);
     }
 
     public void ClearBreadcrumbs()

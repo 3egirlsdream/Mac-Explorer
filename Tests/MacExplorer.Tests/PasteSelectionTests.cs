@@ -47,9 +47,8 @@ public sealed class PasteSelectionTests : FileListViewModelTestBase
             else clipboard.CopyFiles([first, second]);
 
             await vm.RefreshAsync();
-            vm.SetViewMode(mode);
+            vm.SetViewMode(gallery ? ViewMode.Gallery : mode);
             vm.SetSort(SortField.Name, ascending: true);
-            if (gallery) vm.SetThumbnailZoomLevel(FileThumbnailSizing.GalleryLevel);
             window.Show();
             RenderIssue11(window);
             var list = view.FindControl<FastFileList>("FastList")!;
@@ -148,8 +147,11 @@ public sealed class PasteSelectionTests : FileListViewModelTestBase
                 try
                 {
                     dialog.Show();
-                    var general = Assert.IsType<LazyTabItem>(dialog.FindControl<TabControl>("SettingsTabs")!.SelectedItem);
-                    var toggle = general.FindContentControl<ToggleSwitch>("SelectAfterPasteToggle")!;
+                    var tabs = dialog.FindControl<TabControl>("SettingsTabs")!;
+                    var files = Assert.Single(tabs.Items.OfType<LazyTabItem>(), p => p.PageKey == "files");
+                    tabs.SelectedItem = files;
+                    Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                    var toggle = files.FindContentControl<ToggleSwitch>("SelectAfterPasteToggle")!;
                     Assert.Equal(expected, toggle.IsChecked);
                     toggle.IsChecked = !expected;
                     Assert.Equal(!expected, settings.Get(FileListViewModel.SelectAfterPasteSettingKey, expected));

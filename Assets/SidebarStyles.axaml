@@ -254,8 +254,8 @@
     </Style>
 
     <Style Selector="Border.sidebar-tree-chevron PathIcon">
-        <Setter Property="Width" Value="9"/>
-        <Setter Property="Height" Value="9"/>
+        <Setter Property="Width" Value="10"/>
+        <Setter Property="Height" Value="10"/>
         <Setter Property="Foreground" Value="{DynamicResource SidebarChevronBrush}"/>
         <Setter Property="VerticalAlignment" Value="Center"/>
         <Setter Property="HorizontalAlignment" Value="Center"/>

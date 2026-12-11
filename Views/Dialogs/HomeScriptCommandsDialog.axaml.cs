@@ -88,7 +88,7 @@ public partial class HomeScriptCommandsDialog : DialogWindow
     {
         var icon = HomeScriptMenuIcons.Create(kind) ?? new PathIcon
         {
-            Data = Geometry.Parse(Assets.Icons.Subtract), Width = 16, Height = 16,
+            Data = Geometry.Parse(Assets.Icons.Subtract), Width = 14, Height = 14, Margin = new Thickness(1),
             [!PathIcon.ForegroundProperty] = new DynamicResourceExtension("TextMutedBrush")
         };
         var label = kind switch { HomeScriptMenuIcon.Start => "启动", HomeScriptMenuIcon.Stop => "中断", _ => "不配置" };

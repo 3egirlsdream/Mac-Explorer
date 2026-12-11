@@ -10,6 +10,8 @@ using Avalonia.Styling;
 using Avalonia.Themes.Fluent;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using MacExplorer.Models;
+using MacExplorer.Services;
 using MacExplorer.ViewModels;
 using MacExplorer.Views;
 using Xunit;
@@ -203,6 +205,61 @@ public sealed class UIVisualRedesignViewModelTests : FileListViewModelTestBase
             Dispatcher.UIThread.RunJobs();
             Assert.Equal("此文件夹为空", list.FindControl<TextBlock>("EmptyStateText")!.Text);
             Assert.False(list.FindControl<Button>("RetryReadButton")!.IsVisible);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact(Explicit = true)]
+    public async Task CustomWorkspacePagesHideNavigationBarAndKeepBuiltInActionsAccessible()
+    {
+        using var theme = new FastListTestTheme();
+        var files = new FakeFileService("/tmp/FKFinderCustomPages");
+        using var vm = CreateViewModel(files);
+        using var tab = new ExplorerTabViewModel(vm);
+        using var workspace = new ExplorerWorkspaceView { DataContext = tab };
+        var window = new Window { Width = 1280, Height = 800, Content = workspace };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        try
+        {
+            var toolbarHost = workspace.FindControl<Border>("ToolbarMaterialHost")!;
+            var navigationRow = workspace.FindControl<Grid>("NavigationRow")!;
+
+            await vm.NavigateToAsync(VirtualPath.Git);
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            Assert.False(toolbarHost.IsVisible);
+            Assert.False(navigationRow.IsVisible);
+            var gitView = Assert.IsType<GitWorkspaceView>(workspace.FindControl<ContentControl>("GitWorkspaceViewHost")!.Content);
+            Assert.NotNull(gitView.FindControl<Button>("GitRefreshAllButton"));
+            Assert.NotNull(gitView.FindControl<Button>("GitPullAllButton"));
+            Assert.NotNull(gitView.FindControl<Button>("GitAddRepositoryButton"));
+            Assert.NotNull(gitView.FindControl<Button>("CompactGitRefreshAllButton"));
+            Assert.NotNull(gitView.FindControl<Button>("CompactGitPullAllButton"));
+            Assert.NotNull(gitView.FindControl<Button>("CompactGitAddRepositoryButton"));
+
+            await vm.NavigateToAiViewCommand.ExecuteAsync(AiViewMode.TextSearch);
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            Assert.False(toolbarHost.IsVisible);
+            Assert.False(navigationRow.IsVisible);
+            var aiView = Assert.IsType<AiView>(workspace.FindControl<ContentControl>("AiViewHost")!.Content);
+            Assert.True(aiView.FindControl<Button>("AiRefreshButton")!.IsEffectivelyVisible);
+            workspace.FocusPathInput();
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(aiView.FindControl<TextBox>("AiSearchBox")!.IsFocused);
+
+            await vm.NavigateToAiViewCommand.ExecuteAsync(AiViewMode.People);
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            Assert.True(toolbarHost.IsVisible);
+            Assert.True(navigationRow.IsVisible);
+
+            await vm.NavigateToAsync(files.HomeDirectory);
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            Assert.True(toolbarHost.IsVisible);
+            Assert.True(navigationRow.IsVisible);
         }
         finally { window.Close(); }
     }

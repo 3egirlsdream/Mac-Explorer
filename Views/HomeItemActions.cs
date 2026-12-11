@@ -187,7 +187,7 @@ public sealed class HomeItemActions : IDisposable
         {
             Header = title,
             IsEnabled = enabled,
-            Icon = icon == null ? null : new PathIcon { Data = Geometry.Parse(icon), Width = 16, Height = 16 }
+            Icon = icon == null ? null : new PathIcon { Data = Geometry.Parse(icon), Width = 14, Height = 14, Margin = new Thickness(1) }
         };
         item.Click += async (_, _) => await GuardAsync(action);
         return item;

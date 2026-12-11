@@ -80,6 +80,23 @@ public partial class InfoPanelView : UserControl
         private set => SetValue(IsLivePreviewEnabledProperty, value);
     }
 
+    public bool IsEmbeddedInColumnView { get; private set; }
+
+    private bool IsPanelActive => IsEmbeddedInColumnView
+        ? ViewModel is { ViewMode: ViewMode.Column, IsColumnInlinePreviewVisible: true }
+        : ViewModel?.IsInfoPanelVisible == true;
+
+    public void ConfigureForColumnView()
+    {
+        if (IsEmbeddedInColumnView) return;
+        IsEmbeddedInColumnView = true;
+        InfoPanelRoot.BorderThickness = new Thickness(0);
+        InfoPanelHeader.IsVisible = false;
+        PreviewImageArea.Margin = new Thickness(16, 14, 16, 0);
+        PreviewImageArea.MaxHeight = 280;
+        IsLivePreviewEnabled = true;
+    }
+
     internal long PreviewRequestGeneration => _previewRequestGeneration;
 
     // macOS Finder tag names as shown in the user's Finder sidebar.
@@ -122,7 +139,7 @@ public partial class InfoPanelView : UserControl
         if (!enabled)
         {
             await CancelAndReleaseLivePreviewAsync();
-            if (ViewModel?.IsInfoPanelVisible == true)
+            if (IsPanelActive)
                 ResetPreviewContent("激活窗格以加载预览");
             return;
         }
@@ -163,7 +180,7 @@ public partial class InfoPanelView : UserControl
 
         _previewLoadTask = null;
         _currentPreviewSelection = null;
-        ResetPreviewContent(ViewModel?.IsInfoPanelVisible == true
+        ResetPreviewContent(IsPanelActive
             ? "激活窗格以加载预览"
             : "选择文件以预览");
     }
@@ -211,7 +228,7 @@ public partial class InfoPanelView : UserControl
             return;
         }
 
-        if (ViewModel?.IsInfoPanelVisible == true)
+        if (IsPanelActive)
             QueuePanelUpdate();
         else
         {
@@ -226,9 +243,12 @@ public partial class InfoPanelView : UserControl
             ApplyCurrentMetadata();
         else if (e.PropertyName == nameof(FileListViewModel.SidebarTags))
             UpdateSystemTagNames(ViewModel?.SidebarTags);
-        else if (e.PropertyName is nameof(FileListViewModel.IsInfoPanelVisible) or nameof(FileListViewModel.IsGalleryMode))
+        else if (e.PropertyName is nameof(FileListViewModel.IsInfoPanelVisible)
+            or nameof(FileListViewModel.IsGalleryMode)
+            or nameof(FileListViewModel.IsColumnInlinePreviewVisible)
+            or nameof(FileListViewModel.ViewMode))
         {
-            if (ViewModel?.IsInfoPanelVisible == true)
+            if (IsPanelActive)
             {
                 CancelQueuedPanelUpdate();
                 _ = UpdatePanelAsync();
@@ -275,7 +295,7 @@ public partial class InfoPanelView : UserControl
         PreviewImageArea.IsVisible = !gallery;
         ExpandPreviewBtn.IsVisible = !gallery;
         if (gallery) ResetPreviewContent("选择文件以预览");
-        if (viewModel == null || !viewModel.IsInfoPanelVisible || viewModel.SelectedEntries.Count != 1)
+        if (viewModel == null || !IsPanelActive || viewModel.SelectedEntries.Count != 1)
         {
             ClearPanel();
             return;
@@ -351,7 +371,7 @@ public partial class InfoPanelView : UserControl
 
     private void ApplyCurrentMetadata()
     {
-        if (ViewModel?.IsInfoPanelVisible != true || ViewModel.SelectedEntries.Count != 1)
+        if (!IsPanelActive || ViewModel == null || ViewModel.SelectedEntries.Count != 1)
             return;
 
         var entry = ViewModel.SelectedEntries[0];
@@ -1019,7 +1039,7 @@ public partial class InfoPanelView : UserControl
 
     private void OnFileTagsChanged(object? sender, EventArgs e) => Dispatcher.UIThread.Post(() =>
     {
-        if (_currentFilePath != null && ViewModel?.IsInfoPanelVisible == true)
+        if (_currentFilePath != null && IsPanelActive)
         {
             _ = RefreshTagsAsync(_currentFilePath);
             _ = RefreshTagSuggestionsAsync();

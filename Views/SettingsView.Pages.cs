@@ -1,19 +1,43 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
 using Avalonia.Controls;
-using Avalonia.Threading;
 using Avalonia.LogicalTree;
-using MacExplorer.ViewModels;
+using Avalonia.Threading;
 using MacExplorer.Controls;
 using MacExplorer.Services;
 using MacExplorer.Services.Impl;
+using MacExplorer.ViewModels;
+using MacExplorer.Views.Dialogs;
 
-namespace MacExplorer.Views.Dialogs;
+namespace MacExplorer.Views;
 
-public partial class SettingsDialog
+public partial class SettingsView
 {
     private readonly HashSet<string> _initializedPages = [];
     private bool _pagesReady;
-    private LazyTabItem Page(string key) => SettingsTabs.Items.OfType<LazyTabItem>().Single(p => p.PageKey == key);
+
+    internal static string NormalizePageKey(string key) => key switch
+    {
+        "send" or "plugins" or "version-control" => "integrations",
+        "locations" => "search",
+        _ => key
+    };
+
+    private LazyTabItem Page(string key)
+    {
+        var normalized = NormalizePageKey(key);
+        return SettingsTabs.Items.OfType<LazyTabItem>().Single(p => p.PageKey == normalized);
+    }
+
     private bool IsPageLoaded(string key) => Page(key).IsContentLoaded;
+
+    internal void SelectPage(string key)
+    {
+        SettingsTabs.SelectedItem = Page(key);
+        EnsureSelectedPage();
+    }
 
     private T GetPageControl<T>(string key, string name) where T : Control
     {
@@ -43,22 +67,20 @@ public partial class SettingsDialog
             page.EnsureContent();
             switch (page.PageKey)
             {
-                case "general": LoadSettings(); break;
-                case "send":
-                    if (_localSendService != null)
-                    {
-                        LocalSendEnabledToggle.IsChecked = _localSendService.Enabled;
-                        LocalSendAliasBox.Text = _localSendService.Alias;
-                        LocalSendDirectoryText.Text = _localSendService.ReceiveDirectory;
-                        ToolTip.SetTip(LocalSendDirectoryText, _localSendService.ReceiveDirectory);
-                        UpdateLocalSendStatus();
-                    }
+                case "general":
+                    LoadSettings();
                     break;
-                case "locations": LoadSearchLocations(); break;
+                case "appearance":
+                    _interactionStyleService.Initialize();
+                    LoadInteractionStyleSettings();
+                    ThemeModeCombo.SelectedIndex = _settingsService.Get("theme_mode", "system") switch { "light" => 1, "dark" => 2, _ => 0 };
+                    TypographyPresetCombo.SelectedIndex = _typographyService.CurrentPreset switch { FontSizePreset.Small => 0, FontSizePreset.Large => 2, _ => 1 };
+                    break;
                 case "display":
                     InitializeFolderStylePicker();
                     FolderPhotoCoversToggle.IsChecked = _settingsService.Get(FileListViewModel.FolderPhotoCoverSettingKey, false);
                     FolderCoverStylePicker.SelectedIndex = (int)FolderPhotoCoverStyles.Read(_settingsService);
+                    SyncFolderPhotoCoversToggleState();
                     _folderCoverPreviewsTask = LoadFolderCoverPreviewsAsync();
                     if (ViewModel != null)
                     {
@@ -76,27 +98,44 @@ public partial class SettingsDialog
                         toggle.IsChecked = _settingsService.Get(key, true);
                     }
                     break;
-                case "appearance":
-                    _interactionStyleService.Initialize();
-                    LoadInteractionStyleSettings();
-                    ThemeModeCombo.SelectedIndex = _settingsService.Get("theme_mode", "system") switch { "light" => 1, "dark" => 2, _ => 0 };
-                    TypographyPresetCombo.SelectedIndex = _typographyService.CurrentPreset switch { FontSizePreset.Small => 0, FontSizePreset.Large => 2, _ => 1 };
+                case "files":
+                    LoadFilesSettings();
                     break;
-                case "copilot": LoadCopilotSettings(); RefreshCopilotConsent(); break;
-                case "version-control": _ = CheckGitAsync(); break;
+                case "search":
+                    LoadSearchLocations();
+                    break;
+                case "integrations":
+                    FileDeliveryToggle.IsChecked = _settingsService.Get(FileDeliveryService.EnabledKey, true);
+                    if (_localSendService != null)
+                    {
+                        LocalSendEnabledToggle.IsChecked = _localSendService.Enabled;
+                        LocalSendAliasBox.Text = _localSendService.Alias;
+                        LocalSendDirectoryText.Text = _localSendService.ReceiveDirectory;
+                        ToolTip.SetTip(LocalSendDirectoryText, _localSendService.ReceiveDirectory);
+                        UpdateLocalSendStatus();
+                    }
+                    _ = CheckGitAsync();
+                    break;
+                case "copilot":
+                    LoadCopilotSettings();
+                    RefreshCopilotConsent();
+                    break;
+                case "shortcuts":
+                    ShortcutSettingsHost.Content = new ShortcutSettingsView(ShortcutService.Resolve());
+                    break;
                 case "about":
-                    AboutVersion.Text = _localizationService.Get("settings.version", _appUpdateService.CurrentVersion);
+                    RefreshAboutVersion();
                     PrivacyPolicyStatus.Text = PrivacyPolicy.Status;
                     SubscriptionSettings.IsVisible = DistributionChannel.IsAppStore;
                     RefreshReviewButton();
+                    RefreshIssueReportPreview();
                     break;
-                case "shortcuts": ShortcutSettingsHost.Content = new ShortcutSettingsView(ShortcutService.Resolve()); break;
             }
         }
         catch { _initializedPages.Remove(page.PageKey); throw; }
         finally { _initializing = initializing; }
 
-        if (page.PageKey is "plugins" or "openwith")
+        if (page.PageKey is "integrations" or "openwith")
             Dispatcher.UIThread.Post(() => _ = LoadPageDataAsync(page.PageKey), DispatcherPriority.Background);
     }
 
@@ -107,7 +146,9 @@ public partial class SettingsDialog
         {
             switch (key)
             {
-                case "plugins": await InitializePluginsAsync(); break;
+                case "integrations":
+                    await InitializePluginsAsync();
+                    break;
                 case "openwith":
                     await _openWithService.RemoveUnavailableAppsAsync();
                     if (!_updateCancellation.IsCancellationRequested) await LoadOpenWithAppsAsync();
@@ -117,7 +158,7 @@ public partial class SettingsDialog
         catch (OperationCanceledException) when (_updateCancellation.IsCancellationRequested) { }
         catch (Exception ex)
         {
-            if (!_updateCancellation.IsCancellationRequested) AppToast.ShowError(this, ex.Message);
+            if (!_updateCancellation.IsCancellationRequested) ShowErrorToast(ex.Message);
         }
     }
 }

@@ -165,6 +165,43 @@ public sealed class FolderPhotoCoverTests : IDisposable
 
     [Fact]
     [Trait("Kind", "Unit")]
+    public async Task PortfolioPrefersPhotosThenOtherFilesAndLeavesEmptyFoldersPlain()
+    {
+        var service = new FolderPhotoCoverService(new StubThumbnails());
+        var photos = Directory.CreateDirectory(Path.Combine(_root, "PortfolioPhotos")).FullName;
+        foreach (var name in new[] { "a.png", "clip.mp4", "notes.txt" }) File.WriteAllBytes(Path.Combine(photos, name), [1]);
+        var others = Directory.CreateDirectory(Path.Combine(_root, "PortfolioFiles")).FullName;
+        foreach (var name in new[] { ".hidden", "clip.mp4", "notes.txt" }) File.WriteAllBytes(Path.Combine(others, name), [1]);
+        var empty = Directory.CreateDirectory(Path.Combine(_root, "PortfolioEmpty")).FullName;
+        Directory.CreateDirectory(Path.Combine(empty, "Nested"));
+
+        var thumbnails = new StubThumbnails();
+        var photoCover = await new FolderPhotoCoverService(thumbnails).CreateAsync(photos, 128, CancellationToken.None,
+            Models.FolderPhotoCoverStyle.Portfolio);
+        Assert.NotNull(photoCover);
+        Assert.Equal(new[] { "a.png" }, thumbnails.Requested.Select(Path.GetFileName));
+
+        thumbnails = new StubThumbnails();
+        var fileCover = await new FolderPhotoCoverService(thumbnails).CreateAsync(others, 128, CancellationToken.None,
+            Models.FolderPhotoCoverStyle.Portfolio);
+        Assert.NotNull(fileCover);
+        Assert.Equal(new[] { "clip.mp4", "notes.txt" }, thumbnails.Requested.Select(Path.GetFileName));
+
+        Assert.Null(await service.CreateAsync(empty, 128, CancellationToken.None, Models.FolderPhotoCoverStyle.Portfolio));
+        var plain = SvgIconCache.RenderFolderPng(128, Models.FolderPhotoCoverStyle.Portfolio);
+        foreach (var artwork in new[] { photoCover.Bytes, fileCover.Bytes, plain })
+        {
+            using var bitmap = SKBitmap.Decode(artwork);
+            Assert.Equal(128, bitmap.Width);
+            Assert.Equal(0, bitmap.GetPixel(0, 0).Alpha);
+            Assert.True(bitmap.GetPixel(64, 64).Alpha > 200);
+        }
+        Assert.False(plain.SequenceEqual(photoCover.Bytes));
+        Assert.False(plain.SequenceEqual(fileCover.Bytes));
+    }
+
+    [Fact]
+    [Trait("Kind", "Unit")]
     public void SelectsOnlyFirstThreeDirectImagesByFileName()
     {
         var folder = Path.Combine(_root, "Album");
@@ -412,6 +449,8 @@ public sealed class FolderPhotoCoverTests : IDisposable
             CancellationToken ct = default)
         {
             Requested.Add(filePath);
+            if (filePath.EndsWith(".txt", StringComparison.OrdinalIgnoreCase))
+                return Task.FromResult<ThumbnailResult?>(null);
             if (BrokenNames.Contains(Path.GetFileName(filePath)))
                 return Task.FromResult<ThumbnailResult?>(new ThumbnailResult([1, 2, 3], filePath));
             using var bitmap = new SKBitmap(32, 32);

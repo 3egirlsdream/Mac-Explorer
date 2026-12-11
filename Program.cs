@@ -82,7 +82,7 @@ sealed class Program
         var logPath = Path.Combine(RuntimePaths.LogDirectory, "macexplorer_crash.log");
         try { Directory.CreateDirectory(RuntimePaths.LogDirectory);
             File.AppendAllText(logPath,
-            $"[{DateTime.Now:HH:mm:ss.fff}] UnhandledException: {ex}\n\n"); } catch { }
+            $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] UnhandledException: {ex}\n\n"); } catch { }
     }
 
     private static void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
@@ -90,7 +90,7 @@ sealed class Program
         var logPath = Path.Combine(RuntimePaths.LogDirectory, "macexplorer_crash.log");
         try { Directory.CreateDirectory(RuntimePaths.LogDirectory);
             File.AppendAllText(logPath,
-            $"[{DateTime.Now:HH:mm:ss.fff}] UnobservedTaskException: {e.Exception}\n\n"); } catch { }
+            $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] UnobservedTaskException: {e.Exception}\n\n"); } catch { }
     }
 
     public static AppBuilder BuildAvaloniaApp()

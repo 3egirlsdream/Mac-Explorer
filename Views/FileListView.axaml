@@ -23,8 +23,7 @@
                 BorderBrush="{DynamicResource WorkspaceDividerBrush}"
                 BorderThickness="0,0,0,1"
                 CornerRadius="0" Margin="0,0,0,6" Height="38" Padding="13,0">
-            <Grid ColumnDefinitions="*,Auto">
-                <Canvas x:Name="ListHeaderViewport" ClipToBounds="True">
+            <Canvas x:Name="ListHeaderViewport" ClipToBounds="True">
                     <Grid x:Name="ListHeaderGrid" ColumnDefinitions="22,420,170,110,230"
                           Height="{Binding Bounds.Height, ElementName=ListHeaderViewport}">
                         <Grid Grid.Column="1" x:Name="NameHeaderCell" ColumnDefinitions="*,24" Margin="6,0,6,0" ClipToBounds="True">
@@ -113,12 +112,6 @@
                                 DoubleTapped="OnColumnResizeDoubleTapped"/>
                     </Grid>
                 </Canvas>
-                <controls:AppButton Grid.Column="1" x:Name="ListColumnsButton" Classes="ghost icon-action small"
-                                    VerticalAlignment="Center" Click="OnListColumnsClicked"
-                                    AutomationProperties.Name="{loc:Loc file_list.columns}" ToolTip.Tip="{loc:Loc file_list.columns}">
-                    <PathIcon Data="{x:Static icons:Icons.Table}" Width="14" Height="14"/>
-                </controls:AppButton>
-            </Grid>
         </Border>
 
         <Grid Grid.Row="1" x:Name="FileScroll" Background="{DynamicResource WorkspaceContentBrush}" ClipToBounds="True">
@@ -156,6 +149,8 @@
                 </ScrollViewer>
                 <ContentControl x:Name="GalleryHost" IsVisible="False" HorizontalContentAlignment="Stretch"
                                 VerticalContentAlignment="Stretch"/>
+                <ContentControl x:Name="ColumnHost" IsVisible="False" HorizontalContentAlignment="Stretch"
+                                VerticalContentAlignment="Stretch"/>
                 <Canvas x:Name="FastRenameOverlay" ZIndex="90"/>
 
                 <Border x:Name="SelectionMarquee" IsVisible="False" IsHitTestVisible="False"
@@ -163,21 +158,6 @@
                         Background="#263B82F6" BorderBrush="{DynamicResource ColorAccent}"
                         BorderThickness="1" CornerRadius="2"/>
         </Grid>
-        <Popup x:Name="ColumnVisibilityPopup" PlacementTarget="{Binding #ListColumnsButton}" Closed="OnColumnVisibilityPopupClosed"
-               Placement="BottomEdgeAlignedRight" HorizontalOffset="12" VerticalOffset="-6"
-               IsLightDismissEnabled="True" ShouldUseOverlayLayer="True" WindowManagerAddShadowHint="False">
-            <Border Classes="context-submenu-surface" MinWidth="160" KeyDown="OnColumnVisibilityKeyDown"
-                    KeyboardNavigation.TabNavigation="Cycle">
-                <StackPanel Margin="6">
-                    <CheckBox x:Name="ShowModifiedColumn" Classes="file-filter-option"
-                              Content="{loc:Loc ui.003}" Tag="Modified" Click="OnListColumnToggled"/>
-                    <CheckBox x:Name="ShowSizeColumn" Classes="file-filter-option"
-                              Content="{loc:Loc ui.013}" Tag="Size" Click="OnListColumnToggled"/>
-                    <CheckBox x:Name="ShowTypeColumn" Classes="file-filter-option"
-                              Content="{loc:Loc file_list.kind}" Tag="Type" Click="OnListColumnToggled"/>
-                </StackPanel>
-            </Border>
-        </Popup>
         <Popup x:Name="ColumnFilterPopup" Placement="BottomEdgeAlignedRight" HorizontalOffset="12" VerticalOffset="-6"
                IsLightDismissEnabled="True" ShouldUseOverlayLayer="True"
                WindowManagerAddShadowHint="False" Closed="OnColumnFilterClosed">

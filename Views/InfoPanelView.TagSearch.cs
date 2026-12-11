@@ -34,7 +34,7 @@ public partial class InfoPanelView
         var query = TagInput.Text?.Trim();
         var path = _currentFilePath;
         if (string.IsNullOrEmpty(query) || path == null || !this.IsAttachedToVisualTree()
-            || ViewModel?.IsInfoPanelVisible != true
+            || !IsPanelActive
             || !TagInput.IsKeyboardFocusWithin && !TagSuggestions.IsKeyboardFocusWithin)
             return false;
         try

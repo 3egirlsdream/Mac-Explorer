@@ -121,6 +121,14 @@ public partial class NetworkView : UserControl
         _lastDiscoveryError = error;
     }
     internal Task ConnectServerAsync() => OpenAsync(null);
+    private async void OnConnectServerClick(object? sender, RoutedEventArgs e) => await ConnectServerAsync();
+    private async void OnRefreshClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is FileListViewModel vm)
+            await vm.RefreshCommand.ExecuteAsync(null);
+        else
+            (_discovery ?? App.Services?.GetService<INetworkDiscoveryService>())?.Refresh();
+    }
     internal void SetLocations(IReadOnlyList<NetworkLocationRow> rows)
     {
         if (_locations.Count == rows.Count && _locations.Zip(rows).All(pair =>

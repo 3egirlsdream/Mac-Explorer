@@ -23,10 +23,23 @@
                      AutomationProperties.Name="{controls:Loc disk.loading}"/>
         <TextBlock Text="{Binding Error}" IsVisible="{Binding HasError}" Margin="16,8"
                    Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap"/>
-        <Grid Grid.Row="1" x:Name="DiskLayout" ColumnDefinitions="220,*">
-            <Border x:Name="DiskListPane" BorderBrush="{DynamicResource DialogDividerBrush}" BorderThickness="0,0,1,0">
+        <Grid Grid.Row="1" x:Name="DiskLayout" ColumnDefinitions="232,*">
+            <Border x:Name="DiskListPane"
+                    Margin="12,12,8,12"
+                    CornerRadius="12"
+                    Background="{DynamicResource DialogGroupBrush}"
+                    BorderThickness="0"
+                    BoxShadow="{DynamicResource SettingsSurfaceShadow}"
+                    ClipToBounds="False">
                 <Grid RowDefinitions="Auto,*">
-                    <TextBlock Text="{controls:Loc disk.list}" Classes="info-section-title" Margin="18,16,8,4"/>
+                    <Grid ColumnDefinitions="*,Auto" Margin="18,12,10,4">
+                        <TextBlock Text="{controls:Loc disk.list}" Classes="info-section-title" VerticalAlignment="Center"/>
+                        <controls:AppButton Grid.Column="1" x:Name="RefreshDisksButton" Classes="ghost icon-action small"
+                                            Click="OnRefreshClick" IsEnabled="{Binding !IsRefreshing}"
+                                            ToolTip.Tip="{controls:Loc ui.344}" AutomationProperties.Name="{controls:Loc ui.344}">
+                            <PathIcon Data="{x:Static icons:Icons.Refresh}" Width="14" Height="14"/>
+                        </controls:AppButton>
+                    </Grid>
                     <ListBox Grid.Row="1" x:Name="DiskList" Classes="disk-list" ItemsSource="{Binding Disks}"
                              SelectedItem="{Binding SelectedDisk, Mode=TwoWay}" SelectionChanged="OnDiskSelected"
                              PointerReleased="OnDiskReleased"
@@ -87,7 +100,7 @@
                 <TextBlock Grid.Row="1" Text="{controls:Loc disk.empty}" IsVisible="{Binding IsEmpty}"
                            Foreground="{DynamicResource TextMutedBrush}" Margin="0,16" TextWrapping="Wrap"/>
                 <ScrollViewer x:Name="DiskDetailsScroll" Grid.Row="2" IsVisible="{Binding HasDetails}" HorizontalScrollBarVisibility="Disabled" Margin="0,12,0,0">
-                    <StackPanel Spacing="12">
+                    <StackPanel Spacing="12" Margin="6,6,6,12">
                         <StackPanel Spacing="8">
                             <TextBlock Text="{Binding CapacityText}" TextWrapping="Wrap"
                                        FontSize="{DynamicResource FontSizeBody}" Foreground="{DynamicResource TextPrimaryBrush}"/>

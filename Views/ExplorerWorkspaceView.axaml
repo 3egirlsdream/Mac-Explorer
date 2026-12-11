@@ -30,6 +30,15 @@
         <Style Selector="local|ExplorerWorkspaceView:sidebar-rail Grid#SidebarMaterialHost">
             <Setter Property="Margin" Value="0,4,0,4"/>
         </Style>
+        <Style Selector="local|ExplorerWorkspaceView.flush-bottom Grid#SidebarMaterialHost">
+            <Setter Property="Margin" Value="4,4,8,12"/>
+        </Style>
+        <Style Selector="local|ExplorerWorkspaceView.flush-bottom:compact Grid#SidebarMaterialHost">
+            <Setter Property="Margin" Value="0,4,0,12"/>
+        </Style>
+        <Style Selector="local|ExplorerWorkspaceView.flush-bottom:sidebar-rail Grid#SidebarMaterialHost">
+            <Setter Property="Margin" Value="0,4,0,12"/>
+        </Style>
         <Style Selector="Border.workspace-surface.split SplitView#SidebarSplitView">
             <Setter Property="Margin" Value="4,0,0,0"/>
         </Style>
@@ -112,11 +121,11 @@
                 <Grid x:Name="PageSurface" RowDefinitions="Auto,*"
                       glass:LiquidGlassBackdrop.IsExcludedFromCapture="True">
                     <Border x:Name="ToolbarMaterialHost" Classes="workspace-toolbar-material"
-                            IsVisible="{Binding FileList.IsHomePage, Converter={StaticResource BoolNotConverter}}">
+                            IsVisible="{Binding FileList.IsCustomWorkspacePage, Converter={StaticResource BoolNotConverter}}">
                         <Grid RowDefinitions="Auto,Auto">
                             <controls:BackgroundThemeSurface Frosted="True" Grid.RowSpan="2"/>
                             <Grid Grid.Row="0" x:Name="NavigationRow" Height="40"
-                                  IsVisible="{Binding FileList.IsHomePage, Converter={StaticResource BoolNotConverter}}"
+                                  IsVisible="{Binding FileList.IsCustomWorkspacePage, Converter={StaticResource BoolNotConverter}}"
                                   ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" Margin="12,0"
                                   VerticalAlignment="Center">
                                 <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="2">
@@ -131,8 +140,7 @@
                                         <PathIcon Data="{x:Static icons:Icons.Forward}"/>
                                     </controls:AppButton>
                                     <controls:AppButton Classes="workspace-nav-button" controls:ShortcutTip.Command="navigation.up"
-                                            AutomationProperties.Name="{loc:Loc ui.545}" Click="NavigateUp"
-                                            IsVisible="{Binding FileList.IsHomePage, Converter={StaticResource BoolNotConverter}}">
+                                            AutomationProperties.Name="{loc:Loc ui.545}" Click="NavigateUp">
                                         <PathIcon Data="{x:Static icons:Icons.Up}"/>
                                     </controls:AppButton>
                                     <controls:AppButton x:Name="RefreshButton" Classes="workspace-nav-button" controls:ShortcutTip.Command="navigation.refresh"
@@ -143,31 +151,10 @@
 
                                 <local:BreadcrumbBar Grid.Column="1" x:Name="BreadcrumbControl"
                                                      DataContext="{Binding FileList}"
+                                                     Margin="-4,0"
                                                      HorizontalAlignment="Stretch"
                                                      VerticalAlignment="Center"/>
 
-                                <StackPanel Grid.Column="2" x:Name="GitPageActions" Orientation="Horizontal" Spacing="6"
-                                            VerticalAlignment="Center" IsVisible="{Binding FileList.IsGitWorkspacePage}">
-                                    <controls:AppButton Classes="secondary compact" Click="OnGitPullAll"
-                                                        ToolTip.Tip="{loc:Loc gitw.pull-all-hint}">
-                                        <StackPanel Orientation="Horizontal" Spacing="5">
-                                            <PathIcon Data="{x:Static icons:Icons.Down}" Width="12" Height="12" VerticalAlignment="Center"/>
-                                            <TextBlock Text="{loc:Loc gitw.pull-all}" VerticalAlignment="Center"/>
-                                        </StackPanel>
-                                    </controls:AppButton>
-                                    <controls:AppButton Classes="secondary compact" Click="OnGitAddRepository"
-                                                        ToolTip.Tip="{loc:Loc gitw.add-hint}">
-                                        <StackPanel Orientation="Horizontal" Spacing="5">
-                                            <PathIcon Data="{x:Static icons:Icons.Plus}" Width="12" Height="12" VerticalAlignment="Center"/>
-                                            <TextBlock Text="{loc:Loc gitw.add}" VerticalAlignment="Center"/>
-                                        </StackPanel>
-                                    </controls:AppButton>
-                                </StackPanel>
-                                <controls:AppButton Grid.Column="2" x:Name="ConnectServerButton" Classes="workspace-nav-button" VerticalAlignment="Center"
-                                        IsVisible="{Binding FileList.IsNetworkPage}" Click="OnConnectNetworkServer"
-                                        ToolTip.Tip="{loc:Loc network.connect}" AutomationProperties.Name="{loc:Loc network.connect}">
-                                    <PathIcon Data="{x:Static icons:Icons.PlugConnected}"/>
-                                </controls:AppButton>
                                 <Grid Grid.Column="2" x:Name="SearchControls">
                                     <controls:AppButton x:Name="SearchToggleButton" Classes="workspace-nav-button"
                                             IsVisible="False" Click="OnTogglePageSearch"
@@ -179,7 +166,7 @@
                                         <Border Classes="breadcrumb-bar workspace-search" Padding="4,2">
                                             <Grid ColumnDefinitions="Auto,*,Auto" Margin="6,0">
                                                 <PathIcon Grid.Column="0" Data="{x:Static icons:Icons.Search}"
-                                                          Width="13" Height="13" Margin="0,0,6,0"
+                                                          Width="12" Height="12" Margin="0,0,6,0"
                                                           VerticalAlignment="Center"
                                                           Foreground="{DynamicResource TextMutedBrush}"/>
                                                 <TextBox Grid.Column="1" x:Name="SearchBox"
@@ -209,7 +196,7 @@
                     </Border>
                     <Border Height="1" VerticalAlignment="Bottom" IsHitTestVisible="False"
                             Background="{DynamicResource WorkspaceDividerBrush}"
-                            IsVisible="{Binding FileList.IsHomePage, Converter={StaticResource BoolNotConverter}}"/>
+                            IsVisible="{Binding FileList.IsCustomWorkspacePage, Converter={StaticResource BoolNotConverter}}"/>
 
                     <Border Grid.Row="1" x:Name="PageContentSurface">
                             <Grid RowDefinitions="Auto,*,Auto">
@@ -279,61 +266,91 @@
                                     </SplitView.Content>
                                 </SplitView>
 
-                                <Border Grid.Row="2" x:Name="StatusBar" MinHeight="28" Padding="0,4" BorderBrush="{DynamicResource WorkspaceDividerBrush}" BorderThickness="0,1,0,0">
-                                    <Grid ColumnDefinitions="Auto,*,Auto,Auto" Margin="12,0" VerticalAlignment="Center">
-                                        <TextBlock Grid.Column="0" Classes="workspace-status-text"
+                                <Border Grid.Row="2" x:Name="StatusBar" MinHeight="28" Padding="0,2" BorderBrush="{DynamicResource WorkspaceDividerBrush}" BorderThickness="0,1,0,0">
+                                    <Grid ColumnDefinitions="Auto,Auto,*,Auto" Margin="12,0,8,0" VerticalAlignment="Center">
+                                        <TextBlock Grid.Column="0" x:Name="StatusSummaryTextBlock" Classes="workspace-status-text"
                                                    Text="{Binding FileList.StatusSummaryText}"/>
-                                        <TextBlock Grid.Column="1" Classes="workspace-status-text workspace-status-detail"
-                                                   Text="{Binding FileList.StatusText}"
-                                                   IsVisible="{Binding FileList.HasStatusMessage}"
-                                                   Margin="8,0,12,0"
-                                                   TextTrimming="CharacterEllipsis"
-                                                   ToolTip.Tip="{Binding FileList.StatusText}"/>
-                                        <Border Grid.Column="2" IsVisible="{Binding FileList.HasLocationStatus}"
-                                                VerticalAlignment="Center"
-                                                ToolTip.Tip="{Binding FileList.LocationStatusTooltip}">
-                                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                                <Ellipse Width="6" Height="6" VerticalAlignment="Center"
-                                                         IsVisible="{Binding FileList.IsRemoteLocationConnected}"
-                                                         Fill="{DynamicResource ColorSuccess}"/>
-                                                <Ellipse Width="6" Height="6" VerticalAlignment="Center"
-                                                         IsVisible="{Binding FileList.IsRemoteLocationDisconnected}"
-                                                         Fill="{DynamicResource TextDisabledBrush}"/>
-                                                <TextBlock Classes="workspace-status-text" Text="{Binding FileList.LocationStatusText}"/>
-                                            </StackPanel>
-                                        </Border>
-                                        <Panel x:Name="ThumbnailZoomHost" Grid.Column="3"
-                                               VerticalAlignment="Center" Margin="10,0,0,0" IsVisible="False">
-                                            <controls:AppButton x:Name="ThumbnailZoomButton" Classes="ghost icon-action small"
-                                                    Click="ToggleThumbnailZoomPopup"
-                                                    AutomationProperties.Name="{loc:Loc file_gallery.zoom}"
-                                                    ToolTip.Tip="{loc:Loc file_gallery.zoom}">
-                                                <PathIcon Data="{x:Static icons:Icons.Resize}" Width="14" Height="14"/>
-                                            </controls:AppButton>
-                                            <Popup x:Name="ThumbnailZoomPopup" Placement="TopEdgeAlignedRight"
-                                                   PlacementTarget="ThumbnailZoomButton" OverlayInputPassThroughElement="{Binding #ThumbnailZoomButton}"
-                                                   HorizontalOffset="12" VerticalOffset="8" IsLightDismissEnabled="True"
-                                                   ShouldUseOverlayLayer="True" OverlayDismissEventPassThrough="True"
-                                                   WindowManagerAddShadowHint="False"
-                                                   Opened="OnThumbnailZoomPopupOpened" Closed="OnThumbnailZoomPopupClosed">
-                                                <Border Classes="context-submenu-surface">
-                                                    <StackPanel Width="260" Spacing="6" Margin="0,3,0,2">
-                                                        <UniformGrid x:Name="ThumbnailZoomLabels" Rows="1">
-                                                            <TextBlock Classes="slider-stop-label"/>
-                                                            <TextBlock Classes="slider-stop-label"/>
-                                                            <TextBlock Classes="slider-stop-label"/>
-                                                            <TextBlock Classes="slider-stop-label"/>
-                                                            <TextBlock Classes="slider-stop-label"/>
-                                                        </UniformGrid>
-                                                        <Slider x:Name="ThumbnailZoomSlider" Classes="compact-slider" Margin="12,0"
-                                                                Minimum="0" Maximum="4" Value="1" SmallChange="1" LargeChange="1"
-                                                                AutomationProperties.Name="{loc:Loc file_gallery.zoom}"
-                                                                AutomationProperties.HelpText="{loc:Loc file_gallery.zoom_hint}"
-                                                                KeyDown="OnThumbnailZoomKeyDown"/>
-                                                    </StackPanel>
-                                                </Border>
-                                            </Popup>
+                                        <Panel Grid.Column="1" x:Name="LocationStatusSlot" VerticalAlignment="Center">
+                                            <Border x:Name="LocationStatusHost"
+                                                    IsVisible="{Binding FileList.HasLocationStatus}"
+                                                    Margin="8,0,0,0"
+                                                    VerticalAlignment="Center"
+                                                    ToolTip.Tip="{Binding FileList.LocationStatusTooltip}">
+                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                    <TextBlock Classes="workspace-status-text workspace-status-separator" Text="·"/>
+                                                    <Ellipse Width="6" Height="6" VerticalAlignment="Center"
+                                                             IsVisible="{Binding FileList.IsRemoteLocationConnected}"
+                                                             Fill="{DynamicResource ColorSuccess}"/>
+                                                    <Ellipse Width="6" Height="6" VerticalAlignment="Center"
+                                                             IsVisible="{Binding FileList.IsRemoteLocationDisconnected}"
+                                                             Fill="{DynamicResource TextDisabledBrush}"/>
+                                                    <TextBlock Classes="workspace-status-text" Text="{Binding FileList.LocationStatusText}"/>
+                                                </StackPanel>
+                                            </Border>
                                         </Panel>
+                                        <Panel Grid.Column="2" x:Name="StatusDetailSlot" VerticalAlignment="Center">
+                                            <TextBlock x:Name="StatusDetailTextBlock"
+                                                       Classes="workspace-status-text workspace-status-detail"
+                                                       Text="{Binding FileList.StatusText}"
+                                                       IsVisible="{Binding FileList.HasStatusMessage}"
+                                                       Margin="8,0,12,0"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       ToolTip.Tip="{Binding FileList.StatusText}"/>
+                                        </Panel>
+                                        <StackPanel Grid.Column="3" x:Name="StatusBarActionsPanel"
+                                                    Orientation="Horizontal" Spacing="4"
+                                                    HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                    Margin="8,0,0,0">
+                                            <Panel x:Name="ThumbnailZoomHost" VerticalAlignment="Center" IsVisible="False">
+                                                <controls:AppButton x:Name="ThumbnailZoomButton" Classes="ghost icon-action small"
+                                                        Click="ToggleThumbnailZoomPopup"
+                                                        AutomationProperties.Name="{loc:Loc file_gallery.zoom}"
+                                                        ToolTip.Tip="{loc:Loc file_gallery.zoom}">
+                                                    <PathIcon Data="{x:Static icons:Icons.Resize}" Width="14" Height="14"/>
+                                                </controls:AppButton>
+                                                <Popup x:Name="ThumbnailZoomPopup" Placement="TopEdgeAlignedRight"
+                                                       PlacementTarget="ThumbnailZoomButton" OverlayInputPassThroughElement="{Binding #ThumbnailZoomButton}"
+                                                       HorizontalOffset="12" VerticalOffset="8" IsLightDismissEnabled="True"
+                                                       ShouldUseOverlayLayer="True" OverlayDismissEventPassThrough="True"
+                                                       WindowManagerAddShadowHint="False"
+                                                       Opened="OnThumbnailZoomPopupOpened" Closed="OnThumbnailZoomPopupClosed">
+                                                    <Border Classes="context-submenu-surface">
+                                                        <StackPanel Width="208" Spacing="6" Margin="0,3,0,2">
+                                                            <UniformGrid x:Name="ThumbnailZoomLabels" Rows="1">
+                                                                <TextBlock Classes="slider-stop-label"/>
+                                                                <TextBlock Classes="slider-stop-label"/>
+                                                                <TextBlock Classes="slider-stop-label"/>
+                                                                <TextBlock Classes="slider-stop-label"/>
+                                                            </UniformGrid>
+                                                            <Slider x:Name="ThumbnailZoomSlider" Classes="compact-slider" Margin="12,0"
+                                                                    Minimum="0" Maximum="3" Value="1" SmallChange="1" LargeChange="1"
+                                                                    AutomationProperties.Name="{loc:Loc file_gallery.zoom}"
+                                                                    AutomationProperties.HelpText="{loc:Loc file_gallery.zoom_hint}"
+                                                                    KeyDown="OnThumbnailZoomKeyDown"/>
+                                                        </StackPanel>
+                                                    </Border>
+                                                </Popup>
+                                            </Panel>
+                                            <controls:AppButton x:Name="TaskButton"
+                                                                Classes="ghost small status-task-button"
+                                                                IsVisible="False"
+                                                                VerticalAlignment="Center"
+                                                                Click="OnTaskButtonClick">
+                                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                    <controls:AnimatedProgressBar x:Name="TaskProgressBar" VerticalAlignment="Center"/>
+                                                    <PathIcon x:Name="TaskCompletedIcon"
+                                                              Data="{x:Static icons:Icons.CheckmarkCircle}"
+                                                              Width="12" Height="12"
+                                                              VerticalAlignment="Center"
+                                                              Foreground="{DynamicResource SuccessBrush}"
+                                                              IsVisible="False"/>
+                                                    <TextBlock x:Name="TaskStatusLabel"
+                                                               Classes="status-task-label"
+                                                               VerticalAlignment="Center"
+                                                               IsVisible="False"/>
+                                                </StackPanel>
+                                            </controls:AppButton>
+                                        </StackPanel>
                                     </Grid>
                                 </Border>
                             </Grid>
@@ -341,6 +358,9 @@
                 </Grid>
             </SplitView.Content>
         </SplitView>
+        <ContentControl x:Name="SettingsViewHost" DataContext="{Binding FileList}" IsVisible="False"
+                        HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+                        glass:LiquidGlassBackdrop.IsExcludedFromCapture="True"/>
         <Border Classes="workspace-inactive-overlay" IsHitTestVisible="False"
                 glass:LiquidGlassBackdrop.IsExcludedFromCapture="True"/>
         </Grid>
