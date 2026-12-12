@@ -438,6 +438,8 @@
     "updates.store_unavailable": "暫時無法取得 App Store 版本，請稍後重試。",
     "updates.store_install_required": "請透過 App Store 安裝更新。",
     "updates.available_tip": "點擊查看更新內容並前往更新。",
+    "updates.badge_button": "新版本更新",
+    "updates.badge_tooltip": "發現新版本 {0}，點擊查看更新內容並前往更新。",
     "info.size.incomplete": "至少 {0}",
     "info.size.incomplete-tip": "部分項目無法讀取，顯示的是已統計大小。",
     "settings.startup": "啟動",

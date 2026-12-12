@@ -432,6 +432,8 @@
     "updates.store_unavailable": "Unable to retrieve the App Store version. Please try again later.",
     "updates.store_install_required": "Install updates through the App Store.",
     "updates.available_tip": "Click to view release notes and update.",
+    "updates.badge_button": "Update Available",
+    "updates.badge_tooltip": "Version {0} is available. Click to view release notes and update.",
     "info.size.incomplete": "At least {0}",
     "info.size.incomplete-tip": "Some items could not be read. The size shown includes only counted items.",
     "settings.startup": "Startup",

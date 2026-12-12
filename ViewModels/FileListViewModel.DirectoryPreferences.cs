@@ -13,8 +13,14 @@ public partial class FileListViewModel
     private string? _restoredPreferencePath;
     internal void UseDirectoryPreferences(IDirectoryPreferencesService service)
     {
-        _directoryPreferences = service; _directoryDefaults = CaptureDirectoryPreferences();
+        _directoryPreferences = service;
         _sortFilter.DirectoryScoped = _columnLayoutService.DirectoryScoped = true;
+        _columnLayoutService.Restore(
+            [FileListColumnLayoutService.Defaults.Name, FileListColumnLayoutService.Defaults.Modified,
+             FileListColumnLayoutService.Defaults.Size, FileListColumnLayoutService.Defaults.Type],
+            FileListColumns.None,
+            FileListColumns.None);
+        _directoryDefaults = CaptureDirectoryPreferences();
         _columnLayoutService.Committed += SaveDirectoryPreferences;
     }
     internal DirectoryPreferences CaptureDirectoryPreferences()
@@ -26,18 +32,41 @@ public partial class FileListViewModel
     }
     internal FolderTabViewState CaptureTabViewState()
     {
-        if (_pendingTabViewState is { } pending && pending.Path == CurrentPath)
+        if (_pendingTabViewState is { } pending
+            && string.Equals(DirectoryPreferencesPath.Normalize(pending.Path), DirectoryPreferencesPath.Normalize(CurrentPath), StringComparison.Ordinal))
             return pending.ViewState ?? new(ViewMode, GroupField, pending.Preferences ?? CaptureDirectoryPreferences());
         return new(ViewMode, GroupField, CaptureDirectoryPreferences());
     }
     internal void PrepareTabViewState(string path, FolderTabViewState? viewState, DirectoryPreferences? preferences = null)
         => _pendingTabViewState = (path, viewState, preferences);
     private static bool IsPreferenceDirectory(string path) => Path.IsPathFullyQualified(path) || VirtualPath.IsRemotePath(path);
+    private void ResetColumnLayoutForNonDirectoryView()
+    {
+        if (_directoryPreferences == null || _directoryDefaults == null || _restoringDirectoryPreferences)
+            return;
+        _restoringDirectoryPreferences = true;
+        try
+        {
+            _columnLayoutService.Restore(
+                _directoryDefaults.Columns,
+                _directoryDefaults.HiddenColumns,
+                _directoryDefaults.ResizedColumns);
+        }
+        finally
+        {
+            _restoringDirectoryPreferences = false;
+        }
+    }
     private void SaveDirectoryPreferences()
     {
-        if (_directoryPreferences == null || _restoringDirectoryPreferences || _pendingTabViewState != null || _disposed || _restoredPreferencePath != CurrentPath || !IsPreferenceDirectory(CurrentPath) || IsSearchMode) return;
-        var path = CurrentPath; var snapshot = CaptureDirectoryPreferences();
-        _ = SaveDirectoryPreferencesAsync(path, snapshot);
+        if (_directoryPreferences == null || _restoringDirectoryPreferences || _pendingTabViewState != null || _disposed || !IsPreferenceDirectory(CurrentPath) || IsSearchMode) return;
+        var normalizedPath = DirectoryPreferencesPath.Normalize(CurrentPath);
+        if (!string.Equals(_restoredPreferencePath, normalizedPath, StringComparison.Ordinal)) return;
+        var snapshot = CaptureDirectoryPreferences();
+        if (_navigation.CurrentHistoryEntry is { } history
+            && string.Equals(DirectoryPreferencesPath.Normalize(history.Path), normalizedPath, StringComparison.Ordinal))
+            history.Preferences = snapshot;
+        _ = SaveDirectoryPreferencesAsync(normalizedPath, snapshot);
     }
     private async Task SaveDirectoryPreferencesAsync(string path, DirectoryPreferences snapshot)
     {
@@ -47,15 +76,17 @@ public partial class FileListViewModel
     private async Task RestoreDirectoryPreferencesAsync(string path, DirectoryPreferences? explicitState = null)
     {
         if (!IsPreferenceDirectory(path) || (_directoryPreferences == null && _pendingTabViewState == null)) return;
+        var normalizedPath = DirectoryPreferencesPath.Normalize(path);
         var pending = _pendingTabViewState;
         _pendingTabViewState = null;
-        if (pending?.Path != path) pending = null;
-        if (explicitState == null && pending == null && _restoredPreferencePath == path) return;
+        if (pending == null || !string.Equals(DirectoryPreferencesPath.Normalize(pending.Value.Path), normalizedPath, StringComparison.Ordinal))
+            pending = null;
+        if (explicitState == null && pending == null && string.Equals(_restoredPreferencePath, normalizedPath, StringComparison.Ordinal)) return;
         var viewState = pending?.ViewState;
         var state = viewState?.Preferences ?? explicitState ?? pending?.Preferences
-            ?? (_directoryPreferences == null ? null : await _directoryPreferences.ReadAsync(path)) ?? _directoryDefaults;
-        if (CurrentPath != path || state == null || _disposed) return;
-        _restoredPreferencePath = path;
+            ?? (_directoryPreferences == null ? null : await _directoryPreferences.ReadAsync(normalizedPath)) ?? _directoryDefaults;
+        if (!string.Equals(DirectoryPreferencesPath.Normalize(CurrentPath), normalizedPath, StringComparison.Ordinal) || state == null || _disposed) return;
+        _restoredPreferencePath = normalizedPath;
         ApplyDirectoryPreferences(state, viewState);
     }
     private void ApplyDirectoryPreferences(DirectoryPreferences state, FolderTabViewState? viewState = null)
@@ -93,7 +124,11 @@ public partial class FileListViewModel
     public async Task ResetDirectoryPreferencesAsync()
     {
         if (_directoryPreferences == null || _directoryDefaults == null || !IsPreferenceDirectory(CurrentPath)) return;
-        await _directoryPreferences.RemoveAsync(CurrentPath);
+        var normalizedPath = DirectoryPreferencesPath.Normalize(CurrentPath);
+        await _directoryPreferences.RemoveAsync(normalizedPath);
+        if (_navigation.CurrentHistoryEntry is { } history
+            && string.Equals(DirectoryPreferencesPath.Normalize(history.Path), normalizedPath, StringComparison.Ordinal))
+            history.Preferences = _directoryDefaults;
         ApplyDirectoryPreferences(_directoryDefaults); await RefreshAsync();
     }
 }

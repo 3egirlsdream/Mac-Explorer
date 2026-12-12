@@ -230,6 +230,14 @@
                                             AutomationProperties.Name="{loc:Loc ui.060}">
                             <PathIcon Data="{x:Static icons:Icons.Copilot}"/>
                         </controls:AppButton>
+                        <controls:AppButton x:Name="VerticalUpdateAvailableButton"
+                                            Classes="vertical-tab-utility update-available"
+                                            IsVisible="False"
+                                            Click="OnUpdateAvailableClick"
+                                            ToolTip.Tip="{loc:Loc updates.badge_button}"
+                                            AutomationProperties.Name="{loc:Loc updates.badge_button}">
+                            <PathIcon Data="{x:Static icons:Icons.Download}"/>
+                        </controls:AppButton>
                     </StackPanel>
                 </StackPanel>
             </Grid>

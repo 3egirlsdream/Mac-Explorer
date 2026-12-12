@@ -17,4 +17,37 @@ internal interface IDirectoryPreferencesService
     Task<DirectoryPreferences?> ReadAsync(string path);
     Task SaveAsync(string path, DirectoryPreferences preferences);
     Task RemoveAsync(string path);
+    Task FlushAsync() => Task.CompletedTask;
+}
+
+internal static class DirectoryPreferencesPath
+{
+    internal static string Normalize(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return path;
+
+        if (VirtualPath.IsRemotePath(path))
+        {
+            var (serverId, remotePath) = VirtualPath.ParseRemotePath(path);
+            var trimmed = remotePath.Replace('\\', '/').TrimEnd('/');
+            if (string.IsNullOrEmpty(trimmed))
+                trimmed = "/";
+            return VirtualPath.BuildRemotePath(serverId, trimmed);
+        }
+
+        if (Path.IsPathFullyQualified(path))
+        {
+            try
+            {
+                return Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+            }
+            catch
+            {
+                return Path.TrimEndingDirectorySeparator(path);
+            }
+        }
+
+        return path;
+    }
 }

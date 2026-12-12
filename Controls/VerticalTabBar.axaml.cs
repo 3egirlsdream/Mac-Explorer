@@ -72,6 +72,7 @@ public partial class VerticalTabBar : UserControl
     internal AppButton GroupPresetsButton => VerticalGroupPresetsButton;
     internal AppButton PaneLayoutButton => VerticalPaneLayoutButton;
     internal AppButton CopilotStatusButton => VerticalCopilotStatusButton;
+    internal AppButton UpdateAvailableButton => VerticalUpdateAvailableButton;
 
     internal Func<bool>? CanCollapseHover { get; set; }
     internal Func<bool>? CanAcceptFileDrag { get; set; }
@@ -83,6 +84,7 @@ public partial class VerticalTabBar : UserControl
     internal event Action<Control>? GroupPresetsRequested;
     internal event Action<Control>? PaneLayoutRequested;
     internal event Action? CopilotRequested;
+    internal event Action? UpdateRequested;
     internal event Action<bool>? PinStateChanged;
     internal event Action<double>? ExpandedWidthPreviewChanged;
     internal event Action<double>? ExpandedWidthCommitted;
@@ -536,6 +538,12 @@ public partial class VerticalTabBar : UserControl
     {
         e.Handled = true;
         CopilotRequested?.Invoke();
+    }
+
+    private void OnUpdateAvailableClick(object? sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        UpdateRequested?.Invoke();
     }
 
     private void OnBlankAreaPointerPressed(object? sender, PointerPressedEventArgs e)

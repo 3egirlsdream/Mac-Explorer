@@ -206,6 +206,10 @@
                     <SolidColorBrush x:Key="FocusRingBrush" Color="#2463D4"/>
                     <SolidColorBrush x:Key="DangerBrush" Color="#BF3B43"/>
                     <SolidColorBrush x:Key="SuccessBrush" Color="#23784D"/>
+                    <SolidColorBrush x:Key="UpdateBadgeBgBrush" Color="#1EA845"/>
+                    <SolidColorBrush x:Key="UpdateBadgeHoverBgBrush" Color="#18913A"/>
+                    <SolidColorBrush x:Key="UpdateBadgePressedBgBrush" Color="#147D31"/>
+                    <SolidColorBrush x:Key="UpdateBadgeFgBrush" Color="#FFFFFF"/>
                     <SolidColorBrush x:Key="WarningBrush" Color="#946200"/>
                     <SolidColorBrush x:Key="GitSuccessBgBrush" Color="#1C23784D"/>
                     <SolidColorBrush x:Key="GitWarningBgBrush" Color="#1F946200"/>
@@ -452,6 +456,10 @@
                     <SolidColorBrush x:Key="FocusRingBrush" Color="#8AB4FF"/>
                     <SolidColorBrush x:Key="DangerBrush" Color="#FF8D94"/>
                     <SolidColorBrush x:Key="SuccessBrush" Color="#7AC99A"/>
+                    <SolidColorBrush x:Key="UpdateBadgeBgBrush" Color="#25B54E"/>
+                    <SolidColorBrush x:Key="UpdateBadgeHoverBgBrush" Color="#2ECA5A"/>
+                    <SolidColorBrush x:Key="UpdateBadgePressedBgBrush" Color="#1E9B41"/>
+                    <SolidColorBrush x:Key="UpdateBadgeFgBrush" Color="#FFFFFF"/>
                     <SolidColorBrush x:Key="WarningBrush" Color="#EBC16A"/>
                     <SolidColorBrush x:Key="GitSuccessBgBrush" Color="#247AC99A"/>
                     <SolidColorBrush x:Key="GitWarningBgBrush" Color="#24EBC16A"/>

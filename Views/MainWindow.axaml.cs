@@ -98,6 +98,8 @@ public partial class MainWindow : AppWindow
     private bool _shutdownStarted;
     private bool _shutdownCompleted;
     private FeatureAccessService? _subscribedFeatureAccess;
+    private Services.Impl.AppUpdateMonitor? _updateMonitor;
+    private VersionInfo? _availableUpdateVersion;
 
     private ExplorerWorkspaceView? ActiveWorkspace
         => _vm?.SelectedTab != null && _workspaceViews.TryGetValue(_vm.SelectedTab, out var workspace)
@@ -159,8 +161,16 @@ public partial class MainWindow : AppWindow
         Application.Current?.ActualThemeVariantChanged += OnActualThemeVariantChanged;
         _taskManager.TasksChanged += OnTasksChanged;
         _taskLocalization = App.Services.GetService<ILocalizationService>();
-        if (_taskLocalization != null) _taskLocalization.LanguageChanged += OnTasksChanged;
+        if (_taskLocalization != null)
+        {
+            _taskLocalization.LanguageChanged += OnTasksChanged;
+            _taskLocalization.LanguageChanged += OnUpdateBadgeLanguageChanged;
+        }
         UpdateTaskButton();
+        _updateMonitor = App.Services.GetService<Services.Impl.AppUpdateMonitor>();
+        if (_updateMonitor != null)
+            _updateMonitor.AvailableUpdateChanged += OnAvailableUpdateChanged;
+        ApplyAvailableUpdate(_updateMonitor?.AvailableUpdate);
         _taskHistory = App.Services.GetService<IFileOperationHistoryService>();
         if (_taskHistory != null) _taskHistory.HistoryChanged += OnTasksChanged;
         App.Services.GetRequiredService<ISettingsService>().SettingChanged += OnCopilotSettingChanged;
@@ -944,7 +954,16 @@ public partial class MainWindow : AppWindow
         ClearSuperPreviewContext();
         SuperPreviewControl.ReleaseDiagnosticLifetime();
         _taskManager.TasksChanged -= OnTasksChanged;
-        if (_taskLocalization != null) _taskLocalization.LanguageChanged -= OnTasksChanged;
+        if (_taskLocalization != null)
+        {
+            _taskLocalization.LanguageChanged -= OnTasksChanged;
+            _taskLocalization.LanguageChanged -= OnUpdateBadgeLanguageChanged;
+        }
+        if (_updateMonitor != null)
+        {
+            _updateMonitor.AvailableUpdateChanged -= OnAvailableUpdateChanged;
+            _updateMonitor = null;
+        }
         if (_taskHistory != null) _taskHistory.HistoryChanged -= OnTasksChanged;
     }
 
@@ -2033,12 +2052,61 @@ public partial class MainWindow : AppWindow
 
     internal void ShowUpdateAvailableToast(VersionInfo version)
     {
+        ApplyAvailableUpdate(version);
         _notifications = MacExplorer.Controls.AppToast.For(this);
         _notifications.Show(new Notification(
             MacExplorer.Services.Impl.LocalizationText.Get("发现新版本 {0}", version.Version),
             MacExplorer.Services.Impl.LocalizationText.Get("updates.available_tip"),
             NotificationType.Information, TimeSpan.FromSeconds(15),
             onClick: () => _ = OpenSettingsAsync(version)));
+    }
+
+    private void OnAvailableUpdateChanged(VersionInfo? version)
+    {
+        if (Dispatcher.UIThread.CheckAccess())
+            ApplyAvailableUpdate(version);
+        else
+            Dispatcher.UIThread.Post(() => ApplyAvailableUpdate(version), DispatcherPriority.Background);
+    }
+
+    private void OnUpdateBadgeLanguageChanged()
+    {
+        if (Dispatcher.UIThread.CheckAccess())
+            ApplyAvailableUpdate(_availableUpdateVersion);
+        else
+            Dispatcher.UIThread.Post(() => ApplyAvailableUpdate(_availableUpdateVersion), DispatcherPriority.Background);
+    }
+
+    internal void ApplyAvailableUpdate(VersionInfo? version)
+    {
+        _availableUpdateVersion = version;
+        var hasUpdate = version != null && !string.IsNullOrWhiteSpace(version.Version);
+        UpdateAvailableButton.IsVisible = hasUpdate;
+        VerticalTabBarControl.UpdateAvailableButton.IsVisible = hasUpdate;
+        if (!hasUpdate)
+            return;
+
+        var label = MacExplorer.Services.Impl.LocalizationText.Get("updates.badge_button");
+        var tip = MacExplorer.Services.Impl.LocalizationText.Get("updates.badge_tooltip", version!.Version);
+        UpdateAvailableButtonText.Text = label;
+        ToolTip.SetTip(UpdateAvailableButton, tip);
+        Avalonia.Automation.AutomationProperties.SetName(UpdateAvailableButton, tip);
+        ToolTip.SetTip(VerticalTabBarControl.UpdateAvailableButton, tip);
+        Avalonia.Automation.AutomationProperties.SetName(VerticalTabBarControl.UpdateAvailableButton, tip);
+    }
+
+    private void OnUpdateAvailableClicked(object? sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        OpenAvailableUpdate();
+    }
+
+    private void OpenAvailableUpdate()
+    {
+        if (_availableUpdateVersion != null)
+            _ = OpenSettingsAsync(_availableUpdateVersion);
+        else
+            _ = OpenSettingsAsync(showAbout: true);
     }
 
     internal void ShowStorageOptimizationToast(MacExplorer.Services.Impl.DatabaseStorageStatus status)

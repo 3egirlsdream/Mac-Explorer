@@ -1168,6 +1168,8 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             OnTreeLocationChanged();
             OnColumnLocationChanged();
             _restoredPreferencePath = null;
+            if (!IsPreferenceDirectory(CurrentPath))
+                ResetColumnLayoutForNonDirectoryView();
             _restoringDirectoryPreferences = true;
             try { ClearFileListFilters(); } finally { _restoringDirectoryPreferences = false; }
             StatusText = string.Empty;

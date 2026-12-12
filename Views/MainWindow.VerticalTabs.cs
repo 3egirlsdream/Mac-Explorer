@@ -47,6 +47,7 @@ public partial class MainWindow
         VerticalTabBarControl.GroupPresetsRequested += ShowGroupPresetsForControl;
         VerticalTabBarControl.PaneLayoutRequested += TogglePaneLayoutPopupForControl;
         VerticalTabBarControl.CopilotRequested += ToggleCopilotCore;
+        VerticalTabBarControl.UpdateRequested += OpenAvailableUpdate;
         VerticalTabBarControl.PinStateChanged += OnVerticalTabBarPinChanged;
         VerticalTabBarControl.ExpandedWidthPreviewChanged += OnVerticalTabBarWidthPreviewChanged;
         VerticalTabBarControl.ExpandedWidthCommitted += OnVerticalTabBarWidthCommitted;

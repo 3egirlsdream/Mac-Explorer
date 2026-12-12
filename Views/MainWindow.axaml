@@ -110,9 +110,9 @@
 
     <controls:AppWindow.TitleBarContent>
         <!-- Browser-style tabs share the native traffic-light row. -->
-        <Grid ColumnDefinitions="*,Auto,Auto,Auto"
+        <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto"
               chrome:WindowDecorationProperties.ElementRole="TitleBar">
-            <Border x:Name="TitleBarDragArea" Grid.ColumnSpan="4" Background="Transparent"
+            <Border x:Name="TitleBarDragArea" Grid.ColumnSpan="5" Background="Transparent"
                     PointerPressed="OnTitleBarBlankPointerPressed"/>
             <Grid x:Name="TabStripAvailableArea" Grid.Column="0">
                 <Grid x:Name="TabStripContent" ColumnDefinitions="*,Auto" HorizontalAlignment="Left">
@@ -205,6 +205,18 @@
                             Click="ToggleCopilot"
                             ToolTip.Tip="Copilot" AutomationProperties.Name="{loc:Loc ui.060}">
                         <PathIcon Data="{x:Static icons:Icons.Copilot}"/>
+                    </controls:AppButton>
+                    <controls:AppButton Grid.Column="4" x:Name="UpdateAvailableButton" IsVisible="False"
+                            Classes="title-update-button"
+                            chrome:WindowDecorationProperties.ElementRole="User"
+                            Click="OnUpdateAvailableClicked"
+                            AutomationProperties.Name="{loc:Loc updates.badge_button}">
+                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                            <PathIcon Data="{x:Static icons:Icons.Download}"/>
+                            <TextBlock x:Name="UpdateAvailableButtonText"
+                                       Text="{loc:Loc updates.badge_button}"
+                                       VerticalAlignment="Center"/>
+                        </StackPanel>
                     </controls:AppButton>
         </Grid>
     </controls:AppWindow.TitleBarContent>

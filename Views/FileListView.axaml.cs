@@ -257,6 +257,7 @@ public partial class FileListView : UserControl
         SyncFastListRows();
         QueueSelectionSynchronization();
         UpdateCutStates();
+        _lastAppliedColumnWidths = null;
         ApplyListColumnWidths();
     }
 
@@ -556,22 +557,28 @@ public partial class FileListView : UserControl
 
     private void OnColumnResizeReleased(object? sender, PointerReleasedEventArgs e)
     {
-        if (_resizingColumn is not { } column || e.Pointer.Captured != sender)
+        if (_resizingColumn is not { } column)
             return;
-        _resizingColumn = null;
-        e.Pointer.Capture(null);
-        if (_resizeWidth != _resizeStartWidth && _columnLayoutService is { } service)
-        {
-            service.Preview(column, _resizeWidth);
-            service.Commit(column);
-        }
+        if (e.Pointer.Captured == sender)
+            e.Pointer.Capture(null);
+        CommitActiveColumnResize(column);
         e.Handled = true;
     }
 
     private void OnColumnResizeCaptureLost(object? sender, PointerCaptureLostEventArgs e)
     {
-        if (_resizingColumn == null) return;
+        if (_resizingColumn is not { } column) return;
+        CommitActiveColumnResize(column);
+    }
+
+    private void CommitActiveColumnResize(FileListColumn column)
+    {
         _resizingColumn = null;
+        if (_resizeWidth != _resizeStartWidth && _columnLayoutService is { } service)
+        {
+            service.Preview(column, _resizeWidth);
+            service.Commit(column);
+        }
         ApplyListColumnWidths();
     }
 

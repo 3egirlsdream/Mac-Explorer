@@ -129,6 +129,8 @@ public partial class SettingsView
                     SubscriptionSettings.IsVisible = DistributionChannel.IsAppStore;
                     RefreshReviewButton();
                     RefreshIssueReportPreview();
+                    if (_updateState == UpdateState.Idle && _updateMonitor?.AvailableUpdate is { } availableUpdate)
+                        DisplayAvailableUpdate(availableUpdate);
                     break;
             }
         }

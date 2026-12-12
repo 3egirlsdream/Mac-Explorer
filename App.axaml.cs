@@ -142,6 +142,7 @@ public partial class App : Application
                 {
                     await RunShutdownStepAsync("startup-services", () => _startupServicesTask);
                     await Task.WhenAll(
+                        RunShutdownStepAsync("directory-preferences", () => Services.GetRequiredService<IDirectoryPreferencesService>().FlushAsync()),
                         RunShutdownStepAsync("remote-edit", () => Services.GetRequiredService<IRemoteFileEditService>().StopAsync()),
                         RunShutdownStepAsync("background-tasks", async () =>
                         {
@@ -417,7 +418,7 @@ public partial class App : Application
                 await Services.GetRequiredService<FeatureAccessService>().StartAsync();
                 Services.GetRequiredService<SubscriptionService>().Start();
             }, DispatcherPriority.ApplicationIdle);
-        _ = Task.Run(CheckStartupUpdateAsync);
+        _ = Task.Run(StartUpdateMonitorAsync);
         Services.GetRequiredService<ApplicationStorageMaintenance>().Start(OnStorageOptimizationRecommended);
         _ = StartSearchIndexAsync();
     }
@@ -474,33 +475,30 @@ public partial class App : Application
         catch (Exception ex) { Services.GetService<ILogger<App>>()?.LogError(ex, "Search index startup failed"); }
     }
 
-    private async Task CheckStartupUpdateAsync()
+    private Task StartUpdateMonitorAsync()
     {
 #if DEMO_AUTOMATION
-        if (RuntimePaths.TestRoot != null) return;
+        if (RuntimePaths.TestRoot != null) return Task.CompletedTask;
 #endif
+        var monitor = Services.GetRequiredService<AppUpdateMonitor>();
+        monitor.NewUpdateDiscovered -= OnNewUpdateDiscovered;
+        monitor.NewUpdateDiscovered += OnNewUpdateDiscovered;
+        return monitor.StartAsync(_startupUpdateCancellation.Token);
+    }
+
+    private void OnNewUpdateDiscovered(Models.VersionInfo version)
+    {
         var ct = _startupUpdateCancellation.Token;
-        try
+        if (ct.IsCancellationRequested || IsShuttingDown)
+            return;
+        Dispatcher.UIThread.Post(() =>
         {
-            await Task.Delay(TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
-            var version = DistributionChannel.IsAppStore
-                ? await Services.GetRequiredService<IAppUpdateService>().CheckVersionAsync(ct).ConfigureAwait(false)
-                : await StartupUpdateChecker.CheckAsync(ct).ConfigureAwait(false);
-            if (version == null || ct.IsCancellationRequested)
+            if (ct.IsCancellationRequested || IsShuttingDown)
                 return;
-            await Dispatcher.UIThread.InvokeAsync(() =>
-            {
-                if (ct.IsCancellationRequested) return;
-                var window = _desktop?.Windows.OfType<MainWindow>().LastOrDefault(w => w.IsActive)
-                    ?? _desktop?.Windows.OfType<MainWindow>().LastOrDefault(w => w.IsVisible);
-                window?.ShowUpdateAvailableToast(version);
-            }, DispatcherPriority.Background);
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception ex)
-        {
-            Services.GetRequiredService<ILogger<App>>().LogDebug(ex, "Startup update check failed");
-        }
+            var window = _desktop?.Windows.OfType<MainWindow>().LastOrDefault(w => w.IsActive)
+                ?? _desktop?.Windows.OfType<MainWindow>().LastOrDefault(w => w.IsVisible);
+            window?.ShowUpdateAvailableToast(version);
+        }, DispatcherPriority.Background);
     }
 
     public static MainWindow OpenNewWindow(string? path = null)
@@ -857,6 +855,11 @@ public partial class App : Application
         services.AddSingleton<IDisplayNameService, Platforms.MacCatalyst.Services.MacDisplayNameService>();
         services.AddSingleton<HttpClient>(_ => new HttpClient(new SocketsHttpHandler { ConnectTimeout = TimeSpan.FromSeconds(30), PooledConnectionLifetime = TimeSpan.FromMinutes(5) }) { Timeout = TimeSpan.FromMinutes(10) });
         services.AddSingleton<IAppUpdateService>(sp => AppUpdateService.Create(sp.GetRequiredService<HttpClient>()));
+        services.AddSingleton(sp => new AppUpdateMonitor(
+            ct => DistributionChannel.IsAppStore
+                ? sp.GetRequiredService<IAppUpdateService>().CheckVersionAsync(ct)
+                : StartupUpdateChecker.CheckAsync(ct),
+            logger: sp.GetService<ILogger<AppUpdateMonitor>>()));
         services.AddSingleton<IDirectoryChangeNotifier, Services.Impl.DirectoryChangeNotifier>();
         services.AddSingleton<IFSEventsWatcher>(sp => new Platforms.MacCatalyst.Services.MacFSEventsWatcher(sp.GetRequiredService<IDirectoryChangeNotifier>()));
         services.AddSingleton<IDragDropBridge>(sp => new Platforms.MacCatalyst.Services.MacDragDropBridge(

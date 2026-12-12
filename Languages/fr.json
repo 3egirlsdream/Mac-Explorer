@@ -432,6 +432,8 @@
     "updates.store_unavailable": "Impossible d’obtenir la version de l’App Store. Veuillez réessayer plus tard.",
     "updates.store_install_required": "Installez les mises à jour via l’App Store.",
     "updates.available_tip": "Cliquez pour consulter les nouveautés et mettre à jour.",
+    "updates.badge_button": "Mise à jour",
+    "updates.badge_tooltip": "La version {0} est disponible. Cliquez pour voir les nouveautés et mettre à jour.",
     "info.size.incomplete": "Au moins {0}",
     "info.size.incomplete-tip": "Certains éléments sont illisibles. La taille affichée ne comprend que les éléments comptés.",
     "settings.startup": "Démarrage",

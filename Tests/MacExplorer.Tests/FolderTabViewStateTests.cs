@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
 using MacExplorer.Models;
@@ -208,6 +209,84 @@ public sealed class FolderTabViewStateTests : FileListViewModelTestBase
         Assert.Same(fixture.Model.Tabs[1], fixture.Model.SelectedTab);
     }
 
+    [AvaloniaFact(Explicit = true)]
+    public async Task DirectoryRemembersVisibleColumnsAndWidthsWhileUnopenedDirectoriesUseDefaults()
+    {
+        using var root = new TestDirectory();
+        var dirA = Directory.CreateDirectory(Path.Combine(root.Path, "DirA")).FullName;
+        var dirB = Directory.CreateDirectory(Path.Combine(root.Path, "DirB")).FullName;
+        var files = Files(root.Path);
+        // Simulate stale legacy global column settings to ensure unopened directories still use clean defaults.
+        var settings = new StartupSettings();
+        settings.Set(FileListColumnLayoutService.NameWidthKey, 680d);
+        settings.Set(FileListColumnLayoutService.ModifiedWidthKey, 220d);
+        settings.Set("file_list.column.hidden", (int)FileListColumns.Type);
+
+        var directories = new DirectoryPreferencesStub();
+        using var vm = CreateViewModel(files, sortFilter: new SortFilterViewModel(settings), settingsService: settings);
+        vm.UseColumnLayoutService(new FileListColumnLayoutService(settings));
+        vm.UseDirectoryPreferences(directories);
+
+        // 1. Open DirA for the first time -> uses clean defaults (all columns visible, default widths).
+        await vm.NavigateToAsync(dirA);
+        Assert.Equal(FileListColumnLayoutService.Defaults, vm.ColumnLayoutService.PreferredWidths);
+        Assert.Equal(FileListColumns.None, vm.ColumnLayoutService.HiddenColumns);
+        Assert.Equal(FileListColumns.None, vm.ColumnLayoutService.ResizedColumns);
+
+        // 2. Customize DirA: hide Type column, resize Name and Modified widths.
+        vm.ColumnLayoutService.SetVisible(FileListColumn.Type, false);
+        vm.ColumnLayoutService.Preview(FileListColumn.Name, 310);
+        vm.ColumnLayoutService.Commit(FileListColumn.Name);
+        vm.ColumnLayoutService.Preview(FileListColumn.Modified, 205);
+        vm.ColumnLayoutService.Commit(FileListColumn.Modified);
+
+        // 3. Open never-visited DirB -> must fall back to default settings, NOT inherit DirA.
+        await vm.NavigateToAsync(dirB);
+        Assert.Equal(FileListColumnLayoutService.Defaults, vm.ColumnLayoutService.PreferredWidths);
+        Assert.Equal(FileListColumns.None, vm.ColumnLayoutService.HiddenColumns);
+        Assert.Equal(FileListColumns.None, vm.ColumnLayoutService.ResizedColumns);
+
+        // 4. Reopen DirA (even with trailing slash) -> must restore DirA's saved columns and widths.
+        await vm.NavigateToAsync(dirA + Path.DirectorySeparatorChar);
+        Assert.Equal(310, vm.ColumnLayoutService.PreferredWidths.Name);
+        Assert.Equal(205, vm.ColumnLayoutService.PreferredWidths.Modified);
+        Assert.Equal(FileListColumns.Type, vm.ColumnLayoutService.HiddenColumns);
+
+        // 5. Leave DirA for Home (non-directory view) -> resets column layout to defaults,
+        //    and returning to DirA restores DirA's saved columns again.
+        vm.GoHome();
+        Assert.Equal(FileListColumnLayoutService.Defaults, vm.ColumnLayoutService.PreferredWidths);
+        Assert.Equal(FileListColumns.None, vm.ColumnLayoutService.HiddenColumns);
+
+        await vm.NavigateToAsync(dirA);
+        Assert.Equal(310, vm.ColumnLayoutService.PreferredWidths.Name);
+        Assert.Equal(205, vm.ColumnLayoutService.PreferredWidths.Modified);
+        Assert.Equal(FileListColumns.Type, vm.ColumnLayoutService.HiddenColumns);
+    }
+
+    [AvaloniaFact(Explicit = true)]
+    public async Task MainWindowShowsGreenUpdateButtonWhenUpdateAvailableAndHidesWhenCleared()
+    {
+        using var theme = new FastListTestTheme();
+        await using var fixture = await TabCacheFixture.CreateAsync(entries: 0);
+        var button = fixture.Window.FindControl<MacExplorer.Controls.AppButton>("UpdateAvailableButton")!;
+        var verticalBar = fixture.Window.FindControl<MacExplorer.Controls.VerticalTabBar>("VerticalTabBarControl")!;
+
+        Assert.False(button.IsVisible);
+        Assert.False(verticalBar.UpdateAvailableButton.IsVisible);
+
+        fixture.Window.ApplyAvailableUpdate(new VersionInfo { Version = "9.9.9", Memo = "新版本测试" });
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(button.IsVisible);
+        Assert.True(verticalBar.UpdateAvailableButton.IsVisible);
+        Assert.Contains("title-update-button", button.Classes);
+
+        fixture.Window.ApplyAvailableUpdate(null);
+        Dispatcher.UIThread.RunJobs();
+        Assert.False(button.IsVisible);
+        Assert.False(verticalBar.UpdateAvailableButton.IsVisible);
+    }
+
     private static void AssertState(FolderTabViewState expected, FolderTabViewState actual)
         => Assert.Equal(JsonSerializer.Serialize(expected), JsonSerializer.Serialize(actual));
 
@@ -227,10 +306,10 @@ public sealed class FolderTabViewStateTests : FileListViewModelTestBase
     {
         internal List<DirectoryPreferences> Saves { get; } = [];
         internal Dictionary<string, DirectoryPreferences> Stored { get; } = [];
-        public Task<DirectoryPreferences?> ReadAsync(string path) => Task.FromResult(Stored.GetValueOrDefault(path));
+        public Task<DirectoryPreferences?> ReadAsync(string path) => Task.FromResult(Stored.GetValueOrDefault(DirectoryPreferencesPath.Normalize(path)));
         public Task SaveAsync(string path, DirectoryPreferences preferences)
-        { Saves.Add(preferences); Stored[path] = preferences; return Task.CompletedTask; }
-        public Task RemoveAsync(string path) => Task.CompletedTask;
+        { var key = DirectoryPreferencesPath.Normalize(path); Saves.Add(preferences); Stored[key] = preferences; return Task.CompletedTask; }
+        public Task RemoveAsync(string path) { Stored.Remove(DirectoryPreferencesPath.Normalize(path)); return Task.CompletedTask; }
     }
 
     private sealed class TestDirectory : IDisposable

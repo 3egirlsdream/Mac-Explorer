@@ -37,6 +37,7 @@ public partial class SettingsView : UserControl, IDisposable
     private readonly IInteractionStyleService _interactionStyleService;
     private readonly IOpenWithAppService _openWithService;
     private readonly IAppUpdateService _appUpdateService;
+    private readonly AppUpdateMonitor? _updateMonitor;
     private readonly ILauncher? _launcher;
     private readonly IGlobalSearchScopeService _globalSearchScopeService;
     private readonly ILocalSendService? _localSendService;
@@ -75,7 +76,8 @@ public partial class SettingsView : UserControl, IDisposable
             App.Services.GetRequiredService<IGlobalSearchScopeService>(),
             App.Services.GetService<ILocalSendService>(),
             App.Services.GetRequiredService<ILocalizationService>(),
-            pinnedFolderService: App.Services.GetService<IPinnedFolderService>())
+            pinnedFolderService: App.Services.GetService<IPinnedFolderService>(),
+            updateMonitor: App.Services.GetService<AppUpdateMonitor>())
     {
     }
 
@@ -92,7 +94,8 @@ public partial class SettingsView : UserControl, IDisposable
         ILocalizationService? localizationService = null,
         ILauncher? launcher = null,
         IPinnedFolderService? pinnedFolderService = null,
-        Func<Task<string?>>? checkGitAvailability = null)
+        Func<Task<string?>>? checkGitAvailability = null,
+        AppUpdateMonitor? updateMonitor = null)
     {
         _ownsLocalizationService = localizationService == null;
         _localizationService = localizationService ?? new LocalizationService(settingsService);
@@ -106,6 +109,7 @@ public partial class SettingsView : UserControl, IDisposable
         _interactionStyleService = interactionStyleService ?? new InteractionStyleService(settingsService);
         _openWithService = openWithService;
         _appUpdateService = appUpdateService;
+        _updateMonitor = updateMonitor;
         _launcher = launcher;
         _globalSearchScopeService = globalSearchScopeService ?? new GlobalSearchScopeService(settingsService);
         _localSendService = localSendService;
@@ -1070,11 +1074,13 @@ public partial class SettingsView : UserControl, IDisposable
                 && latest > current;
             if (!hasUpdate)
             {
+                _updateMonitor?.ClearAvailableUpdate();
                 SetUpdateState(UpdateState.NoUpdate, LocalizationText.Get("当前已是最新版本"));
                 if (details != null) DisplayChangelog(details);
             }
             else
             {
+                _updateMonitor?.ReportAvailableUpdate(details!);
                 DisplayAvailableUpdate(details!);
             }
         }

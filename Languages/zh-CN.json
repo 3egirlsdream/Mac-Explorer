@@ -431,6 +431,8 @@
     "updates.store_unavailable": "暂时无法获取 App Store 版本，请稍后重试。",
     "updates.store_install_required": "请通过 App Store 安装更新。",
     "updates.available_tip": "点击查看更新内容并前往更新。",
+    "updates.badge_button": "新版本更新",
+    "updates.badge_tooltip": "发现新版本 {0}，点击查看更新内容并前往更新。",
     "info.size.incomplete": "至少 {0}",
     "info.size.incomplete-tip": "部分项目无法读取，显示的是已统计大小。",
     "settings.startup": "启动",
