@@ -1260,7 +1260,8 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     private void OnSortFilterPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         if (_restoringDirectoryPreferences) { OnPropertyChanged(e.PropertyName); return; }
-        if (e.PropertyName is nameof(SortFilterViewModel.SortField) or nameof(SortFilterViewModel.SortAscending)
+        if (e.PropertyName is nameof(SortFilterViewModel.ViewMode) or nameof(SortFilterViewModel.GroupField)
+            or nameof(SortFilterViewModel.SortField) or nameof(SortFilterViewModel.SortAscending)
             or nameof(SortFilterViewModel.SortPriority) or nameof(SortFilterViewModel.ColumnFilters)) SaveDirectoryPreferences();
         if (e.PropertyName == nameof(SortFilterViewModel.ViewMode))
             MemoryDiagnostics.Operation(DiagnosticAction.ViewMode, DiagnosticId, mode: (int)ViewMode);

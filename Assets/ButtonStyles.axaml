@@ -649,6 +649,10 @@
         </Setter>
         <Setter Property="Theme" Value="{StaticResource SurfaceButtonTheme}"/>
     </Style>
+    <Style Selector="Button.title-update-button /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource UpdateBadgeBgBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource UpdateBadgeFgBrush}"/>
+    </Style>
     <Style Selector="Button.title-update-button PathIcon">
         <Setter Property="Width" Value="12"/>
         <Setter Property="Height" Value="12"/>
@@ -658,12 +662,24 @@
         <Setter Property="Background" Value="{DynamicResource UpdateBadgeHoverBgBrush}"/>
         <Setter Property="Foreground" Value="{DynamicResource UpdateBadgeFgBrush}"/>
     </Style>
-    <Style Selector="Button.title-update-button:pressed">
+    <Style Selector="Button.title-update-button:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource UpdateBadgeHoverBgBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource UpdateBadgeFgBrush}"/>
+    </Style>
+    <Style Selector="Button.title-update-button:pressed, Button.title-update-button:pressed:pointerover">
         <Setter Property="Background" Value="{DynamicResource UpdateBadgePressedBgBrush}"/>
         <Setter Property="Foreground" Value="{DynamicResource UpdateBadgeFgBrush}"/>
         <Setter Property="RenderTransform" Value="scale(0.95)"/>
     </Style>
+    <Style Selector="Button.title-update-button:pressed /template/ ContentPresenter#PART_ContentPresenter, Button.title-update-button:pressed:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource UpdateBadgePressedBgBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource UpdateBadgeFgBrush}"/>
+    </Style>
     <Style Selector="Button.vertical-tab-utility.update-available">
+        <Setter Property="Background" Value="{DynamicResource UpdateBadgeBgBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource UpdateBadgeFgBrush}"/>
+    </Style>
+    <Style Selector="Button.vertical-tab-utility.update-available /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{DynamicResource UpdateBadgeBgBrush}"/>
         <Setter Property="Foreground" Value="{DynamicResource UpdateBadgeFgBrush}"/>
     </Style>
@@ -674,7 +690,15 @@
         <Setter Property="Background" Value="{DynamicResource UpdateBadgeHoverBgBrush}"/>
         <Setter Property="Foreground" Value="{DynamicResource UpdateBadgeFgBrush}"/>
     </Style>
-    <Style Selector="Button.vertical-tab-utility.update-available:pressed">
+    <Style Selector="Button.vertical-tab-utility.update-available:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource UpdateBadgeHoverBgBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource UpdateBadgeFgBrush}"/>
+    </Style>
+    <Style Selector="Button.vertical-tab-utility.update-available:pressed, Button.vertical-tab-utility.update-available:pressed:pointerover">
+        <Setter Property="Background" Value="{DynamicResource UpdateBadgePressedBgBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource UpdateBadgeFgBrush}"/>
+    </Style>
+    <Style Selector="Button.vertical-tab-utility.update-available:pressed /template/ ContentPresenter#PART_ContentPresenter, Button.vertical-tab-utility.update-available:pressed:pointerover /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{DynamicResource UpdateBadgePressedBgBrush}"/>
         <Setter Property="Foreground" Value="{DynamicResource UpdateBadgeFgBrush}"/>
     </Style>

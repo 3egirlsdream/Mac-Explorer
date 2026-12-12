@@ -30,15 +30,19 @@ public sealed class InteractionStyleService : IInteractionStyleService
                 ["WorkspaceControlHoverBrush", "ButtonBackgroundPointerOver", "ComboBoxBackgroundPointerOver", "ComboBoxItemBackgroundPointerOver",
                     "TextControlBackgroundPointerOver", "ButtonBackgroundPressed", "ComboBoxBackgroundPressed",
                     "ComboBoxItemBackgroundPressed", "ListBoxItemBackgroundPointerOver", "ListBoxItemBackgroundPressed",
+                    "SystemControlHighlightListLowBrush", "SystemControlHighlightListMediumBrush",
+                    "TabItemHeaderBackgroundUnselectedPointerOver", "TabItemHeaderBackgroundSelectedPointerOver",
                     "ToggleButtonBackgroundPointerOver", "ToggleButtonBackgroundPressed"]),
             [InteractionStyleToken.Selected] = new(
                 "interaction.selected",
                 "InteractionSelectedBrush",
-                ["WorkspaceControlSelectedBrush", "SelectionBrush", "ColorBgSelected", "ColorAccentLight", "ListBoxItemBackgroundSelected", "ComboBoxItemBackgroundSelected"]),
+                ["WorkspaceControlSelectedBrush", "SelectionBrush", "ColorBgSelected", "ColorAccentLight",
+                    "ListBoxItemBackgroundSelected", "SystemControlHighlightListAccentLowBrush", "ComboBoxItemBackgroundSelected"]),
             [InteractionStyleToken.SelectedHover] = new(
                 "interaction.selected_hover",
                 "InteractionSelectedHoverBrush",
                 ["ListBoxItemBackgroundSelectedPointerOver", "ListBoxItemBackgroundSelectedPressed",
+                    "SystemControlHighlightListAccentMediumBrush", "SystemControlHighlightListAccentHighBrush",
                     "ComboBoxItemBackgroundSelectedPointerOver", "ComboBoxItemBackgroundSelectedPressed",
                     "ToggleButtonBackgroundCheckedPointerOver", "ToggleButtonBackgroundCheckedPressed"]),
             [InteractionStyleToken.TextHighlight] = new(

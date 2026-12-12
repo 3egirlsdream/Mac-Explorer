@@ -31,7 +31,47 @@ public sealed class MacDefaultAppServiceTests
         Assert.True(XNode.DeepEquals(original.Elements().First(), updated.Elements().First()));
         Assert.True(XNode.DeepEquals(original.Elements().ElementAt(2), updated.Elements().ElementAt(1)));
         Assert.Equal(AppId, MacDefaultAppService.GetSavedFolderHandler(updated));
+        var added = updated.Elements("dict").Last();
+        var preferredVersions = added.Elements("key")
+            .FirstOrDefault(k => k.Value == "LSHandlerPreferredVersions")?.NextNode as XElement;
+        Assert.NotNull(preferredVersions);
+        Assert.Equal("-", preferredVersions.Elements("key")
+            .FirstOrDefault(k => k.Value == "LSHandlerRoleAll")?.NextNode is XElement versionValue ? versionValue.Value : null);
         Assert.True(XNode.DeepEquals(updated, MacDefaultAppService.UpdateFolderHandlers(updated, AppId)));
+    }
+
+    [Fact]
+    public void MacInfoPlistDeclaresViewerForPublicItemSoSandboxedFileViewersCanRevealFiles()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "MacExplorer.csproj")))
+            dir = dir.Parent;
+        Assert.NotNull(dir);
+        var plistPath = Path.Combine(dir.FullName, "Platforms", "MacOS", "Info.plist");
+        var doc = XDocument.Load(plistPath);
+        var docTypes = doc.Root!.Element("dict")!.Elements("key")
+            .First(k => k.Value == "CFBundleDocumentTypes").NextNode as XElement;
+        Assert.NotNull(docTypes);
+
+        var entries = docTypes.Elements("dict").ToList();
+        Assert.Contains(entries, d =>
+            PlistString(d, "CFBundleTypeRole") == "Viewer"
+            && PlistString(d, "LSHandlerRank") == "None"
+            && PlistStringArray(d, "LSItemContentTypes").Contains("public.item"));
+        Assert.Contains(entries, d =>
+            PlistString(d, "CFBundleTypeRole") == "Viewer"
+            && PlistString(d, "LSHandlerRank") == "Alternate"
+            && PlistStringArray(d, "LSItemContentTypes").Contains("public.folder"));
+
+        static string? PlistString(XElement dict, string key) =>
+            dict.Elements("key").FirstOrDefault(k => k.Value == key)?.NextNode is XElement v && v.Name == "string"
+                ? v.Value
+                : null;
+
+        static string[] PlistStringArray(XElement dict, string key) =>
+            dict.Elements("key").FirstOrDefault(k => k.Value == key)?.NextNode is XElement v && v.Name == "array"
+                ? v.Elements("string").Select(s => s.Value).ToArray()
+                : [];
     }
 
     [Fact]

@@ -392,7 +392,10 @@ public partial class FinderToolbar : UserControl
         if (e.PropertyName is null or "" or nameof(FileListViewModel.IsArchiveView))
             InvalidateMeasure();
         if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == nameof(FileListViewModel.ViewMode))
+        {
             Dispatcher.UIThread.Post(SyncViewModeToggles);
+            Dispatcher.UIThread.Post(SyncColumnToggles);
+        }
         if (string.IsNullOrEmpty(e.PropertyName)
             || e.PropertyName is nameof(FileListViewModel.IsInfoPanelVisible) or nameof(FileListViewModel.IsColumnInlinePreviewVisible) or nameof(FileListViewModel.ViewMode))
             Dispatcher.UIThread.Post(SyncInfoToggle);

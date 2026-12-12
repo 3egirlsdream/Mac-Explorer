@@ -15,11 +15,24 @@ public partial class FileListViewModel
     {
         _directoryPreferences = service;
         _sortFilter.DirectoryScoped = _columnLayoutService.DirectoryScoped = true;
-        _columnLayoutService.Restore(
-            [FileListColumnLayoutService.Defaults.Name, FileListColumnLayoutService.Defaults.Modified,
-             FileListColumnLayoutService.Defaults.Size, FileListColumnLayoutService.Defaults.Type],
-            FileListColumns.None,
-            FileListColumns.None);
+        var suppressPersistence = _sortFilter.SuppressSettingsPersistence;
+        _sortFilter.SuppressSettingsPersistence = true;
+        _restoringDirectoryPreferences = true;
+        try
+        {
+            _sortFilter.ViewMode = ViewMode.List;
+            _sortFilter.GroupField = GroupField.None;
+            _columnLayoutService.Restore(
+                [FileListColumnLayoutService.Defaults.Name, FileListColumnLayoutService.Defaults.Modified,
+                 FileListColumnLayoutService.Defaults.Size, FileListColumnLayoutService.Defaults.Type],
+                FileListColumns.None,
+                FileListColumns.None);
+        }
+        finally
+        {
+            _restoringDirectoryPreferences = false;
+            _sortFilter.SuppressSettingsPersistence = suppressPersistence;
+        }
         _directoryDefaults = CaptureDirectoryPreferences();
         _columnLayoutService.Committed += SaveDirectoryPreferences;
     }
@@ -28,7 +41,7 @@ public partial class FileListViewModel
         var widths = _columnLayoutService.PreferredWidths;
         return new(SortField, SortAscending, SortPriority, ColumnFilters,
             [widths.Name, widths.Modified, widths.Size, widths.Type], IsPreviewPaneVisible, IsMetadataPanelVisible, IsInfoPanelVisible,
-            _columnLayoutService.HiddenColumns, _columnLayoutService.ResizedColumnsOverride);
+            _columnLayoutService.HiddenColumns, _columnLayoutService.ResizedColumnsOverride, ViewMode, GroupField);
     }
     internal FolderTabViewState CaptureTabViewState()
     {
@@ -83,13 +96,14 @@ public partial class FileListViewModel
             pending = null;
         if (explicitState == null && pending == null && string.Equals(_restoredPreferencePath, normalizedPath, StringComparison.Ordinal)) return;
         var viewState = pending?.ViewState;
+        var preserveLegacyView = viewState == null && pending?.Preferences != null;
         var state = viewState?.Preferences ?? explicitState ?? pending?.Preferences
             ?? (_directoryPreferences == null ? null : await _directoryPreferences.ReadAsync(normalizedPath)) ?? _directoryDefaults;
         if (!string.Equals(DirectoryPreferencesPath.Normalize(CurrentPath), normalizedPath, StringComparison.Ordinal) || state == null || _disposed) return;
         _restoredPreferencePath = normalizedPath;
-        ApplyDirectoryPreferences(state, viewState);
+        ApplyDirectoryPreferences(state, viewState, preserveLegacyView);
     }
-    private void ApplyDirectoryPreferences(DirectoryPreferences state, FolderTabViewState? viewState = null)
+    private void ApplyDirectoryPreferences(DirectoryPreferences state, FolderTabViewState? viewState = null, bool preserveLegacyView = false)
     {
         var previousViewMode = ViewMode;
         var suppressPersistence = _sortFilter.SuppressSettingsPersistence;
@@ -101,6 +115,22 @@ public partial class FileListViewModel
             {
                 if (Enum.IsDefined(viewState.ViewMode)) _sortFilter.ViewMode = viewState.ViewMode;
                 if (Enum.IsDefined(viewState.GroupField)) _sortFilter.GroupField = viewState.GroupField;
+            }
+            else if (!preserveLegacyView)
+            {
+                var targetViewMode = state.ViewMode ?? _directoryDefaults?.ViewMode;
+                if (targetViewMode is { } viewMode && Enum.IsDefined(viewMode))
+                    _sortFilter.ViewMode = viewMode;
+                var targetGroupField = state.GroupField ?? _directoryDefaults?.GroupField;
+                if (targetGroupField is { } groupField && Enum.IsDefined(groupField))
+                    _sortFilter.GroupField = groupField;
+            }
+            else
+            {
+                if (state.ViewMode is { } viewMode && Enum.IsDefined(viewMode))
+                    _sortFilter.ViewMode = viewMode;
+                if (state.GroupField is { } groupField && Enum.IsDefined(groupField))
+                    _sortFilter.GroupField = groupField;
             }
             if (Enum.IsDefined(state.Sort)) _sortFilter.SortField = state.Sort;
             _sortFilter.SortAscending = state.Ascending;

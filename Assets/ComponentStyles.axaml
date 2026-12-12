@@ -160,6 +160,125 @@
     <Styles.Resources>
         <controls:AppScrollBarTheme x:Key="AppScrollBarTheme" TargetType="ScrollBar"/>
 
+        <ControlTheme x:Key="AppSliderTrackButtonTheme" TargetType="RepeatButton">
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="ClipToBounds" Value="False"/>
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Background="Transparent"/>
+                </ControlTemplate>
+            </Setter>
+        </ControlTheme>
+
+        <ControlTheme x:Key="AppSliderFillButtonTheme" TargetType="RepeatButton">
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="ClipToBounds" Value="False"/>
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Grid Background="Transparent" ClipToBounds="False">
+                        <Border x:Name="TrackFill" Height="4" VerticalAlignment="Center"
+                                CornerRadius="2,0,0,2" Margin="2,0,-8,0"
+                                Background="{TemplateBinding Background}"
+                                IsHitTestVisible="False"/>
+                    </Grid>
+                </ControlTemplate>
+            </Setter>
+        </ControlTheme>
+
+        <ControlTheme x:Key="AppSliderThumbTheme" TargetType="Thumb">
+            <Setter Property="Width" Value="16"/>
+            <Setter Property="Height" Value="16"/>
+            <Setter Property="ClipToBounds" Value="False"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Background" Value="{DynamicResource SliderThumbBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource SliderThumbBorderBrush}"/>
+            <Setter Property="BorderThickness" Value="0.75"/>
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border x:Name="SliderKnob" Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{DynamicResource RadiusFull}"
+                            BoxShadow="{DynamicResource SliderThumbShadow}"/>
+                </ControlTemplate>
+            </Setter>
+            <Style Selector="^:pointerover">
+                <Setter Property="BorderBrush" Value="{DynamicResource SliderThumbFocusBrush}"/>
+            </Style>
+            <Style Selector="^:pressed">
+                <Setter Property="BorderBrush" Value="{DynamicResource FocusRingBrush}"/>
+            </Style>
+            <Style Selector="^:disabled">
+                <Setter Property="Background" Value="{DynamicResource SliderDisabledThumbBrush}"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource SliderThumbBorderBrush}"/>
+                <Setter Property="Cursor" Value="Arrow"/>
+            </Style>
+            <Style Selector="^:disabled /template/ Border#SliderKnob">
+                <Setter Property="BoxShadow" Value="none"/>
+            </Style>
+        </ControlTheme>
+
+        <ControlTheme x:Key="AppSliderTheme" TargetType="Slider">
+            <Setter Property="Height" Value="24"/>
+            <Setter Property="MinHeight" Value="24"/>
+            <Setter Property="ClipToBounds" Value="False"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusAdorner" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Grid Background="Transparent" ClipToBounds="False">
+                        <Border x:Name="TrackBackground" Height="4" VerticalAlignment="Center"
+                                Margin="2,0" CornerRadius="2"
+                                Background="{DynamicResource SliderTrackFill}"
+                                IsHitTestVisible="False"/>
+                        <Track x:Name="PART_Track" Orientation="Horizontal" ClipToBounds="False"
+                               Minimum="{TemplateBinding Minimum}" Maximum="{TemplateBinding Maximum}"
+                               Value="{TemplateBinding Value, Mode=TwoWay}"
+                               IsDirectionReversed="{TemplateBinding IsDirectionReversed}">
+                            <Track.DecreaseButton>
+                                <RepeatButton x:Name="PART_DecreaseButton"
+                                              Theme="{StaticResource AppSliderFillButtonTheme}"
+                                              Background="{DynamicResource SliderTrackValueFill}"/>
+                            </Track.DecreaseButton>
+                            <Track.IncreaseButton>
+                                <RepeatButton x:Name="PART_IncreaseButton"
+                                              Theme="{StaticResource AppSliderTrackButtonTheme}"/>
+                            </Track.IncreaseButton>
+                            <Track.Thumb>
+                                <Thumb x:Name="thumb" Theme="{StaticResource AppSliderThumbTheme}"/>
+                            </Track.Thumb>
+                        </Track>
+                    </Grid>
+                </ControlTemplate>
+            </Setter>
+            <Style Selector="^:pointerover /template/ Border#TrackBackground">
+                <Setter Property="Background" Value="{DynamicResource SliderTrackFillPointerOver}"/>
+            </Style>
+            <Style Selector="^:pointerover /template/ RepeatButton#PART_DecreaseButton">
+                <Setter Property="Background" Value="{DynamicResource SliderTrackValueFillPointerOver}"/>
+            </Style>
+            <Style Selector="^:pressed /template/ Border#TrackBackground">
+                <Setter Property="Background" Value="{DynamicResource SliderTrackFillPressed}"/>
+            </Style>
+            <Style Selector="^:pressed /template/ RepeatButton#PART_DecreaseButton">
+                <Setter Property="Background" Value="{DynamicResource SliderTrackValueFillPressed}"/>
+            </Style>
+            <Style Selector="^:focus-visible /template/ Thumb#thumb">
+                <Setter Property="BorderBrush" Value="{DynamicResource FocusRingBrush}"/>
+                <Setter Property="BorderThickness" Value="1.5"/>
+            </Style>
+            <Style Selector="^:disabled">
+                <Setter Property="Opacity" Value="{DynamicResource InteractionDisabledOpacity}"/>
+                <Setter Property="Cursor" Value="Arrow"/>
+            </Style>
+            <Style Selector="^:disabled /template/ Border#TrackBackground">
+                <Setter Property="Background" Value="{DynamicResource SliderTrackFillDisabled}"/>
+            </Style>
+            <Style Selector="^:disabled /template/ RepeatButton#PART_DecreaseButton">
+                <Setter Property="Background" Value="{DynamicResource SliderTrackValueFillDisabled}"/>
+            </Style>
+        </ControlTheme>
+
         <ControlTheme x:Key="CompactSliderTrackButtonTheme" TargetType="RepeatButton">
             <Setter Property="Focusable" Value="False"/>
             <Setter Property="Template">
@@ -297,8 +416,86 @@
                     </DataValidationErrors>
                 </ControlTemplate>
             </Setter>
+            <Style Selector="^:pointerover:not(:focus-within) /template/ Border#NumericSurface">
+                <Setter Property="BorderBrush" Value="{DynamicResource BorderHoverBrush}"/>
+            </Style>
             <Style Selector="^:focus-within /template/ Border#NumericSurface">
                 <Setter Property="BorderBrush" Value="{DynamicResource FocusRingBrush}"/>
+            </Style>
+            <Style Selector="^:disabled">
+                <Setter Property="Opacity" Value="{DynamicResource InteractionDisabledOpacity}"/>
+            </Style>
+        </ControlTheme>
+        <!-- Shared template + isolated ControlTheme so Fluent's ToggleSwitch pointerover/pressed rules never override track or knob colors, even if ComponentStyles is added to Window.Styles after Content is attached. -->
+        <ControlTemplate x:Key="CompactToggleSwitchTemplate" TargetType="ToggleSwitch">
+            <Grid Width="36" Height="20" Background="Transparent" ClipToBounds="False">
+                <Border x:Name="OuterBorder" Width="36" Height="20" CornerRadius="10"
+                        Background="{DynamicResource SwitchTrackOffBrush}"
+                        TemplatedControl.IsTemplateFocusTarget="True">
+                    <Border.Transitions>
+                        <Transitions>
+                            <BrushTransition Property="Background" Duration="0:0:0.12"/>
+                        </Transitions>
+                    </Border.Transitions>
+                </Border>
+                <Border x:Name="SwitchKnobBounds" Width="36" Height="20" CornerRadius="10"
+                        Background="{DynamicResource SwitchTrackOnBrush}" Opacity="0">
+                    <Border.Transitions>
+                        <Transitions>
+                            <DoubleTransition Property="Opacity" Duration="0:0:0.15"/>
+                            <BrushTransition Property="Background" Duration="0:0:0.12"/>
+                        </Transitions>
+                    </Border.Transitions>
+                </Border>
+                <Canvas x:Name="PART_SwitchKnob" Width="16" Height="20" HorizontalAlignment="Left" VerticalAlignment="Center">
+                    <Grid x:Name="PART_MovingKnobs" Width="20" Height="20">
+                        <Grid.Transitions>
+                            <Transitions>
+                                <DoubleTransition Property="Canvas.Left" Duration="0:0:0.15" Easing="CubicEaseOut"/>
+                            </Transitions>
+                        </Grid.Transitions>
+                        <Border x:Name="SwitchKnob" Width="16" Height="16" CornerRadius="8"
+                                HorizontalAlignment="Center" VerticalAlignment="Center"
+                                Background="{DynamicResource SwitchKnobBrush}"
+                                BoxShadow="{DynamicResource SwitchKnobShadow}"/>
+                    </Grid>
+                </Canvas>
+            </Grid>
+        </ControlTemplate>
+        <ControlTheme x:Key="CompactToggleSwitchTheme" TargetType="ToggleSwitch">
+            <Setter Property="Width" Value="36"/>
+            <Setter Property="Height" Value="20"/>
+            <Setter Property="MinWidth" Value="36"/>
+            <Setter Property="MinHeight" Value="20"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Margin" Value="0"/>
+            <Setter Property="OnContent" Value=""/>
+            <Setter Property="OffContent" Value=""/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="HorizontalAlignment" Value="Right"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template" Value="{StaticResource CompactToggleSwitchTemplate}"/>
+            <Style Selector="^:pointerover /template/ Border#OuterBorder">
+                <Setter Property="Background" Value="{DynamicResource SwitchTrackOffHoverBrush}"/>
+            </Style>
+            <Style Selector="^:pressed /template/ Border#OuterBorder">
+                <Setter Property="Background" Value="{DynamicResource SwitchTrackOffPressedBrush}"/>
+            </Style>
+            <Style Selector="^:checked /template/ Border#SwitchKnobBounds">
+                <Setter Property="Opacity" Value="1"/>
+            </Style>
+            <Style Selector="^:checked:pointerover /template/ Border#SwitchKnobBounds">
+                <Setter Property="Background" Value="{DynamicResource SwitchTrackOnHoverBrush}"/>
+            </Style>
+            <Style Selector="^:checked:pressed /template/ Border#SwitchKnobBounds">
+                <Setter Property="Background" Value="{DynamicResource SwitchTrackOnPressedBrush}"/>
+            </Style>
+            <Style Selector="^:dragging /template/ Grid#PART_MovingKnobs">
+                <Setter Property="Transitions" Value="{x:Null}"/>
+            </Style>
+            <Style Selector="^:disabled">
+                <Setter Property="Opacity" Value="{DynamicResource InteractionDisabledOpacity}"/>
+                <Setter Property="Cursor" Value="Arrow"/>
             </Style>
         </ControlTheme>
         <!-- The header content stays independent from the disclosure hit target. -->
@@ -492,6 +689,13 @@
         <Setter Property="BorderBrush" Value="Transparent"/>
         <Setter Property="FocusAdorner" Value="{x:Null}"/>
     </Style>
+    <Style Selector="NumericUpDown">
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="NumericUpDown:not(.compact) /template/ TextBox#PART_TextBox">
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="Padding" Value="10,0"/>
+    </Style>
     <Style Selector="TextBox">
         <Setter Property="SelectionBrush" Value="{DynamicResource InteractionTextHighlightBrush}"/>
         <Setter Property="SelectionForegroundBrush" Value="{DynamicResource TextPrimaryBrush}"/>
@@ -581,6 +785,7 @@
 
     <Style Selector="ListBoxItem">
         <Setter Property="CornerRadius" Value="{DynamicResource InteractionCornerRadius}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
     </Style>
     <Style Selector="ListBoxItem:pointerover">
         <Setter Property="Background" Value="{DynamicResource InteractionHoverBrush}"/>
@@ -591,71 +796,15 @@
     <Style Selector="CheckBox, RadioButton, ToggleSwitch">
         <Setter Property="FontSize" Value="{DynamicResource FontSizeBody}"/>
         <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
-    </Style>
-    <!-- Compact switch keeps Avalonia ToggleSwitch keyboard, drag and state handling without Fluent's 12px/6px spacer rows. -->
-    <Style Selector="ToggleSwitch.compact">
-        <Setter Property="Width" Value="36"/>
-        <Setter Property="Height" Value="20"/>
-        <Setter Property="MinWidth" Value="36"/>
-        <Setter Property="MinHeight" Value="20"/>
-        <Setter Property="Padding" Value="0"/>
-        <Setter Property="Margin" Value="0"/>
-        <Setter Property="OnContent" Value=""/>
-        <Setter Property="OffContent" Value=""/>
-        <Setter Property="VerticalAlignment" Value="Center"/>
-        <Setter Property="HorizontalAlignment" Value="Right"/>
         <Setter Property="Cursor" Value="Hand"/>
-        <Setter Property="Template">
-            <ControlTemplate>
-                <Grid Width="36" Height="20" Background="Transparent" ClipToBounds="False">
-                    <Border x:Name="OuterBorder" Width="36" Height="20" CornerRadius="10"
-                            Background="{DynamicResource BorderStrongBrush}"
-                            TemplatedControl.IsTemplateFocusTarget="True"/>
-                    <Border x:Name="SwitchKnobBounds" Width="36" Height="20" CornerRadius="10"
-                            Background="{DynamicResource AccentBrush}" Opacity="0">
-                        <Border.Transitions>
-                            <Transitions>
-                                <DoubleTransition Property="Opacity" Duration="0:0:0.15"/>
-                            </Transitions>
-                        </Border.Transitions>
-                    </Border>
-                    <Canvas x:Name="PART_SwitchKnob" Width="16" Height="20" HorizontalAlignment="Left" VerticalAlignment="Center">
-                        <Grid x:Name="PART_MovingKnobs" Width="20" Height="20">
-                            <Grid.Transitions>
-                                <Transitions>
-                                    <DoubleTransition Property="Canvas.Left" Duration="0:0:0.15" Easing="CubicEaseOut"/>
-                                </Transitions>
-                            </Grid.Transitions>
-                            <Border Width="16" Height="16" CornerRadius="8"
-                                    HorizontalAlignment="Center" VerticalAlignment="Center"
-                                    Background="{DynamicResource ButtonPrimaryForegroundBrush}"
-                                    BoxShadow="0 1 2 0 #26000000"/>
-                            <Ellipse x:Name="SwitchKnobOff" Width="16" Height="16"
-                                     HorizontalAlignment="Center" VerticalAlignment="Center"
-                                     Fill="Transparent"/>
-                            <Ellipse x:Name="SwitchKnobOn" Width="16" Height="16"
-                                     HorizontalAlignment="Center" VerticalAlignment="Center"
-                                     Fill="Transparent" Opacity="0"/>
-                        </Grid>
-                    </Canvas>
-                </Grid>
-            </ControlTemplate>
-        </Setter>
     </Style>
-    <Style Selector="ToggleSwitch.compact:checked /template/ Border#SwitchKnobBounds">
-        <Setter Property="Opacity" Value="1"/>
-    </Style>
-    <Style Selector="ToggleSwitch.compact:checked /template/ Ellipse#SwitchKnobOff">
-        <Setter Property="Opacity" Value="0"/>
-    </Style>
-    <Style Selector="ToggleSwitch.compact:checked /template/ Ellipse#SwitchKnobOn">
-        <Setter Property="Opacity" Value="1"/>
-    </Style>
-    <Style Selector="ToggleSwitch.compact:dragging /template/ Grid#PART_MovingKnobs">
-        <Setter Property="Transitions" Value="{x:Null}"/>
+    <!-- Compact switch keeps Avalonia ToggleSwitch keyboard, drag and state handling without Fluent's 12px/6px spacer rows or hover overrides. -->
+    <Style Selector="ToggleSwitch.compact">
+        <Setter Property="Theme" Value="{StaticResource CompactToggleSwitchTheme}"/>
+        <Setter Property="Template" Value="{StaticResource CompactToggleSwitchTemplate}"/>
     </Style>
 
-    <!-- Preserve Fluent's checked/indeterminate glyphs and interaction states. -->
+    <!-- Preserve Fluent's checked/indeterminate glyphs while unifying surface and hover/pressed feedback. -->
     <Style Selector="CheckBox:not(:checked):not(:indeterminate) /template/ Border#NormalRectangle, CheckBox:checked /template/ Border#NormalRectangle, CheckBox:indeterminate /template/ Border#NormalRectangle">
         <Setter Property="Width" Value="16"/>
         <Setter Property="Height" Value="16"/>
@@ -665,15 +814,34 @@
     <Style Selector="CheckBox:not(:checked):not(:indeterminate) /template/ Border#NormalRectangle">
         <Setter Property="Background" Value="{DynamicResource CheckBoxSurfaceBrush}"/>
     </Style>
+    <Style Selector="CheckBox:not(:checked):not(:indeterminate):pointerover /template/ Border#NormalRectangle">
+        <Setter Property="Background" Value="{DynamicResource CheckBoxSurfaceHoverBrush}"/>
+    </Style>
+    <Style Selector="CheckBox:not(:checked):not(:indeterminate):pressed /template/ Border#NormalRectangle">
+        <Setter Property="Background" Value="{DynamicResource CheckBoxSurfacePressedBrush}"/>
+    </Style>
     <Style Selector="CheckBox:checked /template/ Border#NormalRectangle, CheckBox:indeterminate /template/ Border#NormalRectangle">
         <Setter Property="Background" Value="{DynamicResource InputCaretBrush}"/>
     </Style>
-    <Style Selector="CheckBox:checked /template/ Path#CheckGlyph, CheckBox:indeterminate /template/ Path#CheckGlyph">
+    <Style Selector="CheckBox:checked:pointerover /template/ Border#NormalRectangle, CheckBox:indeterminate:pointerover /template/ Border#NormalRectangle">
+        <Setter Property="Background" Value="{DynamicResource CheckBoxCheckedHoverBrush}"/>
+    </Style>
+    <Style Selector="CheckBox:checked:pressed /template/ Border#NormalRectangle, CheckBox:indeterminate:pressed /template/ Border#NormalRectangle">
+        <Setter Property="Background" Value="{DynamicResource CheckBoxCheckedPressedBrush}"/>
+    </Style>
+    <Style Selector="CheckBox:checked /template/ Path#CheckGlyph, CheckBox:indeterminate /template/ Path#CheckGlyph,
+                     CheckBox:checked:pointerover /template/ Path#CheckGlyph, CheckBox:indeterminate:pointerover /template/ Path#CheckGlyph,
+                     CheckBox:checked:pressed /template/ Path#CheckGlyph, CheckBox:indeterminate:pressed /template/ Path#CheckGlyph">
         <Setter Property="Fill" Value="White"/>
+    </Style>
+
+    <Style Selector="RadioButton /template/ Ellipse#OuterEllipse">
+        <Setter Property="StrokeThickness" Value="1"/>
     </Style>
 
     <Style Selector="CheckBox:disabled, RadioButton:disabled, ToggleSwitch:disabled">
         <Setter Property="Opacity" Value="{DynamicResource InteractionDisabledOpacity}"/>
+        <Setter Property="Cursor" Value="Arrow"/>
     </Style>
 
     <Style Selector="TabItem">
@@ -752,6 +920,7 @@
     </Style>
 
     <Style Selector="ToolTip">
+        <Setter Property="IsHitTestVisible" Value="False"/>
         <Setter Property="Background" Value="{DynamicResource SurfaceElevatedBrush}"/>
         <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
         <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
@@ -928,6 +1097,9 @@
     </Style>
     <Style Selector="Border.tab-group-header.active TextBlock">
         <Setter Property="FontWeight" Value="{DynamicResource FontWeightSemiBold}"/>
+    </Style>
+    <Style Selector="Slider:horizontal">
+        <Setter Property="Theme" Value="{StaticResource AppSliderTheme}"/>
     </Style>
     <Style Selector="Slider.compact-slider:horizontal">
         <Setter Property="Theme" Value="{StaticResource CompactSliderTheme}"/>

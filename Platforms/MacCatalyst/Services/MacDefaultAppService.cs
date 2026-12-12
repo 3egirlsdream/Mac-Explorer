@@ -268,6 +268,9 @@ public class MacDefaultAppService : IDefaultAppService
             .Select(entry => new XElement(entry)),
         new XElement("dict",
             new XElement("key", "LSHandlerContentType"), new XElement("string", FolderUti),
+            new XElement("key", "LSHandlerPreferredVersions"),
+            new XElement("dict",
+                new XElement("key", "LSHandlerRoleAll"), new XElement("string", "-")),
             new XElement("key", "LSHandlerRoleAll"), new XElement("string", bundleId)));
 
     private static string? DictionaryString(XElement entry, string key) =>

@@ -218,6 +218,35 @@ public sealed class TaskProgressRingTests : FileListViewModelTestBase
         Assert.False(statusBar.IsVisible);
     }
 
+    [AvaloniaFact]
+    [Trait("Smoke", "UI")]
+    public async Task FailedTaskKeepsGhostHoverAndPlacesTooltipAboveStatusBar()
+    {
+        using var theme = new FastListTestTheme();
+        using var localization = new LocalizationService(new ShortcutMemorySettings());
+        localization.SetLanguage("zh-CN");
+        var manager = new BackgroundTaskManager();
+        await using var fixture = await TabCacheFixture.CreateAsync(entries: 0,
+            configureServices: services => services.AddSingleton<IBackgroundTaskManager>(manager)
+                .AddSingleton<ILocalizationService>(localization));
+        var window = fixture.Window;
+        window.Styles.Add((Styles)AvaloniaXamlLoader.Load(new Uri("avares://MacExplorer/Assets/ComponentStyles.axaml")));
+        var button = window.StatusTaskButton!;
+        var bar = window.StatusTaskProgressBar!;
+        var statusLabel = button.FindControl<TextBlock>("TaskStatusLabel")!;
+
+        var task = manager.AddTask("Copy", BackgroundTaskKind.Copy);
+        manager.FailTask(task.Id, "Disk full");
+        await PumpUntilAsync(() => bar.Classes.Contains("failed"));
+
+        Assert.DoesNotContain("danger", button.Classes);
+        Assert.Contains("status-task-button", button.Classes);
+        Assert.Contains("failed", bar.Classes);
+        Assert.Contains("danger", statusLabel.Classes);
+        Assert.Equal(PlacementMode.TopEdgeAlignedRight, ToolTip.GetPlacement(button));
+        Assert.True(ToolTip.GetVerticalOffset(button) < 0);
+    }
+
     private static async Task PumpUntilAsync(Func<bool> done)
     {
         var timer = Stopwatch.StartNew();

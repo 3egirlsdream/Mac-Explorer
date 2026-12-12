@@ -104,6 +104,15 @@ public partial class App : Application
                 base.OnFrameworkInitializationCompleted();
                 return;
             }
+            if (desktop.Args is { Length: > 0 } previewArgs &&
+                Array.Exists(previewArgs, static a => string.Equals(a, "--control-preview", StringComparison.OrdinalIgnoreCase)))
+            {
+                _desktop = desktop;
+                desktop.ShutdownMode = ShutdownMode.OnMainWindowClose;
+                desktop.MainWindow = new ControlPreviewWindow();
+                base.OnFrameworkInitializationCompleted();
+                return;
+            }
 
             _desktop = desktop;
             desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;

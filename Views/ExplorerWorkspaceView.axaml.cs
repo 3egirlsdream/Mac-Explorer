@@ -376,7 +376,6 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         _hasVisibleTaskButton = showButton;
         TaskButton.IsVisible = showButton;
         TaskButton.Classes.Set("completed", isCompleted);
-        TaskButton.Classes.Set("danger", showButton && isDanger);
         TaskButton.Classes.Set("panel-open", showButton && panelOpen);
 
         TaskProgressBar.IsVisible = showButton && !isCompleted;
