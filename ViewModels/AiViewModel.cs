@@ -18,6 +18,7 @@ public partial class AiViewModel : ObservableObject
     private readonly IFileIndex? _fileIndex;
     private readonly IImageAnalysisService? _imageAnalysisService;
     private readonly IBackgroundTaskManager? _taskManager;
+    internal Guid? TaskOriginId { get; set; }
     private readonly ISettingsService? _settingsService;
     private readonly Microsoft.Extensions.Logging.ILogger<AiViewModel>? _logger;
 
@@ -419,7 +420,9 @@ public partial class AiViewModel : ObservableObject
     {
         if (files.Count == 0 || (pdf ? _pdfAnalysisService == null : _imageAnalysisService == null)) return;
         var title = pdf ? "PDF 文字分析" : "AI 图像分析";
-        var task = _taskManager!.AddTask($"{title} 0/{files.Count}");
+        BackgroundTaskInfo task;
+        using (FileTaskOrigin.Enter(TaskOriginId))
+            task = _taskManager!.AddTask($"{title} 0/{files.Count}");
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, task.Cts.Token);
         var token = linked.Token;
         var failures = new ConcurrentQueue<string>();

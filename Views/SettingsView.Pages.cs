@@ -114,6 +114,7 @@ public partial class SettingsView
                         ToolTip.SetTip(LocalSendDirectoryText, _localSendService.ReceiveDirectory);
                         UpdateLocalSendStatus();
                     }
+                    ShowSidebarGitWorkspaceToggle.IsChecked = _settingsService.Get("sidebar_show_git_workspace", true);
                     _ = CheckGitAsync();
                     break;
                 case "copilot":

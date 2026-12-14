@@ -10,7 +10,9 @@ internal sealed record DirectoryPreferences(SortField Sort, bool Ascending, Sort
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] FileListColumns HiddenColumns = FileListColumns.None,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FileListColumns? ResizedColumns = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ViewMode? ViewMode = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GroupField? GroupField = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GroupField? GroupField = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GridLayoutStyle? GridLayoutStyle = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GridDensity? GridDensity = null);
 
 internal sealed record FolderTabViewState(ViewMode ViewMode, GroupField GroupField, DirectoryPreferences Preferences);
 

@@ -57,7 +57,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
     private bool _hasVisibleTaskButton;
 
     public event Action<ExplorerTabViewModel>? WorkspaceActivated;
-    internal event Action? TaskPanelRequested;
+    internal event Action<ExplorerWorkspaceView>? TaskPanelRequested;
     internal AppButton StatusTaskButton => TaskButton;
     internal AnimatedProgressBar StatusTaskProgressBar => TaskProgressBar;
 
@@ -89,6 +89,9 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         }, RoutingStrategies.Bubble, handledEventsToo: true);
         ThumbnailZoomSlider.AddHandler(Thumb.DragCompletedEvent, (_, _) => CompleteThumbnailZoomGesture(),
             RoutingStrategies.Bubble, handledEventsToo: true);
+        ThumbnailZoomSlider.AddHandler(KeyUpEvent, (_, _) => CommitThumbnailZoomSize(),
+            RoutingStrategies.Bubble, handledEventsToo: true);
+        ThumbnailZoomSlider.LostFocus += (_, _) => CommitThumbnailZoomSize();
         ApplySidebarAppearance();
         ActualThemeVariantChanged += (_, _) => ApplySidebarAppearance();
         AddHandler(PointerPressedEvent, OnWorkspacePointerPressed,
@@ -285,7 +288,11 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         {
             UpdateInfoPanelVisibility();
         }
-        if (e.PropertyName is nameof(FileListViewModel.ViewMode) or nameof(FileListViewModel.ThumbnailZoomLevel))
+        if (e.PropertyName is nameof(FileListViewModel.ViewMode)
+            or nameof(FileListViewModel.GridThumbnailSize)
+            or nameof(FileListViewModel.ThumbnailZoomLevel)
+            or nameof(FileListViewModel.GridLayoutStyle)
+            or nameof(FileListViewModel.GridDensity))
             SyncThumbnailZoomSlider();
     }
 
@@ -430,39 +437,144 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
     }
 
     private void OnTaskButtonClick(object? sender, RoutedEventArgs e)
-        => TaskPanelRequested?.Invoke();
+        => TaskPanelRequested?.Invoke(this);
+
+    private bool _syncingThumbnailZoom;
 
     private void SyncThumbnailZoomSlider()
     {
         ThumbnailZoomHost.IsVisible = FileListControl.IsVisible && _tab?.FileList.ViewMode == ViewMode.Grid;
         if (!ThumbnailZoomHost.IsVisible) ThumbnailZoomPopup.IsOpen = false;
-        if (_zoomSliderPointer == null && _tab is { FileList: var fileList })
-            ThumbnailZoomSlider.Value = fileList.ThumbnailZoomLevel;
+        if (_tab is not { FileList: var fileList }) return;
+        _syncingThumbnailZoom = true;
+        try
+        {
+            if (_zoomSliderPointer == null)
+                ThumbnailZoomSlider.Value = fileList.GridThumbnailSize;
+            UpdateThumbnailZoomDisplay(CurrentThumbnailZoomSize);
+            UpdateGridDisplayOptionStates(fileList);
+        }
+        finally
+        {
+            _syncingThumbnailZoom = false;
+        }
     }
 
-    private int NearestThumbnailZoomLevel => (int)Math.Round(ThumbnailZoomSlider.Value, MidpointRounding.AwayFromZero);
+    private int CurrentThumbnailZoomSize => Math.Clamp(
+        (int)Math.Round(ThumbnailZoomSlider.Value, MidpointRounding.AwayFromZero),
+        FileThumbnailSizing.MinGridSize,
+        FileThumbnailSizing.MaxGridSize);
 
     private void OnThumbnailZoomValueChanged(object? sender, RangeBaseValueChangedEventArgs e)
     {
-        if (ThumbnailZoomPopup.IsOpen) UpdateThumbnailZoomSelection();
-        if (_zoomSliderPointer == null)
-            _tab?.FileList.SetThumbnailZoomLevel(NearestThumbnailZoomLevel);
+        if (_syncingThumbnailZoom) return;
+        var size = CurrentThumbnailZoomSize;
+        UpdateThumbnailZoomDisplay(size);
+        if (_tab is not { FileList: var fileList }) return;
+        if (_zoomSliderPointer != null)
+        {
+            FileListControl.PreviewGridThumbnailSize(size);
+            fileList.PreviewGridThumbnailSize(size);
+        }
+        else
+        {
+            FileListControl.CommitGridThumbnailSize();
+            fileList.CommitGridThumbnailSize(size);
+        }
     }
 
-    private void UpdateThumbnailZoomSelection()
+    private void UpdateThumbnailZoomDisplay(int size)
     {
-        var selectedLevel = NearestThumbnailZoomLevel;
-        for (var level = 0; level < ThumbnailZoomLabels.Children.Count; level++)
-            ThumbnailZoomLabels.Children[level].Classes.Set("active", level == selectedLevel);
+        ThumbnailZoomValueLabel.Text = Services.Impl.LocalizationText.Get("file_gallery.zoom_value", size);
+        ThumbnailZoomDecreaseButton.IsEnabled = size > FileThumbnailSizing.MinGridSize;
+        ThumbnailZoomIncreaseButton.IsEnabled = size < FileThumbnailSizing.MaxGridSize;
+    }
+
+    private void UpdateGridDisplayOptionStates(FileListViewModel fileList)
+    {
+        var style = fileList.GridLayoutStyle;
+        GridLayoutStandardButton.Classes.Set("active", style == GridLayoutStyle.Standard);
+        GridLayoutCompactButton.Classes.Set("active", style == GridLayoutStyle.CompactGrid);
+        GridLayoutWaterfallButton.Classes.Set("active", style == GridLayoutStyle.Waterfall);
+        var densityEnabled = style != GridLayoutStyle.Standard;
+        GridDensitySection.IsEnabled = densityEnabled;
+        GridDensitySection.Opacity = densityEnabled ? 1.0 : 0.42;
+        ToolTip.SetTip(GridDensitySection, densityEnabled
+            ? null
+            : Services.Impl.LocalizationText.Get("file_grid.density.disabled_hint"));
+
+        var density = fileList.GridDensity;
+        GridDensityUltraCompactButton.Classes.Set("active", density == GridDensity.UltraCompact);
+        GridDensityCompactButton.Classes.Set("active", density == GridDensity.Compact);
+        GridDensityComfortableButton.Classes.Set("active", density == GridDensity.Comfortable);
     }
 
     private void CompleteThumbnailZoomGesture()
     {
         if (_zoomSliderPointer == null) return;
-        var level = NearestThumbnailZoomLevel;
-        ThumbnailZoomSlider.Value = level;
+        var size = CurrentThumbnailZoomSize;
         _zoomSliderPointer = null;
-        _tab?.FileList.SetThumbnailZoomLevel(level);
+        _syncingThumbnailZoom = true;
+        try { ThumbnailZoomSlider.Value = size; }
+        finally { _syncingThumbnailZoom = false; }
+        UpdateThumbnailZoomDisplay(size);
+        FileListControl.CommitGridThumbnailSize();
+        _tab?.FileList.CommitGridThumbnailSize(size);
+    }
+
+    private void CommitThumbnailZoomSize()
+    {
+        if (_syncingThumbnailZoom || _zoomSliderPointer != null) return;
+        FileListControl.CommitGridThumbnailSize();
+        _tab?.FileList.CommitGridThumbnailSize(CurrentThumbnailZoomSize);
+    }
+
+    private void OnThumbnailZoomDecreaseClick(object? sender, RoutedEventArgs e)
+        => StepThumbnailZoom(-FileThumbnailSizing.ZoomStep);
+
+    private void OnThumbnailZoomIncreaseClick(object? sender, RoutedEventArgs e)
+        => StepThumbnailZoom(FileThumbnailSizing.ZoomStep);
+
+    private void StepThumbnailZoom(int delta)
+    {
+        if (_tab is not { FileList: var fileList }) return;
+        var next = Math.Clamp(fileList.GridThumbnailSize + delta, FileThumbnailSizing.MinGridSize, FileThumbnailSizing.MaxGridSize);
+        FileListControl.CommitGridThumbnailSize();
+        fileList.CommitGridThumbnailSize(next);
+        SyncThumbnailZoomSlider();
+    }
+
+    private void OnGridLayoutStandardClick(object? sender, RoutedEventArgs e)
+        => ApplyGridLayoutStyle(GridLayoutStyle.Standard);
+
+    private void OnGridLayoutCompactClick(object? sender, RoutedEventArgs e)
+        => ApplyGridLayoutStyle(GridLayoutStyle.CompactGrid);
+
+    private void OnGridLayoutWaterfallClick(object? sender, RoutedEventArgs e)
+        => ApplyGridLayoutStyle(GridLayoutStyle.Waterfall);
+
+    private void ApplyGridLayoutStyle(GridLayoutStyle style)
+    {
+        if (_tab is not { FileList: var fileList }) return;
+        FileListControl.CommitGridThumbnailSize();
+        fileList.SetGridLayoutStyle(style);
+        UpdateGridDisplayOptionStates(fileList);
+    }
+
+    private void OnGridDensityUltraCompactClick(object? sender, RoutedEventArgs e)
+        => ApplyGridDensity(GridDensity.UltraCompact);
+
+    private void OnGridDensityCompactClick(object? sender, RoutedEventArgs e)
+        => ApplyGridDensity(GridDensity.Compact);
+
+    private void OnGridDensityComfortableClick(object? sender, RoutedEventArgs e)
+        => ApplyGridDensity(GridDensity.Comfortable);
+
+    private void ApplyGridDensity(GridDensity density)
+    {
+        if (_tab is not { FileList: var fileList }) return;
+        fileList.SetGridDensity(density);
+        UpdateGridDisplayOptionStates(fileList);
     }
 
     private void ToggleThumbnailZoomPopup(object? sender, RoutedEventArgs e)
@@ -471,12 +583,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
     private void OnThumbnailZoomPopupOpened(object? sender, EventArgs e)
     {
         FileListControl.KeepThumbnailZoomFocus = true;
-        for (var level = 0; level < ThumbnailZoomLabels.Children.Count; level++)
-        {
-            ((TextBlock)ThumbnailZoomLabels.Children[level]).Text =
-                Services.Impl.LocalizationText.Get("file_gallery.zoom_value", FileThumbnailSizing.GetGridSize(level));
-        }
-        UpdateThumbnailZoomSelection();
+        SyncThumbnailZoomSlider();
         ThumbnailZoomSlider.Focus();
     }
 
@@ -484,6 +591,9 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
     {
         FileListControl.KeepThumbnailZoomFocus = false;
         _zoomSliderPointer = null;
+        FileListControl.CommitGridThumbnailSize();
+        if (_tab is { FileList: var fileList })
+            fileList.CommitGridThumbnailSize(fileList.GridThumbnailSize);
         SyncThumbnailZoomSlider();
     }
 

@@ -361,7 +361,7 @@ public sealed class FrostedFolderControl : Control
         context.Custom(new FrostedFolderDrawOperation(visualBounds, state));
     }
 
-    private const float IconCanvasSize = 226f;
+    private const float IconCanvasSize = 213f;
     private const float IconFolderWidth = 200f;
 
     /// <summary>
@@ -393,9 +393,9 @@ public sealed class FrostedFolderControl : Control
     private static FolderRenderState IconState(IReadOnlyList<FrostedFolderCard>? cards, FrostedFolderPose pose)
     {
         var folderHeight = IconFolderWidth * (float)StageAspect;
-        // The slight tilt leans the folder right and its shadow down, so the stage is offset to stay centred.
-        var left = (IconCanvasSize - IconFolderWidth) * 0.5f - 4f;
-        var top = (IconCanvasSize - folderHeight) * 0.5f - 10f;
+        // Align the resting folder's top and bottom edges with the 28/32 file-icon visual box (centred vertically).
+        var left = (IconCanvasSize - IconFolderWidth) * 0.5f - 4.4f;
+        var top = (IconCanvasSize - folderHeight) * 0.5f + 0.3f;
         var item = new FrostedFolderItem { Id = string.Empty, Name = string.Empty, Subtitle = string.Empty, Code = string.Empty, Cards = cards ?? [] };
         return new FolderRenderState(
             TileBounds: new Rect(0, 0, IconCanvasSize, IconCanvasSize),
@@ -409,8 +409,8 @@ public sealed class FrostedFolderControl : Control
 
     private sealed class IconDrawOperation(Rect icon, FolderRenderState state) : ICustomDrawOperation
     {
-        // Fully open cards reach about 12% right and 7% above the icon square; keep margin for soft shadows.
-        public Rect Bounds => icon.Inflate(new Thickness(icon.Width * 0.1, icon.Height * 0.2, icon.Width * 0.25, icon.Height * 0.15));
+        // Fully open cards reach about 16% right and 6% above the icon square; keep margin for soft shadows.
+        public Rect Bounds => icon.Inflate(new Thickness(icon.Width * 0.15, icon.Height * 0.22, icon.Width * 0.32, icon.Height * 0.18));
         public bool HitTest(Point p) => false;
         public bool Equals(ICustomDrawOperation? other) => ReferenceEquals(this, other);
         public void Dispose() { }

@@ -14,6 +14,7 @@ public partial class FileOpsViewModel : ObservableObject
     private readonly IClipboardService? _clipboardService;
     private readonly IFileService _fileService;
     private readonly IBackgroundTaskManager? _taskManager;
+    internal Guid? TaskOriginId { get; set; }
     private readonly IDirectoryChangeNotifier? _directoryChangeNotifier;
     private readonly IAiTagService? _aiTagService;
     private readonly IPinnedFolderService? _pinnedFolderService;
@@ -104,7 +105,10 @@ public partial class FileOpsViewModel : ObservableObject
         if (paths.Length == 0) return Task.CompletedTask;
         LastOperationResult = null;
         var kind = clipboardEntry?.Operation == ClipboardOperation.Cut ? BackgroundTaskKind.Move : BackgroundTaskKind.Copy;
-        var request = new FileTaskRequest(kind, Services.Impl.LocalizationText.Get("粘贴文件"), paths, currentPath);
+        var request = new FileTaskRequest(kind, Services.Impl.LocalizationText.Get("粘贴文件"), paths, currentPath)
+        {
+            OriginId = TaskOriginId
+        };
         // Queue path normalization can touch every source on a slow or disconnected volume.
         return Task.Run(() => CompositeFileService.RunOperationAsync(_fileService, _taskManager, FileOperationPresentation.Paste, request,
             async _ => { await PasteCoreAsync(currentPath, overwrite, clipboardEntry, paths, Report); return true; }));
@@ -259,7 +263,8 @@ public partial class FileOpsViewModel : ObservableObject
         var affectedDirectories = GetAffectedMoveDirectories(entries, targetFolder.FullPath);
 
         await CompositeFileService.RunOperationAsync(_fileService, _taskManager, FileOperationPresentation.Move, new(BackgroundTaskKind.Move,
-            Services.Impl.LocalizationText.Get("移动 {0} 项", sourcePaths.Count), sourcePaths, targetFolder.FullPath), async context =>
+            Services.Impl.LocalizationText.Get("移动 {0} 项", sourcePaths.Count), sourcePaths, targetFolder.FullPath)
+            { OriginId = TaskOriginId }, async context =>
         {
             var completed = new List<string>(); var warnings = new List<string>();
             var index = 0;
@@ -366,7 +371,8 @@ public partial class FileOpsViewModel : ObservableObject
 
     public Task RenameEntryAsync(FileSystemEntry entry, string newName, bool isAiView, Action<string>? setStatus = null)
         => FileTaskContext.RunAsync(_taskManager, new(BackgroundTaskKind.Rename, Services.Impl.LocalizationText.Get("重命名"),
-            [entry.FullPath], CombineDestinationPath(Path.GetDirectoryName(entry.FullPath) ?? "", newName)),
+            [entry.FullPath], CombineDestinationPath(Path.GetDirectoryName(entry.FullPath) ?? "", newName))
+            { OriginId = TaskOriginId },
             async _ => { await RenameEntryCoreAsync(entry, newName, isAiView, setStatus); return true; });
 
     private async Task RenameEntryCoreAsync(
@@ -451,7 +457,7 @@ public partial class FileOpsViewModel : ObservableObject
         try
         {
             fullPath = await FileTaskContext.RunAsync(_taskManager,
-                new(BackgroundTaskKind.Create, Services.Impl.LocalizationText.Get("新建文件夹"), [], currentPath),
+                new(BackgroundTaskKind.Create, Services.Impl.LocalizationText.Get("新建文件夹"), [], currentPath) { OriginId = TaskOriginId },
                 _ => CreateNewFolderCoreAsync(currentPath, entries));
         }
         catch (Exception ex)
@@ -478,7 +484,7 @@ public partial class FileOpsViewModel : ObservableObject
         try
         {
             fullPath = await FileTaskContext.RunAsync(_taskManager,
-                new(BackgroundTaskKind.Create, Services.Impl.LocalizationText.Get("新建文件"), [], currentPath),
+                new(BackgroundTaskKind.Create, Services.Impl.LocalizationText.Get("新建文件"), [], currentPath) { OriginId = TaskOriginId },
                 _ => CreateNewFileCoreAsync(currentPath, entries, extension));
         }
         catch (Exception ex)
@@ -520,7 +526,8 @@ public partial class FileOpsViewModel : ObservableObject
     {
         var request = new FileTaskRequest(BackgroundTaskKind.Create, Services.Impl.LocalizationText.Get("粘贴文件"), [], currentPath)
         {
-            Operation = new(FileOperationPresentation.Paste) { TotalItems = 1, TotalBytes = image.Bytes.LongLength, Preparing = false }
+            Operation = new(FileOperationPresentation.Paste) { TotalItems = 1, TotalBytes = image.Bytes.LongLength, Preparing = false },
+            OriginId = TaskOriginId
         };
         var path = await Task.Run(() => FileTaskContext.RunAsync(_taskManager, request, _ => PasteImageCoreAsync(currentPath, image)));
         var name = Path.GetFileName(path);

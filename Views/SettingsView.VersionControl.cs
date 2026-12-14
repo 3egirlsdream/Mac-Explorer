@@ -7,6 +7,7 @@ namespace MacExplorer.Views;
 public partial class SettingsView
 {
     private Button CheckGitButton => GetPageControl<Button>("integrations", "CheckGitButton");
+    private ToggleSwitch ShowSidebarGitWorkspaceToggle => GetPageControl<ToggleSwitch>("integrations", "ShowSidebarGitWorkspaceToggle");
     private string? _gitVersion;
     private bool _checkingGit;
 

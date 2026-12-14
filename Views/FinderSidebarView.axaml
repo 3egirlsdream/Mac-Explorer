@@ -441,6 +441,7 @@
                         </Border>
 
                         <Border x:Name="GitWorkspaceItem" Classes="sidebar-item" Tag="__git__"
+                                IsVisible="{Binding ShowSidebarGitWorkspace}"
                                 ToolTip.Tip="{loc:Loc gitw.title}" AutomationProperties.Name="{loc:Loc gitw.title}" PointerPressed="OnSidebarItemPressed">
                             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
                                 <PathIcon Data="{x:Static icons:Icons.GitBranch}" Classes="sidebar-icon sidebar-icon-git"/>

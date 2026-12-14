@@ -11,6 +11,7 @@ public partial class ArchiveViewModel : ObservableObject
 {
     private readonly IArchiveService? _archiveService;
     private readonly IBackgroundTaskManager? _taskManager;
+    internal Guid? TaskOriginId { get; set; }
 
     [ObservableProperty]
     private bool _isCompressDialogVisible;
@@ -76,7 +77,10 @@ public partial class ArchiveViewModel : ObservableObject
     {
         if (_archiveService == null || _taskManager == null) return Task.CompletedTask;
         _ = ObserveArchiveTaskAsync(FileTaskContext.RunAsync(_taskManager,
-            new(BackgroundTaskKind.Extract, LocalizationText.Get("正在解压..."), [path], options.Directory, displayName), async context =>
+            new(BackgroundTaskKind.Extract, LocalizationText.Get("正在解压..."), [path], options.Directory, displayName)
+            {
+                OriginId = TaskOriginId
+            }, async context =>
             {
                 var progress = new Progress<ArchiveProgress>(p =>
                     _taskManager.UpdateProgress(context.Task.Id, p.Percentage, p.CurrentFile));
@@ -104,7 +108,8 @@ public partial class ArchiveViewModel : ObservableObject
     {
         var request = new FileTaskRequest(BackgroundTaskKind.Extract, LocalizationText.Get("拷贝"), [path], options.Directory)
         {
-            AllowRetry = false
+            AllowRetry = false,
+            OriginId = TaskOriginId
         };
         return FileTaskContext.RunAsync(_taskManager, request, async context =>
         {
@@ -122,7 +127,8 @@ public partial class ArchiveViewModel : ObservableObject
         var request = new FileTaskRequest(BackgroundTaskKind.Generic, LocalizationText.Get("operation.ArchiveUpdate"), sources ?? [], path)
         {
             Operation = operation,
-            AllowRetry = false
+            AllowRetry = false,
+            OriginId = TaskOriginId
         };
         return FileTaskContext.RunAsync(_taskManager, request, context => mutate(context.CancellationToken, progress =>
         {
@@ -184,7 +190,10 @@ public partial class ArchiveViewModel : ObservableObject
 
         _ = ObserveArchiveTaskAsync(FileTaskContext.RunAsync(_taskManager,
             new(BackgroundTaskKind.Compress, Services.Impl.LocalizationText.Get("正在压缩..."),
-                options.SourcePaths.ToArray(), options.OutputDirectory, options.OutputFileName), async context =>
+                options.SourcePaths.ToArray(), options.OutputDirectory, options.OutputFileName)
+            {
+                OriginId = TaskOriginId
+            }, async context =>
             {
                 var progress = new Progress<ArchiveProgress>(p =>
                     _taskManager.UpdateProgress(context.Task.Id, p.Percentage, p.CurrentFile));

@@ -23,6 +23,7 @@ public class BackgroundTaskInfo
     public bool IsActive => !IsTerminal;
     public bool IsQueuedFileTask { get; internal set; }
     public FileTaskRequest? Request { get; internal set; }
+    internal Guid? OriginId { get; set; }
     public Guid? HistoryId { get; set; }
     public DateTime CreatedAt { get; } = DateTime.Now;
     public IReadOnlyList<FileTaskItemResult> Items { get; internal set; } = [];

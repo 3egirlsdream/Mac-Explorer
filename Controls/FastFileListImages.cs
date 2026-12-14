@@ -8,9 +8,12 @@ namespace MacExplorer.Controls;
 /// <summary>Viewport requests and owned thumbnails; no disk work or decoding in Render.</summary>
 internal sealed class FastFileListImages : IIdleMemoryCache, IMemoryDiagnosticSource
 {
-    private const long MaxBytes = 16L * 1024 * 1024;
+    private const long MaxBytes = 48L * 1024 * 1024;
+    private const int MaxConcurrentThumbnailRequests = 8;
     private static readonly SemaphoreSlim DecodeGate = new(4);
     private readonly Dictionary<ImageKey, CancellationTokenSource> _requests = [];
+    private readonly Queue<(FileSystemEntry Entry, ImageKey Key)> _thumbnailQueue = new();
+    private readonly HashSet<ImageKey> _queuedKeys = [];
     private readonly Dictionary<ImageKey, DateTime> _failed = [];
     private readonly Dictionary<ImageKey, LinkedListNode<CachedImage>> _cache = [];
     private readonly LinkedList<CachedImage> _lru = new();
@@ -46,11 +49,22 @@ internal sealed class FastFileListImages : IIdleMemoryCache, IMemoryDiagnosticSo
     internal bool ShowArchiveThumbnails { get; set; } = true;
     public Func<FileSystemEntry, int, CancellationToken, Task<ThumbnailResult?>>? FolderCoverProvider { get; set; }
     public event Action? Changed;
-    internal int PendingCount => _requests.Count;
+    public event Action<FileSystemEntry, int, int>? ThumbnailDecoded;
+    internal int PendingCount => _requests.Count + _queuedKeys.Count;
     internal long CachedBytes => _bytes;
 
     public Bitmap? Get(FileSystemEntry entry, bool folderCoversEnabled = false)
         => Get(entry, folderCoversEnabled, out _);
+
+    internal double? TryGetCachedRatio(FileSystemEntry entry)
+    {
+        if (entry.IsDirectory || entry.IsVirtual) return null;
+        var key = ImageKey.ForView(entry, _pixelSize, folderCoversEnabled: false);
+        var node = FindThumbnail(key, allowSmaller: true);
+        if (node == null) return null;
+        var size = node.Value.Bitmap.PixelSize;
+        return size.Width > 0 && size.Height > 0 ? (double)size.Width / size.Height : null;
+    }
 
     public Bitmap? Get(FileSystemEntry entry, bool folderCoversEnabled, out bool isThumbnail)
     {
@@ -95,6 +109,8 @@ internal sealed class FastFileListImages : IIdleMemoryCache, IMemoryDiagnosticSo
             _requests.Remove(key);
             cancellation.Cancel();
         }
+        _thumbnailQueue.Clear();
+        _queuedKeys.Clear();
         List<FileSystemEntry>? coversToSchedule = null;
         foreach (var entry in entries)
         {
@@ -114,15 +130,30 @@ internal sealed class FastFileListImages : IIdleMemoryCache, IMemoryDiagnosticSo
                 || _failed.TryGetValue(key, out var until) && until > DateTime.UtcNow) continue;
             if (string.IsNullOrEmpty(key.Source) && !key.IsFolderCover
                 && (!CanRequestThumbnail(entry) || ThumbnailProvider == null)) continue;
-            var cancellation = new CancellationTokenSource();
-            _requests[key] = cancellation;
-            _ = LoadThumbnailAsync(entry, key, cancellation, 100);
+            if (_queuedKeys.Add(key))
+                _thumbnailQueue.Enqueue((entry, key));
         }
+        PumpThumbnailQueue();
         if (loadCovers && _coverSchedule == null && coversToSchedule is { Count: > 0 })
         {
             var schedule = new CancellationTokenSource();
             _coverSchedule = schedule;
             _ = ScheduleFolderCoversAsync(coversToSchedule.ToArray(), pixelSize, schedule);
+        }
+    }
+
+    private void PumpThumbnailQueue()
+    {
+        while (_requests.Count < MaxConcurrentThumbnailRequests && _thumbnailQueue.Count > 0)
+        {
+            var (entry, key) = _thumbnailQueue.Dequeue();
+            _queuedKeys.Remove(key);
+            if (!_visible.Contains(key) || FindThumbnail(key) != null || _requests.ContainsKey(key)
+                || _failed.TryGetValue(key, out var until) && until > DateTime.UtcNow)
+                continue;
+            var cancellation = new CancellationTokenSource();
+            _requests[key] = cancellation;
+            _ = LoadThumbnailAsync(entry, key, cancellation, 60);
         }
     }
 
@@ -151,17 +182,17 @@ internal sealed class FastFileListImages : IIdleMemoryCache, IMemoryDiagnosticSo
         }
     }
 
+    private static readonly int[] PixelBuckets = [32, 64, 96, 128, 160, 192, 224, 256, 384, 512, 640];
+
     private LinkedListNode<CachedImage>? FindThumbnail(ImageKey key, bool allowSmaller = false)
     {
         if (_cache.TryGetValue(key, out var node)) return node;
         if (!_reuseSizes || _cache.Count == 0) return null;
-        // The cache uses at most eight pixel buckets. Keep the file revision and
-        // thumbnail source in every lookup, including the temporary fallback.
-        for (var pixels = key.Pixels + 32; pixels <= 256; pixels += 32)
-            if (_cache.TryGetValue(key with { Pixels = pixels }, out node)) return node;
+        foreach (var pixels in PixelBuckets)
+            if (pixels > key.Pixels && _cache.TryGetValue(key with { Pixels = pixels }, out node)) return node;
         if (allowSmaller)
-            for (var pixels = key.Pixels - 32; pixels >= 32; pixels -= 32)
-                if (_cache.TryGetValue(key with { Pixels = pixels }, out node)) return node;
+            for (var i = PixelBuckets.Length - 1; i >= 0; i--)
+                if (PixelBuckets[i] < key.Pixels && _cache.TryGetValue(key with { Pixels = PixelBuckets[i] }, out node)) return node;
         return null;
     }
 
@@ -226,8 +257,12 @@ internal sealed class FastFileListImages : IIdleMemoryCache, IMemoryDiagnosticSo
             if (token.IsCancellationRequested || !_requests.TryGetValue(key, out var active)
                 || !ReferenceEquals(active, cancellation) || !_visible.Contains(key)) return;
             if (bitmap == null) { MarkFailed(key); return; }
+            var decodedWidth = bitmap.PixelSize.Width;
+            var decodedHeight = bitmap.PixelSize.Height;
             Add(key, bitmap);
             bitmap = null;
+            if (!key.IsFolderCover && decodedWidth > 0 && decodedHeight > 0)
+                ThumbnailDecoded?.Invoke(entry, decodedWidth, decodedHeight);
             Changed?.Invoke();
         }
         catch (OperationCanceledException) { }
@@ -240,6 +275,7 @@ internal sealed class FastFileListImages : IIdleMemoryCache, IMemoryDiagnosticSo
             bitmap?.Dispose();
             if (_requests.TryGetValue(key, out var active) && ReferenceEquals(active, cancellation)) _requests.Remove(key);
             cancellation.Dispose();
+            if (!key.IsFolderCover) PumpThumbnailQueue();
         }
     }
 
@@ -301,6 +337,8 @@ internal sealed class FastFileListImages : IIdleMemoryCache, IMemoryDiagnosticSo
         _coverSchedule = null;
         foreach (var cancellation in _requests.Values) cancellation.Cancel();
         _requests.Clear();
+        _thumbnailQueue.Clear();
+        _queuedKeys.Clear();
         _visible.Clear();
         _hasVisibleEntries = false;
         foreach (var item in _lru) item.Bitmap.Dispose();

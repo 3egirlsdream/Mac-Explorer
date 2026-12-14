@@ -34,7 +34,11 @@ public sealed partial class FastFileList : Control, ILogicalScrollable
     public static readonly StyledProperty<bool> IsGridProperty = AvaloniaProperty.Register<FastFileList, bool>(nameof(IsGrid));
     public static readonly StyledProperty<int> GridIconSizeProperty =
         AvaloniaProperty.Register<FastFileList, int>(nameof(GridIconSize), FileThumbnailSizing.DefaultGridSize,
-            coerce: (_, value) => Math.Clamp(value, 32, 128));
+            coerce: (_, value) => Math.Clamp(value, FileThumbnailSizing.MinGridSize, FileThumbnailSizing.MaxGridSize));
+    public static readonly StyledProperty<GridLayoutStyle> GridLayoutStyleProperty =
+        AvaloniaProperty.Register<FastFileList, GridLayoutStyle>(nameof(GridLayoutStyle), GridLayoutStyle.Standard);
+    public static readonly StyledProperty<GridDensity> GridDensityProperty =
+        AvaloniaProperty.Register<FastFileList, GridDensity>(nameof(GridDensity), GridDensity.UltraCompact);
     public static readonly StyledProperty<IBrush?> ForegroundProperty = AvaloniaProperty.Register<FastFileList, IBrush?>(nameof(Foreground), Brushes.Black);
     public static readonly StyledProperty<IBrush?> SecondaryProperty = AvaloniaProperty.Register<FastFileList, IBrush?>(nameof(Secondary), Brushes.Gray);
     public static readonly StyledProperty<IBrush?> HoverProperty = AvaloniaProperty.Register<FastFileList, IBrush?>(nameof(Hover));
@@ -61,6 +65,9 @@ public sealed partial class FastFileList : Control, ILogicalScrollable
     public bool IsLoading { get => GetValue(IsLoadingProperty); set => SetValue(IsLoadingProperty, value); }
     public bool IsGrid { get => GetValue(IsGridProperty); set => SetValue(IsGridProperty, value); }
     public int GridIconSize { get => GetValue(GridIconSizeProperty); set => SetValue(GridIconSizeProperty, value); }
+    public GridLayoutStyle GridLayoutStyle { get => GetValue(GridLayoutStyleProperty); set => SetValue(GridLayoutStyleProperty, value); }
+    public GridDensity GridDensity { get => GetValue(GridDensityProperty); set => SetValue(GridDensityProperty, value); }
+    internal bool IsCardGrid => IsGrid && GridLayoutStyle != GridLayoutStyle.Standard;
     internal double GridNameWidth => GridIconSize + 36;
     public IBrush? Foreground { get => GetValue(ForegroundProperty); set => SetValue(ForegroundProperty, value); }
     public IBrush? Secondary { get => GetValue(SecondaryProperty); set => SetValue(SecondaryProperty, value); }
@@ -129,6 +136,9 @@ public sealed partial class FastFileList : Control, ILogicalScrollable
     private double _horizontalOffset;
     private double _offset;
     private bool _visibleUpdateQueued;
+    private DispatcherTimer? _imageInvalidateTimer;
+    private bool _imageInvalidatePending;
+    private long _lastImageInvalidateTimestamp;
     private bool _attached;
     private TopLevel? _topLevel;
     private Control[] _visibilityAncestors = [];
@@ -136,8 +146,11 @@ public sealed partial class FastFileList : Control, ILogicalScrollable
     private string? _dropPath;
     private string? _editingPath;
     private bool _folderCoversEnabled;
+    private bool _isSizing;
+    private IDisposable? _sizingGlassSuppression;
     private Dictionary<string, MorphStart>? _morphStarts;
     private bool _morphFromGrid;
+    private bool _morphFromCardGrid;
     private double _morphProgress = 1;
     private long _morphStartTimestamp;
     private bool _morphTicked;
@@ -299,15 +312,49 @@ public sealed partial class FastFileList : Control, ILogicalScrollable
         Focusable = true;
         ClipToBounds = true;
         RenderOptions.SetBitmapInterpolationMode(this, BitmapInterpolationMode.LowQuality);
-        _images.Changed += () => { if (!IsLayoutMorphActive) InvalidateVisual(); };
+        _images.Changed += QueueImageInvalidate;
+        _images.ThumbnailDecoded += RecordEntryAspectRatio;
+        ActualThemeVariantChanged += (_, _) =>
+        {
+            ClearCardTextLayouts();
+            if (IsCardGrid) InvalidateVisual();
+        };
     }
 
     static FastFileList()
     {
-        AffectsRender<FastFileList>(IsGridProperty, GridIconSizeProperty, IsLoadingProperty, BackgroundProperty, ForegroundProperty, SecondaryProperty, HoverProperty,
+        AffectsRender<FastFileList>(IsGridProperty, GridIconSizeProperty, GridLayoutStyleProperty, GridDensityProperty, IsLoadingProperty, BackgroundProperty, ForegroundProperty, SecondaryProperty, HoverProperty,
             SelectedProperty, SelectedHoverProperty, AlternateRowProperty, DropBrushProperty, FontFamilyProperty, FontWeightProperty,
             FontSizeProperty, DetailFontSizeProperty, CaptionFontSizeProperty, MetaFontSizeProperty, GroupMinHeightProperty,
             MutedProperty, DividerProperty, FocusRingProperty, SelectionOutlineProperty, FocusOutlineProperty, RowCornerRadiusProperty, ThumbnailShadowProperty);
+    }
+
+    internal void PreviewGridIconSize(int size)
+    {
+        size = Math.Clamp(size, FileThumbnailSizing.MinGridSize, FileThumbnailSizing.MaxGridSize);
+        if (!_isSizing)
+        {
+            _isSizing = true;
+            _sizingGlassSuppression?.Dispose();
+            _sizingGlassSuppression = LiquidGlassBackdrop.BeginExcludedSceneSuppression(this);
+            RenderOptions.SetBitmapInterpolationMode(this, BitmapInterpolationMode.LowQuality);
+        }
+        CancelLayoutMorph();
+        CancelWaterfallRatioRead();
+        if (GridIconSize == size) return;
+        GridIconSize = size;
+    }
+
+    internal void CommitGridIconSize()
+    {
+        if (!_isSizing) return;
+        _isSizing = false;
+        _sizingGlassSuppression?.Dispose();
+        _sizingGlassSuppression = null;
+        if (IsGrid && !IsLayoutMorphActive)
+            RenderOptions.SetBitmapInterpolationMode(this, BitmapInterpolationMode.HighQuality);
+        ScheduleVisibleUpdate();
+        InvalidateVisual();
     }
 
     public void SetRows(IReadOnlyList<FileSystemEntry> rows)
@@ -364,6 +411,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable
     {
         if (!ShouldPreserveMorph(rows))
             CancelLayoutMorph();
+        CancelWaterfallRatioRead();
         _rows = rows;
         _groups = groups;
         ResetPortfolioHover();
@@ -380,6 +428,14 @@ public sealed partial class FastFileList : Control, ILogicalScrollable
 
     private void BuildLayout()
     {
+        if (IsCardGrid)
+        {
+            _layout.BuildCardGrid(_rows.Count, _groups, GridLayoutStyle, GridDensity, Bounds.Width, GridIconSize,
+                GroupMinHeight + 6, GridLayoutStyle == GridLayoutStyle.Waterfall ? GetWaterfallAspectRatio : null);
+            ClearHeaderTexts();
+            return;
+        }
+
         // Reserve two filename lines without shaping every offscreen filename.
         // Actual glyphs are still created only for the viewport, with stable cell geometry.
         double nameHeight = 0, countHeight = 0;
@@ -462,12 +518,15 @@ public sealed partial class FastFileList : Control, ILogicalScrollable
             || change.Property == DetailFontSizeProperty || change.Property == MetaFontSizeProperty
             || change.Property == CaptionFontSizeProperty;
         var gridSizeChanged = IsGrid && change.Property == GridIconSizeProperty;
-        var canMorph = (change.Property == IsGridProperty || gridSizeChanged)
+        var gridAppearanceChanged = IsGrid && (change.Property == GridLayoutStyleProperty || change.Property == GridDensityProperty);
+        var oldIsGrid = _layout.IsGrid;
+        var oldIsCardGrid = _layout.IsCardGrid;
+        var canMorph = (change.Property == IsGridProperty || gridSizeChanged || gridAppearanceChanged)
+            && !_isSizing
             && ViewMotion.ShouldAnimate(this) && !IsLoading && _rows.Count > 0
             && Bounds.Width > 16 && Bounds.Height > 16 && _layout.Count == _rows.Count;
-        var oldIsGrid = _layout.IsGrid;
         var oldIconSize = change.Property == GridIconSizeProperty ? change.GetOldValue<int>() : GridIconSize;
-        var morphSnapshot = canMorph ? CaptureMorphSnapshot(oldIsGrid, oldIconSize) : null;
+        var morphSnapshot = canMorph ? CaptureMorphSnapshot(oldIsGrid, oldIsCardGrid, oldIconSize) : null;
         var willMorph = morphSnapshot is { Count: > 0 };
 
         if (typographyChanged || change.Property == ForegroundProperty || change.Property == SecondaryProperty
@@ -475,24 +534,32 @@ public sealed partial class FastFileList : Control, ILogicalScrollable
         {
             ClearTexts();
         }
-        else if (gridSizeChanged)
+        else if (gridSizeChanged || gridAppearanceChanged)
         {
+            ClearCardTextLayouts();
             if (willMorph)
                 _morphDeferredClearGridNames = true;
             else
                 ClearGridNames();
         }
-        if (change.Property == IsGridProperty) ResetPortfolioHover();
-        if (change.Property == IsGridProperty)
-            RenderOptions.SetBitmapInterpolationMode(this, !willMorph && IsGrid ? BitmapInterpolationMode.HighQuality : BitmapInterpolationMode.LowQuality);
+        if (change.Property == IsGridProperty || gridAppearanceChanged)
+        {
+            ResetPortfolioHover();
+            if (!IsGrid || GridLayoutStyle != GridLayoutStyle.Waterfall)
+                CancelWaterfallRatioRead();
+            else
+                SeedAspectRatiosFromCachedImages();
+        }
+        if (change.Property == IsGridProperty || gridAppearanceChanged)
+            RenderOptions.SetBitmapInterpolationMode(this, !willMorph && !_isSizing && IsGrid ? BitmapInterpolationMode.HighQuality : BitmapInterpolationMode.LowQuality);
         if (change.Property == IsLoadingProperty)
         {
-            if (IsLoading) { CancelLayoutMorph(); ResetPortfolioHover(); }
+            if (IsLoading) { CancelLayoutMorph(); CancelWaterfallRatioRead(); ResetPortfolioHover(); }
             _pointerPosition = null;
             ToolTip.SetTip(this, null);
             ScheduleVisibleUpdate();
         }
-        if (change.Property == BoundsProperty || change.Property == IsGridProperty || gridSizeChanged || typographyChanged || change.Property == GroupMinHeightProperty)
+        if (change.Property == BoundsProperty || change.Property == IsGridProperty || gridSizeChanged || gridAppearanceChanged || typographyChanged || change.Property == GroupMinHeightProperty)
         {
             var heightOnlyBoundsChange = change.Property == BoundsProperty
                 && _layout.Count == _rows.Count
@@ -518,7 +585,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable
                 if (willMorph)
                 {
                     _morphDeferredVisibleUpdate = true;
-                    StartLayoutMorph(morphSnapshot!, oldIsGrid);
+                    StartLayoutMorph(morphSnapshot!, oldIsGrid, oldIsCardGrid);
                 }
                 else
                 {
@@ -547,9 +614,49 @@ public sealed partial class FastFileList : Control, ILogicalScrollable
         ScheduleVisibleUpdate();
     }
 
+    private void QueueImageInvalidate()
+    {
+        if (IsLayoutMorphActive || !_attached) return;
+        var elapsedMs = _lastImageInvalidateTimestamp == 0
+            ? double.PositiveInfinity
+            : Stopwatch.GetElapsedTime(_lastImageInvalidateTimestamp).TotalMilliseconds;
+        if (elapsedMs >= 33)
+        {
+            _imageInvalidatePending = false;
+            _imageInvalidateTimer?.Stop();
+            _lastImageInvalidateTimestamp = Stopwatch.GetTimestamp();
+            InvalidateVisual();
+            return;
+        }
+        _imageInvalidatePending = true;
+        _imageInvalidateTimer ??= CreateImageInvalidateTimer();
+        if (!_imageInvalidateTimer.IsEnabled)
+            _imageInvalidateTimer.Start();
+    }
+
+    private DispatcherTimer CreateImageInvalidateTimer()
+    {
+        var timer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(33) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            if (!_imageInvalidatePending || !_attached || IsLayoutMorphActive) return;
+            _imageInvalidatePending = false;
+            _lastImageInvalidateTimestamp = Stopwatch.GetTimestamp();
+            InvalidateVisual();
+        };
+        return timer;
+    }
+
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         CancelLayoutMorph();
+        CancelWaterfallRatioRead();
+        _imageInvalidateTimer?.Stop();
+        _imageInvalidatePending = false;
+        _sizingGlassSuppression?.Dispose();
+        _sizingGlassSuppression = null;
+        _isSizing = false;
         ResetPortfolioHover();
         _attached = false;
         if (_topLevel != null) _topLevel.ScalingChanged -= OnScalingChanged;
@@ -617,6 +724,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable
 
     public Rect NameBounds(int index)
     {
+        if (IsCardGrid) return CardCaptionBounds(index);
         var text = Texts(_rows[index], index).Name;
         var row = RowBounds(index);
         var width = Math.Ceiling(Math.Min(IsGrid ? GridNameWidth : Math.Max(1, NameColumnWidth - 16), text.WidthIncludingTrailingWhitespace));
@@ -651,6 +759,11 @@ public sealed partial class FastFileList : Control, ILogicalScrollable
 
     private IEnumerable<Rect> ContentBounds(int index)
     {
+        if (IsCardGrid)
+        {
+            yield return CardBounds(index);
+            yield break;
+        }
         var text = Texts(_rows[index], index);
         var row = RowBounds(index);
         if (IsGrid)
@@ -778,22 +891,30 @@ public sealed partial class FastFileList : Control, ILogicalScrollable
     private void ScheduleVisibleUpdate()
     {
         if (!_attached || _visibleUpdateQueued) return;
-        if (IsLayoutMorphActive)
+        if (IsLayoutMorphActive || _isSizing)
         {
-            _morphDeferredVisibleUpdate = true;
+            if (IsLayoutMorphActive) _morphDeferredVisibleUpdate = true;
             return;
         }
         _visibleUpdateQueued = true;
         Dispatcher.UIThread.Post(() =>
         {
             _visibleUpdateQueued = false;
-            if (!_attached) return;
+            if (!_attached || _isSizing) return;
             var (first, end) = VisibleRange;
             var visible = IsEffectivelyVisible && !IsLoading ? Enumerable.Range(first, end - first).Select(i => _rows[i]).ToArray() : [];
             ObserveRows(visible);
-            var pixels = FileThumbnailSizing.GetPixelSize(IsGrid ? GridIconSize : 18, _topLevel?.RenderScaling ?? 1);
+            var scale = _topLevel?.RenderScaling ?? 1;
+            var pixels = IsGrid
+                ? (IsCardGrid || GridIconSize > 128
+                    ? FileThumbnailSizing.GetGridThumbnailPixelSize(GridIconSize, scale, IsCardGrid)
+                    : FileThumbnailSizing.GetPixelSize(GridIconSize, scale))
+                : FileThumbnailSizing.GetPixelSize(18, scale);
+            var typePixels = IsGrid ? Math.Clamp(pixels, 128, 256) : 48;
             _images.UpdateVisible(DetailTextProvider == null ? visible : [], pixels,
-                IsGrid ? Math.Max(128, pixels) : 48, IsGrid && _folderCoversEnabled, reuseSizes: IsGrid);
+                typePixels, IsGrid && _folderCoversEnabled, reuseSizes: IsGrid);
+            if (IsEffectivelyVisible && !IsLoading && IsGrid && GridLayoutStyle == GridLayoutStyle.Waterfall)
+                ScheduleWaterfallRatioScan(first, end);
         }, DispatcherPriority.Background);
     }
 
@@ -826,6 +947,11 @@ public sealed partial class FastFileList : Control, ILogicalScrollable
     private void RenderSkeleton(DrawingContext context)
     {
         using var opacity = context.PushOpacity(0.16);
+        if (IsCardGrid)
+        {
+            RenderCardSkeleton(context);
+            return;
+        }
         var rows = (int)Math.Ceiling(Bounds.Height / _layout.ItemHeight);
         for (var i = 0; i < rows; i++)
         {
@@ -919,7 +1045,8 @@ public sealed partial class FastFileList : Control, ILogicalScrollable
                 : index == hover ? Hover : index % 2 == 1 ? AlternateRow : null;
             if (IsGrid)
             {
-                RenderGridEntry(context, index);
+                if (IsCardGrid) RenderCardGridEntry(context, index);
+                else RenderGridEntry(context, index);
                 continue;
             }
             context.DrawRectangle(fill, HasKeyboardFocus(entry) ? new Pen(FocusRing, 1) : null, new RoundedRect(row.Deflate(0.5), Math.Max(0, RowCornerRadius.TopLeft - 0.5)));
@@ -996,7 +1123,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable
         return false;
     }
 
-    private Dictionary<string, MorphStart> CaptureMorphSnapshot(bool oldIsGrid, int oldIconSize)
+    private Dictionary<string, MorphStart> CaptureMorphSnapshot(bool oldIsGrid, bool oldIsCardGrid, int oldIconSize)
     {
         var snapshot = new Dictionary<string, MorphStart>(StringComparer.Ordinal);
         var (first, end) = _layout.VisibleRange(_offset, _offset + Viewport.Height);
@@ -1016,7 +1143,15 @@ public sealed partial class FastFileList : Control, ILogicalScrollable
             Rect iconHighlight;
             Rect nameHighlight;
             CachedText? cachedName = null;
-            if (oldIsGrid)
+            if (oldIsCardGrid)
+            {
+                var card = raw.Deflate(1);
+                icon = card;
+                name = CardCaptionBoundsFromRect(card);
+                iconHighlight = card;
+                nameHighlight = card;
+            }
+            else if (oldIsGrid)
             {
                 icon = new Rect(row.Center.X - oldIconSize / 2d, row.Y + 22, oldIconSize, oldIconSize);
                 var oldNameMaxWidth = oldIconSize + 36;
@@ -1094,11 +1229,12 @@ public sealed partial class FastFileList : Control, ILogicalScrollable
         _morphStarts = null;
     }
 
-    private void StartLayoutMorph(Dictionary<string, MorphStart> starts, bool fromGrid)
+    private void StartLayoutMorph(Dictionary<string, MorphStart> starts, bool fromGrid, bool fromCardGrid)
     {
         ReleaseMorphStarts();
         _morphStarts = starts;
         _morphFromGrid = fromGrid;
+        _morphFromCardGrid = fromCardGrid;
         _morphProgress = 0;
         _morphTicked = false;
         _morphStartTimestamp = Stopwatch.GetTimestamp();
@@ -1225,7 +1361,35 @@ public sealed partial class FastFileList : Control, ILogicalScrollable
     {
         const int warmTextBudgetPerFrame = 6;
         var t = ViewMotion.EaseOutCubic(_morphProgress);
-        var modeSwitched = IsGrid != _morphFromGrid;
+        if (IsCardGrid)
+        {
+            var chromeAlpha = _morphFromCardGrid ? 1.0 : Math.Clamp((t - 0.15) / 0.65, 0, 1);
+            var appearScale = 0.94 + 0.06 * t;
+            var drawMorphedText = _morphFromCardGrid || chromeAlpha >= 0.7;
+            for (var index = first; index < end; index++)
+            {
+                var entry = _rows[index];
+                var targetCard = CardBounds(index);
+                if (_morphStarts!.TryGetValue(entry.FullPath, out var start))
+                {
+                    var lerpedCard = ViewMotion.LerpRect(start.Icon, targetCard, t);
+                    RenderCardGridEntryAt(context, index, lerpedCard, drawShadow: false, chromeAlpha: chromeAlpha, drawText: drawMorphedText);
+                }
+                else if (t > 0.01)
+                {
+                    var center = targetCard.Center;
+                    using var appearOpacity = t < 0.999 ? context.PushOpacity(t) : default;
+                    using var appearTransform = context.PushTransform(
+                        Matrix.CreateTranslation(-center.X, -center.Y)
+                        * Matrix.CreateScale(appearScale, appearScale)
+                        * Matrix.CreateTranslation(center.X, center.Y));
+                    RenderCardGridEntryAt(context, index, targetCard, drawShadow: false, chromeAlpha: 1.0, drawText: false);
+                }
+            }
+            return;
+        }
+
+        var modeSwitched = IsGrid != _morphFromGrid || _morphFromCardGrid;
         var startNameAlpha = modeSwitched ? Math.Clamp(1 - t / 0.38, 0, 1) : 1;
         var targetNameAlpha = modeSwitched ? Math.Clamp((t - 0.38) / 0.42, 0, 1) : 0;
         var detailAlpha = Math.Clamp((t - 0.38) / 0.42, 0, 1);
@@ -1798,6 +1962,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable
         foreach (var text in _gridNames.Values) text.Release();
         foreach (var text in _listNames.Values) text.Release();
         ClearHeaderTexts();
+        ClearCardTextLayouts();
         _texts.Clear(); _textLru.Clear(); _cellTexts.Clear(); _cellTextOrder.Clear(); _badges.Clear(); _gridNames.Clear(); _listNames.Clear();
     }
 

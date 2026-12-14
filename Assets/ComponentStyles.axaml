@@ -366,6 +366,46 @@
             </Style>
         </ControlTheme>
 
+        <ControlTheme x:Key="CompactContinuousSliderTheme" TargetType="Slider">
+            <Setter Property="Height" Value="30"/>
+            <Setter Property="ClipToBounds" Value="False"/>
+            <Setter Property="FocusAdorner" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Grid Background="Transparent">
+                        <Border x:Name="SliderRail" Height="24" VerticalAlignment="Center"
+                                CornerRadius="{DynamicResource RadiusFull}" Background="{DynamicResource SliderRailBrush}"
+                                ClipToBounds="True" IsHitTestVisible="False">
+                            <Border x:Name="SliderFill" HorizontalAlignment="Left" Padding="0,0,14,0"
+                                    CornerRadius="{DynamicResource RadiusFull}"
+                                    Background="{DynamicResource SliderFillBrush}">
+                                <Border Width="{Binding #PART_DecreaseButton.Bounds.Width}"/>
+                            </Border>
+                        </Border>
+                        <Track x:Name="PART_Track" Orientation="Horizontal"
+                               Minimum="{TemplateBinding Minimum}" Maximum="{TemplateBinding Maximum}"
+                               Value="{TemplateBinding Value, Mode=TwoWay}">
+                            <Track.DecreaseButton>
+                                <RepeatButton x:Name="PART_DecreaseButton" Theme="{StaticResource CompactSliderTrackButtonTheme}"/>
+                            </Track.DecreaseButton>
+                            <Track.IncreaseButton>
+                                <RepeatButton x:Name="PART_IncreaseButton" Theme="{StaticResource CompactSliderTrackButtonTheme}"/>
+                            </Track.IncreaseButton>
+                            <Track.Thumb>
+                                <Thumb x:Name="SliderThumb" Theme="{StaticResource CompactSliderThumbTheme}"/>
+                            </Track.Thumb>
+                        </Track>
+                    </Grid>
+                </ControlTemplate>
+            </Setter>
+            <Style Selector="^:focus-visible /template/ Thumb#SliderThumb">
+                <Setter Property="BorderBrush" Value="{DynamicResource FocusRingBrush}"/>
+            </Style>
+            <Style Selector="^:disabled /template/ Border#SliderFill">
+                <Setter Property="Background" Value="{DynamicResource SliderDisabledFillBrush}"/>
+            </Style>
+        </ControlTheme>
+
         <ControlTheme x:Key="CompactSpinnerButtonTheme" TargetType="RepeatButton" BasedOn="{StaticResource IconActionButtonTheme}">
             <Setter Property="Width" Value="24"/>
             <Setter Property="MinWidth" Value="0"/>
@@ -1103,6 +1143,29 @@
     </Style>
     <Style Selector="Slider.compact-slider:horizontal">
         <Setter Property="Theme" Value="{StaticResource CompactSliderTheme}"/>
+    </Style>
+    <Style Selector="Slider.compact-slider.continuous:horizontal">
+        <Setter Property="Theme" Value="{StaticResource CompactContinuousSliderTheme}"/>
+    </Style>
+    <Style Selector="TextBlock.popup-section-label">
+        <Setter Property="FontFamily" Value="{DynamicResource FontFamilyUi}"/>
+        <Setter Property="FontSize" Value="{DynamicResource FontSizeCaption}"/>
+        <Setter Property="FontWeight" Value="{DynamicResource FontWeightSemibold}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="Border.popup-value-pill">
+        <Setter Property="Background" Value="{DynamicResource ColorAccentLight}"/>
+        <Setter Property="CornerRadius" Value="{DynamicResource RadiusFull}"/>
+        <Setter Property="Padding" Value="8,2"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="TextBlock.popup-value-pill-text">
+        <Setter Property="FontFamily" Value="{DynamicResource FontFamilyUi}"/>
+        <Setter Property="FontSize" Value="{DynamicResource FontSizeCaption}"/>
+        <Setter Property="FontWeight" Value="{DynamicResource FontWeightSemibold}"/>
+        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
     </Style>
     <Style Selector="Ellipse.slider-stop">
         <Setter Property="Width" Value="4"/>

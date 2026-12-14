@@ -436,6 +436,14 @@ public partial class FileListView
         else ReleaseGalleryContent();
     }
 
+    private DispatcherTimer? _wheelZoomCommitTimer;
+
+    internal void PreviewGridThumbnailSize(int size)
+        => FastList.PreviewGridIconSize(size);
+
+    internal void CommitGridThumbnailSize()
+        => FastList.CommitGridIconSize();
+
     private void ApplyThumbnailZoom()
     {
         var visible = ViewModel is { IsHomePage: false };
@@ -455,8 +463,9 @@ public partial class FileListView
         }
         else if (!showGallery)
         {
-            var level = ViewModel?.ThumbnailZoomLevel ?? FileThumbnailSizing.DefaultGridLevel;
-            FastList.GridIconSize = FileThumbnailSizing.GetGridSize(level);
+            FastList.GridLayoutStyle = ViewModel?.GridLayoutStyle ?? Models.GridLayoutStyle.Standard;
+            FastList.GridDensity = ViewModel?.GridDensity ?? Models.GridDensity.UltraCompact;
+            FastList.GridIconSize = ViewModel?.GridThumbnailSize ?? FileThumbnailSizing.DefaultGridSize;
         }
 
         GalleryHost.IsVisible = showGallery;
@@ -524,9 +533,29 @@ public partial class FileListView
             _zoomWheelDelta = 0;
         _lastZoomWheelInput = now;
         _zoomWheelDelta += e.Delta.Y;
-        if (Math.Abs(_zoomWheelDelta) < 1) return;
-        vm.SetThumbnailZoomLevel(vm.ThumbnailZoomLevel + Math.Sign(_zoomWheelDelta));
+        var step = (int)Math.Round(_zoomWheelDelta * FileThumbnailSizing.ZoomStep, MidpointRounding.AwayFromZero);
+        if (step == 0) return;
         _zoomWheelDelta = 0;
+        var next = Math.Clamp(vm.GridThumbnailSize + step, FileThumbnailSizing.MinGridSize, FileThumbnailSizing.MaxGridSize);
+        if (next == vm.GridThumbnailSize) return;
+        FastList.PreviewGridIconSize(next);
+        vm.PreviewGridThumbnailSize(next);
+        _wheelZoomCommitTimer ??= CreateWheelZoomCommitTimer();
+        _wheelZoomCommitTimer.Stop();
+        _wheelZoomCommitTimer.Start();
+    }
+
+    private DispatcherTimer CreateWheelZoomCommitTimer()
+    {
+        var timer = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(180) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            FastList.CommitGridIconSize();
+            if (ViewModel is { ViewMode: ViewMode.Grid, IsBrowseOnly: false } vm)
+                vm.CommitGridThumbnailSize(vm.GridThumbnailSize);
+        };
+        return timer;
     }
 
     internal bool TryExitGallery()

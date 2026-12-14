@@ -89,7 +89,9 @@ public partial class MainWindow : AppWindow
     // Task overlay panel opens only on an explicit user action.
     private bool _isTaskPanelAnimating;
     private TaskPanelMotion? _taskPanelMotion;
+    private ExplorerWorkspaceView? _taskPanelAnchorWorkspace;
     private const double TaskPanelMaxWidth = 360;
+    private static readonly TaskProgressSummary EmptyTaskSummary = TaskProgressSummary.FromTasks([]);
 
     internal AppButton? StatusTaskButton => ResolveTaskHostWorkspace()?.StatusTaskButton;
     internal AnimatedProgressBar? StatusTaskProgressBar => ResolveTaskHostWorkspace()?.StatusTaskProgressBar;
@@ -213,17 +215,21 @@ public partial class MainWindow : AppWindow
         }
 
         var properties = e.GetCurrentPoint(this).Properties;
-        if (properties.IsXButton1Pressed && _vm?.FileList.CanGoBack == true)
+        if (properties.PointerUpdateKind == PointerUpdateKind.XButton1Pressed
+            || (properties.PointerUpdateKind == PointerUpdateKind.Other && properties.IsXButton1Pressed))
         {
             e.Handled = true;
-            _ = _vm.FileList.NavigateBackAsync();
+            if (_vm?.FileList.CanGoBack == true)
+                _ = _vm.FileList.NavigateBackAsync();
             return;
         }
 
-        if (properties.IsXButton2Pressed && _vm?.FileList.CanGoForward == true)
+        if (properties.PointerUpdateKind == PointerUpdateKind.XButton2Pressed
+            || (properties.PointerUpdateKind == PointerUpdateKind.Other && properties.IsXButton2Pressed))
         {
             e.Handled = true;
-            _ = _vm.FileList.NavigateForwardAsync();
+            if (_vm?.FileList.CanGoForward == true)
+                _ = _vm.FileList.NavigateForwardAsync();
             return;
         }
 
@@ -1089,12 +1095,36 @@ public partial class MainWindow : AppWindow
 
     private ExplorerWorkspaceView? ResolveTaskHostWorkspace()
     {
+        if (_taskPanelAnchorWorkspace is { IsVisible: true, IsDetaching: false } anchor
+            && anchor.StatusTaskButton.IsVisible)
+            return anchor;
+
+        if (ActiveWorkspace is { IsVisible: true, IsDetaching: false } active
+            && active.StatusTaskButton.IsVisible)
+            return active;
+
+        foreach (var workspace in _workspaceViews.Values)
+        {
+            if (workspace.IsVisible && !workspace.IsDetaching && workspace.StatusTaskButton.IsVisible)
+                return workspace;
+        }
+
+        return ResolveDefaultTaskHostWorkspace();
+    }
+
+    private ExplorerWorkspaceView? ResolveDefaultTaskHostWorkspace()
+    {
+        if (ActiveWorkspace is { IsVisible: true, IsDetaching: false } active
+            && active.Tab?.FileList.IsSettingsPage != true)
+            return active;
+
         ExplorerWorkspaceView? best = null;
         var bestBottom = -1;
         var bestRight = -1;
         foreach (var workspace in _workspaceViews.Values)
         {
             if (!workspace.IsVisible || workspace.IsDetaching) continue;
+            if (workspace.Tab?.FileList.IsSettingsPage == true) continue;
             var bottom = Grid.GetRow(workspace) + Grid.GetRowSpan(workspace);
             var right = Grid.GetColumn(workspace) + Grid.GetColumnSpan(workspace);
             if (best == null || bottom > bestBottom || (bottom == bestBottom && right > bestRight))
@@ -1107,26 +1137,155 @@ public partial class MainWindow : AppWindow
         return best ?? ActiveWorkspace;
     }
 
+    private static ExplorerWorkspaceView? ResolveTaskWorkspace(
+        BackgroundTaskInfo task,
+        IReadOnlyList<ExplorerWorkspaceView> visibleWorkspaces,
+        ExplorerWorkspaceView? fallback)
+    {
+        if (visibleWorkspaces.Count == 0) return fallback;
+        if (visibleWorkspaces.Count == 1) return visibleWorkspaces[0];
+
+        if (task.OriginId is { } originId)
+        {
+            foreach (var workspace in visibleWorkspaces)
+            {
+                if (workspace.Tab?.FileList is { IsSettingsPage: false } fileList
+                    && fileList.TaskOriginId == originId)
+                    return workspace;
+            }
+        }
+
+        if (task.Request is { } request)
+        {
+            if (MatchWorkspaceByDirectory(visibleWorkspaces, request.Destination) is { } destinationMatch)
+                return destinationMatch;
+
+            foreach (var source in request.Sources)
+            {
+                if (MatchWorkspaceByDirectory(visibleWorkspaces, GetParentDirectoryPath(source)) is { } sourceMatch)
+                    return sourceMatch;
+            }
+        }
+
+        return fallback;
+    }
+
+    private static ExplorerWorkspaceView? MatchWorkspaceByDirectory(
+        IReadOnlyList<ExplorerWorkspaceView> workspaces, string? directory)
+    {
+        if (string.IsNullOrWhiteSpace(directory)) return null;
+        var normalized = NormalizeWorkspacePath(directory);
+        if (string.IsNullOrEmpty(normalized)) return null;
+
+        ExplorerWorkspaceView? match = null;
+        foreach (var workspace in workspaces)
+        {
+            if (workspace.Tab?.FileList is not { IsSettingsPage: false } fileList) continue;
+            if (!string.Equals(NormalizeWorkspacePath(fileList.CurrentPath), normalized, StringComparison.Ordinal))
+                continue;
+            if (match != null) return null;
+            match = workspace;
+        }
+        return match;
+    }
+
+    private static string? GetParentDirectoryPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        var trimmed = path.TrimEnd('/', '\\');
+        if (string.IsNullOrEmpty(trimmed)) return null;
+        return Path.GetDirectoryName(trimmed);
+    }
+
+    private static string NormalizeWorkspacePath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return string.Empty;
+        var trimmed = path.TrimEnd('/', '\\');
+        return trimmed.Length == 0 && (path.StartsWith('/') || path.StartsWith('\\')) ? "/" : trimmed;
+    }
+
     private void UpdateTaskButton(IReadOnlyList<BackgroundTaskInfo>? tasks = null)
     {
-        var summary = TaskProgressSummary.FromTasks(tasks ?? _taskManager.PanelTasks);
-        var description = Services.Impl.TaskProgressText.Format(summary);
-        var host = ResolveTaskHostWorkspace();
-        var panelOpen = _taskPanelMotion?.TargetOpen ?? TaskOverlayPanel.IsVisible;
+        var panelTasks = tasks ?? _taskManager.PanelTasks;
+        var visibleWorkspaces = new List<ExplorerWorkspaceView>(_workspaceViews.Count);
         foreach (var workspace in _workspaceViews.Values)
-            workspace.UpdateTaskSummary(summary, description, ReferenceEquals(workspace, host), panelOpen);
+        {
+            if (workspace.IsVisible && !workspace.IsDetaching)
+                visibleWorkspaces.Add(workspace);
+        }
+
+        var fallback = ResolveDefaultTaskHostWorkspace();
+        var grouped = new Dictionary<ExplorerWorkspaceView, List<BackgroundTaskInfo>>();
+        foreach (var task in panelTasks)
+        {
+            var host = ResolveTaskWorkspace(task, visibleWorkspaces, fallback);
+            if (host == null) continue;
+            if (!grouped.TryGetValue(host, out var list))
+            {
+                list = [];
+                grouped[host] = list;
+            }
+            list.Add(task);
+        }
+
+        var panelOpen = _taskPanelMotion?.TargetOpen ?? TaskOverlayPanel.IsVisible;
+        if (_taskPanelAnchorWorkspace != null
+            && (!visibleWorkspaces.Contains(_taskPanelAnchorWorkspace) || !grouped.ContainsKey(_taskPanelAnchorWorkspace)))
+        {
+            _taskPanelAnchorWorkspace = ActiveWorkspace != null && grouped.ContainsKey(ActiveWorkspace)
+                ? ActiveWorkspace
+                : grouped.Keys.FirstOrDefault();
+        }
+
+        var activeAnchor = _taskPanelAnchorWorkspace
+            ?? (ActiveWorkspace != null && grouped.ContainsKey(ActiveWorkspace)
+                ? ActiveWorkspace
+                : grouped.Keys.FirstOrDefault());
+
+        foreach (var workspace in _workspaceViews.Values)
+        {
+            if (grouped.TryGetValue(workspace, out var paneTasks))
+            {
+                var summary = TaskProgressSummary.FromTasks(paneTasks);
+                var description = Services.Impl.TaskProgressText.Format(summary);
+                var isAnchor = panelOpen && ReferenceEquals(workspace, activeAnchor);
+                workspace.UpdateTaskSummary(summary, description, isHost: true, panelOpen: isAnchor);
+            }
+            else
+            {
+                workspace.UpdateTaskSummary(EmptyTaskSummary, string.Empty, isHost: false, panelOpen: false);
+            }
+        }
+
+        if (panelOpen)
+            UpdateTaskPanelPlacement();
     }
 
     // ──────────────────────────────────────────────
     //  Task Overlay Panel
     // ──────────────────────────────────────────────
 
-    private void ToggleTaskPanel(object? sender, RoutedEventArgs e) => ToggleTaskPanel();
+    private void OnWorkspaceTaskPanelRequested(ExplorerWorkspaceView sourceWorkspace)
+        => ToggleTaskPanel(sourceWorkspace);
 
-    private void ToggleTaskPanel()
+    private void ToggleTaskPanel(object? sender, RoutedEventArgs e) => ToggleTaskPanel(null);
+
+    private void ToggleTaskPanel(ExplorerWorkspaceView? sourceWorkspace = null)
     {
-        var targetOpen = !(_taskPanelMotion?.TargetOpen ?? TaskOverlayPanel.IsVisible);
-        _ = SlideTaskPanelAsync(show: targetOpen);
+        var isOpen = _taskPanelMotion?.TargetOpen ?? TaskOverlayPanel.IsVisible;
+        if (isOpen && sourceWorkspace != null && _taskPanelAnchorWorkspace != null
+            && !ReferenceEquals(sourceWorkspace, _taskPanelAnchorWorkspace))
+        {
+            _taskPanelAnchorWorkspace = sourceWorkspace;
+            UpdateTaskPanelPlacement();
+            UpdateTaskButton();
+            return;
+        }
+
+        if (!isOpen)
+            _taskPanelAnchorWorkspace = sourceWorkspace ?? ResolveTaskHostWorkspace();
+
+        _ = SlideTaskPanelAsync(show: !isOpen);
     }
 
     private void CloseTaskPanel(object? sender, RoutedEventArgs e)
@@ -1189,6 +1348,47 @@ public partial class MainWindow : AppWindow
     private void UpdateTaskPanelWidth()
     {
         TaskOverlayPanel.Width = Math.Min(TaskPanelMaxWidth, Math.Max(280, Bounds.Width - 32));
+        UpdateTaskPanelPlacement();
+    }
+
+    private void UpdateTaskPanelPlacement()
+    {
+        var defaultMargin = new Thickness(0, 0, 6, 34);
+        if (_vm?.IsMultiPane != true)
+        {
+            TaskOverlayPanel.Margin = defaultMargin;
+            return;
+        }
+
+        var anchor = _taskPanelAnchorWorkspace is { IsVisible: true, IsDetaching: false } preferred
+            && preferred.StatusTaskButton.IsVisible
+            ? preferred
+            : ResolveTaskHostWorkspace();
+        if (anchor == null || TaskOverlayPanel.Parent is not Control container
+            || container.Bounds.Width <= 0 || container.Bounds.Height <= 0)
+        {
+            TaskOverlayPanel.Margin = defaultMargin;
+            return;
+        }
+
+        Control anchorControl = anchor.StatusTaskButton.IsVisible && anchor.StatusTaskButton.Bounds.Width > 0
+            ? anchor.StatusTaskButton
+            : anchor;
+        var anchorPoint = ReferenceEquals(anchorControl, anchor)
+            ? new Point(anchor.Bounds.Width - 10, anchor.Bounds.Height - 30)
+            : new Point(anchorControl.Bounds.Width, 0);
+        if (anchorControl.TranslatePoint(anchorPoint, container) is not { } position)
+        {
+            TaskOverlayPanel.Margin = defaultMargin;
+            return;
+        }
+
+        var panelWidth = double.IsNaN(TaskOverlayPanel.Width) ? TaskPanelMaxWidth : TaskOverlayPanel.Width;
+        var maxRight = Math.Max(6, container.Bounds.Width - panelWidth - 6);
+        var right = Math.Clamp(container.Bounds.Width - position.X - 10, 6, maxRight);
+        var maxBottom = Math.Max(34, container.Bounds.Height - 120);
+        var bottom = Math.Clamp(container.Bounds.Height - position.Y - 4, 34, maxBottom);
+        TaskOverlayPanel.Margin = new Thickness(0, 0, right, bottom);
     }
 
     private void ClearAllPanelTasks(object? sender, RoutedEventArgs e)
@@ -1233,7 +1433,10 @@ public partial class MainWindow : AppWindow
         {
             var fileList = scope.ServiceProvider.GetRequiredService<FileListViewModel>();
             if (navigate && loadDirectory && sourcePath is VirtualPath.Disks or VirtualPath.Settings)
+            {
+                fileList.PrepareInitialDirectoryView();
                 await fileList.NavigateToAsync(sourcePath);
+            }
             if (navigate && !string.IsNullOrWhiteSpace(sourcePath) && Path.IsPathFullyQualified(sourcePath))
                 fileList.PrepareInitialDirectoryView();
             if (navigate && !loadDirectory)
@@ -1481,7 +1684,7 @@ public partial class MainWindow : AppWindow
                 workspace = new ExplorerWorkspaceView(App.Services.GetRequiredService<ISettingsService>())
                     { DataContext = tab, IsVisible = false };
                 workspace.WorkspaceActivated += OnWorkspaceActivated;
-                workspace.TaskPanelRequested += ToggleTaskPanel;
+                workspace.TaskPanelRequested += OnWorkspaceTaskPanelRequested;
                 _workspaceViews.Add(tab, workspace);
                 _workspaceRecency.AddLast(tab);
                 PaneLayoutRoot.Children.Add(workspace);
@@ -1574,7 +1777,9 @@ public partial class MainWindow : AppWindow
         PaneLayoutRoot.Children.Remove(workspace);
         releaseNative?.Invoke();
         workspace.WorkspaceActivated -= OnWorkspaceActivated;
-        workspace.TaskPanelRequested -= ToggleTaskPanel;
+        workspace.TaskPanelRequested -= OnWorkspaceTaskPanelRequested;
+        if (ReferenceEquals(_taskPanelAnchorWorkspace, workspace))
+            _taskPanelAnchorWorkspace = null;
         var task = DetachWorkspaceCoreAsync(workspace, reason);
         _workspaceDetachTasks.Add(workspace, task);
         _ = RemoveDetachTaskWhenCompleteAsync(workspace, task);

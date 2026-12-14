@@ -189,6 +189,7 @@ public partial class NavigationViewModel : ObservableObject, IMemoryDiagnosticSo
         // Record history for back/forward navigation
         if (!_isNavigatingHistory)
         {
+            RecordInitialHomeIfNeeded();
             // Trim forward history when navigating to a new path
             PushHistoryEntry(CreatePathHistoryEntry(path));
         }
@@ -244,6 +245,10 @@ public partial class NavigationViewModel : ObservableObject, IMemoryDiagnosticSo
     [RelayCommand]
     public void GoHome()
     {
+        var shouldRecordHistory = !_isNavigatingHistory
+            && CurrentHistoryEntry?.IsHomePage != true
+            && (!IsHomePage || _historyStack.Count > 0);
+
         SetWatchedDirectory(null);
         IsArchiveView = false;
         IsAiView = false;
@@ -258,6 +263,15 @@ public partial class NavigationViewModel : ObservableObject, IMemoryDiagnosticSo
         IsHomePage = true;
         CurrentPath = "";
         Breadcrumbs.Clear();
+
+        if (shouldRecordHistory)
+            PushHistoryEntry(CreateHomeHistoryEntry());
+    }
+
+    internal void RecordInitialHomeIfNeeded()
+    {
+        if (!_isNavigatingHistory && _historyStack.Count == 0 && IsHomePage)
+            PushHistoryEntry(CreateHomeHistoryEntry());
     }
 
     public void UpdateHistoryForSentinelPath(string sentinelPath)
@@ -283,6 +297,9 @@ public partial class NavigationViewModel : ObservableObject, IMemoryDiagnosticSo
             NotifyHistoryChanged();
             return;
         }
+
+        if (_historyStack.Count == 0 && wasHomePageBeforeSearch)
+            PushHistoryEntry(CreateHomeHistoryEntry());
 
         var entry = new NavigationHistoryEntry
         {
@@ -362,6 +379,9 @@ public partial class NavigationViewModel : ObservableObject, IMemoryDiagnosticSo
 
     private static NavigationHistoryEntry CreatePathHistoryEntry(string path)
         => new() { Path = path };
+
+    private static NavigationHistoryEntry CreateHomeHistoryEntry()
+        => new() { Path = string.Empty, IsHomePage = true };
 
     private void PushHistoryEntry(NavigationHistoryEntry entry)
     {

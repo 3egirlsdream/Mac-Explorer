@@ -22,6 +22,8 @@ public partial class FileListViewModel
         {
             _sortFilter.ViewMode = ViewMode.List;
             _sortFilter.GroupField = GroupField.None;
+            _gridLayoutStyle = Models.GridLayoutStyle.Standard;
+            _gridDensity = Models.GridDensity.UltraCompact;
             _columnLayoutService.Restore(
                 [FileListColumnLayoutService.Defaults.Name, FileListColumnLayoutService.Defaults.Modified,
                  FileListColumnLayoutService.Defaults.Size, FileListColumnLayoutService.Defaults.Type],
@@ -41,7 +43,9 @@ public partial class FileListViewModel
         var widths = _columnLayoutService.PreferredWidths;
         return new(SortField, SortAscending, SortPriority, ColumnFilters,
             [widths.Name, widths.Modified, widths.Size, widths.Type], IsPreviewPaneVisible, IsMetadataPanelVisible, IsInfoPanelVisible,
-            _columnLayoutService.HiddenColumns, _columnLayoutService.ResizedColumnsOverride, ViewMode, GroupField);
+            _columnLayoutService.HiddenColumns, _columnLayoutService.ResizedColumnsOverride, ViewMode, GroupField,
+            GridLayoutStyle == Models.GridLayoutStyle.Standard ? null : GridLayoutStyle,
+            GridLayoutStyle == Models.GridLayoutStyle.Standard && GridDensity == Models.GridDensity.UltraCompact ? null : GridDensity);
     }
     internal FolderTabViewState CaptureTabViewState()
     {
@@ -106,6 +110,8 @@ public partial class FileListViewModel
     private void ApplyDirectoryPreferences(DirectoryPreferences state, FolderTabViewState? viewState = null, bool preserveLegacyView = false)
     {
         var previousViewMode = ViewMode;
+        var previousGridLayoutStyle = GridLayoutStyle;
+        var previousGridDensity = GridDensity;
         var suppressPersistence = _sortFilter.SuppressSettingsPersistence;
         _sortFilter.SuppressSettingsPersistence = true;
         _restoringDirectoryPreferences = true;
@@ -135,6 +141,10 @@ public partial class FileListViewModel
             if (Enum.IsDefined(state.Sort)) _sortFilter.SortField = state.Sort;
             _sortFilter.SortAscending = state.Ascending;
             if (Enum.IsDefined(state.Priority)) _sortFilter.SortPriority = state.Priority;
+            var targetGridLayout = state.GridLayoutStyle ?? _directoryDefaults?.GridLayoutStyle ?? Models.GridLayoutStyle.Standard;
+            _gridLayoutStyle = Enum.IsDefined(targetGridLayout) ? targetGridLayout : Models.GridLayoutStyle.Standard;
+            var targetGridDensity = state.GridDensity ?? _directoryDefaults?.GridDensity ?? Models.GridDensity.UltraCompact;
+            _gridDensity = Enum.IsDefined(targetGridDensity) ? targetGridDensity : Models.GridDensity.UltraCompact;
             _sortFilter.ColumnFilters = state.Filters ?? Models.FileListFilterState.Empty;
             _columnLayoutService.Restore(state.Columns ?? _directoryDefaults?.Columns ?? [], state.HiddenColumns, state.ResizedColumns);
             IsPreviewPaneVisible = state.PreviewPane; IsMetadataPanelVisible = state.MetadataPanel; IsInfoPanelVisible = state.InfoPanel;
@@ -145,6 +155,8 @@ public partial class FileListViewModel
             _restoringDirectoryPreferences = false;
             _sortFilter.SuppressSettingsPersistence = suppressPersistence;
         }
+        if (GridLayoutStyle != previousGridLayoutStyle) OnPropertyChanged(nameof(GridLayoutStyle));
+        if (GridDensity != previousGridDensity) OnPropertyChanged(nameof(GridDensity));
         if (ViewMode != previousViewMode)
         {
             OnTreeModeChanged();

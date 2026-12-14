@@ -395,6 +395,59 @@ public sealed class AppUpdateTests
         finally { dialog.Close(); Avalonia.Application.Current!.Styles.Remove(theme); }
     }
 
+    [AvaloniaFact]
+    [Trait("Kind", "UI")]
+    [Trait("Area", "Git")]
+    public void VersionControlGitSidebarToggleUpdatesSettingAndSidebarVisibility()
+    {
+        var settings = new ShortcutMemorySettings();
+        using var services = new SettingsTestServices(settings);
+        using var language = new LocalizationService(settings, () => AppLanguage.ChineseSimplified);
+        using var vm = GitSidebarViewModelHelper.Create(settings, language);
+        var sidebar = new FinderSidebarView { DataContext = vm };
+        var sidebarWindow = new Window { Content = sidebar, Width = 280, Height = 600 };
+        var gitItem = sidebar.FindControl<Border>("GitWorkspaceItem")!;
+        var initialCount = vm.VisibleSidebarLocationsCount;
+
+        var dialog = new SettingsDialog(new DefaultAppServiceStub(), settings, new ThemeServiceStub(),
+            new TypographyServiceStub(), new OpenWithAppServiceStub(), new FailingUpdateService(),
+            localizationService: language, checkGitAvailability: () => Task.FromResult<string?>("2.50.1"))
+            { DataContext = vm, Width = 780, Height = 540 };
+        var theme = new Avalonia.Themes.Fluent.FluentTheme();
+        Avalonia.Application.Current!.Styles.Insert(0, theme);
+        sidebarWindow.Show();
+        dialog.Show();
+        try
+        {
+            SelectPage(dialog, "integrations");
+            var toggle = dialog.FindControl<ToggleSwitch>("ShowSidebarGitWorkspaceToggle")!;
+            Assert.True(toggle.IsChecked);
+            Assert.True(vm.ShowSidebarGitWorkspace);
+            Assert.True(gitItem.IsVisible);
+
+            toggle.IsChecked = false;
+            Dispatcher.UIThread.RunJobs();
+            Assert.False(settings.Get("sidebar_show_git_workspace", true));
+            Assert.False(vm.ShowSidebarGitWorkspace);
+            Assert.Equal(initialCount - 1, vm.VisibleSidebarLocationsCount);
+            Assert.False(gitItem.IsVisible);
+
+            toggle.IsChecked = true;
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(settings.Get("sidebar_show_git_workspace", false));
+            Assert.True(vm.ShowSidebarGitWorkspace);
+            Assert.Equal(initialCount, vm.VisibleSidebarLocationsCount);
+            Assert.True(gitItem.IsVisible);
+        }
+        finally { dialog.Close(); sidebarWindow.Close(); Avalonia.Application.Current!.Styles.Remove(theme); }
+    }
+
+    private sealed class GitSidebarViewModelHelper : FileListViewModelTestBase
+    {
+        public static ViewModels.FileListViewModel Create(ISettingsService settings, ILocalizationService language)
+            => CreateViewModel(new FakeFileService(Path.GetTempPath()), settingsService: settings);
+    }
+
     [AvaloniaTheory(Explicit = true)]
     [InlineData(false)]
     [InlineData(true)]

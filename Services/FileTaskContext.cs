@@ -4,6 +4,31 @@ using MacExplorer.Models;
 
 namespace MacExplorer.Services;
 
+internal static class FileTaskOrigin
+{
+    private static readonly AsyncLocal<Guid?> Ambient = new();
+    internal static Guid? Current => Ambient.Value;
+
+    internal static IDisposable Enter(Guid? originId)
+    {
+        if (originId == null) return NoOpScope.Instance;
+        var previous = Ambient.Value;
+        Ambient.Value = originId;
+        return new Scope(previous);
+    }
+
+    private sealed class Scope(Guid? previous) : IDisposable
+    {
+        public void Dispose() => Ambient.Value = previous;
+    }
+
+    private sealed class NoOpScope : IDisposable
+    {
+        internal static readonly NoOpScope Instance = new();
+        public void Dispose() { }
+    }
+}
+
 /// <summary>Execution state belongs to the application process, independently of a view or tab.</summary>
 public sealed class FileTaskContext
 {

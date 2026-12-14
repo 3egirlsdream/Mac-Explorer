@@ -87,7 +87,7 @@ feat: 优化文件夹恢复
 
 - 同名冲突、编辑同步、正文命中和 Git 差异弹窗直接继承 `DialogWindow`，复用 `WindowTitleBar`、全局 `AppButton` / `AppSplitButton` 与 `SettingsStyles.axaml`，不增加中间弹窗基类。冲突和编辑同步保留紧凑分组、滚动正文与固定底部操作；按钮区按按钮自然宽度与间距独立换行，不复用正文分栏断点，恢复宽窗口时重新测量自然宽度；正文命中和 Git 差异由预览填满正文区域，不限制预览的固定高度，滚动由预览控件处理。正文命中使用 `ContentMatchDialog` / `DocumentPreviewHost` 的整页预览，沿用原搜索入口，不追加右侧命中片段面板，也不自动展开信息面板；信息面板保持原有单选展示，多选时回到选择提示。Git 差异复用双栏 Diff 预览。
 - 显示独立标题的弹窗由 `WindowTitleBar` 统一在底部绘制 1px `DialogDividerBrush` 细线，标题和内容更新时同步显隐；主窗口页签通过 `ShowTitleBarDivider=False` 保留原衔接。编辑同步使用居中标题、全局 `dialog-status-*` 状态图标与单层文件信息分组；本地副本通过 `Button.dialog-location` 定位，长路径按段省略，技术错误可选择复制；底部仅保留处理操作，窄窗口按操作实际宽度自动纵排，多文件通过全局 `AppComboBox` 切换。重试仅禁用当前文件的重复请求，停止、定位及其他会话继续可用。
-- 目录偏好按规范化目录路径独立保存视图模式（网格／列表／树形／分栏／画廊）、分组、排序、筛选、列宽、列可见性和面板状态，未打开过的目录回退默认设置（列表视图、无分组、全列默认宽度），不覆盖全局设置；工作组和会话通过可选 `ViewStates` 保存每个页签的视图、分组及目录偏好，同路径页签也独立恢复，包含未显示的组内页签，不反写全局或目录偏好；旧 `Preferences` 快照继续兼容，预设仅在显式保存时更新。
+- 目录偏好按规范化目录路径独立保存视图模式（网格／列表／树形／分栏／画廊）、网格布局方式（标准／紧凑网格／瀑布流）与紧凑程度（极紧凑／紧凑／舒适）、分组、排序、筛选、列宽、列可见性和面板状态，未打开过的目录回退默认设置（列表视图、标准网格、无分组、全列默认宽度），不覆盖全局设置；工作组和会话通过可选 `ViewStates` 保存每个页签的视图、分组及目录偏好，同路径页签也独立恢复，包含未显示的组内页签，不反写全局或目录偏好；旧 `Preferences` 快照继续兼容，预设仅在显式保存时更新。
 
 - 全局 `CheckBox` 使用 16px 无边框圆角色块，`RadioButton`、`Slider`、`ListBoxItem`、`TabItem` 及普通 `ToggleSwitch` 通过 `ThemeTokens.axaml` 与 `ComponentStyles.axaml` 统一浅深色悬停／按下／选中色阶，避免 Fluent 默认色穿透；文本／搜索／数字输入复用 `ComponentStyles.axaml`，无边框和聚焦描边，蓝色 2px 输入光标由 `InputCaret` 统一绘制。
 - 输入框内部不单独绘制悬停或点击背景；搜索／地址输入保持透明，首页与文件列表搜索框的外层背景在悬停、点击和聚焦时均保持不变。
@@ -201,7 +201,7 @@ feat: 优化文件夹恢复
 - 普通文件夹与照片封面统一通过 `SvgIconCache.RenderFolderPng` 使用 macOS 系统蓝色文件夹底图；照片封面仅叠加预览，不另画文件夹或口袋遮挡。原生图标不可用时共用蓝色 Fluent 文件夹回退，不恢复旧黄色图标。
 
 - 图标视图通过状态栏右下角的 Fluent Resize 按钮打开缩略图大小弹层，也可用 Ctrl＋滚轮切换 32／56／96／128pt 与画廊档；网格复用 `FastFileList` 几何、屏幕倍率分档和位图缓存。画廊样式集中在 `Assets/GalleryStyles.axaml`，采用对称圆角展台 `gallery-stage`、可拖拽调高胶片条（`84–168px`）、文件夹 2×2 拼贴卡及边缘渐隐；画廊与空格超级预览共用 `GalleryImageCanvas`（柔和投影、90° 旋转、透明图自动棋盘格）和统一悬浮玻璃操作栏 `PreviewActionBar`（含 `FluentIcon` 24×24 等比图标、`gallery-bar-btn`、快捷标签与更多弹层），信息面板展开时自动收起重复名称并平衡右边距；视频在画廊默认显示静态缩略图并支持按需就地播放，随选择取消过期任务，页签隐藏时释放预览资源。
-- 缩略图大小弹层复用 `context-submenu-surface` 与全局 `Slider.compact-slider`，使用 24pt 胶囊轨道、蓝色进度、灰色底轨、五个圆点和 28pt 白色圆形滑块；蓝色进度绘制到滑块中心下方。刻度上方显示对应尺寸或画廊名称；拖动时滑块与进度连续跟随指针，松手时吸附到最近的刻度并应用，点击刻度和方向键也可切换，点外部或 Escape 收起。
+- 状态栏网格显示选项入口使用 Fluent `Options` 图标，弹层复用 `context-submenu-surface`、`popup-section-label` / `popup-value-pill` 与固定高度分组（防止切换布局时控件位移）：上方依次为 `Border.segmented-control` + `Button.segment-btn` 的「布局方式」（标准／紧凑网格／瀑布流）与「紧凑程度」（极紧凑 0px／紧凑 4px／舒适 8px，标准模式下常驻占位并置灰禁用），下方紧贴状态栏入口放置全局 `Slider.compact-slider.continuous`（`CompactContinuousSliderTheme`，24pt 圆角胶囊轨、蓝色进度与 28pt 白色圆滑块，连续范围 `32–280 pt`、默认 `56 pt`，配 `-`/`+` 微调按钮与 `Ctrl + 滚轮` 缩放）。紧凑网格与等高瀑布流由 `FastFileList` + `FastFileListLayout` 统一虚拟化绘制，支持原生 Morph 过渡与文件夹 Portfolio 3D 悬停展开，缩略图采用 8 并发队列与 33ms 合并重绘，瀑布流通过 `ImageHeaderReader` 并发读取文件头宽高比平滑重排。
 - 缩略图刻度和状态栏文字共用 `FontFamilyUi`、`FontSizeCaption` 与 `LineHeightCaption`，统一中英文排版；状态栏的文字、状态圆点和按钮沿同一中心线垂直居中。
 
 - 后台任务入口复用全局 `AnimatedProgressRing`（16px、2px 线宽，与相邻工具栏图标协调）：圆弧表示未结束任务的等权平均进度，蓝青渐变在渲染线程流动；包含不确定进度时改用短弧，暂停／隐藏／最小化／关闭时停止持续动画。状态颜色复用主题资源，中心留空，四语提示与无障碍名称同步进度及异常状态。任务开始、进度更新或完成不自动展开面板，点击入口才切换面板；手动展开后保持显示，直至用户关闭。

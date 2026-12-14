@@ -73,7 +73,8 @@ public sealed class BackgroundTaskManager : IBackgroundTaskManager, IIdleMemoryC
         if (FileTaskContext.Current is { } parent) return await execute(parent);
         cancellationToken.ThrowIfCancellationRequested();
         var info = new BackgroundTaskInfo { Kind = request.Kind, Label = request.Label,
-            State = BackgroundTaskState.Waiting, IsQueuedFileTask = true, Request = request, CanRetry = request.AllowRetry, TotalItems = request.Sources.Count };
+            State = BackgroundTaskState.Waiting, IsQueuedFileTask = true, Request = request,
+            OriginId = request.OriginId ?? FileTaskOrigin.Current, CanRetry = request.AllowRetry, TotalItems = request.Sources.Count };
         Entry? entry = null;
         var context = new FileTaskContext(info, () => PauseAtCheckpointAsync(entry!), RaiseTasksChanged, features);
         entry = new Entry { Info = info, Request = request, Context = context,
@@ -289,8 +290,8 @@ public sealed class BackgroundTaskManager : IBackgroundTaskManager, IIdleMemoryC
     public BackgroundTaskInfo AddTask(string label, BackgroundTaskKind kind, Func<Task>? onCompleted = null, Func<Task>? retryAction = null)
     {
         if (FileTaskContext.Current is { } current) return current.Task;
-        var task = new BackgroundTaskInfo { Label = label, Kind = kind, OnCompleted = onCompleted,
-            RetryAction = retryAction, CanRetry = retryAction != null };
+        var task = new BackgroundTaskInfo { Label = label, Kind = kind, OriginId = FileTaskOrigin.Current,
+            OnCompleted = onCompleted, RetryAction = retryAction, CanRetry = retryAction != null };
         var replaced = _retryingLegacyTask.Value;
         lock (_lock)
         {

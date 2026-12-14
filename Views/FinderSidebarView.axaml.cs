@@ -393,7 +393,8 @@ public partial class FinderSidebarView : UserControl
 
     private async void OnSidebarItemPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (sender is Border border)
+        if (sender is Border border
+            && e.GetCurrentPoint(this).Properties.PointerUpdateKind == PointerUpdateKind.LeftButtonPressed)
             await NavigateSidebarItemAsync(border);
     }
 
@@ -727,7 +728,9 @@ public partial class FinderSidebarView : UserControl
 
     private async void OnVolumePressed(object? sender, PointerPressedEventArgs e)
     {
-        if (sender is not Border { Tag: VolumeInfo vol } || ViewModel == null) return;
+        if (sender is not Border { Tag: VolumeInfo vol }
+            || e.GetCurrentPoint(this).Properties.PointerUpdateKind != PointerUpdateKind.LeftButtonPressed
+            || ViewModel == null) return;
         await ViewModel.NavigateToCommand.ExecuteAsync(vol.Path);
         UpdateActiveStates();
     }

@@ -45,28 +45,20 @@ public sealed class FileGalleryTests : FileListViewModelTestBase
 
         Click(fixture.Window, buttonPoint);
         Assert.True(fixture.Popup.IsOpen);
-        Assert.Equal(new[] { "32 pt", "56 pt", "96 pt", "128 pt" },
-            fixture.Labels.Select(label => label.Text));
-        var firstLabelBaseline = fixture.Labels[0].TranslatePoint(default, fixture.Window)!.Value.Y + fixture.Labels[0].TextLayout.Baseline;
-        Assert.All(fixture.Labels, label =>
-        {
-            Assert.Equal(statusSummary.FontFamily, label.FontFamily);
-            Assert.Equal(statusSummary.LineHeight, label.LineHeight);
-            Assert.Equal(firstLabelBaseline, label.TranslatePoint(default, fixture.Window)!.Value.Y + label.TextLayout.Baseline, precision: 1);
-        });
-        Assert.True(fixture.Labels[1].Classes.Contains("active"));
+        Assert.Equal("56 pt", fixture.ValueLabel.Text);
+        Assert.Equal(statusSummary.FontFamily, fixture.ValueLabel.FontFamily);
         Assert.True(fixture.Slider.IsFocused);
 
         fixture.Window.KeyPress(Key.Right, RawInputModifiers.None, PhysicalKey.ArrowRight, null);
-        Assert.Equal(96, fixture.List.GridIconSize);
-        Assert.True(fixture.Labels[2].Classes.Contains("active"));
+        Assert.Equal(57, fixture.List.GridIconSize);
+        Assert.Equal("57 pt", fixture.ValueLabel.Text);
         ClickZoomButton(fixture);
         Assert.False(fixture.Popup.IsOpen);
 
         fixture.Window.MouseWheel(fixture.List.TranslatePoint(new Point(40, 40), fixture.Window)!.Value,
             new Vector(0, 1), RawInputModifiers.Control);
-        Assert.Equal(3, fixture.Slider.Value);
-        Assert.Equal(128, fixture.List.GridIconSize);
+        Assert.Equal(73, fixture.Slider.Value);
+        Assert.Equal(73, fixture.List.GridIconSize);
 
         fixture.Vm.SetViewMode(ViewMode.Gallery);
         Dispatcher.UIThread.RunJobs();
@@ -76,8 +68,8 @@ public sealed class FileGalleryTests : FileListViewModelTestBase
         fixture.Vm.SetViewMode(ViewMode.Grid);
         Dispatcher.UIThread.RunJobs();
         Assert.False(fixture.View.IsGalleryVisible);
-        Assert.Equal(3, fixture.Slider.Value);
-        Assert.Equal(128, fixture.List.GridIconSize);
+        Assert.Equal(73, fixture.Slider.Value);
+        Assert.Equal(73, fixture.List.GridIconSize);
 
         ClickZoomButton(fixture);
         Assert.True(fixture.Popup.IsOpen);
@@ -132,47 +124,64 @@ public sealed class FileGalleryTests : FileListViewModelTestBase
     }
 
     [AvaloniaFact(Explicit = true)]
-    public void ZoomSliderDragSnapsOnReleaseAndEscapeClosesPopupBeforeGallery()
+    public void ZoomSliderContinuousDragLayoutDensityAndEscapeWork()
     {
         using var fixture = CreateFixture(20);
-        fixture.Vm.SetThumbnailZoomLevel(2);
+        fixture.Vm.CommitGridThumbnailSize(96);
         Dispatcher.UIThread.RunJobs();
 
         var buttonPoint = CenterIn(fixture.Button, fixture.Window);
         ClickZoomButton(fixture);
         Assert.True(fixture.Popup.IsOpen);
 
+        Assert.Equal(FileThumbnailSizing.MinGridSize, fixture.Slider.Minimum);
+        Assert.Equal(FileThumbnailSizing.MaxGridSize, fixture.Slider.Maximum);
+        Assert.Equal(96, fixture.Slider.Value);
+        Assert.Equal("96 pt", fixture.ValueLabel.Text);
+        Assert.True(fixture.StandardButton.Classes.Contains("active"));
+        Assert.True(fixture.DensitySection.IsVisible);
+        Assert.False(fixture.DensitySection.IsEnabled);
+        var layoutBarYBefore = CenterIn(fixture.WaterfallButton, fixture.Window).Y;
+
         var thumb = fixture.Slider.FindDescendantOfType<Thumb>()!;
         var rail = fixture.Slider.GetVisualDescendants().OfType<Border>().Single(border => border.Name == "SliderRail");
         var fill = fixture.Slider.GetVisualDescendants().OfType<Border>().Single(border => border.Name == "SliderFill");
-        var stops = rail.GetVisualDescendants().OfType<Ellipse>().ToArray();
-        Assert.Equal(4, stops.Length);
-        foreach (var (label, stop) in fixture.Labels.Zip(stops))
-            Assert.Equal(CenterIn(label, fixture.Window).X, CenterIn(stop, fixture.Window).X, precision: 1);
         Assert.True(fixture.Window.TryFindResource("SliderFillBrush", fixture.Window.ActualThemeVariant, out var expectedFill));
         Assert.Equal(Assert.IsAssignableFrom<ISolidColorBrush>(expectedFill).Color,
             Assert.IsAssignableFrom<ISolidColorBrush>(fill.Background).Color);
         Assert.True(rail.TranslatePoint(new Point(0, rail.Bounds.Height), fixture.Window)!.Value.Y < buttonPoint.Y);
 
         var thumbPoint = CenterIn(thumb, fixture.Window);
-        var fillEnd = fill.TranslatePoint(new Point(fill.Bounds.Width, 0), fixture.Window)!.Value;
-        Assert.Equal(thumbPoint.X, fillEnd.X, precision: 1);
-
-        var lastStop = CenterIn(stops[3], fixture.Window);
-        var dragPoint = new Point(thumbPoint.X + (lastStop.X - thumbPoint.X) * 0.75, thumbPoint.Y);
+        var dragPoint = new Point(thumbPoint.X + 48, thumbPoint.Y);
         fixture.Window.MouseDown(thumbPoint, MouseButton.Left, RawInputModifiers.LeftMouseButton);
         fixture.Window.MouseMove(dragPoint, RawInputModifiers.LeftMouseButton);
         Dispatcher.UIThread.RunJobs();
-        Assert.InRange(fixture.Slider.Value, 2.74, 2.76);
-        Assert.Equal(dragPoint.X, fill.TranslatePoint(new Point(fill.Bounds.Width, 0), fixture.Window)!.Value.X, precision: 1);
-        Assert.True(fixture.Labels[3].Classes.Contains("active"));
-        Assert.Equal(2, fixture.Vm.ThumbnailZoomLevel);
-
+        Assert.True(fixture.Slider.Value > 96);
+        Assert.Equal((int)Math.Round(fixture.Slider.Value, MidpointRounding.AwayFromZero), fixture.Vm.GridThumbnailSize);
         fixture.Window.MouseUp(dragPoint, MouseButton.Left, RawInputModifiers.None);
         Dispatcher.UIThread.RunJobs();
-        Assert.Equal(FileThumbnailSizing.LargestGridLevel, fixture.Slider.Value);
-        Assert.Equal(rail.Bounds.Width, fill.Bounds.Width);
         Assert.True(fixture.Popup.IsOpen);
+
+        var beforeStep = fixture.Vm.GridThumbnailSize;
+        Click(fixture.Window, CenterIn(fixture.IncreaseButton, fixture.Window));
+        Assert.Equal(Math.Min(FileThumbnailSizing.MaxGridSize, beforeStep + FileThumbnailSizing.ZoomStep), fixture.Vm.GridThumbnailSize);
+
+        Click(fixture.Window, CenterIn(fixture.WaterfallButton, fixture.Window));
+        Assert.Equal(GridLayoutStyle.Waterfall, fixture.Vm.GridLayoutStyle);
+        Assert.Equal(GridLayoutStyle.Waterfall, fixture.List.GridLayoutStyle);
+        Assert.True(fixture.WaterfallButton.Classes.Contains("active"));
+        Assert.True(fixture.DensitySection.IsVisible);
+        Assert.True(fixture.DensitySection.IsEnabled);
+        Assert.Equal(layoutBarYBefore, CenterIn(fixture.WaterfallButton, fixture.Window).Y, precision: 1);
+
+        Click(fixture.Window, CenterIn(fixture.ComfortableDensityButton, fixture.Window));
+        Assert.Equal(GridDensity.Comfortable, fixture.Vm.GridDensity);
+        Assert.Equal(GridDensity.Comfortable, fixture.List.GridDensity);
+        Assert.True(fixture.ComfortableDensityButton.Classes.Contains("active"));
+
+        Click(fixture.Window, CenterIn(fixture.CompactLayoutButton, fixture.Window));
+        Assert.Equal(GridLayoutStyle.CompactGrid, fixture.Vm.GridLayoutStyle);
+        Assert.Equal(GridLayoutStyle.CompactGrid, fixture.List.GridLayoutStyle);
 
         fixture.Window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
         Assert.False(fixture.Popup.IsOpen);
@@ -184,9 +193,7 @@ public sealed class FileGalleryTests : FileListViewModelTestBase
         Assert.False(fixture.View.IsGalleryVisible);
 
         Click(fixture.Window, buttonPoint);
-        Click(fixture.Window, CenterIn(stops[0], fixture.Window));
-        Assert.Equal(32, fixture.List.GridIconSize);
-        Assert.True(fixture.Labels[0].Classes.Contains("active"));
+        Assert.True(fixture.Popup.IsOpen);
         Click(fixture.Window, fixture.List.TranslatePoint(new Point(40, 40), fixture.Window)!.Value);
         Assert.False(fixture.Popup.IsOpen);
     }
@@ -463,7 +470,16 @@ public sealed class FileGalleryTests : FileListViewModelTestBase
         public Slider Slider => workspace.FindControl<Slider>("ThumbnailZoomSlider")!;
         public Button Button => workspace.FindControl<Button>("ThumbnailZoomButton")!;
         public Popup Popup => workspace.FindControl<Popup>("ThumbnailZoomPopup")!;
-        public TextBlock[] Labels => workspace.FindControl<UniformGrid>("ThumbnailZoomLabels")!.Children.Cast<TextBlock>().ToArray();
+        public TextBlock ValueLabel => workspace.FindControl<TextBlock>("ThumbnailZoomValueLabel")!;
+        public Button DecreaseButton => workspace.FindControl<Button>("ThumbnailZoomDecreaseButton")!;
+        public Button IncreaseButton => workspace.FindControl<Button>("ThumbnailZoomIncreaseButton")!;
+        public Button StandardButton => workspace.FindControl<Button>("GridLayoutStandardButton")!;
+        public Button CompactLayoutButton => workspace.FindControl<Button>("GridLayoutCompactButton")!;
+        public Button WaterfallButton => workspace.FindControl<Button>("GridLayoutWaterfallButton")!;
+        public StackPanel DensitySection => workspace.FindControl<StackPanel>("GridDensitySection")!;
+        public Button UltraCompactDensityButton => workspace.FindControl<Button>("GridDensityUltraCompactButton")!;
+        public Button CompactDensityButton => workspace.FindControl<Button>("GridDensityCompactButton")!;
+        public Button ComfortableDensityButton => workspace.FindControl<Button>("GridDensityComfortableButton")!;
         public Window Window => window;
         public FileSystemEntry[] Rows => rows;
 

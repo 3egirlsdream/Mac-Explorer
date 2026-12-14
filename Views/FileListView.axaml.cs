@@ -324,7 +324,11 @@ public partial class FileListView : UserControl
                 ApplyListColumnWidths();
             }
         }
-        if (e.PropertyName == nameof(FileListViewModel.ThumbnailZoomLevel)) ApplyThumbnailZoom();
+        if (e.PropertyName is nameof(FileListViewModel.GridThumbnailSize)
+            or nameof(FileListViewModel.ThumbnailZoomLevel)
+            or nameof(FileListViewModel.GridLayoutStyle)
+            or nameof(FileListViewModel.GridDensity))
+            ApplyThumbnailZoom();
         if (e.PropertyName == nameof(FileListViewModel.IsContextMenuVisible) && ViewModel?.IsContextMenuVisible == false)
             DismissContextMenu();
 

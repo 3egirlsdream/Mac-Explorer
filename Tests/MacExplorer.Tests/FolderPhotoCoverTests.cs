@@ -202,6 +202,50 @@ public sealed class FolderPhotoCoverTests : IDisposable
 
     [Fact]
     [Trait("Kind", "Unit")]
+    public void PortfolioRestingIconAlignsTopAndBottomWithFileIcon()
+    {
+        const int size = 192;
+        using var fileIcon = SKBitmap.Decode(SvgIconCache.RenderFileIconPng("file-code", ".diff", size));
+        var fileBounds = OpaqueBounds(fileIcon, 200);
+
+        using var cardBitmap = new SKBitmap(64, 64);
+        cardBitmap.Erase(new SKColor(28, 36, 56));
+        using var cardImage = SKImage.FromBitmap(cardBitmap);
+        var cards = new[]
+        {
+            new FrostedFolderCard { Image = cardImage },
+            new FrostedFolderCard { Image = cardImage },
+            new FrostedFolderCard { Image = cardImage }
+        };
+        using var rest = SKBitmap.Decode(FrostedFolderControl.RenderIconPng(size, cards));
+        var restBounds = OpaqueBounds(rest, 200);
+
+        // Resting folder matches the file icon's 28/32 vertical top/bottom edges and stays centred.
+        Assert.InRange(Math.Abs(restBounds.Top - fileBounds.Top), 0, 3);
+        Assert.InRange(Math.Abs(restBounds.Bottom - fileBounds.Bottom), 0, 3);
+        Assert.InRange(Math.Abs(restBounds.Height - fileBounds.Height), 0, 4);
+        Assert.InRange(Math.Abs(restBounds.MidX - size / 2f), 0, 3);
+        Assert.InRange(Math.Abs(restBounds.MidY - size / 2f), 0, 3);
+
+        static SKRectI OpaqueBounds(SKBitmap bitmap, byte minAlpha)
+        {
+            var minX = bitmap.Width; var minY = bitmap.Height;
+            var maxX = -1; var maxY = -1;
+            for (var y = 0; y < bitmap.Height; y++)
+            for (var x = 0; x < bitmap.Width; x++)
+            {
+                if (bitmap.GetPixel(x, y).Alpha < minAlpha) continue;
+                if (x < minX) minX = x;
+                if (y < minY) minY = y;
+                if (x > maxX) maxX = x;
+                if (y > maxY) maxY = y;
+            }
+            return new SKRectI(minX, minY, maxX + 1, maxY + 1);
+        }
+    }
+
+    [Fact]
+    [Trait("Kind", "Unit")]
     public void SelectsOnlyFirstThreeDirectImagesByFileName()
     {
         var folder = Path.Combine(_root, "Album");

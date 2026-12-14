@@ -218,4 +218,116 @@ public sealed class FastFileListLayoutTests
         finally { images.Clear(); }
     }
 
+    [Theory]
+    [Trait("Kind", "Unit")]
+    [InlineData(GridDensity.UltraCompact, 0)]
+    [InlineData(GridDensity.Compact, 4)]
+    [InlineData(GridDensity.Comfortable, 8)]
+    public void CompactGridLayoutAppliesDensityGapsAndFillsInnerWidth(GridDensity density, double expectedGap)
+    {
+        var layout = new FastFileListLayout();
+        layout.BuildCardGrid(20, [], GridLayoutStyle.CompactGrid, density, 616, 140);
+
+        Assert.True(layout.IsCardGrid);
+        Assert.False(layout.IsWaterfall);
+        Assert.Equal(expectedGap, layout.Gap);
+        Assert.True(layout.Columns >= 4);
+
+        var first = layout.Bounds(0);
+        var second = layout.Bounds(1);
+        var lastInFirstRow = layout.Bounds(layout.Columns - 1);
+        var nextRowFirst = layout.Bounds(layout.Columns);
+
+        Assert.Equal(first.Width, first.Height, precision: 2);
+        Assert.Equal(expectedGap, second.Left - first.Right, precision: 2);
+        Assert.Equal(expectedGap, nextRowFirst.Top - first.Bottom, precision: 2);
+        Assert.Equal(FastFileListLayout.CardSidePadding, first.Left, precision: 2);
+        Assert.Equal(616 - FastFileListLayout.CardSidePadding, lastInFirstRow.Right, precision: 2);
+        Assert.Equal(0, layout.IndexAt(first.Center));
+        Assert.Equal(layout.Columns, layout.MoveVertical(0, 1));
+    }
+
+    [Fact]
+    [Trait("Kind", "Unit")]
+    public void WaterfallLayoutJustifiesRowsKeepsEqualHeightAndNavigatesByCenterX()
+    {
+        var ratios = new[] { 2.0, 0.75, 1.5, 1.0, 2.2, 0.8, 1.33, 1.2 };
+        var layout = new FastFileListLayout();
+        layout.BuildCardGrid(ratios.Length, [new("Photos", 5), new("More", 3)],
+            GridLayoutStyle.Waterfall, GridDensity.Compact, 616, 140, headerHeight: 34,
+            aspectRatioProvider: i => ratios[i]);
+
+        Assert.True(layout.IsWaterfall);
+        Assert.Equal(4, layout.Gap);
+        for (var i = 0; i < ratios.Length; i++)
+            Assert.Equal(140, layout.Bounds(i).Height, precision: 2);
+
+        // First row of first section must justify cleanly to the inner width.
+        var row0Last = 0;
+        while (row0Last + 1 < 5 && Math.Abs(layout.Bounds(row0Last + 1).Top - layout.Bounds(0).Top) < 0.5)
+            row0Last++;
+        Assert.True(row0Last < 4);
+        Assert.Equal(FastFileListLayout.CardSidePadding, layout.Bounds(0).Left, precision: 2);
+        Assert.Equal(616 - FastFileListLayout.CardSidePadding, layout.Bounds(row0Last).Right, precision: 2);
+
+        // Every item must hit-test back to itself and remain within VisibleRange.
+        for (var i = 0; i < ratios.Length; i++)
+            Assert.Equal(i, layout.IndexAt(layout.Bounds(i).Center));
+
+        var down = layout.MoveVertical(0, 1);
+        Assert.True(down > row0Last);
+        var (first, end) = layout.VisibleRange(0, layout.Height);
+        Assert.Equal(0, first);
+        Assert.Equal(ratios.Length, end);
+    }
+
+    [AvaloniaTheory]
+    [Trait("Kind", "UI")]
+    [InlineData(GridLayoutStyle.CompactGrid, GridDensity.UltraCompact, 56)]
+    [InlineData(GridLayoutStyle.CompactGrid, GridDensity.Comfortable, 220)]
+    [InlineData(GridLayoutStyle.Waterfall, GridDensity.Compact, 280)]
+    public void CardGridAndWaterfallRenderAndHitTestAcrossContinuousSizes(GridLayoutStyle style, GridDensity density, int size)
+    {
+        using var theme = new FastListTestTheme();
+        var list = new FastFileList
+        {
+            IsGrid = true,
+            GridLayoutStyle = style,
+            GridDensity = density,
+            GridIconSize = size
+        };
+        var rows = Enumerable.Range(0, 18).Select(i => new FileSystemEntry
+        {
+            Name = i % 3 == 0 ? $"Folder-{i}" : $"Photo-{i}.png",
+            FullPath = $"/cards/{i}",
+            IsDirectory = i % 3 == 0,
+            Extension = i % 3 == 0 ? "" : ".png"
+        }).ToArray();
+        list.SetRows(rows);
+        using var thumbSource = new SkiaSharp.SKBitmap(120, 80);
+        using var thumbPng = thumbSource.Encode(SkiaSharp.SKEncodedImageFormat.Png, 90);
+        using var thumbStream = new MemoryStream(thumbPng.ToArray());
+        using var thumbBitmap = new Bitmap(thumbStream);
+        list.Images.SeedBitmap(rows[1], thumbBitmap);
+        var window = new Window { Width = 640, Height = 480, Content = list };
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(size, list.GridIconSize);
+            using var target = new RenderTargetBitmap(new PixelSize(640, 480));
+            target.Render(list);
+            Assert.True(list.LastRenderedRowCount > 0);
+            var card = list.CardBounds(0);
+            Assert.Same(rows[0], list.EntryAt(card.Center, contentOnly: true));
+            // Hovering a directory card in CompactGrid/Waterfall must activate Portfolio live hover.
+            list.FolderIconStyle = FolderPhotoCoverStyle.Portfolio;
+            list.PortfolioCardsProvider = (_, _, _) => Task.FromResult<IReadOnlyList<FrostedFolderCard>?>([]);
+            list.UpdatePointerPosition(card.Center);
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(list.IsPortfolioHoverExpanded);
+        }
+        finally { window.Close(); }
+    }
+
 }

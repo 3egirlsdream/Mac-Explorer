@@ -39,14 +39,16 @@ public sealed partial class FastFileList
     internal bool IsPortfolioHoverExpanded => _portfolioPath != null && _portfolioMotion.IsExpanded;
 
     private bool IsPortfolioLive(FileSystemEntry entry)
-        => IsGrid && !IsLayoutMorphActive && _portfolioCards != null && entry.FullPath == _portfolioPath;
+        => IsGrid && !IsLayoutMorphActive && !_isSizing && _portfolioCards != null && entry.FullPath == _portfolioPath;
 
     private FileSystemEntry? PortfolioHoverTarget()
     {
-        if (!IsGrid || IsLoading || IsLayoutMorphActive || DetailIcon != null || PortfolioCardsProvider == null
+        if (!IsGrid || IsLoading || IsLayoutMorphActive || _isSizing || DetailIcon != null || PortfolioCardsProvider == null
             || FolderIconStyle != FolderPhotoCoverStyle.Portfolio || _pointerPosition is not { } point) return null;
         var index = RowIndexAt(point);
-        if (index < 0 || !GridIconTargetBounds(index).Contains(point)) return null;
+        if (index < 0) return null;
+        var targetBounds = IsCardGrid ? CardBounds(index) : GridIconTargetBounds(index);
+        if (!targetBounds.Contains(point)) return null;
         var entry = _rows[index];
         return entry.IsDirectory ? entry : null;
     }
@@ -91,7 +93,10 @@ public sealed partial class FastFileList
         IReadOnlyList<FrostedFolderCard>? cards;
         try
         {
-            var pixels = FileThumbnailSizing.GetPixelSize(GridIconSize, _topLevel?.RenderScaling ?? 1);
+            var scale = _topLevel?.RenderScaling ?? 1;
+            var pixels = IsCardGrid
+                ? FileThumbnailSizing.GetGridThumbnailPixelSize(GridIconSize, scale, isCardGrid: true)
+                : FileThumbnailSizing.GetPixelSize(GridIconSize, scale);
             cards = await PortfolioCardsProvider!(entry, pixels, load.Token);
         }
         catch (OperationCanceledException) { return; }

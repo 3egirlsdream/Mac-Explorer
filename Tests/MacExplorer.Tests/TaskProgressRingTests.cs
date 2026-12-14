@@ -247,6 +247,70 @@ public sealed class TaskProgressRingTests : FileListViewModelTestBase
         Assert.True(ToolTip.GetVerticalOffset(button) < 0);
     }
 
+    [AvaloniaFact]
+    [Trait("Smoke", "UI")]
+    public async Task SplitViewShowsExtractionProgressInOriginatingPaneAndAnchorsOverlayThere()
+    {
+        using var theme = new FastListTestTheme();
+        using var localization = new LocalizationService(new ShortcutMemorySettings());
+        localization.SetLanguage("zh-CN");
+        var manager = new BackgroundTaskManager();
+        await using var fixture = await TabCacheFixture.CreateAsync(entries: 0,
+            configureServices: services => services.AddSingleton<IBackgroundTaskManager>(manager)
+                .AddSingleton<ILocalizationService>(localization));
+        var window = fixture.Window;
+        window.Styles.Add((Styles)AvaloniaXamlLoader.Load(new Uri("avares://MacExplorer/Assets/ComponentStyles.axaml")));
+        window.Width = 1200;
+        window.Height = 760;
+
+        var leftTab = fixture.Model.SelectedTab!;
+        var rightTab = fixture.AddTab();
+        fixture.Model.SetPaneLayout(ViewModels.PaneLayout.TwoColumns);
+        fixture.Model.SelectedTab = leftTab;
+        Dispatcher.UIThread.RunJobs();
+        window.UpdateLayout();
+
+        var workspaces = window.GetVisualDescendants().OfType<Views.ExplorerWorkspaceView>()
+            .Where(w => w.IsVisible)
+            .OrderBy(Grid.GetColumn)
+            .ToArray();
+        Assert.Equal(2, workspaces.Length);
+        var leftWorkspace = workspaces[0];
+        var rightWorkspace = workspaces[1];
+        Assert.Same(leftTab, leftWorkspace.Tab);
+        Assert.Same(rightTab, rightWorkspace.Tab);
+
+        BackgroundTaskInfo leftTask;
+        using (FileTaskOrigin.Enter(leftTab.FileList.TaskOriginId))
+            leftTask = manager.AddTask("正在解压...", BackgroundTaskKind.Extract);
+        manager.UpdateProgress(leftTask.Id, 44, "console.tar.gz");
+
+        await PumpUntilAsync(() => leftWorkspace.StatusTaskButton.IsVisible && leftWorkspace.StatusTaskProgressBar.Value == 44);
+        Assert.False(rightWorkspace.StatusTaskButton.IsVisible);
+
+        // Switching focus to the right pane keeps the left extraction progress in the left pane.
+        fixture.Model.SelectedTab = rightTab;
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(leftWorkspace.StatusTaskButton.IsVisible);
+        Assert.False(rightWorkspace.StatusTaskButton.IsVisible);
+
+        // Clicking the left pane's task button opens the overlay anchored toward the left pane.
+        leftWorkspace.StatusTaskButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var panel = window.FindControl<Border>("TaskOverlayPanel")!;
+        await PumpUntilAsync(() => panel.IsVisible);
+        Assert.True(panel.Margin.Right > 100, $"Expected overlay anchored over left pane, got Right margin {panel.Margin.Right}.");
+
+        // Starting another task in the right pane shows its progress independently in the right pane.
+        BackgroundTaskInfo rightTask;
+        using (FileTaskOrigin.Enter(rightTab.FileList.TaskOriginId))
+            rightTask = manager.AddTask("正在解压...", BackgroundTaskKind.Extract);
+        manager.UpdateProgress(rightTask.Id, 75, "other.zip");
+
+        await PumpUntilAsync(() => rightWorkspace.StatusTaskButton.IsVisible && rightWorkspace.StatusTaskProgressBar.Value == 75);
+        Assert.Equal(44, leftWorkspace.StatusTaskProgressBar.Value);
+        Assert.Equal(75, rightWorkspace.StatusTaskProgressBar.Value);
+    }
+
     private static async Task PumpUntilAsync(Func<bool> done)
     {
         var timer = Stopwatch.StartNew();

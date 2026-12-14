@@ -6,6 +6,7 @@ public sealed record FileTaskRequest(BackgroundTaskKind Kind, string Label,
     internal FileOperationDisplay? Operation { get; init; }
     internal bool AllowRetry { get; init; } = true;
     internal Services.Subscriptions.PremiumFeature RequiredFeatures { get; init; }
+    internal Guid? OriginId { get; init; }
 }
 
 public enum FileTaskItemState { Completed, Failed, Skipped, NotAttempted }

@@ -71,6 +71,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
 
     public ArchiveViewModel Archive => _archive;
     public Window? OwnerWindow => _topLevelWindow;
+    internal Guid TaskOriginId { get; } = Guid.NewGuid();
 
     public void SetOwnerWindow(Window? owner)
     {
@@ -341,6 +342,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     public bool ShowSidebarPictures { get; set; } = true;
     public bool ShowSidebarMusic { get; set; } = true;
     public bool ShowSidebarMacintoshHd { get; set; } = true;
+    public bool ShowSidebarGitWorkspace { get; set; } = true;
     public bool ShowSidebarApplications { get; set; } = true;
     public bool ShowSidebarTrash { get; set; } = true;
     public bool ShowSidebarAiPeople { get; set; } = true;
@@ -361,7 +363,8 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         + PinnedFolders.Count;
     public int VisibleSidebarLocationsCount =>
         (ShowSidebarMacintoshHd ? 1 : 0)
-        + 2 // Network + Git Workspace
+        + 1 // Network
+        + (ShowSidebarGitWorkspace ? 1 : 0)
         + (ShowSidebarApplications ? 1 : 0)
         + (ShowSidebarTrash ? 1 : 0);
     public int VisibleSidebarAiCount =>
@@ -600,6 +603,9 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         _search = search;
         _archive = archive;
         _ai = ai;
+        _archive.TaskOriginId = TaskOriginId;
+        _fileOps.TaskOriginId = TaskOriginId;
+        _ai.TaskOriginId = TaskOriginId;
         _pinnedFolders = pinnedFolders;
         _sortFilter = sortFilter;
         _fileService = fileService;
@@ -1392,6 +1398,14 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         if (_navigation.IsSearchMode)
             _search.Reset();
 
+        if (VirtualPath.IsHomePath(path))
+        {
+            GoHome();
+            return;
+        }
+
+        _navigation.RecordInitialHomeIfNeeded();
+
         if (path == VirtualPath.Disks)
         {
             NavigateToDisks();
@@ -1413,12 +1427,6 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         if (path == VirtualPath.Settings)
         {
             NavigateToSettings();
-            return;
-        }
-
-        if (VirtualPath.IsHomePath(path))
-        {
-            GoHome();
             return;
         }
 
@@ -4648,6 +4656,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         ShowSidebarPictures = _settingsService.Get("sidebar_show_pictures", true);
         ShowSidebarMusic = _settingsService.Get("sidebar_show_music", true);
         ShowSidebarMacintoshHd = _settingsService.Get("sidebar_show_macintosh_hd", true);
+        ShowSidebarGitWorkspace = _settingsService.Get("sidebar_show_git_workspace", true);
         ShowSidebarApplications = _settingsService.Get("sidebar_show_applications", true);
         ShowSidebarTrash = DistributionChannel.SupportsSystemIntegration && _settingsService.Get("sidebar_show_trash", true);
         ShowSidebarAiPeople = _settingsService.Get("sidebar_show_ai_people", true);
@@ -4663,6 +4672,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ShowSidebarPictures));
         OnPropertyChanged(nameof(ShowSidebarMusic));
         OnPropertyChanged(nameof(ShowSidebarMacintoshHd));
+        OnPropertyChanged(nameof(ShowSidebarGitWorkspace));
         OnPropertyChanged(nameof(ShowSidebarApplications));
         OnPropertyChanged(nameof(ShowSidebarTrash));
         OnPropertyChanged(nameof(ShowSidebarAiPeople));
