@@ -1995,6 +1995,7 @@
     "directory.reset": "Réinitialiser les préférences du dossier",
     "sort.ascending": "Croissant",
     "sort.descending": "Décroissant",
+    "sort.globalFoldersFirst": "Dossiers d’abord dans tous les dossiers",
     "conflict.title": "Résoudre les conflits de noms",
     "conflict.source": "Fichier entrant",
     "conflict.destination": "Fichier existant",

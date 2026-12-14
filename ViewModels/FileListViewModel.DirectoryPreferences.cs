@@ -141,6 +141,7 @@ public partial class FileListViewModel
             if (Enum.IsDefined(state.Sort)) _sortFilter.SortField = state.Sort;
             _sortFilter.SortAscending = state.Ascending;
             if (Enum.IsDefined(state.Priority)) _sortFilter.SortPriority = state.Priority;
+            ApplyGlobalFoldersFirstOverride();
             var targetGridLayout = state.GridLayoutStyle ?? _directoryDefaults?.GridLayoutStyle ?? Models.GridLayoutStyle.Standard;
             _gridLayoutStyle = Enum.IsDefined(targetGridLayout) ? targetGridLayout : Models.GridLayoutStyle.Standard;
             var targetGridDensity = state.GridDensity ?? _directoryDefaults?.GridDensity ?? Models.GridDensity.UltraCompact;

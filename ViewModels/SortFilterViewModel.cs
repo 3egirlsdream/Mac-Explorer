@@ -62,6 +62,7 @@ public partial class SortFilterViewModel : ObservableObject
             _sortField = _settingsService.Get<SortField>("SortField", SortField.Name);
             _sortAscending = _settingsService.Get<bool>("SortAscending", true);
             _sortPriority = _settingsService.Get<SortPriority>("SortPriority", SortPriority.Files);
+            if (_settingsService.Get("GlobalFoldersFirst", false)) _sortPriority = SortPriority.Folders;
             _groupField = _settingsService.Get<GroupField>("GroupField", GroupField.None);
             _hideSystemFiles = _settingsService.Get<bool>("HideSystemFiles", true);
             _hideDotFiles = _settingsService.Get<bool>("HideDotFiles", true);

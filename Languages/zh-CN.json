@@ -1994,6 +1994,7 @@
     "directory.reset": "重置当前目录偏好",
     "sort.ascending": "升序",
     "sort.descending": "降序",
+    "sort.globalFoldersFirst": "全局文件夹优先",
     "conflict.title": "处理同名文件",
     "conflict.source": "传入文件",
     "conflict.destination": "现有文件",

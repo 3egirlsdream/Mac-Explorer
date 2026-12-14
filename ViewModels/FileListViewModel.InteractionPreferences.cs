@@ -46,6 +46,18 @@ public partial class FileListViewModel
 
     private void OnSettingsChanged(string key)
     {
+        if (key == GlobalFoldersFirstKey && !_disposed)
+        {
+            void Apply()
+            {
+                if (_disposed) return;
+                OnPropertyChanged(nameof(GlobalFoldersFirstEnabled));
+                ApplyGlobalFoldersFirstOverride();
+            }
+            if (Avalonia.Threading.Dispatcher.UIThread.CheckAccess()) Apply();
+            else Avalonia.Threading.Dispatcher.UIThread.Post(Apply);
+            return;
+        }
         if (key == ArchivePreferences.ShowThumbnails && !_disposed)
         {
             Avalonia.Threading.Dispatcher.UIThread.Post(() =>

@@ -247,6 +247,13 @@
                                     </controls:AppButton>
                                 </Grid>
                             </Border>
+                            <controls:AppButton Tag="GlobalFoldersFirst" Classes="sort-option-item sort-global-folders"
+                                                Click="ToggleGlobalFoldersFirst" AutomationProperties.Name="{loc:Loc sort.globalFoldersFirst}">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                    <TextBlock Text="{loc:Loc sort.globalFoldersFirst}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                    <PathIcon Grid.Column="1" Classes="sort-option-check" Data="{x:Static icons:Icons.Checkmark}"/>
+                                </Grid>
+                            </controls:AppButton>
                         </StackPanel>
 
                         <StackPanel Spacing="6">
