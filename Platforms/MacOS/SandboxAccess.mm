@@ -7,9 +7,13 @@
 #include <sys/xattr.h>
 #include <sys/attr.h>
 #include <sys/stat.h>
+#include <sys/mount.h>
+#include <sys/clonefile.h>
+#include <copyfile.h>
 #include <fcntl.h>
 #include <errno.h>
 #include <limits.h>
+#include <string.h>
 #include <vector>
 
 @interface MEPreviewSource : NSObject <QLPreviewPanelDataSource>
@@ -388,6 +392,125 @@ char *me_file_identity_handle(intptr_t descriptor) {
         if (fstat((int)descriptor, &status) != 0) return nullptr;
         return MEFileIdentity(status);
     }
+}
+bool me_volume_copy_caps(const char *path, uint64_t *dev_out, int *supports_rename_excl, int *supports_clone) {
+    struct stat st;
+    struct statfs sfs;
+    if (stat(path, &st) != 0 || statfs(path, &sfs) != 0) return false;
+    *dev_out = (uint64_t)st.st_dev;
+    const char *fs = sfs.f_fstypename;
+    if (strcasecmp(fs, "exfat") == 0 || strcasecmp(fs, "msdos") == 0 || strcasecmp(fs, "fat") == 0
+        || strcasecmp(fs, "ntfs") == 0 || strcasecmp(fs, "smbfs") == 0 || strcasecmp(fs, "webdav") == 0
+        || strcasecmp(fs, "cddafs") == 0 || strcasecmp(fs, "udf") == 0) {
+        *supports_rename_excl = 0;
+        *supports_clone = 0;
+    } else if (strcasecmp(fs, "apfs") == 0) {
+        *supports_rename_excl = 1;
+        *supports_clone = 1;
+    } else {
+        *supports_rename_excl = 1;
+        *supports_clone = 0;
+    }
+    return true;
+}
+void me_configure_copy_fds(intptr_t src_fd, intptr_t dst_fd, int64_t file_size, int use_nocache, int preallocate) {
+    if (src_fd >= 0) {
+        if (use_nocache != 0) fcntl((int)src_fd, F_NOCACHE, 1);
+        else fcntl((int)src_fd, F_RDAHEAD, 1);
+    }
+    if (dst_fd >= 0) {
+        if (use_nocache != 0) fcntl((int)dst_fd, F_NOCACHE, 1);
+        if (preallocate != 0 && file_size > 0) {
+            fstore_t store = {};
+            store.fst_flags = F_ALLOCATECONTIG | F_ALLOCATEALL;
+            store.fst_posmode = F_PEOFPOSMODE;
+            store.fst_offset = 0;
+            store.fst_length = file_size;
+            if (fcntl((int)dst_fd, F_PREALLOCATE, &store) != 0) {
+                store.fst_flags = F_ALLOCATEALL;
+                fcntl((int)dst_fd, F_PREALLOCATE, &store);
+            }
+        }
+    }
+}
+int me_clone_file_nofollow(const char *src, const char *dst) {
+    if (clonefile(src, dst, CLONE_NOFOLLOW) == 0) return 0;
+    return errno;
+}
+int me_fstat_check(intptr_t descriptor, uint64_t *dev_out, uint64_t *ino_out,
+                   int64_t *size_out, int64_t *mtime_sec_out, int64_t *mtime_nsec_out) {
+    struct stat status;
+    if (fstat((int)descriptor, &status) != 0) return errno;
+    *dev_out = (uint64_t)status.st_dev;
+    *ino_out = (uint64_t)status.st_ino;
+    *size_out = (int64_t)status.st_size;
+    *mtime_sec_out = (int64_t)status.st_mtimespec.tv_sec;
+    *mtime_nsec_out = (int64_t)status.st_mtimespec.tv_nsec;
+    return 0;
+}
+typedef int (*me_copy_progress_cb)(int64_t copied, void *ctx);
+struct MEFCopyContext {
+    me_copy_progress_cb cb;
+    void *user_ctx;
+    int64_t last_copied;
+    int cancelled;
+};
+static int me_fcopyfile_status_cb(int what, int stage, copyfile_state_t st,
+                                  const char *, const char *, void *arg) {
+    auto *ctx = static_cast<MEFCopyContext *>(arg);
+    if (what == COPYFILE_COPY_DATA && stage == COPYFILE_PROGRESS) {
+        off_t copied = 0;
+        if (copyfile_state_get(st, COPYFILE_STATE_COPIED, &copied) == 0) {
+            ctx->last_copied = (int64_t)copied;
+            if (ctx->cb && ctx->cb((int64_t)copied, ctx->user_ctx) != 0) {
+                ctx->cancelled = 1;
+                return COPYFILE_QUIT;
+            }
+        }
+    }
+    return COPYFILE_CONTINUE;
+}
+int me_fcopyfile_data(intptr_t src_fd, intptr_t dst_fd, int64_t file_size, int use_nocache,
+                      me_copy_progress_cb progress_cb, void *ctx, int64_t *copied_out) {
+    if (copied_out) *copied_out = 0;
+    if (use_nocache != 0) {
+        fcntl((int)src_fd, F_NOCACHE, 1);
+        fcntl((int)dst_fd, F_NOCACHE, 1);
+    } else {
+        fcntl((int)src_fd, F_RDAHEAD, 1);
+    }
+    copyfile_state_t state = copyfile_state_alloc();
+    if (!state) return ENOMEM;
+
+    uint32_t block_size = file_size >= (64LL * 1024 * 1024)
+        ? (uint32_t)(4 * 1024 * 1024)
+        : (uint32_t)(1 * 1024 * 1024);
+    copyfile_state_set(state, COPYFILE_STATE_BSIZE, &block_size);
+
+    MEFCopyContext cctx = { progress_cb, ctx, 0, 0 };
+    if (progress_cb) {
+        copyfile_state_set(state, COPYFILE_STATE_STATUS_CB, (void *)&me_fcopyfile_status_cb);
+        copyfile_state_set(state, COPYFILE_STATE_STATUS_CTX, &cctx);
+    }
+
+    int rc = fcopyfile((int)src_fd, (int)dst_fd, state, COPYFILE_DATA);
+    int err = rc == 0 ? 0 : errno;
+    off_t final_copied = 0;
+    if (copyfile_state_get(state, COPYFILE_STATE_COPIED, &final_copied) == 0 && final_copied > cctx.last_copied)
+        cctx.last_copied = (int64_t)final_copied;
+    copyfile_state_free(state);
+
+    if (copied_out) *copied_out = cctx.last_copied;
+    if (cctx.cancelled) return ECANCELED;
+    return err;
+}
+int me_open_copy_input(const char *path) {
+    return open(path, O_RDONLY | O_CLOEXEC);
+}
+int me_open_copy_output(const char *path, int create_new) {
+    int flags = O_RDWR | O_CLOEXEC;
+    if (create_new != 0) flags |= O_CREAT | O_EXCL;
+    return open(path, flags, 0666);
 }
 bool me_eject_volume(const char *path, char **failure) {
     @autoreleasepool {

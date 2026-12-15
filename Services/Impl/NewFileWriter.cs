@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
@@ -62,11 +63,13 @@ internal static class NewFileWriter
         }
     }
 
+    internal static bool IsExclusiveRenameUnsupported(int nativeErrorCode) => nativeErrorCode is 45 or 78 or 102;
+
     internal static async Task<bool> TryPublishFileAsync(string staging, string destination, CancellationToken token)
     {
         try { return TryPublish(staging, destination); }
         catch (IOException ex) when (OperatingSystem.IsMacOS()
-            && ex.InnerException is Win32Exception { NativeErrorCode: 45 or 78 or 102 })
+            && ex.InnerException is Win32Exception { NativeErrorCode: var code } && IsExclusiveRenameUnsupported(code))
         {
             // A volume without exclusive rename still supports exclusive file creation.
             using var source = File.OpenRead(staging);
@@ -97,14 +100,18 @@ internal static class NewFileWriter
                 if (!OperatingSystem.IsMacOS()) identity = FileIdentitySnapshot.Capture(destination, false)?.Identity;
                 if (FileTaskContext.Current is { } context)
                 {
-                    var buffer = new byte[128 * 1024];
-                    while (true)
+                    var buffer = ArrayPool<byte>.Shared.Rent(1024 * 1024);
+                    try
                     {
-                        await context.CheckpointAsync().ConfigureAwait(false);
-                        var read = await source.ReadAsync(buffer, token).ConfigureAwait(false);
-                        if (read == 0) break;
-                        await output.WriteAsync(buffer.AsMemory(0, read), token).ConfigureAwait(false);
+                        while (true)
+                        {
+                            await context.CheckpointAsync().ConfigureAwait(false);
+                            var read = await source.ReadAsync(buffer.AsMemory(0, 1024 * 1024), token).ConfigureAwait(false);
+                            if (read == 0) break;
+                            await output.WriteAsync(buffer.AsMemory(0, read), token).ConfigureAwait(false);
+                        }
                     }
+                    finally { ArrayPool<byte>.Shared.Return(buffer); }
                 }
                 else await source.CopyToAsync(output, token).ConfigureAwait(false);
                 await output.FlushAsync(token).ConfigureAwait(false);

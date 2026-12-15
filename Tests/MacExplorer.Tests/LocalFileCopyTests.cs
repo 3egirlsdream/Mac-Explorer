@@ -1,5 +1,6 @@
 using MacExplorer.Models;
 using MacExplorer.Platforms.MacCatalyst.Services;
+using MacExplorer.Platforms.MacOS;
 using MacExplorer.Services;
 using MacExplorer.Services.Impl;
 using MacExplorer.ViewModels;
@@ -7,6 +8,7 @@ using Xunit;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using System.Security.Cryptography;
 
 namespace MacExplorer.Tests;
 
@@ -163,9 +165,91 @@ public sealed class LocalFileCopyTests : IDisposable
             // Ensure the next chunk crosses the reporting interval.
             else if (p.CurrentFile.StartsWith("正在统计")) Thread.Sleep(110);
         });
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _files.CopyWithProgressAsync(source, target, progress, cts.Token));
+        LocalFileCopy.VolumeCapsOverrideForTests.Value = _ => new MacSandboxNative.VolumeCopyCaps(0, SupportsExclusiveRename: true, SupportsClone: false);
+        try
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _files.CopyWithProgressAsync(source, target, progress, cts.Token));
+        }
+        finally { LocalFileCopy.VolumeCapsOverrideForTests.Value = null; }
         Assert.Empty(Directory.EnumerateFileSystemEntries(target));
         Assert.Equal(32 * 1024 * 1024, new FileInfo(source).Length);
+    }
+
+    [Fact]
+    public async Task DirectDestinationVolumeCopiesLargeFileByteForByteWithoutTemporaryFiles()
+    {
+        var source = Path.Combine(DirectoryAt("source"), "big-pipeline.bin");
+        var payload = new byte[10 * 1024 * 1024 + 12345];
+        new Random(42).NextBytes(payload);
+        await File.WriteAllBytesAsync(source, payload);
+        var expectedHash = SHA256.HashData(payload);
+        var target = DirectoryAt("target");
+        var sawTempFile = false;
+        var maxRunningPercentage = 0d;
+
+        LocalFileCopy.VolumeCapsOverrideForTests.Value = _ => new MacSandboxNative.VolumeCopyCaps(999, SupportsExclusiveRename: false, SupportsClone: false);
+        try
+        {
+            var destination = await _files.CopyWithProgressAsync(source, target, new CallbackProgress(p =>
+            {
+                if (p.Percentage < 100) maxRunningPercentage = Math.Max(maxRunningPercentage, p.Percentage);
+                if (Directory.EnumerateFiles(target, "*.fkfinder-tmp").Any()) sawTempFile = true;
+            }));
+            Assert.False(sawTempFile);
+            Assert.True(maxRunningPercentage < 100);
+            Assert.Equal(expectedHash, SHA256.HashData(await File.ReadAllBytesAsync(destination)));
+            Assert.Empty(Directory.EnumerateFiles(target, "*.fkfinder-tmp"));
+        }
+        finally { LocalFileCopy.VolumeCapsOverrideForTests.Value = null; }
+    }
+
+    [Fact]
+    public async Task DirectDestinationVolumeCancelsCleanlyWithoutLeavingPartialFile()
+    {
+        var source = Path.Combine(DirectoryAt("source"), "cancel-direct.bin");
+        using (var file = File.Create(source)) file.SetLength(24 * 1024 * 1024);
+        var target = DirectoryAt("target");
+        using var cts = new CancellationTokenSource();
+
+        LocalFileCopy.VolumeCapsOverrideForTests.Value = _ => new MacSandboxNative.VolumeCopyCaps(999, SupportsExclusiveRename: false, SupportsClone: false);
+        try
+        {
+            var progress = new CallbackProgress(p =>
+            {
+                if (p.Percentage > 0 && p.Percentage < 100) cts.Cancel();
+                else if (p.CurrentFile.StartsWith("正在统计")) Thread.Sleep(110);
+            });
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _files.CopyWithProgressAsync(source, target, progress, cts.Token));
+        }
+        finally { LocalFileCopy.VolumeCapsOverrideForTests.Value = null; }
+
+        Assert.Empty(Directory.EnumerateFileSystemEntries(target));
+        Assert.Equal(24 * 1024 * 1024, new FileInfo(source).Length);
+    }
+
+    [Fact]
+    public async Task DirectDestinationVolumeRefusesToOverwriteExistingTarget()
+    {
+        var source = Path.Combine(DirectoryAt("source"), "report.bin");
+        var target = DirectoryAt("target");
+        var existing = Path.Combine(target, "report.bin");
+        await File.WriteAllTextAsync(source, "incoming");
+        await File.WriteAllTextAsync(existing, "original");
+
+        var manager = new BackgroundTaskManager();
+        LocalFileCopy.VolumeCapsOverrideForTests.Value = _ => new MacSandboxNative.VolumeCopyCaps(999, SupportsExclusiveRename: false, SupportsClone: false);
+        try
+        {
+            var op = manager.RunAsync(new FileTaskRequest(BackgroundTaskKind.Copy, "copy", [source], target), context =>
+            {
+                context.ExactCopyTarget = existing;
+                return _files.CopyWithProgressAsync(source, target, ct: context.CancellationToken);
+            });
+            await Assert.ThrowsAsync<AggregateException>(() => op);
+        }
+        finally { LocalFileCopy.VolumeCapsOverrideForTests.Value = null; }
+
+        Assert.Equal("original", await File.ReadAllTextAsync(existing));
     }
 
     [Fact]

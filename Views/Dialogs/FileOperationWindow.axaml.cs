@@ -116,8 +116,9 @@ internal partial class FileOperationWindow : DialogWindow
         Bar.IsIndeterminate = uncertain && state is BackgroundTaskState.Running or BackgroundTaskState.Waiting;
         var archiveUpdate = _display.Kind == FileOperationPresentation.ArchiveUpdate;
         var progress = archiveUpdate ? _task.Progress : total > 0 ? Math.Clamp(done * 100d / total, 0, 100) : 0;
-        UpdateProgress(progress, !uncertain && state == BackgroundTaskState.Running);
-        Percent.Text = uncertain ? "" : $"{Math.Round(progress)}%";
+        var visibleProgress = state == BackgroundTaskState.Running ? Math.Min(99d, progress) : progress;
+        UpdateProgress(visibleProgress, !uncertain && state == BackgroundTaskState.Running);
+        Percent.Text = uncertain ? "" : $"{(state == BackgroundTaskState.Running ? Math.Min(99, Math.Floor(progress)) : Math.Round(progress))}%";
         Current.Text = failure ? _task.CurrentFile : state switch
         {
             BackgroundTaskState.Paused or BackgroundTaskState.Pausing or BackgroundTaskState.Cancelling or BackgroundTaskState.Waiting =>

@@ -250,7 +250,7 @@ feat: 优化文件夹恢复
 
 - 拟物纸质文件夹与照片封面共用 `SkeuomorphicFolderRenderer` 的米灰纸纹、鼠尾草绿页耳、暖白相纸与实体口袋；与默认、磨砂玻璃三套样式在设置中成对预览并切换，照片封面开关保持独立。纸纹静态复用，照片最多三张，沿用后台限流与按样式／尺寸缓存。
 
-- 新建文件通过 `NewFileWriter` 先写隐藏暂存文件，优先使用独占改名发布；macOS 返回不支持独占改名时，以 `FileMode.CreateNew` 独占创建目标并复制内容，重名继续编号，不使用存在性检查后普通改名。复制失败或取消时，在关闭句柄前以 `fstat` 与路径身份比对后清理自身文件，兼容 exFAT 刷盘时 inode 变化；兼容复制期间目标可见，不承诺原子发布。
+- 新建文件通过 `NewFileWriter` 先写隐藏暂存文件，优先使用独占改名发布；macOS 返回不支持独占改名时，以 `FileMode.CreateNew` 独占创建目标并复制内容，重名继续编号，不使用存在性检查后普通改名。复制失败或取消时，在关闭句柄前以 `fstat` 与路径身份比对后清理自身文件，兼容 exFAT 刷盘时 inode 变化；兼容复制期间目标可见，不承诺原子发布。本地文件复制（`LocalFileCopy`）按目标卷能力分流：同卷 APFS 优先 `clonefile` 到暂存后独占改名发布；跨卷 APFS／HFS+ 走暂存加独占改名；ExFAT／FAT／NTFS 等不支持独占改名的卷直接以 `FileMode.CreateNew` 独占直写目标（零二次复制）；macOS ≥4MB 整文件主路径走原生 `fcopyfile(COPYFILE_DATA)` 配合 `F_NOCACHE` 与 `COPYFILE_STATE_BSIZE`（≥64MB 为 4MB）及 `COPYFILE_STATE_STATUS_CB` 进度／取消回调（断点续传回退自适应双缓冲流水线），循环内以节流 `fstat` 校验源文件变更，取消时不执行 `Flush()` 以避免慢速外置盘阻塞。
 
 - 磨砂玻璃的普通文件夹与照片封面共用 `FrostedFolderDepth` 的默认文件夹横向轮廓（约 1.27:1）、前片和圆角；照片纹理按前片实际宽高等比裁切，默认 11% 底部磨砂与细边材质独立于轮廓比例。
 - 第四种文件夹样式「PP 夹」（`FolderPhotoCoverStyle.Portfolio`）只有一套外观，空图标、网格封面与设置预览统一走 `FrostedFolderControl.RenderIconPng`（与 `--folder-preview` 同一绘制路径的静止态，暖调 Warm 配色 + 微斜透视，图标约占画布 94%）；内容卡片优先取前三张图片缩略图，没有图片取其他文件缩略图并以类型图标兜底，空文件夹显示无卡片的空夹，选中时照片封面开关不生效。网格视图悬停复用 `FrostedFolderControl.HoverMotion` 与 `CreateIconDrawOperation`：仅悬停的 PP 夹改为实时绘制（卡片按需经 `LoadPortfolioCardsAsync` 加载并缓存最近 6 个），翻盖与三卡错峰展开，绘制延后到其他格子之后以免被遮挡，收起后回到缓存位图；选中／悬停高亮沿用文件列表样式，减少动态效果时直接切换。

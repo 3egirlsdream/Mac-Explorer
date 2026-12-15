@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using MacExplorer.Models;
@@ -134,9 +135,131 @@ internal static class MacSandboxNative
         return (scope, Take(path), Take(refreshed), stale);
     }
     internal static void CloseBookmark(IntPtr scope) => me_bookmark_close(scope);
+    internal readonly record struct VolumeCopyCaps(ulong DeviceId, bool SupportsExclusiveRename, bool SupportsClone);
+    internal readonly record struct FileStatSnapshot(ulong DeviceId, ulong Inode, long Size, long MtimeSec, long MtimeNsec);
+
     internal static int ReadNoFollowFileType(string path, out int type) => me_read_nofollow_file_type(path, out type);
     internal static string? FileIdentity(string path) => Take(me_file_identity(path));
     internal static string? FileIdentity(SafeFileHandle handle) => Take(me_file_identity_handle(handle));
+    internal static bool TryGetVolumeCopyCaps(string path, out VolumeCopyCaps caps)
+    {
+        if (me_volume_copy_caps(path, out var dev, out var renameExcl, out var clone))
+        {
+            caps = new(dev, renameExcl != 0, clone != 0);
+            return true;
+        }
+        caps = default;
+        return false;
+    }
+    internal static void ConfigureCopyHandles(SafeFileHandle? source, SafeFileHandle? destination, long fileSize, bool useNoCache, bool preallocate)
+    {
+        var srcAdded = false;
+        var dstAdded = false;
+        try
+        {
+            var srcFd = (nint)(-1);
+            var dstFd = (nint)(-1);
+            if (source is { IsInvalid: false, IsClosed: false })
+            {
+                source.DangerousAddRef(ref srcAdded);
+                srcFd = source.DangerousGetHandle();
+            }
+            if (destination is { IsInvalid: false, IsClosed: false })
+            {
+                destination.DangerousAddRef(ref dstAdded);
+                dstFd = destination.DangerousGetHandle();
+            }
+            me_configure_copy_fds(srcFd, dstFd, fileSize, useNoCache ? 1 : 0, preallocate ? 1 : 0);
+        }
+        finally
+        {
+            if (dstAdded) destination!.DangerousRelease();
+            if (srcAdded) source!.DangerousRelease();
+        }
+    }
+    internal static int CloneFileNoFollow(string source, string destination) => me_clone_file_nofollow(source, destination);
+    internal static bool TryGetFileStat(SafeFileHandle handle, out FileStatSnapshot stat)
+    {
+        if (me_fstat_check(handle, out var dev, out var ino, out var size, out var sec, out var nsec) == 0)
+        {
+            stat = new(dev, ino, size, sec, nsec);
+            return true;
+        }
+        stat = default;
+        return false;
+    }
+
+    private sealed class NativeCopyProgressState(Action<long> onProgress)
+    {
+        public readonly Action<long> OnProgress = onProgress;
+        public Exception? Exception;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int OnNativeCopyProgress(long copied, nint context)
+    {
+        var handle = GCHandle.FromIntPtr(context);
+        if (handle.Target is not NativeCopyProgressState state) return 0;
+        try
+        {
+            state.OnProgress(copied);
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            state.Exception = ex;
+            return 1;
+        }
+    }
+
+    internal static unsafe int CopyFileDataNative(SafeFileHandle source, SafeFileHandle destination,
+        long fileSize, bool useNoCache, Action<long> onProgress, out long copiedBytes, out Exception? callbackException)
+    {
+        var state = new NativeCopyProgressState(onProgress);
+        var gcHandle = GCHandle.Alloc(state);
+        var srcAdded = false;
+        var dstAdded = false;
+        try
+        {
+            source.DangerousAddRef(ref srcAdded);
+            destination.DangerousAddRef(ref dstAdded);
+            delegate* unmanaged[Cdecl]<long, nint, int> cb = &OnNativeCopyProgress;
+            var rc = me_fcopyfile_data(source.DangerousGetHandle(), destination.DangerousGetHandle(),
+                fileSize, useNoCache ? 1 : 0, (nint)cb, GCHandle.ToIntPtr(gcHandle), out copiedBytes);
+            callbackException = state.Exception;
+            return rc;
+        }
+        finally
+        {
+            if (dstAdded) destination.DangerousRelease();
+            if (srcAdded) source.DangerousRelease();
+            gcHandle.Free();
+        }
+    }
+    internal static SafeFileHandle OpenCopyInput(string path)
+    {
+        var fd = me_open_copy_input(path);
+        if (fd < 0)
+        {
+            var err = Marshal.GetLastPInvokeError();
+            if (err == 13 /* EACCES */) throw new UnauthorizedAccessException(path);
+            if (err == 2 /* ENOENT */) throw new FileNotFoundException(path, path);
+            throw new IOException(path, new System.ComponentModel.Win32Exception(err));
+        }
+        return new SafeFileHandle((nint)fd, ownsHandle: true);
+    }
+    internal static SafeFileHandle OpenCopyOutput(string path, bool createNew)
+    {
+        var fd = me_open_copy_output(path, createNew ? 1 : 0);
+        if (fd < 0)
+        {
+            var err = Marshal.GetLastPInvokeError();
+            if (err == 13 /* EACCES */) throw new UnauthorizedAccessException(path);
+            if (err == 2 /* ENOENT */) throw new FileNotFoundException(path, path);
+            throw new IOException(path, new System.ComponentModel.Win32Exception(err));
+        }
+        return new SafeFileHandle((nint)fd, ownsHandle: true);
+    }
     internal static SafeFileHandle OpenRegularRead(string path)
     {
         var descriptor = me_open_regular_read(path);
@@ -201,6 +324,18 @@ internal static class MacSandboxNative
         [MarshalAs(UnmanagedType.LPUTF8Str)] string path, out int type);
     [DllImport(Library)] private static extern IntPtr me_file_identity([MarshalAs(UnmanagedType.LPUTF8Str)] string path);
     [DllImport(Library)] private static extern IntPtr me_file_identity_handle(SafeFileHandle handle);
+    [DllImport(Library)] [return: MarshalAs(UnmanagedType.I1)] private static extern bool me_volume_copy_caps(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string path, out ulong devOut, out int supportsRenameExcl, out int supportsClone);
+    [DllImport(Library)] private static extern void me_configure_copy_fds(
+        nint srcFd, nint dstFd, long fileSize, int useNoCache, int preallocate);
+    [DllImport(Library)] private static extern int me_clone_file_nofollow(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string src, [MarshalAs(UnmanagedType.LPUTF8Str)] string dst);
+    [DllImport(Library)] private static extern int me_fstat_check(
+        SafeFileHandle handle, out ulong devOut, out ulong inoOut, out long sizeOut, out long mtimeSecOut, out long mtimeNsecOut);
+    [DllImport(Library)] private static extern int me_fcopyfile_data(
+        nint srcFd, nint dstFd, long fileSize, int useNoCache, nint progressCb, nint ctx, out long copiedOut);
+    [DllImport(Library, SetLastError = true)] private static extern int me_open_copy_input([MarshalAs(UnmanagedType.LPUTF8Str)] string path);
+    [DllImport(Library, SetLastError = true)] private static extern int me_open_copy_output([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int createNew);
     [DllImport(Library, SetLastError = true)] private static extern int me_open_regular_read([MarshalAs(UnmanagedType.LPUTF8Str)] string path);
     [DllImport(Library)] private static extern IntPtr me_trash_result([MarshalAs(UnmanagedType.LPUTF8Str)] string path, out IntPtr result);
     [DllImport(Library)] private static extern IntPtr me_trash([MarshalAs(UnmanagedType.LPUTF8Str)] string path);

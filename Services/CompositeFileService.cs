@@ -100,16 +100,32 @@ public sealed partial class CompositeFileService : IFileService, ITrashResultFil
             context.ReportItem(path, null, FileTaskItemState.Completed); return true;
         });
     }
-    private async Task DeleteInventoryAsync(InventoryItem item, FileTaskContext context, bool reportDeletion = true)
+    private async Task DeleteInventoryAsync(InventoryItem item, FileTaskContext context, bool reportDeletion = true,
+        IReadOnlySet<string>? siblingNames = null)
     {
         var path = item.Entry.FullPath;
         await context.StepAsync("delete:" + path, async () =>
         {
-            var current = await PhysicalEntryAsync(path) ?? throw new FileNotFoundException(path);
+            var current = await PhysicalEntryAsync(path);
+            if (current == null)
+            {
+                if (IsAutoRemovedAppleDoubleSidecar(path, item.Entry, siblingNames))
+                {
+                    if (reportDeletion) context.ReportItem(path, null, FileTaskItemState.Completed);
+                    return true;
+                }
+                throw new FileNotFoundException(path);
+            }
             if (item.Identity != FileIdentitySnapshot.Capture(path, false) || current.IsSymbolicLink != item.Entry.IsSymbolicLink || current.IsDirectory != item.Entry.IsDirectory ||
                 !current.IsDirectory && (current.Size != item.Entry.Size || current.LastModified != item.Entry.LastModified))
                 throw Changed();
-            foreach (var child in item.Children) await DeleteInventoryAsync(child, context, reportDeletion);
+            HashSet<string>? childNames = null;
+            if (OperatingSystem.IsMacOS() && !VirtualPath.IsRemotePath(path) && item.Children.Count > 1)
+            {
+                childNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var child in item.Children) childNames.Add(Path.GetFileName(child.Entry.FullPath));
+            }
+            foreach (var child in item.Children) await DeleteInventoryAsync(child, context, reportDeletion, childNames);
             await context.CheckpointAsync();
             context.Task.CurrentFile = path;
             if (VirtualPath.IsRemotePath(path))
@@ -124,6 +140,21 @@ public sealed partial class CompositeFileService : IFileService, ITrashResultFil
             if (reportDeletion) context.ReportItem(path, null, FileTaskItemState.Completed);
             return true;
         });
+    }
+
+    private static bool IsAutoRemovedAppleDoubleSidecar(string path, FileSystemEntry entry, IReadOnlySet<string>? siblingNames)
+    {
+        if (!OperatingSystem.IsMacOS() || VirtualPath.IsRemotePath(path)
+            || entry.IsDirectory || entry.IsSymbolicLink || siblingNames == null)
+            return false;
+        var name = Path.GetFileName(path);
+        if (!name.StartsWith("._", StringComparison.Ordinal) || name.Length <= 2) return false;
+        var companionName = name[2..];
+        if (!siblingNames.Contains(companionName)) return false;
+        var parent = Path.GetDirectoryName(path);
+        if (string.IsNullOrEmpty(parent)) return false;
+        var companionPath = Path.Combine(parent, companionName);
+        return !File.Exists(companionPath) && !Directory.Exists(companionPath);
     }
 
     public Task<string?> TrashWithResultAsync(string path)
