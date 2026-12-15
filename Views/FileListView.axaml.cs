@@ -199,10 +199,37 @@ public partial class FileListView : UserControl
     }
 
     private FileListViewModel? ViewModel => DataContext as FileListViewModel;
+    private bool _workspaceVisible = true;
+
+    internal void SetWorkspaceVisible(bool visible)
+    {
+        _workspaceVisible = visible;
+        FastList.SetWorkspaceVisible(visible);
+        _columnsView?.SetWorkspaceVisible(visible);
+    }
+
+    internal void ReleaseHiddenCaches()
+    {
+        if (_workspaceVisible) return;
+        FastList.TrimMemory(DateTime.MaxValue);
+        FastList.Images.TrimMemory(DateTime.MaxValue);
+        _columnsView?.Images.TrimMemory(DateTime.MaxValue);
+    }
+
+    internal int EvictDirectoryCache(string directoryPath)
+    {
+        var evicted = FastList.EvictDirectory(directoryPath);
+        if (_columnsView != null)
+            evicted += _columnsView.Images.EvictDirectory(directoryPath);
+        return evicted;
+    }
 
     protected override void OnDataContextChanged(EventArgs e)
     {
         _typeAhead.Reset();
+        _fastFocusedPath = null;
+        FastList.KeyboardFocusPath = null;
+        FastList.ResetViewportOffset();
         ReleaseGalleryContent();
         GalleryHost.IsVisible = false;
         GalleryHost.Content = null;
@@ -422,7 +449,10 @@ public partial class FileListView : UserControl
             SyncFastListRows();
         }
 
-        if (e.PropertyName is nameof(FileListViewModel.IsLoading) or nameof(FileListViewModel.ReadErrorMessage)
+        if (e.PropertyName is nameof(FileListViewModel.IsLoading)
+            or nameof(FileListViewModel.IsHibernated)
+            or nameof(FileListViewModel.IsWakingFromHibernation)
+            or nameof(FileListViewModel.ReadErrorMessage)
             or nameof(FileListViewModel.SearchQuery) or nameof(FileListViewModel.SearchScopePath) or nameof(FileListViewModel.IsSearchMode) or nameof(FileListViewModel.StatusText))
             UpdateEmptyState();
 
@@ -2490,7 +2520,11 @@ public partial class FileListView : UserControl
             && string.IsNullOrWhiteSpace(ViewModel.ReadErrorMessage)
             && !ViewModel.HasFileListFilters
             && !ViewModel.IsSearchMode;
-        EmptyState.IsVisible = !suppressForColumns && !ViewModel.IsLoading && ViewModel.Entries.Count == 0;
+        EmptyState.IsVisible = !suppressForColumns
+            && !ViewModel.IsLoading
+            && !ViewModel.IsHibernated
+            && !ViewModel.IsWakingFromHibernation
+            && ViewModel.Entries.Count == 0;
         var readFailed = !string.IsNullOrWhiteSpace(ViewModel.ReadErrorMessage) && !ViewModel.IsSearchMode;
         var searchFailed = ViewModel.IsSearchMode && ViewModel.StatusText.StartsWith(MacExplorer.Services.Impl.LocalizationText.Get("搜索失败:"), StringComparison.Ordinal);
         var disconnected = ViewModel.IsRemoteView && ViewModel.StatusText == MacExplorer.Services.Impl.LocalizationText.Get("服务器未连接");

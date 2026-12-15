@@ -31,13 +31,13 @@ public partial class MainWindow
         if (_shutdownStarted || generation != _markdownOpenGeneration) return;
 
         ActiveWorkspace?.CloseTransientUi(null);
-        PaneLayoutPopup.IsOpen = false;
+        ClosePaneLayoutPopup();
         CloseGlobalSearch();
-        SuperPreviewControl.Close();
+        _superPreviewControl?.Close();
 
         // Use the exact same overlay host as SuperPreview, below the app's modal DialogHost.
         // Construct lazily: starting the file manager should not construct an editor or Markdown renderer.
-        var host = SuperPreviewControl.Parent as Panel
+        var host = SuperPreviewHost.Parent as Panel
             ?? throw new InvalidOperationException("预览缺少窗内浮层容器。");
         var editor = new MarkdownEditorView
         {
@@ -48,7 +48,7 @@ public partial class MainWindow
         LiquidGlassBackdrop.SetIsExcludedFromCapture(editor, true);
         _markdownEditor = editor;
         editor.RequestClose += OnMarkdownEditorClosed;
-        host.Children.Insert(host.Children.IndexOf(SuperPreviewControl) + 1, editor);
+        host.Children.Insert(host.Children.IndexOf(SuperPreviewHost) + 1, editor);
         editor.Focus();
         try
         {

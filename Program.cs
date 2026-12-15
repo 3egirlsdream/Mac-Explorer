@@ -1,4 +1,6 @@
 using Avalonia;
+using Avalonia.Rendering.Composition;
+using SkiaSharp;
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -96,5 +98,15 @@ sealed class Program
     public static AppBuilder BuildAvaloniaApp()
         => AppBuilder.Configure<App>()
             .UsePlatformDetect()
+            .With(new CompositionOptions
+            {
+                UseRegionDirtyRectClipping = true,
+                MaxDirtyRects = 8
+            })
+            .With(new SkiaOptions
+            {
+                MaxGpuResourceSizeBytes = 24L * 1024L * 1024L
+            })
+            .AfterSetup(_ => SKGraphics.SetResourceCacheTotalByteLimit(16 * 1024 * 1024))
             .LogToTrace();
 }

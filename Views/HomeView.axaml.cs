@@ -15,9 +15,10 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace MacExplorer.Views;
 
-public partial class HomeView : UserControl
+public partial class HomeView : UserControl, IWorkspaceTabChangeAware
 {
     private CancellationTokenSource? _suggestionCancellation;
+    private bool _suppressSearchRefresh;
     private bool _syncingCustomize;
 
     public HomeView()
@@ -41,7 +42,7 @@ public partial class HomeView : UserControl
         var hasText = !string.IsNullOrEmpty(HomeSearchBox.Text);
         HomeSearchClearButton.IsVisible = hasText;
         HomeSearchShortcutBadge.IsVisible = !hasText;
-        if (HomeSearchBox.IsKeyboardFocusWithin)
+        if (!_suppressSearchRefresh && HomeSearchBox.IsKeyboardFocusWithin)
             _ = RefreshHomeSuggestionsAsync();
     }
 
@@ -162,6 +163,19 @@ public partial class HomeView : UserControl
         _suggestionCancellation?.Cancel();
         HomeSearchPopup.IsOpen = false;
         HomeSearchSuggestionList.SelectedIndex = -1;
+    }
+
+    void IWorkspaceTabChangeAware.OnTabChanging(ExplorerTabViewModel? oldTab, ExplorerTabViewModel? newTab)
+    {
+        if (ReferenceEquals(oldTab, newTab)) return;
+        CloseHomeSuggestions();
+        CustomizePopup.IsOpen = false;
+        if (!string.IsNullOrEmpty(HomeSearchBox.Text))
+        {
+            _suppressSearchRefresh = true;
+            try { HomeSearchBox.Text = string.Empty; }
+            finally { _suppressSearchRefresh = false; }
+        }
     }
 
     private void OnCustomizeClick(object? sender, RoutedEventArgs e)

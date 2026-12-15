@@ -111,9 +111,118 @@ public sealed class LivePreviewCoordinatorTests
         Assert.Null(coordinator.Current);
     }
 
+    [Fact]
+    public async Task ReboundWorkspaceWithDifferentTabIdentityReloadsLivePreview()
+    {
+        var events = new List<string>();
+        var tabA = new object();
+        var tabB = new object();
+        var slot = new FakeWorkspace("slot", events) { LivePreviewIdentity = tabA };
+        await using var coordinator = new LivePreviewCoordinator(workspace => workspace.CanActivateLivePreview);
+
+        await coordinator.ActivateAsync(slot);
+        Assert.Equal(1, slot.EnabledCount);
+
+        // Same slot bound to same tab still short-circuits.
+        await coordinator.ActivateAsync(slot);
+        Assert.Equal(1, slot.EnabledCount);
+
+        // Rebinding the same slot to a different tab must tear down and reload preview.
+        slot.LivePreviewIdentity = tabB;
+        await coordinator.ActivateAsync(slot);
+        Assert.Equal(2, slot.EnabledCount);
+        Assert.Contains("slot:off:end", events);
+        Assert.Same(slot, coordinator.Current);
+    }
+
+    [Fact]
+    public async Task DetachWorkspaceWithTimeoutAsyncDefersDisposeUntilSlowReleaseFinishesAndObservesExceptions()
+    {
+        var releaseGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var disposeCount = 0;
+        var disposed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var unobserved = new List<Exception>();
+        void OnUnobserved(object? sender, UnobservedTaskExceptionEventArgs args)
+        {
+            unobserved.Add(args.Exception);
+            args.SetObserved();
+        }
+
+        TaskScheduler.UnobservedTaskException += OnUnobserved;
+        try
+        {
+            await MainWindow.DetachWorkspaceWithTimeoutAsync(
+                () => releaseGate.Task,
+                () =>
+                {
+                    Interlocked.Increment(ref disposeCount);
+                    disposed.TrySetResult();
+                },
+                previewReleaseTimeoutMs: 25,
+                reason: "pane-shrink");
+
+            // Must NOT dispose concurrently while releaseGate is still pending.
+            Assert.Equal(0, disposeCount);
+
+            // Even if the timed-out release task later faults, it must be observed and still dispose once.
+            releaseGate.SetException(new InvalidOperationException("late preview fault"));
+            await disposed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(1, disposeCount);
+
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            Assert.Empty(unobserved);
+        }
+        finally
+        {
+            TaskScheduler.UnobservedTaskException -= OnUnobserved;
+        }
+    }
+
+    [Fact]
+    public async Task DetachWorkspaceWithTimeoutAsyncDisposesImmediatelyWhenReleaseFinishesBeforeTimeout()
+    {
+        var disposeCount = 0;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        await MainWindow.DetachWorkspaceWithTimeoutAsync(
+            () => Task.CompletedTask,
+            () => disposeCount++,
+            previewReleaseTimeoutMs: 5000,
+            reason: "pane-shrink");
+        sw.Stop();
+
+        Assert.Equal(1, disposeCount);
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(2));
+    }
+
+    [Fact]
+    public async Task DetachWorkspaceWithTimeoutAsyncReportsDeferredDisposalTaskForShutdownTracking()
+    {
+        var releaseGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var disposeCount = 0;
+        Task? deferredTask = null;
+
+        await MainWindow.DetachWorkspaceWithTimeoutAsync(
+            () => releaseGate.Task,
+            () => Interlocked.Increment(ref disposeCount),
+            previewReleaseTimeoutMs: 25,
+            reason: "pane-shrink",
+            onDeferredDisposal: task => deferredTask = task);
+
+        Assert.NotNull(deferredTask);
+        Assert.False(deferredTask!.IsCompleted);
+        Assert.Equal(0, disposeCount);
+
+        releaseGate.SetResult();
+        await deferredTask.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(1, disposeCount);
+    }
+
     private sealed class FakeWorkspace(string name, List<string> events) : ILivePreviewWorkspace
     {
         public bool CanActivateLivePreview { get; set; } = true;
+        public object? LivePreviewIdentity { get; set; }
         public int EnabledCount { get; private set; }
         public TaskCompletionSource? EnableStarted { get; init; }
         public TaskCompletionSource? DisableStarted { get; init; }

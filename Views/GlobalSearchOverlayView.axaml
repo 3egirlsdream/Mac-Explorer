@@ -1,0 +1,149 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:MacExplorer.Controls"
+             xmlns:models="using:MacExplorer.Models"
+             xmlns:controls="using:MacExplorer.Controls"
+             xmlns:icons="using:MacExplorer.Assets"
+             xmlns:glass="clr-namespace:LiquidGlassAvaloniaUI;assembly=LiquidGlassAvaloniaUI"
+             x:Class="MacExplorer.Views.GlobalSearchOverlayView"
+             HorizontalAlignment="Stretch"
+             VerticalAlignment="Stretch">
+    <UserControl.Styles>
+        <Style Selector="Border.global-search-panel">
+            <Setter Property="Background" Value="{DynamicResource GlassMenuBg}"/>
+            <Setter Property="BoxShadow" Value="{DynamicResource WindowShadow}"/>
+        </Style>
+        <Style Selector="ListBox.global-search-results">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="0"/>
+        </Style>
+        <Style Selector="ListBox.global-search-results ListBoxItem">
+            <Setter Property="Padding" Value="8,7"/>
+            <Setter Property="Margin" Value="0,1"/>
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        </Style>
+        <Style Selector="ListBox.global-search-results ListBoxItem:pointerover">
+            <Setter Property="Background" Value="{DynamicResource InteractionHoverBrush}"/>
+        </Style>
+        <Style Selector="ListBox.global-search-results ListBoxItem:selected">
+            <Setter Property="Background" Value="{DynamicResource InteractionSelectedBrush}"/>
+        </Style>
+    </UserControl.Styles>
+
+    <Border x:Name="GlobalSearchOverlay"
+            IsVisible="False"
+            Background="{DynamicResource OverlayBrush}"
+            glass:LiquidGlassBackdrop.IsExcludedFromCapture="True"
+            PointerPressed="OnBackdropPointerPressed">
+        <Border x:Name="GlobalSearchPanel"
+                Classes="global-search-panel"
+                MaxWidth="860" MaxHeight="560"
+                CornerRadius="16"
+                Padding="16"
+                HorizontalAlignment="Stretch"
+                VerticalAlignment="Top"
+                Margin="8,94,8,0">
+            <Grid RowDefinitions="Auto,Auto,*,Auto">
+                <Grid ColumnDefinitions="Auto,*,Auto,Auto" Margin="2,0,2,11">
+                    <Border Grid.Column="0" Width="28" Height="28" CornerRadius="8"
+                            Background="{DynamicResource InteractionSelectedBrush}">
+                        <PathIcon Data="{x:Static icons:Icons.Search}" Width="16" Height="16"
+                                  Foreground="{DynamicResource AccentBrush}"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <TextBlock Grid.Column="1" Text="{loc:Loc ui.041}" Margin="10,0,0,0"
+                               VerticalAlignment="Center" FontSize="{DynamicResource FontSizeHeading}"
+                               FontWeight="{StaticResource FontWeightSemibold}"/>
+                    <controls:AppComboBox Grid.Column="2" x:Name="GlobalSearchScopeCombo"
+                              Width="150" Classes="compact" Margin="8,0,8,0"
+                              SelectionChanged="OnScopeSelectionChanged">
+                        <ComboBoxItem Tag="CurrentFolder" Content="{loc:Loc ui.661}"></ComboBoxItem>
+                        <ComboBoxItem Tag="ThisMac" Content="{loc:Loc ui.662}"></ComboBoxItem>
+                        <ComboBoxItem Tag="CustomFolders" Content="{loc:Loc ui.663}"></ComboBoxItem>
+                    </controls:AppComboBox>
+                    <controls:AppButton AutomationProperties.Name="{loc:Loc ui.067}" Grid.Column="3" x:Name="GlobalSearchAddFolderButton"
+                            Classes="ghost icon-action" Content="＋"
+                            IsVisible="False" ToolTip.Tip="{loc:Loc ui.067}"
+                            Click="OnAddFolderClick"/>
+                </Grid>
+                <Border Grid.Row="1" CornerRadius="10" Padding="10,7"
+                        Background="{DynamicResource SurfaceElevatedBrush}"
+                        BorderBrush="Transparent" BorderThickness="0"
+                        BoxShadow="{DynamicResource SettingsSurfaceShadow}"
+                        ClipToBounds="False">
+                    <Grid ColumnDefinitions="Auto,*">
+                        <PathIcon Grid.Column="0" Data="{x:Static icons:Icons.Search}" Width="16" Height="16"
+                                  Margin="1,0,9,0" VerticalAlignment="Center"
+                                  Foreground="{DynamicResource TextMutedBrush}"/>
+                        <TextBox Grid.Column="1" x:Name="GlobalSearchBox"
+                                 Classes="search-input omnibox-input"
+                                 FontSize="{DynamicResource FontSizeHeading}"
+                                 PlaceholderText="{loc:Loc ui.075}"
+                                 TextChanged="OnSearchTextChanged"
+                                 KeyDown="OnSearchKeyDown"/>
+                    </Grid>
+                </Border>
+                <Grid Grid.Row="2" ColumnDefinitions="*,220" ColumnSpacing="12" Margin="0,12,0,6">
+                    <Grid Grid.Column="0">
+                        <TextBlock x:Name="GlobalSearchEmptyHint"
+                                   Text="{loc:Loc ui.074}"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource TextMutedBrush}"/>
+                        <ListBox x:Name="GlobalSearchResults"
+                                 Classes="global-search-results"
+                                 IsVisible="False" SelectionChanged="OnResultsSelectionChanged">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate x:DataType="models:OmniboxSuggestion">
+                                    <Grid Classes="global-search-result" ColumnDefinitions="34,*,Auto"
+                                          Background="Transparent"
+                                          ToolTip.Tip="{Binding Title}"
+                                          DoubleTapped="OnResultDoubleTapped">
+                                        <Border Grid.Column="0" Width="30" Height="30" CornerRadius="7"
+                                                Background="{DynamicResource ColorBgHover}">
+                                            <PathIcon Data="{Binding IconData}" Width="16" Height="16"
+                                                      Foreground="{Binding IconColor}"
+                                                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </Border>
+                                        <StackPanel Grid.Column="1" Margin="8,0,8,0" Spacing="1"
+                                                    VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Title}" FontSize="{DynamicResource FontSizeBodyLarge}"
+                                                       TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Text="{Binding Subtitle}" FontSize="{DynamicResource FontSizeCaption}"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                                       TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
+                                        <controls:AppButton Grid.Column="2" Classes="icon-action"
+                                                VerticalAlignment="Center" IsVisible="{Binding CanLocate}"
+                                                AutomationProperties.Name="{loc:Loc ui.052}" ToolTip.Tip="{loc:Loc ui.052}"
+                                                Click="OnLocateResultClick">
+                                            <PathIcon Data="{x:Static icons:Icons.Location}" Width="16" Height="16"/>
+                                        </controls:AppButton>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </Grid>
+                    <Border Grid.Column="1" x:Name="GlobalSearchPreviewPanel"
+                            CornerRadius="{DynamicResource RadiusLg}"
+                            Background="{DynamicResource SurfaceElevatedBrush}"
+                            BorderBrush="Transparent" BorderThickness="0"
+                            BoxShadow="{DynamicResource SettingsSurfaceShadow}"
+                            ClipToBounds="False">
+                        <Border CornerRadius="{DynamicResource RadiusLg}" Padding="10" ClipToBounds="True">
+                            <ContentControl x:Name="GlobalSearchPreviewHost" Height="240"
+                                            HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+                        </Border>
+                    </Border>
+                </Grid>
+                <Grid Grid.Row="3" ColumnDefinitions="*,Auto" Margin="2,7,2,0">
+                    <TextBlock x:Name="GlobalSearchResultCount" Text="{loc:Loc ui.038}"
+                               FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource TextMutedBrush}"/>
+                    <TextBlock Grid.Column="1" Text="{loc:Loc ui.034}"
+                               FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource TextMutedBrush}"/>
+                </Grid>
+            </Grid>
+        </Border>
+    </Border>
+</UserControl>

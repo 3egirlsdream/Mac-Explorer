@@ -29,4 +29,6 @@ public sealed class RangeObservableCollection<T> : ObservableCollection<T>
         OnPropertyChanged(new PropertyChangedEventArgs("Item[]"));
         OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
     }
+
+    public void TrimExcess() => (Items as List<T>)?.TrimExcess();
 }

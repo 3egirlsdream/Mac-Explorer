@@ -24,7 +24,7 @@ public sealed class DiskManagementUiTests : FileListViewModelTestBase
     public void HeaderGearReservesSpaceRevealsOnHoverAndFocusAndHidesWithEmptyGroup()
     {
         using var theme = new FastListTestTheme();
-        using var vm = CreateViewModel(new FakeFileService(RuntimePaths.TestRoot!));
+        using var vm = CreateViewModel(new FakeFileService(RuntimePaths.TestRoot ?? Path.GetTempPath()));
         var sidebar = new FinderSidebarView { DataContext = vm };
         var window = new Window { Width = 260, Height = 1600, Content = sidebar };
         try
@@ -176,6 +176,64 @@ public sealed class DiskManagementUiTests : FileListViewModelTestBase
         {
             window.Close();
             App.Services = previous;
+        }
+    }
+
+    [AvaloniaFact(Explicit = true)]
+    public async Task TabChangingUnsubscribesVolumeAndLanguageEventsWithoutDuplicateRefresh()
+    {
+        using var theme = new FastListTestTheme();
+        var previousServices = App.Services;
+        var information = new DiskManagementTests.Information { Disks = [DiskManagementTests.Disk()] };
+        var volumes = new DiskManagementTests.Volumes();
+        using var services = new ServiceCollection()
+            .AddSingleton<IDiskInformationService>(information)
+            .AddSingleton<IVolumeMonitorService>(volumes)
+            .BuildServiceProvider();
+        App.Services = services;
+
+        using var diskVm = CreateViewModel(new FakeFileService("/tmp/disk-ui-test"));
+        await diskVm.NavigateToAsync(VirtualPath.Disks);
+        using var folderVm = CreateViewModel(new FakeFileService("/tmp/disk-ui-test"));
+        using var diskTab = new ExplorerTabViewModel(diskVm);
+        using var folderTab = new ExplorerTabViewModel(folderVm);
+        using var workspace = new ExplorerWorkspaceView { DataContext = diskTab };
+        var window = new Window { Width = 1200, Height = 700, Content = workspace };
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            Assert.Equal(1, volumes.SubscriberCount);
+
+            var callsAfterAttach = information.Calls;
+            for (var cycle = 0; cycle < 3; cycle++)
+            {
+                workspace.DataContext = folderTab;
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+                Assert.Equal(0, volumes.SubscriberCount);
+
+                volumes.Notify();
+                Dispatcher.UIThread.RunJobs();
+                Assert.Equal(callsAfterAttach, information.Calls);
+
+                workspace.DataContext = diskTab;
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+                Assert.Equal(1, volumes.SubscriberCount);
+                callsAfterAttach = information.Calls;
+
+                volumes.Notify();
+                Dispatcher.UIThread.RunJobs();
+                Assert.Equal(callsAfterAttach + 1, information.Calls);
+                callsAfterAttach = information.Calls;
+            }
+        }
+        finally
+        {
+            window.Close();
+            App.Services = previousServices;
         }
     }
 }

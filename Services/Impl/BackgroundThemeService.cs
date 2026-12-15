@@ -14,9 +14,12 @@ public sealed class BackgroundThemeService : IDisposable, IMemoryDiagnosticSourc
     private readonly ISettingsService _settings;
     private readonly string _directory;
     private readonly HashSet<object> _consumers = [];
+    private static readonly TimeSpan SteadyStateReleaseDelay = TimeSpan.FromSeconds(15);
     private BackgroundThemeArtwork? _artwork;
     private Task? _initialization;
     private bool _initializationFull;
+    private CancellationTokenSource? _loadCts;
+    private CancellationTokenSource? _steadyStateReleaseCts;
     private DateTime _lastUsedUtc = DateTime.UtcNow;
     private int _generation;
     private bool _disposed;
@@ -31,9 +34,25 @@ public sealed class BackgroundThemeService : IDisposable, IMemoryDiagnosticSourc
     internal BackgroundThemeArtwork? AcquireArtwork()
     {
         if (_artwork == null) return null;
+        CancelSteadyStateRelease();
         _lastUsedUtc = DateTime.UtcNow;
         return _artwork.Retain();
     }
+
+    internal async Task<BackgroundThemeArtwork?> AcquireFullArtworkAsync(CancellationToken token = default)
+    {
+        if (_disposed) return null;
+        CancelSteadyStateRelease();
+        _lastUsedUtc = DateTime.UtcNow;
+        if (NeedsFullArtwork())
+        {
+            var initTask = InitializeAsync();
+            if (!initTask.IsCompleted)
+                await initTask.WaitAsync(token);
+        }
+        return AcquireArtwork();
+    }
+
     internal void RegisterConsumer(object consumer)
     {
         _consumers.Add(consumer);
@@ -43,6 +62,72 @@ public sealed class BackgroundThemeService : IDisposable, IMemoryDiagnosticSourc
     {
         if (_consumers.Remove(consumer))
             _lastUsedUtc = DateTime.UtcNow;
+    }
+
+    internal void NotifyConsumerRenderSettled()
+    {
+        if (_disposed || !HasFullArtwork || !Options.Enabled || _consumers.Count == 0)
+            return;
+        if (HasSettingsViewListener() || HasRenderingConsumer())
+            return;
+
+        CancelSteadyStateRelease();
+        var cts = new CancellationTokenSource();
+        _steadyStateReleaseCts = cts;
+        var token = cts.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(SteadyStateReleaseDelay, token).ConfigureAwait(false);
+                if (token.IsCancellationRequested || _disposed)
+                    return;
+                await Dispatcher.UIThread.InvokeAsync(() =>
+                {
+                    if (!token.IsCancellationRequested
+                        && !_disposed
+                        && _consumers.Count > 0
+                        && !HasSettingsViewListener()
+                        && !HasRenderingConsumer())
+                    {
+                        ReleaseTexture();
+                    }
+                }, DispatcherPriority.Background);
+            }
+            catch (OperationCanceledException) { }
+            finally
+            {
+                Interlocked.CompareExchange(ref _steadyStateReleaseCts, null, cts);
+                cts.Dispose();
+            }
+        });
+    }
+
+    private bool HasRenderingConsumer()
+    {
+        foreach (var consumer in _consumers)
+        {
+            if (consumer is MacExplorer.Controls.WindowBackgroundTheme { IsRendering: true }
+                || consumer is MacExplorer.Controls.WindowBackgroundTheme { Frame: null })
+                return true;
+        }
+        return false;
+    }
+
+    private void CancelPendingLoad()
+    {
+        var cts = Interlocked.Exchange(ref _loadCts, null);
+        if (cts == null) return;
+        try { cts.Cancel(); }
+        catch (ObjectDisposedException) { }
+    }
+
+    private void CancelSteadyStateRelease()
+    {
+        var cts = Interlocked.Exchange(ref _steadyStateReleaseCts, null);
+        if (cts == null) return;
+        try { cts.Cancel(); }
+        catch (ObjectDisposedException) { }
     }
     public bool IsActive => Options.Enabled && _artwork?.Preview != null && Volatile.Read(ref _hasThemeAccess);
     private readonly FeatureAccessService? _access;
@@ -103,15 +188,20 @@ public sealed class BackgroundThemeService : IDisposable, IMemoryDiagnosticSourc
     private async Task LoadAsync(bool fullTexture)
     {
         if (!HasConfiguredSource) return;
+        CancelPendingLoad();
+        var loadCts = new CancellationTokenSource();
+        _loadCts = loadCts;
+        var loadToken = loadCts.Token;
         var generation = ++_generation;
         var options = Options;
         BackgroundThemeArtwork? artwork = null;
         try
         {
-            artwork = await LoadArtworkAsync(options, previewOnly: !fullTexture, CancellationToken.None);
+            artwork = await LoadArtworkAsync(options, previewOnly: !fullTexture, loadToken);
+            if (loadToken.IsCancellationRequested || _disposed || generation != _generation) return;
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
-                if (_disposed || generation != _generation) return;
+                if (loadToken.IsCancellationRequested || _disposed || generation != _generation) return;
                 artwork.ReleaseEncoded();
                 var old = _artwork;
                 _artwork = artwork; artwork = null;
@@ -121,16 +211,22 @@ public sealed class BackgroundThemeService : IDisposable, IMemoryDiagnosticSourc
                 old?.Dispose();
             });
         }
+        catch (OperationCanceledException) when (loadToken.IsCancellationRequested) { }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
         {
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
-                if (_disposed || generation != _generation) return;
+                if (loadToken.IsCancellationRequested || _disposed || generation != _generation) return;
                 ErrorKey = "background.unavailable";
                 Changed?.Invoke();
             });
         }
-        finally { artwork?.Dispose(); }
+        finally
+        {
+            artwork?.Dispose();
+            Interlocked.CompareExchange(ref _loadCts, null, loadCts);
+            loadCts.Dispose();
+        }
     }
 
     public async Task ImportAsync(Stream source, string displayName, CancellationToken token = default)
@@ -293,15 +389,24 @@ public sealed class BackgroundThemeService : IDisposable, IMemoryDiagnosticSourc
         var selection = colors.Normalize();
         if (Options.GetColors(presetId) == selection) return;
         var options = Options with { Colors = Options.Colors.SetItem(presetId, selection) };
-        _artwork?.UpdatePreviews(options);
         _lastUsedUtc = DateTime.UtcNow;
         Options = options;
+        if (_artwork is { IsPreviewOnly: false })
+            _artwork.UpdatePreviews(options);
+        else if (NeedsFullArtwork() || _artwork is { IsPreviewOnly: true })
+        {
+            _initialization = null;
+            _initializationFull = false;
+            _ = InitializeAsync();
+        }
         Save(deferred: true);
     }
 
     public void Reset()
     {
         Dispatcher.UIThread.VerifyAccess();
+        CancelPendingLoad();
+        CancelSteadyStateRelease();
         ++_generation;
         var previous = Options.ImageFile;
         var old = _artwork;
@@ -320,7 +425,12 @@ public sealed class BackgroundThemeService : IDisposable, IMemoryDiagnosticSourc
         if (_disposed || _artwork == null) return;
         if (_lastUsedUtc > unusedBefore) return;
         var hasAccess = Volatile.Read(ref _hasThemeAccess);
-        if (Options.Enabled && hasAccess && _consumers.Count > 0) return;
+        if (Options.Enabled && hasAccess && _consumers.Count > 0)
+        {
+            if (!HasSettingsViewListener() && !HasRenderingConsumer())
+                ReleaseTexture();
+            return;
+        }
         if (HasSettingsViewListener())
         {
             if (!Options.Enabled || !hasAccess) ReleaseTexture();
@@ -333,10 +443,11 @@ public sealed class BackgroundThemeService : IDisposable, IMemoryDiagnosticSourc
 
     private void ReleaseTexture()
     {
+        if (_artwork is not { Texture: not null } current) return;
+        CancelPendingLoad();
         ++_generation;
         _initialization = null;
         _initializationFull = false;
-        if (_artwork is not { Texture: not null } current) return;
         var previewOnly = current.DetachPreviewOnly();
         _artwork = previewOnly;
         current.Dispose();
@@ -344,6 +455,7 @@ public sealed class BackgroundThemeService : IDisposable, IMemoryDiagnosticSourc
 
     private void ReleaseArtwork()
     {
+        CancelPendingLoad();
         ++_generation;
         _initialization = null;
         _initializationFull = false;
@@ -383,6 +495,8 @@ public sealed class BackgroundThemeService : IDisposable, IMemoryDiagnosticSourc
     public void Dispose()
     {
         _disposed = true; ++_generation;
+        CancelPendingLoad();
+        CancelSteadyStateRelease();
         _consumers.Clear();
         _initialization = null;
         _initializationFull = false;

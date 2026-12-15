@@ -10,18 +10,17 @@ namespace MacExplorer.Services.Impl;
 public partial class AiTagService : IAiTagService
 {
     private const int CurrentAnalysisVersion = 1;
-    private readonly SqliteConnection _connection;
+    private readonly DatabaseConnectionFactory _connectionFactory;
+    private SqliteConnection? _connectionInstance;
+    private SqliteConnection _connection => _connectionInstance ?? throw new InvalidOperationException("Connection not initialized.");
     private readonly SemaphoreSlim _connectionLock = new(1, 1);
     private readonly ILogger<AiTagService>? _logger;
     private bool _disposed;
 
     public AiTagService(DatabaseConnectionFactory connectionFactory, ILoggerFactory? loggerFactory = null)
     {
-        _connection = connectionFactory.GetConnection();
+        _connectionFactory = connectionFactory;
         _logger = loggerFactory?.CreateLogger<AiTagService>();
-        using var transaction = _connection.BeginTransaction();
-        FeatureUpgradeSchema.Ensure(_connection, transaction);
-        transaction.Commit();
     }
 
     // ── Analysis status ──
@@ -863,7 +862,37 @@ public partial class AiTagService : IAiTagService
     private async Task<ConnectionLockLease> AcquireConnectionAsync(CancellationToken ct = default)
     {
         await _connectionLock.WaitAsync(ct);
-        return new ConnectionLockLease(_connectionLock);
+        try
+        {
+            EnsureConnectionLocked();
+            return new ConnectionLockLease(_connectionLock);
+        }
+        catch
+        {
+            _connectionLock.Release();
+            throw;
+        }
+    }
+
+    private void EnsureConnectionLocked()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_connectionInstance != null)
+            return;
+
+        var connection = _connectionFactory.GetConnection();
+        try
+        {
+            using var transaction = connection.BeginTransaction();
+            FeatureUpgradeSchema.Ensure(connection, transaction);
+            transaction.Commit();
+            _connectionInstance = connection;
+        }
+        catch
+        {
+            connection.Dispose();
+            throw;
+        }
     }
 
     private readonly struct ConnectionLockLease : IDisposable
@@ -964,12 +993,22 @@ public partial class AiTagService : IAiTagService
 
     public void Dispose()
     {
-        if (!_disposed)
+        if (_disposed) return;
+        var acquired = _connectionLock.Wait(TimeSpan.FromSeconds(2));
+        try
         {
-            _connection.Close();
-            _connection.Dispose();
-            _connectionLock.Dispose();
+            if (_disposed) return;
             _disposed = true;
+            if (acquired)
+            {
+                _connectionInstance?.Close();
+                _connectionInstance?.Dispose();
+                _connectionInstance = null;
+            }
+        }
+        finally
+        {
+            if (acquired) _connectionLock.Release();
         }
     }
 }

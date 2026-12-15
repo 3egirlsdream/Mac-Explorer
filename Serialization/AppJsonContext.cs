@@ -41,6 +41,7 @@ namespace MacExplorer.Serialization;
 [JsonSerializable(typeof(PdfAnalysisProgress))]
 [JsonSerializable(typeof(string[]))]
 [JsonSerializable(typeof(TabGroupPreset[]))]
+[JsonSerializable(typeof(TabHibernationSnapshot))]
 [JsonSerializable(typeof(VersionInfo))]
 [JsonSerializable(typeof(VolumeInfo[]))]
 internal sealed partial class AppJsonContext : JsonSerializerContext;

@@ -100,6 +100,37 @@ public sealed class HomeItemActions : IDisposable
         return menu;
     }
 
+    internal static void AttachLazyContextMenu(Control target, Func<ContextMenu> factory)
+    {
+        void OnContextRequested(object? sender, ContextRequestedEventArgs e)
+        {
+            target.ContextRequested -= OnContextRequested;
+            if (target.ContextMenu == null)
+            {
+                var menu = factory();
+                target.ContextMenu = menu;
+                if (!e.Handled)
+                {
+                    if (!e.TryGetPosition(target, out _))
+                    {
+                        var previousPlacement = menu.Placement;
+                        menu.Placement = PlacementMode.BottomEdgeAlignedLeft;
+                        void RestorePlacement(object? _, Avalonia.Interactivity.RoutedEventArgs __)
+                        {
+                            menu.Closed -= RestorePlacement;
+                            menu.Placement = previousPlacement;
+                        }
+                        menu.Closed += RestorePlacement;
+                    }
+                    menu.Open(target);
+                    e.Handled = true;
+                }
+            }
+        }
+
+        target.ContextRequested += OnContextRequested;
+    }
+
     public async Task GuardAsync(Func<Task> action)
     {
         try { await action(); }
@@ -138,13 +169,7 @@ public sealed class HomeItemActions : IDisposable
         AutomationProperties.SetName(button, entry.Name + (entry.IsReadable ? "" : MacExplorer.Services.Impl.LocalizationText.Get("，路径不可用")));
         ToolTip.SetTip(button, entry.FullPath + (entry.IsReadable ? "" : "\n" + MacExplorer.Services.Impl.LocalizationText.Get("项目已移动、删除或暂时不可访问")));
         button.Click += async (_, _) => await GuardAsync(() => OpenAsync(entry, beforeOpen));
-        var menu = new ContextMenu();
-        menu.Opened += (_, _) =>
-        {
-            try { PopulateItemMenu(menu, entry, tag, beforeOpen); }
-            catch (Exception ex) { _status(ex.Message); }
-        };
-        button.ContextMenu = menu;
+        AttachLazyContextMenu(button, () => CreateItemContextMenu(entry, tag, beforeOpen));
         return button;
     }
 

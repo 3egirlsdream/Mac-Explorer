@@ -1,0 +1,68 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:MacExplorer.Controls"
+             xmlns:controls="using:MacExplorer.Controls"
+             xmlns:icons="using:MacExplorer.Assets"
+             xmlns:glass="clr-namespace:LiquidGlassAvaloniaUI;assembly=LiquidGlassAvaloniaUI"
+             x:Class="MacExplorer.Views.TaskOverlayPanelView"
+             HorizontalAlignment="Stretch"
+             VerticalAlignment="Stretch">
+    <Grid>
+        <Border x:Name="TaskOverlayPanel"
+                IsVisible="False"
+                glass:LiquidGlassBackdrop.IsExcludedFromCapture="True"
+                HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                Width="360" MaxHeight="340"
+                Margin="0,0,6,34">
+            <Grid Margin="10">
+                <Border Background="{DynamicResource GlassMenuBg}"
+                        CornerRadius="{DynamicResource RadiusLg}"
+                        BoxShadow="{DynamicResource TaskPanelShadow}"/>
+                <Border Background="{DynamicResource GlassMenuBg}"
+                        BorderBrush="Transparent"
+                        BorderThickness="0"
+                        CornerRadius="{DynamicResource RadiusLg}"
+                        ClipToBounds="True">
+                    <Grid RowDefinitions="Auto,*">
+                        <Border Grid.Row="0" BorderBrush="{DynamicResource WorkspaceDividerBrush}" BorderThickness="0,0,0,1"
+                                Padding="12,7,8,7">
+                            <Border.ContextMenu>
+                                <ContextMenu>
+                                    <MenuItem x:Name="CancelAllTasksMenuItem" Header="{loc:Loc tasks.literal.010}" Click="OnClearAllTasksClick"/>
+                                    <MenuItem x:Name="ClearFinishedTasksMenuItem" Header="{loc:Loc ui.069}" Click="OnClearCompletedClick"/>
+                                </ContextMenu>
+                            </Border.ContextMenu>
+                            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
+                                <TextBlock x:Name="TaskPanelTitle" Text="{loc:Loc tasks.transfers}"
+                                           FontSize="{DynamicResource FontSizeBody}" FontWeight="{StaticResource FontWeightSemibold}"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                                <TextBlock Grid.Column="1" x:Name="TaskRunningCountText" Classes="task-meta"
+                                           FontSize="{DynamicResource FontSizeCaption}"
+                                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                <controls:AppButton Grid.Column="2" x:Name="ClearCompletedButton"
+                                        Classes="ghost small task-panel-clear"
+                                        Content="{loc:Loc tasks.clear_finished_short}"
+                                        ToolTip.Tip="{loc:Loc ui.069}"
+                                        AutomationProperties.Name="{loc:Loc ui.069}"
+                                        IsVisible="False"
+                                        Click="OnClearCompletedClick"/>
+                                <controls:AppButton Grid.Column="3" x:Name="ClosePanelButton" Classes="ghost icon-action small"
+                                        ToolTip.Tip="{loc:Loc tasks.collapse}" AutomationProperties.Name="{loc:Loc tasks.collapse}"
+                                        Click="OnClosePanelClick">
+                                    <PathIcon Data="{x:Static icons:Icons.ChevronDown}" Width="12" Height="12"/>
+                                </controls:AppButton>
+                            </Grid>
+                        </Border>
+                        <ScrollViewer Grid.Row="1" x:Name="TaskListScrollViewer" HorizontalScrollBarVisibility="Disabled"
+                                      VerticalScrollBarVisibility="Auto" MaxHeight="284">
+                            <StackPanel x:Name="TaskItemsPanel"/>
+                        </ScrollViewer>
+                    </Grid>
+                </Border>
+            </Grid>
+        </Border>
+        <Border x:Name="TaskPanelMotionHost"
+                IsHitTestVisible="False"
+                glass:LiquidGlassBackdrop.IsExcludedFromCapture="True"/>
+    </Grid>
+</UserControl>

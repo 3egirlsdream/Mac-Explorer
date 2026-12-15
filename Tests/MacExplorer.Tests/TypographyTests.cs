@@ -90,10 +90,11 @@ public sealed class TypographyTests
         var remoteTemplate = Assert.IsAssignableFrom<IDataTemplate>(remoteServers.ItemTemplate);
         var remoteRow = Assert.IsAssignableFrom<Control>(remoteTemplate.Build(new NetworkLocationRow("fixture", "fixture")));
         remoteRow.DataContext = new NetworkLocationRow("198.51.100.42", "fixture", Connected: true);
+        var remoteHost = new FinderSidebarView { Content = remoteRow };
         var textBox = new TextBox { Text = "动态字号" };
         var host = new StackPanel
         {
-            Children = { fileList, sidebar, remoteRow, textBox }
+            Children = { fileList, sidebar, remoteHost, textBox }
         };
         var window = new Window { Width = 900, Height = 700, Content = host };
         window.Styles.Add((Styles)AvaloniaXamlLoader.Load(
@@ -163,6 +164,8 @@ public sealed class TypographyTests
         };
         window.Styles.Add((Styles)AvaloniaXamlLoader.Load(
             new Uri("avares://MacExplorer/Assets/ComponentStyles.axaml")));
+        window.Styles.Add((Styles)AvaloniaXamlLoader.Load(
+            new Uri("avares://MacExplorer/Assets/CopilotStyles.axaml")));
         window.Styles.Add((Styles)AvaloniaXamlLoader.Load(
             new Uri("avares://MacExplorer/Views/Dialogs/SettingsStyles.axaml")));
         try

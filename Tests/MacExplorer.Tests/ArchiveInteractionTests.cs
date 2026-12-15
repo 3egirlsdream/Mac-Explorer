@@ -42,7 +42,7 @@ public sealed class ArchiveInteractionTests : FileListViewModelTestBase
             services.AddSingleton<IArchiveService>(service).AddSingleton<IFileService>(files));
         fixture.Window.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
         fixture.Window.Width = 700;
-        var preview = fixture.Window.FindControl<SuperPreviewView>("SuperPreviewControl")!;
+        var preview = fixture.Window.EnsureSuperPreviewForTesting();
         await preview.OpenAsync(selected);
         Assert.Equal(ArchiveFormatTests.SampleText, preview.FindControl<TextBox>("PreviewText")!.Text);
         Assert.True(preview.FindControl<Border>("PreviewListCard")!.IsVisible);

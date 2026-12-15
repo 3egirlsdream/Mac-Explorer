@@ -123,6 +123,7 @@
     </UserControl.Resources>
 
     <UserControl.Styles>
+        <StyleInclude Source="avares://MacExplorer/Assets/SidebarStyles.axaml"/>
         <Style Selector="Button#SidebarToggleButton">
             <Setter Property="Grid.Column" Value="1"/>
             <Setter Property="Margin" Value="0,0,6,0"/>
@@ -170,9 +171,11 @@
             <Setter Property="IsVisible" Value="False"/>
         </Style>
         <Style Selector="Border.sidebar-badge">
+            <Setter Property="Grid.Column" Value="2"/>
             <Setter Property="MinWidth" Value="18"/>
             <Setter Property="Height" Value="18"/>
             <Setter Property="Padding" Value="5,0"/>
+            <Setter Property="Margin" Value="8,0,0,0"/>
             <Setter Property="CornerRadius" Value="{DynamicResource RadiusFull}"/>
             <Setter Property="Background" Value="{DynamicResource InteractionSelectedBrush}"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
@@ -186,12 +189,14 @@
             <Setter Property="VerticalAlignment" Value="Center"/>
         </Style>
         <Style Selector="Border.sidebar-badge.rail-dot">
+            <Setter Property="Grid.Column" Value="0"/>
             <Setter Property="MinWidth" Value="7"/>
             <Setter Property="Width" Value="7"/>
             <Setter Property="Height" Value="7"/>
             <Setter Property="Padding" Value="0"/>
-            <Setter Property="Margin" Value="0,-8,-2,0"/>
+            <Setter Property="Margin" Value="0,-2,-3,0"/>
             <Setter Property="VerticalAlignment" Value="Top"/>
+            <Setter Property="HorizontalAlignment" Value="Right"/>
             <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
         </Style>
         <Style Selector="Border.sidebar-badge.rail-dot TextBlock">
@@ -443,10 +448,10 @@
                         <Border x:Name="GitWorkspaceItem" Classes="sidebar-item" Tag="__git__"
                                 IsVisible="{Binding ShowSidebarGitWorkspace}"
                                 ToolTip.Tip="{loc:Loc gitw.title}" AutomationProperties.Name="{loc:Loc gitw.title}" PointerPressed="OnSidebarItemPressed">
-                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                            <Grid ColumnDefinitions="Auto,*,Auto" Background="Transparent">
                                 <PathIcon Data="{x:Static icons:Icons.GitBranch}" Classes="sidebar-icon sidebar-icon-git"/>
-                                <TextBlock Grid.Column="1" Text="{loc:Loc gitw.title}" VerticalAlignment="Center"/>
-                                <Border Grid.Column="2" Classes="sidebar-badge" IsVisible="{Binding HasGitDirtyRepositories}"
+                                <TextBlock Grid.Column="1" Text="{loc:Loc gitw.title}" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                                <Border Classes="sidebar-badge" IsVisible="{Binding HasGitDirtyRepositories}"
                                         ToolTip.Tip="{loc:Loc gitw.badge-hint}" AutomationProperties.Name="{loc:Loc gitw.badge-hint}">
                                     <TextBlock Text="{Binding GitDirtyRepositoryCount}"/>
                                 </Border>

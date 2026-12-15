@@ -13,6 +13,7 @@
         <converters:FileEntryToIconConverter x:Key="FileIconConverter"/>
     </UserControl.Resources>
     <UserControl.Styles>
+        <StyleInclude Source="avares://MacExplorer/Assets/GalleryStyles.axaml"/>
         <Style Selector="Border.preview-backdrop">
             <Setter Property="Background" Value="{DynamicResource OverlayBrush}"/>
             <Setter Property="Padding" Value="18"/>

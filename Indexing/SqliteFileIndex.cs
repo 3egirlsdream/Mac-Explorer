@@ -7,8 +7,9 @@ namespace MacExplorer.Indexing;
 public class SqliteFileIndex : IFileIndex, IFileIndexWriter, IDisposable
 {
     private readonly SqliteConnection _readConnection;
-    private readonly SqliteConnection _writeConnection;
+    private SqliteConnection? _writeConnection;
     private readonly string _databasePath;
+    private readonly DatabaseConnectionFactory? _connectionFactory;
     private readonly SemaphoreSlim _readLock = new(1, 1);
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private bool _disposed;
@@ -20,21 +21,36 @@ public class SqliteFileIndex : IFileIndex, IFileIndexWriter, IDisposable
         if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
             Directory.CreateDirectory(directory);
 
-        _writeConnection = OpenAndInitialize(databasePath);
-        try { _readConnection = OpenAndInitialize(databasePath); }
-        catch { _writeConnection.Dispose(); throw; }
+        _readConnection = OpenAndInitialize(databasePath);
     }
 
     public SqliteFileIndex(string databasePath, DatabaseConnectionFactory connectionFactory)
     {
         _databasePath = databasePath;
+        _connectionFactory = connectionFactory;
         var directory = Path.GetDirectoryName(databasePath);
         if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
             Directory.CreateDirectory(directory);
 
-        _writeConnection = OpenAndInitialize(databasePath, connectionFactory);
-        try { _readConnection = OpenAndInitialize(databasePath, connectionFactory); }
-        catch { _writeConnection.Dispose(); throw; }
+        _readConnection = OpenAndInitialize(databasePath, connectionFactory);
+    }
+
+    private SqliteConnection GetReadConnectionLocked()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return _readConnection;
+    }
+
+    private SqliteConnection GetWriteConnectionLocked()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_writeConnection != null)
+            return _writeConnection;
+
+        _writeConnection = _connectionFactory != null
+            ? _connectionFactory.GetConnection()
+            : OpenDirectConnection(_databasePath);
+        return _writeConnection;
     }
 
     private static SqliteConnection OpenAndInitialize(string dbPath, DatabaseConnectionFactory connectionFactory)
@@ -57,7 +73,7 @@ public class SqliteFileIndex : IFileIndex, IFileIndexWriter, IDisposable
         }
     }
 
-    private static SqliteConnection OpenAndInitialize(string dbPath)
+    private static SqliteConnection OpenDirectConnection(string dbPath)
     {
         var conn = new SqliteConnection($"Data Source={dbPath};Mode=ReadWriteCreate");
         try
@@ -66,12 +82,27 @@ public class SqliteFileIndex : IFileIndex, IFileIndexWriter, IDisposable
 
             using (var cmd = conn.CreateCommand())
             {
-                cmd.CommandText = "PRAGMA journal_mode=WAL";
+                cmd.CommandText = "PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL";
                 cmd.ExecuteNonQuery();
             }
 
-            SqliteSchema.Initialize(conn);
             DatabaseSpaceMaintenance.Configure(conn);
+            return conn;
+        }
+        catch
+        {
+            conn.Close();
+            conn.Dispose();
+            throw;
+        }
+    }
+
+    private static SqliteConnection OpenAndInitialize(string dbPath)
+    {
+        var conn = OpenDirectConnection(dbPath);
+        try
+        {
+            SqliteSchema.Initialize(conn);
             return conn;
         }
         catch (Exception ex)
@@ -91,9 +122,10 @@ public class SqliteFileIndex : IFileIndex, IFileIndexWriter, IDisposable
         await _readLock.WaitAsync();
         try
         {
+            var conn = GetReadConnectionLocked();
             var entries = new List<FileSystemEntry>();
 
-            using var cmd = _readConnection.CreateCommand();
+            using var cmd = conn.CreateCommand();
             cmd.CommandText = """
                 SELECT path, name, extension, parent_path, size, is_directory,
                        created_at, modified_at, content_type, is_hidden
@@ -122,7 +154,7 @@ public class SqliteFileIndex : IFileIndex, IFileIndexWriter, IDisposable
         await _readLock.WaitAsync();
         try
         {
-            using var cmd = _readConnection.CreateCommand();
+            using var cmd = GetReadConnectionLocked().CreateCommand();
             cmd.CommandText = """
                 SELECT path, name, extension, parent_path, size, is_directory,
                        created_at, modified_at, content_type, is_hidden
@@ -151,6 +183,7 @@ public class SqliteFileIndex : IFileIndex, IFileIndexWriter, IDisposable
         await _readLock.WaitAsync();
         try
         {
+            var conn = GetReadConnectionLocked();
             // If FTS5 is not available or the query contains FTS syntax
             // characters, go directly to LIKE search. This avoids using
             // SqliteException as the normal path for punctuation-heavy names.
@@ -159,7 +192,7 @@ public class SqliteFileIndex : IFileIndex, IFileIndexWriter, IDisposable
 
             var entries = new List<FileSystemEntry>();
 
-            using var cmd = _readConnection.CreateCommand();
+            using var cmd = conn.CreateCommand();
             cmd.CommandText = """
                 SELECT f.path, f.name, f.extension, f.parent_path, f.size, f.is_directory,
                        f.created_at, f.modified_at, f.content_type, f.is_hidden
@@ -214,7 +247,7 @@ public class SqliteFileIndex : IFileIndex, IFileIndexWriter, IDisposable
         await _readLock.WaitAsync();
         try
         {
-            using var cmd = _readConnection.CreateCommand();
+            using var cmd = GetReadConnectionLocked().CreateCommand();
             cmd.CommandText = """
                 SELECT last_scanned FROM directories WHERE path = @path
                 """;
@@ -240,13 +273,14 @@ public class SqliteFileIndex : IFileIndex, IFileIndexWriter, IDisposable
         await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            using var transaction = _writeConnection.BeginTransaction();
+            var writeConn = GetWriteConnectionLocked();
+            using var transaction = writeConn.BeginTransaction();
             // /Applications also displays entries from /System/Applications. Read their
             // existing rows too, but only remove absent rows owned by directoryPath.
             var parents = entries.Select(e => Path.GetDirectoryName(e.FullPath) ?? "/")
                 .Append(directoryPath).Distinct(StringComparer.Ordinal).ToArray();
             var existing = new Dictionary<string, DirectoryIndexEntry>(StringComparer.Ordinal);
-            using (var read = _writeConnection.CreateCommand())
+            using (var read = writeConn.CreateCommand())
             {
                 read.Transaction = transaction;
                 read.CommandText = """
@@ -282,9 +316,9 @@ public class SqliteFileIndex : IFileIndex, IFileIndexWriter, IDisposable
             var deleted = existing.Where(pair => pair.Value.ParentPath == directoryPath)
                 .Select(pair => pair.Key).ToArray();
             var indexedAt = DateTime.UtcNow.Ticks;
-            using (var insert = _writeConnection.CreateCommand())
-            using (var update = _writeConnection.CreateCommand())
-            using (var delete = _writeConnection.CreateCommand())
+            using (var insert = writeConn.CreateCommand())
+            using (var update = writeConn.CreateCommand())
+            using (var delete = writeConn.CreateCommand())
             {
                 insert.Transaction = update.Transaction = delete.Transaction = transaction;
                 insert.CommandText = """
@@ -325,7 +359,7 @@ public class SqliteFileIndex : IFileIndex, IFileIndexWriter, IDisposable
                     delete.ExecuteNonQuery();
                 }
             }
-            using (var cmd = _writeConnection.CreateCommand())
+            using (var cmd = writeConn.CreateCommand())
             {
                 cmd.Transaction = transaction;
                 cmd.CommandText = """
@@ -374,13 +408,14 @@ public class SqliteFileIndex : IFileIndex, IFileIndexWriter, IDisposable
         await _writeLock.WaitAsync();
         try
         {
-            using var transaction = _writeConnection.BeginTransaction();
+            var writeConn = GetWriteConnectionLocked();
+            using var transaction = writeConn.BeginTransaction();
 
             try
             {
                 foreach (var path in paths)
                 {
-                    using (var cmd = _writeConnection.CreateCommand())
+                    using (var cmd = writeConn.CreateCommand())
                     {
                         cmd.Transaction = transaction;
                         cmd.CommandText = "DELETE FROM files WHERE parent_path = @path";
@@ -388,7 +423,7 @@ public class SqliteFileIndex : IFileIndex, IFileIndexWriter, IDisposable
                         await cmd.ExecuteNonQueryAsync();
                     }
 
-                    using (var cmd = _writeConnection.CreateCommand())
+                    using (var cmd = writeConn.CreateCommand())
                     {
                         cmd.Transaction = transaction;
                         cmd.CommandText = "DELETE FROM directories WHERE path = @path";
@@ -416,7 +451,7 @@ public class SqliteFileIndex : IFileIndex, IFileIndexWriter, IDisposable
         await _writeLock.WaitAsync();
         try
         {
-            using var cmd = _writeConnection.CreateCommand();
+            using var cmd = GetWriteConnectionLocked().CreateCommand();
             cmd.CommandText = "DELETE FROM files WHERE path = @path";
             cmd.Parameters.AddWithValue("@path", path);
             await cmd.ExecuteNonQueryAsync();
@@ -432,8 +467,9 @@ public class SqliteFileIndex : IFileIndex, IFileIndexWriter, IDisposable
         await _writeLock.WaitAsync();
         try
         {
-            using var transaction = _writeConnection.BeginTransaction();
-            using var cmd = _writeConnection.CreateCommand();
+            var writeConn = GetWriteConnectionLocked();
+            using var transaction = writeConn.BeginTransaction();
+            using var cmd = writeConn.CreateCommand();
             cmd.Transaction = transaction;
             var scope = SqlitePathScope.Match("path");
             cmd.CommandText = $"""
@@ -467,7 +503,7 @@ public class SqliteFileIndex : IFileIndex, IFileIndexWriter, IDisposable
         await _writeLock.WaitAsync();
         try
         {
-            using var cmd = _writeConnection.CreateCommand();
+            using var cmd = GetWriteConnectionLocked().CreateCommand();
             cmd.CommandText = """
                 INSERT OR REPLACE INTO files (path, name, extension, parent_path, size, is_directory, created_at, modified_at, content_type, is_hidden, indexed_at)
                 VALUES (@path, @name, @extension, @parentPath, @size, @isDirectory, @createdAt, @modifiedAt, @contentType, @isHidden, @indexedAt)
@@ -609,15 +645,35 @@ public class SqliteFileIndex : IFileIndex, IFileIndexWriter, IDisposable
 
     public void Dispose()
     {
-        if (!_disposed)
+        if (_disposed) return;
+        var writeAcquired = _writeLock.Wait(TimeSpan.FromSeconds(2));
+        try
         {
-            _readConnection.Close();
-            _readConnection.Dispose();
-            _writeConnection.Close();
-            _writeConnection.Dispose();
-            _readLock.Dispose();
-            _writeLock.Dispose();
-            _disposed = true;
+            var readAcquired = _readLock.Wait(TimeSpan.FromSeconds(2));
+            try
+            {
+                if (_disposed) return;
+                _disposed = true;
+                if (readAcquired)
+                {
+                    _readConnection.Close();
+                    _readConnection.Dispose();
+                }
+                if (writeAcquired)
+                {
+                    _writeConnection?.Close();
+                    _writeConnection?.Dispose();
+                    _writeConnection = null;
+                }
+            }
+            finally
+            {
+                if (readAcquired) _readLock.Release();
+            }
+        }
+        finally
+        {
+            if (writeAcquired) _writeLock.Release();
         }
     }
 
@@ -628,7 +684,7 @@ public class SqliteFileIndex : IFileIndex, IFileIndexWriter, IDisposable
         _readLock.Wait();
         try
         {
-            using var cmd = _readConnection.CreateCommand();
+            using var cmd = GetReadConnectionLocked().CreateCommand();
             cmd.CommandText = "SELECT icon_base64 FROM icon_cache WHERE app_path = @path";
             cmd.Parameters.AddWithValue("@path", appPath);
             var result = cmd.ExecuteScalar();
@@ -645,7 +701,7 @@ public class SqliteFileIndex : IFileIndex, IFileIndexWriter, IDisposable
         _writeLock.Wait();
         try
         {
-            using var cmd = _writeConnection.CreateCommand();
+            using var cmd = GetWriteConnectionLocked().CreateCommand();
             cmd.CommandText = """
                 INSERT OR REPLACE INTO icon_cache (app_path, icon_base64, modified_at)
                 VALUES (@path, @icon, @modifiedAt)

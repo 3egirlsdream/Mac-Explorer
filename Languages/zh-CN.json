@@ -2309,7 +2309,8 @@
     "settings.feedback.saved": "已保存反馈内容",
     "toolbar.more.quick_actions": "快捷操作",
     "toolbar.more.view": "视图",
-    "toolbar.more.tools": "工具"
+    "toolbar.more.tools": "工具",
+    "folder.read_denied": "无权读取此文件夹"
   },
   "literalKeys": [
     "tasks.literal.000",

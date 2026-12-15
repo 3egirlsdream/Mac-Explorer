@@ -45,8 +45,9 @@ public sealed class TabWorkspaceCacheViewModelTests : FileListViewModelTestBase
         var second = fixture.AddTab();
         fixture.Model.SelectedTab = second;
         Dispatcher.UIThread.RunJobs();
-        Assert.False(original.IsVisible);
-        Assert.False(((ILivePreviewWorkspace)original).CanActivateLivePreview);
+        Assert.Same(original, fixture.Workspaces[second]);
+        Assert.Single(fixture.Window.PaneSlots);
+        Assert.True(original.IsVisible);
         fixture.Model.SelectedTab = first;
         Dispatcher.UIThread.RunJobs();
         Assert.Same(original, fixture.Workspaces[first]);
@@ -59,7 +60,7 @@ public sealed class TabWorkspaceCacheViewModelTests : FileListViewModelTestBase
     }
 
     [AvaloniaFact(Explicit = true)]
-    public async Task TabCacheRetainsLoadedThumbnailsAndReleasesThemOnEviction()
+    public async Task TabCacheRetainsLoadedThumbnailsAcrossPaneReuseAndTrimsWhenIdle()
     {
         using var theme = new FastListTestTheme();
         await using var fixture = await TabCacheFixture.CreateAsync();
@@ -78,6 +79,7 @@ public sealed class TabWorkspaceCacheViewModelTests : FileListViewModelTestBase
         var other = fixture.AddTab();
         fixture.Model.SelectedTab = other;
         Dispatcher.UIThread.RunJobs();
+        Assert.Single(fixture.Window.PaneSlots);
         Assert.Equal(bytes, images.CachedBytes);
         fixture.Model.SelectedTab = first;
         Dispatcher.UIThread.RunJobs();
@@ -85,8 +87,79 @@ public sealed class TabWorkspaceCacheViewModelTests : FileListViewModelTestBase
         Assert.Equal(bytes, images.CachedBytes);
         for (var i = 0; i < 4; i++) fixture.Model.SelectedTab = fixture.AddTab();
         Dispatcher.UIThread.RunJobs();
+        Assert.Single(fixture.Window.PaneSlots);
+        MemoryCacheMaintenance.TrimNow(DateTime.UtcNow.AddMinutes(2));
         Assert.Equal(0, images.CachedBytes);
         Assert.Equal(0, images.PendingCount);
+    }
+
+    [AvaloniaFact(Explicit = true)]
+    public void HiddenWorkspaceTrimDropsItsVisibleThumbnailsAfterIdle()
+    {
+        var images = new FastFileListImages();
+        var entry = new FileSystemEntry
+        {
+            FullPath = "/tmp/tab-cache-tests/hidden-visible.txt",
+            Name = "hidden-visible.txt",
+            Extension = ".txt"
+        };
+        images.UpdateVisible([entry], 64);
+        images.SeedBitmap(entry, OnePixelBitmap());
+        Assert.True(images.CachedBytes > 0);
+
+        images.SetWorkspaceVisible(false);
+        images.TrimMemory(DateTime.UtcNow.AddMinutes(2));
+        Assert.Equal(0, images.CachedBytes);
+
+        images.SetWorkspaceVisible(true);
+        images.UpdateVisible([entry], 64);
+        images.SeedBitmap(entry, OnePixelBitmap());
+        images.TrimMemory(DateTime.UtcNow.AddMinutes(2));
+        Assert.True(images.CachedBytes > 0);
+    }
+
+    [AvaloniaFact(Explicit = true)]
+    public async Task HiddenTabThumbnailsBecomeIdleTrimEligibleWhileVisibleTabStaysCached()
+    {
+        using var theme = new FastListTestTheme();
+        await using var fixture = await TabCacheFixture.CreateAsync();
+        var first = fixture.Model.SelectedTab!;
+        var firstWorkspace = fixture.Workspaces[first];
+        var firstList = firstWorkspace.FileListView.FindControl<FastFileList>("FastList")!;
+        var hiddenImages = firstList.Images;
+        hiddenImages.Clear();
+        firstList.ThumbnailProvider = null;
+        var hiddenEntry = firstList.Rows[firstList.VisibleRange.First];
+        hiddenImages.UpdateVisible([hiddenEntry], 64);
+        hiddenImages.SeedBitmap(hiddenEntry, OnePixelBitmap());
+        var hiddenBytes = hiddenImages.CachedBytes;
+        Assert.True(hiddenBytes > 0);
+
+        var second = fixture.AddTab();
+        fixture.Model.SelectedTab = second;
+        Dispatcher.UIThread.RunJobs();
+        Assert.Same(firstWorkspace, fixture.Workspaces[second]);
+        Assert.Single(fixture.Window.PaneSlots);
+        Assert.Equal(hiddenBytes, hiddenImages.CachedBytes);
+
+        var visibleEntry = new FileSystemEntry
+        {
+            FullPath = "/tmp/tab-cache-tests/visible.txt",
+            Name = "visible.txt",
+            Extension = ".txt"
+        };
+        hiddenImages.UpdateVisible([visibleEntry], 64);
+        hiddenImages.SeedBitmap(visibleEntry, OnePixelBitmap());
+        var visibleBytes = hiddenImages.CachedBytes - hiddenBytes;
+        Assert.True(visibleBytes > 0);
+
+        MemoryCacheMaintenance.TrimNow(DateTime.UtcNow.AddMinutes(2));
+
+        Assert.Equal(visibleBytes, hiddenImages.CachedBytes);
+
+        fixture.Model.SelectedTab = first;
+        Dispatcher.UIThread.RunJobs();
+        Assert.Same(firstWorkspace, fixture.Workspaces[first]);
     }
 
     [AvaloniaFact(Explicit = true)]
@@ -127,21 +200,20 @@ public sealed class TabWorkspaceCacheViewModelTests : FileListViewModelTestBase
             fixture.Model.SelectedTab = fixture.AddTab();
             Dispatcher.UIThread.RunJobs();
         }
-        Assert.Equal(4, fixture.Workspaces.Count);
-        Assert.False(fixture.Workspaces.ContainsKey(first));
-        Assert.True(original.IsDisposed);
+        Assert.Single(fixture.Window.PaneSlots);
+        Assert.False(original.IsDisposed);
         var reads = fixture.Files.EnumerateDirectoryCallCount;
         fixture.Model.SelectedTab = first;
         Dispatcher.UIThread.RunJobs();
         var restored = fixture.Workspaces[first];
-        Assert.NotSame(original, restored);
+        Assert.Same(original, restored);
         Assert.Equal(offset, restored.FileListView.FindControl<FastFileList>("FastList")!.Offset.Y);
         Assert.Equal(reads, fixture.Files.EnumerateDirectoryCallCount);
         Assert.Equal(first.FileList.Entries[30].FullPath, Assert.Single(first.FileList.SelectedEntries).FullPath);
     }
 
     [AvaloniaFact(Explicit = true)]
-    public async Task TabCacheProtectsVisiblePanesAndHonorsRecentActivation()
+    public async Task TabCacheProtectsVisiblePanesAndDisposesSurplusSlotsOnShrink()
     {
         using var theme = new FastListTestTheme();
         await using var fixture = await TabCacheFixture.CreateAsync();
@@ -151,52 +223,59 @@ public sealed class TabWorkspaceCacheViewModelTests : FileListViewModelTestBase
         fixture.Model.SelectedTab = first;
         for (var i = 0; i < 3; i++) fixture.Model.SelectedTab = fixture.AddTab();
         Dispatcher.UIThread.RunJobs();
-        Assert.True(fixture.Workspaces.ContainsKey(first));
-        Assert.False(fixture.Workspaces.ContainsKey(second));
+        Assert.Single(fixture.Window.PaneSlots);
         fixture.Model.CreateGroup(fixture.Model.Tabs.ToArray());
         fixture.Model.SetPaneLayout(PaneLayout.TwoColumns);
         Dispatcher.UIThread.RunJobs();
+        Assert.Equal(2, fixture.Window.PaneSlots.Count);
         var pinned = fixture.Model.VisiblePanes.First(tab => tab != fixture.Model.SelectedTab);
         var pinnedView = fixture.Workspaces[pinned];
         for (var i = 0; i < 5; i++) fixture.Model.SelectedTab = fixture.AddTab(pinned.Group);
         Dispatcher.UIThread.RunJobs();
-        Assert.Equal(5, fixture.Workspaces.Count);
+        Assert.Equal(2, fixture.Window.PaneSlots.Count);
         Assert.Same(pinnedView, fixture.Workspaces[pinned]);
         Assert.True(pinnedView.IsVisible);
         Assert.Equal(2, fixture.Workspaces.Values.Count(view => view.IsVisible));
+
+        // Shrinking back to single pane immediately disposes the surplus workspace slot.
+        fixture.Model.SetPaneLayout(PaneLayout.Single);
+        Dispatcher.UIThread.RunJobs();
+        Assert.Single(fixture.Window.PaneSlots);
+        Assert.True(pinnedView.IsDisposed);
     }
 
     [AvaloniaFact(Explicit = true)]
-    public async Task TabCacheShowsTargetBeforeOldPreviewReleaseAndClosesCachedTabs()
+    public async Task TabCacheRebindsSlotOnSwitchAndDisposesClosedTabWithoutDisposingSharedSlot()
     {
         using var theme = new FastListTestTheme();
         await using var fixture = await TabCacheFixture.CreateAsync();
         var first = fixture.Model.SelectedTab!;
-        var old = fixture.Workspaces[first];
+        var sharedSlot = fixture.Workspaces[first];
         first.FileList.IsPreviewPaneVisible = true;
         first.FileList.IsInfoPanelVisible = true;
         Dispatcher.UIThread.RunJobs();
-        var preview = Assert.IsType<InfoPanelView>(old.FindControl<ContentControl>("InfoPanelHost")!.Content);
-        var release = new TaskCompletionSource();
-        typeof(InfoPanelView).GetField("_previewLoadTask", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(preview, release.Task);
-        try
-        {
-            fixture.Model.SelectedTab = fixture.AddTab();
-            Dispatcher.UIThread.RunJobs();
-            Assert.True(fixture.Workspaces[fixture.Model.SelectedTab!].IsVisible);
-            Assert.False(release.Task.IsCompleted);
-            Assert.False(old.IsVisible);
-            var close = (Task)typeof(MainWindow).GetMethod("CloseTabCoreAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .Invoke(fixture.Window, [first])!;
-            Assert.False(fixture.Model.Tabs.Contains(first));
-            Assert.False(close.IsCompleted);
-            release.SetResult();
-            await close;
-            Assert.True(old.IsDisposed);
-        }
-        finally { release.TrySetResult(); }
+        Assert.IsType<InfoPanelView>(sharedSlot.FindControl<ContentControl>("InfoPanelHost")!.Content);
+        var directoryWork = (CancellationTokenSource)typeof(FileListViewModel)
+            .GetField("_directoryWorkCts", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(first.FileList)!;
+        var second = fixture.AddTab();
+        fixture.Model.SelectedTab = second;
+        Dispatcher.UIThread.RunJobs();
+        Assert.Same(sharedSlot, fixture.Workspaces[second]);
+        Assert.True(sharedSlot.IsVisible);
+        var close = (Task)typeof(MainWindow).GetMethod("CloseTabCoreAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(fixture.Window, [first])!;
+        await close;
+        Assert.False(fixture.Model.Tabs.Contains(first));
+        Assert.True(directoryWork.IsCancellationRequested);
+        Assert.Empty(first.FileList.Entries);
+        Assert.False(sharedSlot.IsDisposed);
+        Assert.Single(fixture.Window.PaneSlots);
     }
+
+    private static Avalonia.Media.Imaging.Bitmap OnePixelBitmap()
+        => new(new MemoryStream(Convert.FromBase64String(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")));
 
     [AvaloniaFact(Explicit = true)]
     public async Task TwoColumnSidebarStaysOpenUntilItsHeaderButtonIsClicked()
@@ -361,6 +440,142 @@ public sealed class TabWorkspaceCacheViewModelTests : FileListViewModelTestBase
         }
     }
 
+    [AvaloniaFact(Explicit = true)]
+    public async Task CustomPageAndWindowMinimizeSyncWorkspaceVisibilitySoHiddenCachesTrimAndRecover()
+    {
+        using var theme = new FastListTestTheme();
+        await using var fixture = await TabCacheFixture.CreateAsync();
+        var tab = fixture.Model.SelectedTab!;
+        var workspace = fixture.Workspaces[tab];
+        var list = workspace.FileListView.FindControl<FastFileList>("FastList")!;
+        var images = list.Images;
+        var entry = list.Rows[list.VisibleRange.First];
+        images.SeedBitmap(entry, OnePixelBitmap());
+        Assert.True(images.IsWorkspaceVisible);
+        Assert.True(images.CachedBytes > 0);
+
+        // Switching the active tab to Home hides FileListControl -> must sync _workspaceVisible = false.
+        tab.FileList.GoHome();
+        Dispatcher.UIThread.RunJobs();
+        Assert.False(workspace.FileListView.IsVisible);
+        Assert.False(images.IsWorkspaceVisible);
+        MemoryCacheMaintenance.TrimNow(DateTime.UtcNow.AddMinutes(2));
+        Assert.Equal(0, images.CachedBytes);
+
+        // Navigating back to folder restores visibility.
+        await tab.FileList.NavigateToAsync(fixture.Files.HomeDirectory);
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(workspace.FileListView.IsVisible);
+        Assert.True(images.IsWorkspaceVisible);
+
+        // Minimizing window also sets _workspaceVisible = false and trims; restoring recovers it.
+        images.UpdateVisible([entry], 64);
+        images.SeedBitmap(entry, OnePixelBitmap());
+        fixture.Window.WindowState = WindowState.Minimized;
+        Dispatcher.UIThread.RunJobs();
+        Assert.False(images.IsWorkspaceVisible);
+        MemoryCacheMaintenance.TrimNow(DateTime.UtcNow.AddMinutes(2));
+        Assert.Equal(0, images.CachedBytes);
+
+        fixture.Window.WindowState = WindowState.Normal;
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(images.IsWorkspaceVisible);
+    }
+
+    [AvaloniaFact(Explicit = true)]
+    public async Task ClosingParentTabPreservesChildTabVisibleThumbnails()
+    {
+        using var theme = new FastListTestTheme();
+        await using var fixture = await TabCacheFixture.CreateAsync();
+        var parentDir = fixture.Files.HomeDirectory;
+        var childDir = $"{parentDir}/child";
+        fixture.Files.Seed(new FileSystemEntry
+        {
+            FullPath = childDir,
+            Name = "child",
+            IsDirectory = true,
+            IconKey = "folder"
+        });
+        var childFile = new FileSystemEntry
+        {
+            FullPath = $"{childDir}/photo.png",
+            Name = "photo.png",
+            Extension = ".png"
+        };
+        fixture.Files.Seed(childFile);
+
+        var parentTab = fixture.Model.SelectedTab!;
+        var childTab = fixture.AddTab();
+        await childTab.FileList.NavigateToAsync(childDir);
+        fixture.Model.SelectedTab = childTab;
+        Dispatcher.UIThread.RunJobs();
+
+        var list = fixture.Workspaces[childTab].FileListView.FindControl<FastFileList>("FastList")!;
+        list.Images.UpdateVisible([childFile], 64);
+        list.Images.SeedBitmap(childFile, OnePixelBitmap());
+        Assert.True(list.Images.CachedBytes > 0);
+
+        var close = (Task)typeof(MainWindow).GetMethod("CloseTabCoreAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(fixture.Window, [parentTab])!;
+        await close;
+
+        Assert.True(list.Images.CachedBytes > 0);
+        Assert.NotNull(list.Images.Get(childFile));
+    }
+
+    [AvaloniaFact(Explicit = true)]
+    public async Task SetPaneLayoutAndGroupSwitchTriggerSingleRebuildPaneLayout()
+    {
+        using var theme = new FastListTestTheme();
+        await using var fixture = await TabCacheFixture.CreateAsync();
+        var tabA1 = fixture.Model.SelectedTab!;
+        var tabA2 = fixture.AddTab();
+        var tabB1 = fixture.AddTab();
+        var tabB2 = fixture.AddTab();
+        var groupA = fixture.Model.CreateGroup([tabA1, tabA2]);
+        var groupB = fixture.Model.CreateGroup([tabB1, tabB2]);
+
+        fixture.Model.SelectedTab = tabA1;
+        Dispatcher.UIThread.RunJobs();
+        var beforeSplit = fixture.Window.PaneLayoutRebuildCount;
+        fixture.Model.SetPaneLayout(PaneLayout.TwoColumns);
+        Assert.Equal(beforeSplit + 1, fixture.Window.PaneLayoutRebuildCount);
+
+        var beforeGroupSwitch = fixture.Window.PaneLayoutRebuildCount;
+        fixture.Model.ActivateGroup(groupB);
+        Assert.Equal(beforeGroupSwitch + 1, fixture.Window.PaneLayoutRebuildCount);
+
+        var beforeShrink = fixture.Window.PaneLayoutRebuildCount;
+        fixture.Model.ActivateGroup(groupA);
+        Assert.Equal(beforeShrink + 1, fixture.Window.PaneLayoutRebuildCount);
+
+        var beforeSingle = fixture.Window.PaneLayoutRebuildCount;
+        fixture.Model.SetPaneLayout(PaneLayout.Single);
+        Assert.Equal(beforeSingle + 1, fixture.Window.PaneLayoutRebuildCount);
+        Assert.NotNull(groupB);
+    }
+
+    [AvaloniaFact(Explicit = true)]
+    public async Task SplitViewFocusingInactivePaneSearchBoxKeepsSearchBoxFocused()
+    {
+        using var theme = new FastListTestTheme();
+        await using var fixture = await TabCacheFixture.CreateAsync();
+        var leftTab = fixture.Model.SelectedTab!;
+        var rightTab = fixture.AddTab();
+        fixture.Model.SelectedTab = leftTab;
+        fixture.Model.SetPaneLayout(PaneLayout.TwoColumns);
+        Dispatcher.UIThread.RunJobs();
+        fixture.Window.UpdateLayout();
+
+        var rightWorkspace = fixture.Workspaces[rightTab];
+        var rightSearchBox = rightWorkspace.FindControl<TextBox>("SearchBox")!;
+        Assert.True(rightSearchBox.Focus(Avalonia.Input.NavigationMethod.Tab));
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Same(rightTab, fixture.Model.SelectedTab);
+        Assert.Same(rightSearchBox, fixture.Window.FocusManager?.GetFocusedElement());
+    }
+
 }
 
 public abstract partial class FileListViewModelTestBase
@@ -387,8 +602,7 @@ public abstract partial class FileListViewModelTestBase
         public MainWindow Window { get; }
         public MainWindowViewModel Model { get; }
         public Dictionary<ExplorerTabViewModel, ExplorerWorkspaceView> Workspaces =>
-            (Dictionary<ExplorerTabViewModel, ExplorerWorkspaceView>)typeof(MainWindow)
-                .GetField("_workspaceViews", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(Window)!;
+            Window.PaneSlots.Where(slot => slot.Tab != null).ToDictionary(slot => slot.Tab!, slot => slot);
 
         private TabCacheFixture(FakeFileService files, FileListViewModel first,
             Action<IServiceCollection>? configureServices)

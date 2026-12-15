@@ -2,6 +2,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Threading;
+using LiquidGlassAvaloniaUI;
 using MacExplorer.Assets;
 using MacExplorer.Controls;
 using MacExplorer.Services;
@@ -13,7 +14,8 @@ namespace MacExplorer.Views;
 
 public partial class MainWindow
 {
-    private VerticalTabStripInteraction _verticalTabInteraction = null!;
+    private VerticalTabBar? _verticalTabBarControl;
+    private VerticalTabStripInteraction? _verticalTabInteraction;
     private bool _isVerticalTabsEnabled;
     private bool _isVerticalTabsPinned = true;
     private double _verticalTabsWidth = VerticalTabBarPreferences.DefaultExpandedWidth;
@@ -21,10 +23,24 @@ public partial class MainWindow
     internal bool IsVerticalTabsEnabled => _isVerticalTabsEnabled;
     internal bool IsVerticalTabsPinned => _isVerticalTabsPinned;
 
-    private void InitializeVerticalTabBar()
+    internal VerticalTabBar EnsureVerticalTabBarForTesting() => EnsureVerticalTabBar();
+
+    private VerticalTabBar EnsureVerticalTabBar()
     {
+        if (_verticalTabBarControl != null)
+            return _verticalTabBarControl;
+
+        var bar = new VerticalTabBar
+        {
+            Name = "VerticalTabBarControl",
+            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch,
+            VerticalAlignment = Avalonia.Layout.VerticalAlignment.Stretch,
+            IsVisible = false
+        };
+        LiquidGlassBackdrop.SetIsExcludedFromCapture(bar, true);
+
         _verticalTabInteraction = new VerticalTabStripInteraction(
-            VerticalTabBarControl,
+            bar,
             CanInteractWithTabs,
             (item, anchor, after, ungroup) => _vm?.MoveStripItem(item, anchor, after, ungroup),
             ShowTabContextMenu,
@@ -32,29 +48,39 @@ public partial class MainWindow
             ShowGroupContextMenu,
             tab => _ = CloseTabCoreAsync(tab));
 
-        VerticalTabBarControl.CanCollapseHover = () =>
+        bar.CanCollapseHover = () =>
             !IsModalInteractionBlocked
             && !_verticalTabInteraction.IsPointerDown
-            && !VerticalTabBarControl.IsResizing
+            && !bar.IsResizing
             && _tabContextMenu?.IsOpen != true
-            && !PaneLayoutPopup.IsOpen;
-        VerticalTabBarControl.CanAcceptFileDrag = CanInteractWithTabs;
+            && !IsPaneLayoutPopupOpen;
+        bar.CanAcceptFileDrag = CanInteractWithTabs;
 
-        VerticalTabBarControl.AddTabRequested += () => _ = ExecuteWindowCapabilityAsync("ui.new-tab", "{}");
-        VerticalTabBarControl.CloseTabRequested += tab => _ = CloseTabCoreAsync(tab);
-        VerticalTabBarControl.GroupNewTabRequested += group => _ = AddTabInGroupAsync(group);
-        VerticalTabBarControl.GroupRenameRequested += group => _ = RenameGroupAsync(group);
-        VerticalTabBarControl.GroupPresetsRequested += ShowGroupPresetsForControl;
-        VerticalTabBarControl.PaneLayoutRequested += TogglePaneLayoutPopupForControl;
-        VerticalTabBarControl.CopilotRequested += ToggleCopilotCore;
-        VerticalTabBarControl.UpdateRequested += OpenAvailableUpdate;
-        VerticalTabBarControl.PinStateChanged += OnVerticalTabBarPinChanged;
-        VerticalTabBarControl.ExpandedWidthPreviewChanged += OnVerticalTabBarWidthPreviewChanged;
-        VerticalTabBarControl.ExpandedWidthCommitted += OnVerticalTabBarWidthCommitted;
-        VerticalTabBarControl.BlankDragPressed += e => OnTitleBarBlankPointerPressed(VerticalTabBarControl, e);
-        VerticalTabBarControl.BlankContextMenuRequested += ShowVerticalTabBarBlankContextMenu;
+        bar.AddTabRequested += () => _ = ExecuteWindowCapabilityAsync("ui.new-tab", "{}");
+        bar.CloseTabRequested += tab => _ = CloseTabCoreAsync(tab);
+        bar.GroupNewTabRequested += group => _ = AddTabInGroupAsync(group);
+        bar.GroupRenameRequested += group => _ = RenameGroupAsync(group);
+        bar.GroupPresetsRequested += ShowGroupPresetsForControl;
+        bar.PaneLayoutRequested += TogglePaneLayoutPopupForControl;
+        bar.CopilotRequested += ToggleCopilotCore;
+        bar.UpdateRequested += OpenAvailableUpdate;
+        bar.PinStateChanged += OnVerticalTabBarPinChanged;
+        bar.ExpandedWidthPreviewChanged += OnVerticalTabBarWidthPreviewChanged;
+        bar.ExpandedWidthCommitted += OnVerticalTabBarWidthCommitted;
+        bar.BlankDragPressed += e => OnTitleBarBlankPointerPressed(bar, e);
+        bar.BlankContextMenuRequested += ShowVerticalTabBarBlankContextMenu;
 
-        PaneLayoutPopup.Closed += (_, _) => VerticalTabBarControl.CollapseHoverIfPointerOutside();
+        bar.CopilotStatusButton.IsVisible = CopilotStatusButton.IsVisible;
+        SyncUpdateBadgeToVerticalTabBar(bar, _availableUpdateVersion);
+
+        _verticalTabBarControl = bar;
+        AttachLazyHost(VerticalTabBarHost, bar);
+        RegisterHostNames(("VerticalTabBarControl", bar));
+        return bar;
+    }
+
+    private void InitializeVerticalTabBar()
+    {
         SizeChanged += OnMainWindowSizeChangedForVerticalTabs;
 
         var settings = App.Services.GetRequiredService<ISettingsService>();
@@ -67,11 +93,14 @@ public partial class MainWindow
     {
         App.Services.GetRequiredService<ISettingsService>().SettingChanged -= OnVerticalTabSettingChanged;
         SizeChanged -= OnMainWindowSizeChangedForVerticalTabs;
-        _verticalTabInteraction.Dispose();
+        _verticalTabInteraction?.Dispose();
+        _verticalTabInteraction = null;
+        VerticalTabBarHost.Content = null;
+        _verticalTabBarControl = null;
     }
 
     private bool CanInteractWithTabs()
-        => _vm != null && !IsModalInteractionBlocked && !_shutdownStarted && !GlobalSearchOverlay.IsVisible;
+        => _vm != null && !IsModalInteractionBlocked && !_shutdownStarted && !IsGlobalSearchOpen;
 
     private void LoadVerticalTabSettings(ISettingsService settings)
     {
@@ -95,7 +124,7 @@ public partial class MainWindow
         var wasPinned = _isVerticalTabsPinned;
         LoadVerticalTabSettings(settings);
         if (wasEnabled == _isVerticalTabsEnabled && wasPinned == _isVerticalTabsPinned
-            && Math.Abs(VerticalTabBarControl.ExpandedWidth - _verticalTabsWidth) < 0.5)
+            && (_verticalTabBarControl == null || Math.Abs(_verticalTabBarControl.ExpandedWidth - _verticalTabsWidth) < 0.5))
             return;
         ApplyVerticalTabLayout(suppressHoverIfUnpinning: wasPinned && !_isVerticalTabsPinned,
             animatePinTransition: wasEnabled && _isVerticalTabsEnabled && wasPinned != _isVerticalTabsPinned);
@@ -141,9 +170,9 @@ public partial class MainWindow
 
     private void OnMainWindowSizeChangedForVerticalTabs(object? sender, SizeChangedEventArgs e)
     {
-        if (!_isVerticalTabsEnabled) return;
+        if (!_isVerticalTabsEnabled || _verticalTabBarControl == null) return;
         var clamped = VerticalTabBarPreferences.ClampWidth(_verticalTabsWidth, e.NewSize.Width);
-        VerticalTabBarControl.ClampWidthForWindow(e.NewSize.Width);
+        _verticalTabBarControl.ClampWidthForWindow(e.NewSize.Width);
         if (_isVerticalTabsPinned)
             VerticalTabSlot.Width = clamped;
     }
@@ -151,26 +180,39 @@ public partial class MainWindow
     private void ApplyVerticalTabLayout(bool suppressHoverIfUnpinning, bool animatePinTransition = false)
     {
         _tabInteraction.Cancel();
-        _verticalTabInteraction.Cancel();
-        PaneLayoutPopup.IsOpen = false;
+        _verticalTabInteraction?.Cancel();
+        ClosePaneLayoutPopup();
         _tabContextMenu?.Close();
 
         ShowTitleBar = !_isVerticalTabsEnabled;
         ExtendClientAreaTitleBarHeightHint = _isVerticalTabsEnabled ? 0 : 40;
         TabContentJoin.IsVisible = !_isVerticalTabsEnabled;
         VerticalTabSlot.IsVisible = _isVerticalTabsEnabled;
-        VerticalTabBarControl.IsVisible = _isVerticalTabsEnabled;
-
-        var windowWidth = Bounds.Width > 0 ? Bounds.Width : Width;
-        var clampedWidth = VerticalTabBarPreferences.ClampWidth(_verticalTabsWidth, windowWidth);
         UpdateVerticalTabSlotWidth();
-        VerticalTabBarControl.ApplyConfiguration(_isVerticalTabsPinned, clampedWidth, suppressHoverIfUnpinning, animate: animatePinTransition);
-
-        PaneLayoutPopup.PlacementTarget = _isVerticalTabsEnabled ? VerticalTabBarControl.PaneLayoutButton : PaneLayoutButton;
-        PaneLayoutPopup.Placement = _isVerticalTabsEnabled ? PlacementMode.RightEdgeAlignedBottom : PlacementMode.BottomEdgeAlignedRight;
 
         if (_isVerticalTabsEnabled)
-            VerticalTabBarControl.RefreshGroupVisualClasses();
+        {
+            var bar = EnsureVerticalTabBar();
+            VerticalTabBarHost.IsVisible = true;
+            bar.IsVisible = true;
+            var windowWidth = Bounds.Width > 0 ? Bounds.Width : Width;
+            var clampedWidth = VerticalTabBarPreferences.ClampWidth(_verticalTabsWidth, windowWidth);
+            bar.ApplyConfiguration(_isVerticalTabsPinned, clampedWidth, suppressHoverIfUnpinning, animate: animatePinTransition);
+            bar.RefreshGroupVisualClasses();
+        }
+        else if (_verticalTabBarControl is { } bar)
+        {
+            bar.IsVisible = false;
+            VerticalTabBarHost.IsVisible = false;
+        }
+
+        if (_paneLayoutPopup is { } popup)
+        {
+            popup.PlacementTarget = _isVerticalTabsEnabled && _verticalTabBarControl != null
+                ? _verticalTabBarControl.PaneLayoutButton
+                : PaneLayoutButton;
+            popup.Placement = _isVerticalTabsEnabled ? PlacementMode.RightEdgeAlignedBottom : PlacementMode.BottomEdgeAlignedRight;
+        }
     }
 
     private void UpdateVerticalTabSlotWidth()

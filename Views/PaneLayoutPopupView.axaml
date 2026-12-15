@@ -1,0 +1,94 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:MacExplorer.Controls"
+             xmlns:controls="using:MacExplorer.Controls"
+             x:Class="MacExplorer.Views.PaneLayoutPopupView"
+             IsHitTestVisible="False">
+    <Popup x:Name="PaneLayoutPopup" Placement="BottomEdgeAlignedRight"
+           IsLightDismissEnabled="False"
+           ShouldUseOverlayLayer="True"
+           WindowManagerAddShadowHint="False">
+        <Border Classes="toolbar-popup" Padding="10" CornerRadius="12">
+            <Grid RowDefinitions="Auto,*" Width="320"
+                  KeyboardNavigation.TabNavigation="Cycle">
+                <TextBlock Grid.Row="0" Text="{loc:Loc ui.071}" Margin="5,2,0,8"
+                           FontSize="{DynamicResource FontSizeLabel}" FontWeight="{StaticResource FontWeightSemibold}"
+                           Foreground="{DynamicResource TextPrimaryBrush}"/>
+                <UniformGrid Grid.Row="1" Columns="4" Rows="3">
+                    <controls:AppButton Classes="layout-choice" Tag="Single" Click="OnLayoutChoiceClick" ToolTip.Tip="{loc:Loc ui.044}" AutomationProperties.Name="{loc:Loc ui.044}">
+                        <StackPanel Spacing="5" HorizontalAlignment="Center">
+                            <controls:PaneLayoutIcon Layout="Single"/>
+                            <TextBlock Text="{loc:Loc ui.044}" FontSize="{DynamicResource FontSizeCaption}" HorizontalAlignment="Center"/>
+                        </StackPanel>
+                    </controls:AppButton>
+                    <controls:AppButton Classes="layout-choice" Tag="TwoColumns" Click="OnLayoutChoiceClick" ToolTip.Tip="{loc:Loc ui.059}" AutomationProperties.Name="{loc:Loc ui.059}">
+                        <StackPanel Spacing="5" HorizontalAlignment="Center">
+                            <controls:PaneLayoutIcon Layout="TwoColumns"/>
+                            <TextBlock Text="{loc:Loc ui.059}" FontSize="{DynamicResource FontSizeCaption}" HorizontalAlignment="Center"/>
+                        </StackPanel>
+                    </controls:AppButton>
+                    <controls:AppButton Classes="layout-choice" Tag="TwoRows" Click="OnLayoutChoiceClick" ToolTip.Tip="{loc:Loc ui.037}" AutomationProperties.Name="{loc:Loc ui.037}">
+                        <StackPanel Spacing="5" HorizontalAlignment="Center">
+                            <controls:PaneLayoutIcon Layout="TwoRows"/>
+                            <TextBlock Text="{loc:Loc ui.037}" FontSize="{DynamicResource FontSizeCaption}" HorizontalAlignment="Center"/>
+                        </StackPanel>
+                    </controls:AppButton>
+                    <controls:AppButton Classes="layout-choice" Tag="ThreeColumns" Click="OnLayoutChoiceClick" ToolTip.Tip="{loc:Loc ui.035}" AutomationProperties.Name="{loc:Loc ui.035}">
+                        <StackPanel Spacing="5" HorizontalAlignment="Center">
+                            <controls:PaneLayoutIcon Layout="ThreeColumns"/>
+                            <TextBlock Text="{loc:Loc ui.035}" FontSize="{DynamicResource FontSizeCaption}" HorizontalAlignment="Center"/>
+                        </StackPanel>
+                    </controls:AppButton>
+                    <controls:AppButton Classes="layout-choice" Tag="ThreeRows" Click="OnLayoutChoiceClick" ToolTip.Tip="{loc:Loc ui.036}" AutomationProperties.Name="{loc:Loc ui.036}">
+                        <StackPanel Spacing="5" HorizontalAlignment="Center">
+                            <controls:PaneLayoutIcon Layout="ThreeRows"/>
+                            <TextBlock Text="{loc:Loc ui.036}" FontSize="{DynamicResource FontSizeCaption}" HorizontalAlignment="Center"/>
+                        </StackPanel>
+                    </controls:AppButton>
+                    <controls:AppButton Classes="layout-choice" Tag="MainLeftTwoRowsRight" Click="OnLayoutChoiceClick" ToolTip.Tip="{loc:Loc ui.056}" AutomationProperties.Name="{loc:Loc ui.056}">
+                        <StackPanel Spacing="5" HorizontalAlignment="Center">
+                            <controls:PaneLayoutIcon Layout="MainLeftTwoRowsRight"/>
+                            <TextBlock Text="{loc:Loc ui.056}" FontSize="{DynamicResource FontSizeCaption}" HorizontalAlignment="Center"/>
+                        </StackPanel>
+                    </controls:AppButton>
+                    <controls:AppButton Classes="layout-choice" Tag="MainRightTwoRowsLeft" Click="OnLayoutChoiceClick" ToolTip.Tip="{loc:Loc ui.058}" AutomationProperties.Name="{loc:Loc ui.058}">
+                        <StackPanel Spacing="5" HorizontalAlignment="Center">
+                            <controls:PaneLayoutIcon Layout="MainRightTwoRowsLeft"/>
+                            <TextBlock Text="{loc:Loc ui.058}" FontSize="{DynamicResource FontSizeCaption}" HorizontalAlignment="Center"/>
+                        </StackPanel>
+                    </controls:AppButton>
+                    <controls:AppButton Classes="layout-choice" Tag="FourGrid" Click="OnLayoutChoiceClick" ToolTip.Tip="{loc:Loc ui.050}" AutomationProperties.Name="{loc:Loc ui.050}">
+                        <StackPanel Spacing="5" HorizontalAlignment="Center">
+                            <controls:PaneLayoutIcon Layout="FourGrid"/>
+                            <TextBlock Text="{loc:Loc ui.050}" FontSize="{DynamicResource FontSizeCaption}" HorizontalAlignment="Center"/>
+                        </StackPanel>
+                    </controls:AppButton>
+                    <controls:AppButton Classes="layout-choice" Tag="FourColumns" Click="OnLayoutChoiceClick" ToolTip.Tip="{loc:Loc ui.049}" AutomationProperties.Name="{loc:Loc ui.049}">
+                        <StackPanel Spacing="5" HorizontalAlignment="Center">
+                            <controls:PaneLayoutIcon Layout="FourColumns"/>
+                            <TextBlock Text="{loc:Loc ui.049}" FontSize="{DynamicResource FontSizeCaption}" HorizontalAlignment="Center"/>
+                        </StackPanel>
+                    </controls:AppButton>
+                    <controls:AppButton Classes="layout-choice" Tag="FourRows" Click="OnLayoutChoiceClick" ToolTip.Tip="{loc:Loc ui.051}" AutomationProperties.Name="{loc:Loc ui.051}">
+                        <StackPanel Spacing="5" HorizontalAlignment="Center">
+                            <controls:PaneLayoutIcon Layout="FourRows"/>
+                            <TextBlock Text="{loc:Loc ui.051}" FontSize="{DynamicResource FontSizeCaption}" HorizontalAlignment="Center"/>
+                        </StackPanel>
+                    </controls:AppButton>
+                    <controls:AppButton Classes="layout-choice" Tag="MainLeftThreeRowsRight" Click="OnLayoutChoiceClick" ToolTip.Tip="{loc:Loc ui.055}" AutomationProperties.Name="{loc:Loc ui.055}">
+                        <StackPanel Spacing="5" HorizontalAlignment="Center">
+                            <controls:PaneLayoutIcon Layout="MainLeftThreeRowsRight"/>
+                            <TextBlock Text="{loc:Loc ui.055}" FontSize="{DynamicResource FontSizeCaption}" HorizontalAlignment="Center"/>
+                        </StackPanel>
+                    </controls:AppButton>
+                    <controls:AppButton Classes="layout-choice" Tag="MainRightThreeRowsLeft" Click="OnLayoutChoiceClick" ToolTip.Tip="{loc:Loc ui.057}" AutomationProperties.Name="{loc:Loc ui.057}">
+                        <StackPanel Spacing="5" HorizontalAlignment="Center">
+                            <controls:PaneLayoutIcon Layout="MainRightThreeRowsLeft"/>
+                            <TextBlock Text="{loc:Loc ui.057}" FontSize="{DynamicResource FontSizeCaption}" HorizontalAlignment="Center"/>
+                        </StackPanel>
+                    </controls:AppButton>
+                </UniformGrid>
+            </Grid>
+        </Border>
+    </Popup>
+</UserControl>

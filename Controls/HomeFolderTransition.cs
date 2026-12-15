@@ -39,6 +39,7 @@ internal sealed class HomeFolderTransition : Grid, IDisposable
     {
         _timeProvider = timeProvider ?? TimeProvider.System;
         _source = source; _content = content; _sourceOpacity = source.Opacity;
+        Styles.Add(new MacExplorer.Assets.HomeStyles());
         Focusable = true;
         Opacity = 0;
         Background = Brushes.Transparent;

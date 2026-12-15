@@ -1,0 +1,447 @@
+using System.Reflection;
+using Avalonia.Headless.XUnit;
+using Avalonia.Threading;
+using MacExplorer.Controls;
+using MacExplorer.Models;
+using MacExplorer.Services;
+using MacExplorer.Views;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace MacExplorer.Tests;
+
+[Trait("Kind", "Unit")]
+[Trait("Area", "Memory")]
+public sealed class MemoryPressureReliefTests
+{
+    private static Avalonia.Media.Imaging.Bitmap OnePixelBitmap()
+        => new(new MemoryStream(Convert.FromBase64String(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")));
+
+    [AvaloniaFact]
+    public void FastFileListImagesEvictsClosedDirectoryWithoutTouchingOtherDirectories()
+    {
+        var images = new FastFileListImages();
+        var closedEntry = new FileSystemEntry { FullPath = "/tmp/dir-closed/a.png", Name = "a.png", Extension = ".png" };
+        var activeEntry = new FileSystemEntry { FullPath = "/tmp/dir-active/b.png", Name = "b.png", Extension = ".png" };
+
+        images.UpdateVisible([activeEntry], 64);
+        images.SeedBitmap(closedEntry, OnePixelBitmap());
+        images.SeedBitmap(activeEntry, OnePixelBitmap());
+        Assert.Equal(2, images.GetMemoryState().Entries);
+
+        var evicted = images.EvictDirectory("/tmp/dir-closed");
+        Assert.Equal(1, evicted);
+        Assert.Equal(1, images.GetMemoryState().Entries);
+        Assert.NotNull(images.Get(activeEntry));
+        images.Clear();
+    }
+
+    [AvaloniaFact]
+    public void FastFileListImagesEvictDirectorySkipsVisibleRequestsAndSubdirectories()
+    {
+        var images = new FastFileListImages();
+        var directClosed = new FileSystemEntry { FullPath = "/tmp/parent/a.png", Name = "a.png", Extension = ".png" };
+        var visibleParentItem = new FileSystemEntry { FullPath = "/tmp/parent/visible.png", Name = "visible.png", Extension = ".png" };
+        var childItem = new FileSystemEntry { FullPath = "/tmp/parent/sub/child.png", Name = "child.png", Extension = ".png" };
+
+        images.UpdateVisible([visibleParentItem, childItem], 64);
+        images.SeedBitmap(directClosed, OnePixelBitmap());
+        images.SeedBitmap(childItem, OnePixelBitmap());
+
+        var requestsField = typeof(FastFileListImages).GetField("_requests", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var visibleKey = typeof(FastFileListImages).GetNestedType("ImageKey", BindingFlags.NonPublic)!
+            .GetMethod("For", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!
+            .Invoke(null, [visibleParentItem, 64])!;
+        var childKey = typeof(FastFileListImages).GetNestedType("ImageKey", BindingFlags.NonPublic)!
+            .GetMethod("For", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!
+            .Invoke(null, [childItem, 64])!;
+        var directKey = typeof(FastFileListImages).GetNestedType("ImageKey", BindingFlags.NonPublic)!
+            .GetMethod("For", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!
+            .Invoke(null, [directClosed, 64])!;
+
+        var typedRequests = requestsField.GetValue(images)!;
+        var addMethod = typedRequests.GetType().GetMethod("Add")!;
+        using var visibleCts = new CancellationTokenSource();
+        using var childCts = new CancellationTokenSource();
+        using var directCts = new CancellationTokenSource();
+        addMethod.Invoke(typedRequests, [visibleKey, visibleCts]);
+        addMethod.Invoke(typedRequests, [childKey, childCts]);
+        addMethod.Invoke(typedRequests, [directKey, directCts]);
+
+        var evicted = images.EvictDirectory("/tmp/parent");
+        Assert.Equal(1, evicted);
+        Assert.False(visibleCts.IsCancellationRequested);
+        Assert.False(childCts.IsCancellationRequested);
+        Assert.True(directCts.IsCancellationRequested);
+        Assert.NotNull(images.Get(childItem));
+        images.Clear();
+    }
+
+    [AvaloniaFact]
+    public void FastFileListTrimsTextsWhenHiddenAndEvictsDirectDirectoryOnly()
+    {
+        var list = new FastFileList();
+        list.Measure(new global::Avalonia.Size(900, 300));
+        list.Arrange(new global::Avalonia.Rect(0, 0, 900, 300));
+
+        var direct = new FileSystemEntry { FullPath = "/tmp/parent/a.txt", Name = "a.txt", Extension = ".txt" };
+        var nested = new FileSystemEntry { FullPath = "/tmp/parent/sub/b.txt", Name = "b.txt", Extension = ".txt" };
+        list.SetRows([direct, nested]);
+        using (var drawing = new global::Avalonia.Media.DrawingGroup().Open()) list.Render(drawing);
+        Assert.True(list.CachedTextCount >= 2);
+
+        list.SetWorkspaceVisible(false);
+        list.TrimMemory(DateTime.UtcNow.AddMinutes(1));
+        Assert.Equal(0, list.CachedTextCount);
+
+        list.SetWorkspaceVisible(true);
+        using (var drawing = new global::Avalonia.Media.DrawingGroup().Open()) list.Render(drawing);
+        Assert.True(list.CachedTextCount >= 2);
+
+        // Move to an unrelated folder so cached texts are eligible for EvictDirectory.
+        list.SetRows([new FileSystemEntry { FullPath = "/tmp/other/c.txt", Name = "c.txt", Extension = ".txt" }]);
+        var evicted = list.EvictDirectory("/tmp/parent");
+        Assert.Equal(1, evicted);
+        Assert.Equal(1, list.CachedTextCount);
+    }
+
+    [AvaloniaFact]
+    public void HiddenWorkspaceGridModeTrimsVisibleThumbnails()
+    {
+        var images = new FastFileListImages();
+        var entry = new FileSystemEntry { FullPath = "/tmp/grid-hidden/photo.png", Name = "photo.png", Extension = ".png" };
+
+        images.UpdateVisible([entry], 128, reuseSizes: true);
+        images.SeedBitmap(entry, OnePixelBitmap());
+        Assert.True(images.CachedBytes > 0);
+
+        images.SetWorkspaceVisible(false);
+        images.TrimMemory(DateTime.UtcNow.AddMinutes(1));
+        Assert.Equal(0, images.CachedBytes);
+        images.Clear();
+    }
+
+    [Fact]
+    public async Task PostCloseReclamationCompactsWhenFragmentedAndUserIsIdle()
+    {
+        var now = new DateTime(2026, 12, 15, 12, 0, 0, DateTimeKind.Utc);
+        var trims = 0;
+        var gcCalls = new List<bool>();
+        using var relief = new MemoryPressureRelief(
+            utcNow: () => now,
+            readMemory: () => new MemoryPressureSnapshot(900L * 1024 * 1024, 500L * 1024 * 1024, 80L * 1024 * 1024),
+            readWindows: () => Task.FromResult(new WindowCompactionReadiness(AllWindowsOccluded: false, AnyWindowBusy: false)),
+            trimCaches: () => { trims++; return Task.CompletedTask; },
+            releaseOccludedGraphics: () => Task.CompletedTask,
+            collectGc: compacting => gcCalls.Add(compacting),
+            nonBlockingGcCooldown: TimeSpan.FromSeconds(30),
+            postCloseDebounce: TimeSpan.FromHours(1));
+
+        relief.NotifyUserActivity();
+        relief.NotifyTabClosed(closedTabs: 1);
+
+        // User just interacted (< 3s ago): runs non-blocking GC, skips blocking compaction.
+        Assert.False(await relief.RunPostCloseReclamationAsync());
+        Assert.Equal(1, trims);
+        Assert.Equal([false], gcCalls);
+
+        // After user idle (> 3s), closing another tab triggers blocking compaction (non-blocking GC still in 30s cooldown).
+        now = now.AddSeconds(5);
+        relief.NotifyTabClosed(closedTabs: 1);
+        Assert.True(await relief.RunPostCloseReclamationAsync());
+        Assert.Equal([false, true], gcCalls);
+
+        // Within post-close cooldown (2 min) and non-blocking GC cooldown (30s), avoids repeating Gen2.
+        now = now.AddSeconds(10);
+        relief.NotifyTabClosed(closedTabs: 1);
+        Assert.False(await relief.RunPostCloseReclamationAsync());
+        Assert.Equal(3, trims);
+        Assert.Equal([false, true], gcCalls);
+
+        // Once non-blocking GC cooldown (30s) expires while still in 2 min compaction cooldown, non-blocking GC may run again.
+        now = now.AddSeconds(25);
+        relief.NotifyTabClosed(closedTabs: 1);
+        Assert.False(await relief.RunPostCloseReclamationAsync());
+        Assert.Equal([false, true, false], gcCalls);
+    }
+
+    [Fact]
+    public async Task IdleCompactionRunsOnlyWhenOccludedAboveThresholdsAndNotBusy()
+    {
+        var now = new DateTime(2026, 12, 15, 12, 0, 0, DateTimeKind.Utc);
+        var occluded = false;
+        var busy = false;
+        var releasedGraphics = 0;
+        var compactCount = 0;
+
+        using var relief = new MemoryPressureRelief(
+            utcNow: () => now,
+            readMemory: () => new MemoryPressureSnapshot(950L * 1024 * 1024, 600L * 1024 * 1024, 200L * 1024 * 1024),
+            readWindows: () => Task.FromResult(new WindowCompactionReadiness(occluded, busy)),
+            trimCaches: () => Task.CompletedTask,
+            releaseOccludedGraphics: () => { releasedGraphics++; return Task.CompletedTask; },
+            collectGc: compacting => { if (compacting) compactCount++; });
+
+        // Window visible: must not compact.
+        Assert.False(await relief.TryIdleCompactionAsync());
+        Assert.Equal(0, compactCount);
+
+        // Window occluded but busy (e.g. modal/preview): must not compact.
+        occluded = true;
+        busy = true;
+        Assert.False(await relief.TryIdleCompactionAsync());
+        Assert.Equal(0, compactCount);
+
+        // Window occluded and idle: compacts and releases hidden graphics.
+        busy = false;
+        Assert.True(await relief.TryIdleCompactionAsync());
+        Assert.Equal(1, compactCount);
+        Assert.Equal(1, releasedGraphics);
+
+        // Inside 10-minute cooldown: skips.
+        now = now.AddMinutes(5);
+        Assert.False(await relief.TryIdleCompactionAsync());
+        Assert.Equal(1, compactCount);
+
+        // After 10-minute cooldown: allowed again.
+        now = now.AddMinutes(6);
+        Assert.True(await relief.TryIdleCompactionAsync());
+        Assert.Equal(2, compactCount);
+    }
+
+    [Fact]
+    public async Task IdleCompactionAwaitsGraphicsReleaseAndCacheTrimBeforeCompacting()
+    {
+        var now = new DateTime(2026, 12, 15, 12, 0, 0, DateTimeKind.Utc);
+        var events = new List<string>();
+        var eventsGate = new object();
+        var releaseStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var trimStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var trimGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        void Record(string item)
+        {
+            lock (eventsGate) events.Add(item);
+        }
+
+        string[] SnapshotEvents()
+        {
+            lock (eventsGate) return events.ToArray();
+        }
+
+        using var relief = new MemoryPressureRelief(
+            utcNow: () => now,
+            readMemory: () => new MemoryPressureSnapshot(950L * 1024 * 1024, 600L * 1024 * 1024, 200L * 1024 * 1024),
+            readWindows: () => Task.FromResult(new WindowCompactionReadiness(AllWindowsOccluded: true, AnyWindowBusy: false)),
+            trimCaches: async () =>
+            {
+                Record("trim:start");
+                trimStarted.TrySetResult();
+                await trimGate.Task;
+                Record("trim:end");
+            },
+            releaseOccludedGraphics: async () =>
+            {
+                Record("release:start");
+                releaseStarted.TrySetResult();
+                await releaseGate.Task;
+                Record("release:end");
+            },
+            collectGc: compacting => Record(compacting ? "gc:compact" : "gc:nonblocking"));
+
+        var compaction = relief.TryIdleCompactionAsync();
+        await releaseStarted.Task;
+        Assert.Equal(["release:start"], SnapshotEvents());
+
+        releaseGate.SetResult();
+        await trimStarted.Task;
+        Assert.Equal(["release:start", "release:end", "trim:start"], SnapshotEvents());
+
+        trimGate.SetResult();
+        Assert.True(await compaction);
+        Assert.Equal(["release:start", "release:end", "trim:start", "trim:end", "gc:compact"], SnapshotEvents());
+    }
+
+    [Fact]
+    public async Task PostCloseReclamationPreservesPendingCountsWhenBusyOrRunning()
+    {
+        var now = new DateTime(2026, 12, 15, 12, 0, 0, DateTimeKind.Utc);
+        var busy = true;
+        var idleReadGate = new TaskCompletionSource<WindowCompactionReadiness>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var idleReadStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var compactions = 0;
+
+        using var relief = new MemoryPressureRelief(
+            utcNow: () => now,
+            readMemory: () => new MemoryPressureSnapshot(950L * 1024 * 1024, 600L * 1024 * 1024, 40L * 1024 * 1024),
+            readWindows: () =>
+            {
+                if (idleReadStarted.TrySetResult())
+                    return idleReadGate.Task;
+                return Task.FromResult(new WindowCompactionReadiness(AllWindowsOccluded: false, AnyWindowBusy: busy));
+            },
+            trimCaches: () => Task.CompletedTask,
+            releaseOccludedGraphics: () => Task.CompletedTask,
+            collectGc: compacting => { if (compacting) compactions++; },
+            idleFragmentationThresholdBytes: 32L * 1024 * 1024,
+            postCloseDebounce: TimeSpan.FromHours(1));
+
+        now = now.AddSeconds(10);
+        relief.NotifyTabClosed(closedTabs: 0, reclaimedSlots: 1);
+
+        // Concurrent _running != 0 from TryIdleCompactionAsync must preserve pending reclaimed slots.
+        var idleTask = relief.TryIdleCompactionAsync();
+        await idleReadStarted.Task;
+        Assert.False(await relief.RunPostCloseReclamationAsync());
+        Assert.Equal(1, relief.PendingReclaimedSlots);
+        idleReadGate.SetResult(new WindowCompactionReadiness(AllWindowsOccluded: false, AnyWindowBusy: true));
+        Assert.False(await idleTask);
+
+        // Busy window must also preserve pending reclaimed slots without discarding them.
+        Assert.False(await relief.RunPostCloseReclamationAsync());
+        Assert.Equal(1, relief.PendingReclaimedSlots);
+        Assert.Equal(0, compactions);
+
+        // Once no longer busy, preserved reclaimedSlots uses the 32 MiB threshold and compacts (40 MiB >= 32 MiB).
+        busy = false;
+        Assert.True(await relief.RunPostCloseReclamationAsync());
+        Assert.Equal(0, relief.PendingReclaimedSlots);
+        Assert.Equal(1, compactions);
+    }
+
+    [Fact]
+    public async Task MemoryPressureReliefRespectsSettingsEnabledKey()
+    {
+        var previousServices = App.Services;
+        var settings = new InMemorySettingsService();
+        settings.Set(MemoryPressureRelief.EnabledSettingKey, false);
+        using var provider = new ServiceCollection().AddSingleton<ISettingsService>(settings).BuildServiceProvider();
+        App.Services = provider;
+        try
+        {
+            var trims = 0;
+            using var relief = new MemoryPressureRelief(
+                readMemory: () => new MemoryPressureSnapshot(950L * 1024 * 1024, 600L * 1024 * 1024, 200L * 1024 * 1024),
+                readWindows: () => Task.FromResult(new WindowCompactionReadiness(AllWindowsOccluded: true, AnyWindowBusy: false)),
+                trimCaches: () => { trims++; return Task.CompletedTask; },
+                releaseOccludedGraphics: () => Task.CompletedTask,
+                collectGc: _ => { },
+                postCloseDebounce: TimeSpan.FromHours(1));
+
+            relief.NotifyTabClosed(closedTabs: 1);
+            Assert.Equal(0, relief.PendingClosedTabs);
+            Assert.False(await relief.RunPostCloseReclamationAsync());
+            Assert.False(await relief.TryIdleCompactionAsync());
+            Assert.Equal(0, trims);
+
+            settings.Set(MemoryPressureRelief.EnabledSettingKey, true);
+            relief.NotifyTabClosed(closedTabs: 1);
+            Assert.Equal(1, relief.PendingClosedTabs);
+            Assert.True(await relief.TryIdleCompactionAsync());
+            Assert.Equal(1, trims);
+        }
+        finally
+        {
+            App.Services = previousServices;
+        }
+    }
+
+    [Fact]
+    public async Task StopPreventsSubsequentNotifyTabClosedFromRestartingReclamation()
+    {
+        var trims = 0;
+        using var relief = new MemoryPressureRelief(
+            readMemory: () => new MemoryPressureSnapshot(950L * 1024 * 1024, 600L * 1024 * 1024, 200L * 1024 * 1024),
+            readWindows: () => Task.FromResult(new WindowCompactionReadiness(AllWindowsOccluded: true, AnyWindowBusy: false)),
+            trimCaches: () => { trims++; return Task.CompletedTask; },
+            releaseOccludedGraphics: () => Task.CompletedTask,
+            collectGc: _ => { },
+            postCloseDebounce: TimeSpan.FromHours(1));
+
+        relief.Stop();
+        relief.NotifyTabClosed(closedTabs: 2, reclaimedSlots: 1);
+        Assert.Equal(0, relief.PendingClosedTabs);
+        Assert.Equal(0, relief.PendingReclaimedSlots);
+        Assert.False(await relief.RunPostCloseReclamationAsync());
+        Assert.False(await relief.TryIdleCompactionAsync());
+        Assert.Equal(0, trims);
+    }
+
+    [AvaloniaFact]
+    public void FastFileListImagesEvictDirectoryPreservesSizeReusedVisibleGridThumbnails()
+    {
+        var images = new FastFileListImages();
+        var visiblePhoto = new FileSystemEntry { FullPath = "/tmp/photos/keep.png", Name = "keep.png", Extension = ".png" };
+        var hiddenPhoto = new FileSystemEntry { FullPath = "/tmp/photos/drop.png", Name = "drop.png", Extension = ".png" };
+
+        // Seed at 256px bucket, then view at 128px with reuseSizes=true.
+        images.UpdateVisible([visiblePhoto], 256, reuseSizes: true);
+        images.SeedBitmap(visiblePhoto, OnePixelBitmap());
+        images.SeedBitmap(hiddenPhoto, OnePixelBitmap());
+        images.UpdateVisible([visiblePhoto], 128, reuseSizes: true);
+
+        var evicted = images.EvictDirectory("/tmp/photos");
+        Assert.Equal(1, evicted);
+        Assert.NotNull(images.Get(visiblePhoto));
+        Assert.Null(images.Get(hiddenPhoto));
+        images.Clear();
+    }
+
+    [Fact]
+    public async Task PostCloseReclamationUsesGentleCacheTrimWhenVisibleAndAggressiveWhenOccluded()
+    {
+        var now = new DateTime(2026, 12, 15, 12, 0, 0, DateTimeKind.Utc);
+        var occluded = false;
+        var trimModes = new List<bool>();
+
+        using var relief = new MemoryPressureRelief(
+            utcNow: () => now,
+            readMemory: () => new MemoryPressureSnapshot(900L * 1024 * 1024, 500L * 1024 * 1024, 80L * 1024 * 1024),
+            readWindows: () => Task.FromResult(new WindowCompactionReadiness(occluded, AnyWindowBusy: false)),
+            trimCachesWithMode: aggressive => { trimModes.Add(aggressive); return Task.CompletedTask; },
+            releaseOccludedGraphics: () => Task.CompletedTask,
+            collectGc: _ => { },
+            postCloseDebounce: TimeSpan.FromHours(1));
+
+        relief.NotifyUserActivity();
+        relief.NotifyTabClosed(closedTabs: 1);
+        await relief.RunPostCloseReclamationAsync();
+
+        occluded = true;
+        relief.NotifyTabClosed(closedTabs: 1);
+        await relief.RunPostCloseReclamationAsync();
+
+        Assert.Equal([false, true], trimModes);
+    }
+
+    [AvaloniaFact]
+    public async Task HidingWorkspaceCancelsInFlightAndQueuedThumbnailRequests()
+    {
+        var images = new FastFileListImages();
+        var providerGate = new TaskCompletionSource<ThumbnailResult?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        CancellationToken observedToken = default;
+        images.ThumbnailProvider = (_, _, ct) =>
+        {
+            observedToken = ct;
+            started.TrySetResult();
+            return providerGate.Task.WaitAsync(ct);
+        };
+
+        var items = Enumerable.Range(0, 12)
+            .Select(i => new FileSystemEntry { FullPath = $"/tmp/hide-cancel/p{i}.png", Name = $"p{i}.png", Extension = ".png" })
+            .ToArray();
+        images.UpdateVisible(items, 64);
+        Assert.True(images.PendingCount > 0);
+
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        images.SetWorkspaceVisible(false);
+
+        Assert.Equal(0, images.PendingCount);
+        Assert.True(observedToken.IsCancellationRequested);
+        Assert.Equal(0, images.CachedBytes);
+        images.Clear();
+    }
+}

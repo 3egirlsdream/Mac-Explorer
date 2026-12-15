@@ -45,12 +45,11 @@ internal static class MemoryCacheMaintenance
         catch { Volatile.Write(ref _pending, 0); }
     }
 
-    internal static void TrimNow(DateTime? cutoff = null)
+    internal static void TrimNow(DateTime? cutoff = null, bool purgeGpuCache = false, bool purgeFullGpuCache = false)
     {
         List<IIdleMemoryCache>? alive = null;
         lock (Caches)
         {
-            if (Caches.Count == 0) return;
             var write = 0;
             for (var i = 0; i < Caches.Count; i++)
             {
@@ -63,18 +62,27 @@ internal static class MemoryCacheMaintenance
             }
             if (write < Caches.Count) Caches.RemoveRange(write, Caches.Count - write);
         }
-        if (alive == null || alive.Count == 0) return;
-        var effectiveCutoff = cutoff ?? DateTime.UtcNow.AddMinutes(-1);
-        for (var i = 0; i < alive.Count; i++)
+        if (alive != null && alive.Count > 0)
         {
-            var cache = alive[i];
-            try { cache.TrimMemory(effectiveCutoff); }
-            catch (Exception ex)
+            var effectiveCutoff = cutoff ?? DateTime.UtcNow.AddMinutes(-1);
+            for (var i = 0; i < alive.Count; i++)
             {
-                if (MemoryDiagnostics.IsEnabled)
-                    MemoryDiagnostics.Record("memory.trim_failed",
-                        new MemorySourceFailure(cache.GetType().Name, ex.GetType().Name));
+                var cache = alive[i];
+                try { cache.TrimMemory(effectiveCutoff); }
+                catch (Exception ex)
+                {
+                    if (MemoryDiagnostics.IsEnabled)
+                        MemoryDiagnostics.Record("memory.trim_failed",
+                            new MemorySourceFailure(cache.GetType().Name, ex.GetType().Name));
+                }
             }
+        }
+        try { LiquidGlassAvaloniaUI.LiquidGlassBackdrop.TrimIdleResources(); }
+        catch { }
+        if (purgeGpuCache || purgeFullGpuCache)
+        {
+            try { LiquidGlassAvaloniaUI.LiquidGlassBackdrop.RequestGpuCachePurge(scratchOnly: !purgeFullGpuCache); }
+            catch { }
         }
     }
 }

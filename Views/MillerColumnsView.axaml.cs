@@ -65,6 +65,16 @@ public partial class MillerColumnsView : UserControl
     internal int ColumnCount => _slots.Count;
     internal bool IsInlineDetailVisible => InlineDetailHost.IsVisible;
     internal InfoPanelView? InlineInfoPanel => _inlineInfoPanel;
+    internal void SetWorkspaceVisible(bool visible)
+    {
+        _images.SetWorkspaceVisible(visible);
+        if (visible)
+        {
+            ScheduleVisibleImagesUpdate();
+            foreach (var slot in _slots)
+                slot.List.InvalidateVisual();
+        }
+    }
 
     internal FolderPhotoCoverStyle FolderIconStyle
     {
@@ -125,7 +135,7 @@ public partial class MillerColumnsView : UserControl
         Dispatcher.UIThread.Post(() =>
         {
             _visibleImagesQueued = false;
-            if (!IsEffectivelyVisible || _slots.Count == 0) return;
+            if (!IsEffectivelyVisible || !_images.IsWorkspaceVisible || _slots.Count == 0) return;
             var allVisible = new List<FileSystemEntry>();
             for (var i = 0; i < _slots.Count; i++)
             {

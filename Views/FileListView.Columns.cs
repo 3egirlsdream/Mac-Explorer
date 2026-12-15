@@ -50,6 +50,7 @@ public partial class FileListView
         {
             _columnsView = new MillerColumnsView();
             ConfigureColumnsView(_columnsView);
+            _columnsView.SetWorkspaceVisible(_workspaceVisible);
         }
         ColumnHost.Content = _columnsView;
     }

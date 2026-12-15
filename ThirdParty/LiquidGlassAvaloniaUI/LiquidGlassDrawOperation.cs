@@ -19,6 +19,24 @@ namespace LiquidGlassAvaloniaUI
         private static SKRuntimeEffect? s_progressiveMaskEffect;
         private static SKRuntimeEffect? s_backdropTransformEffect;
         private static bool s_loaded;
+        // 0 = none, 1 = scratch resources only, 2 = all unlocked resources.
+        private static int s_gpuPurgeRequested;
+        private static long s_gpuPurgeRequestedTicksUtc;
+        private static readonly long s_gpuPurgeMaxAgeTicks = TimeSpan.FromSeconds(15).Ticks;
+
+        internal static void RequestGpuCachePurge(bool scratchOnly = false)
+        {
+            var desired = scratchOnly ? 1 : 2;
+            System.Threading.Interlocked.Exchange(ref s_gpuPurgeRequestedTicksUtc, DateTime.UtcNow.Ticks);
+            while (true)
+            {
+                var current = System.Threading.Volatile.Read(ref s_gpuPurgeRequested);
+                if (current >= desired)
+                    return;
+                if (System.Threading.Interlocked.CompareExchange(ref s_gpuPurgeRequested, desired, current) == current)
+                    return;
+            }
+        }
 
         private readonly Rect _bounds;
         private readonly Matrix? _backdropTransform;
@@ -69,6 +87,13 @@ namespace LiquidGlassAvaloniaUI
 
             using ISkiaSharpApiLease lease = leaseFeature.Lease();
             SKCanvas canvas = lease.SkCanvas;
+            var purgeMode = System.Threading.Interlocked.Exchange(ref s_gpuPurgeRequested, 0);
+            if (lease.GrContext is not null && purgeMode != 0)
+            {
+                var requestedTicks = System.Threading.Interlocked.Read(ref s_gpuPurgeRequestedTicksUtc);
+                if (DateTime.UtcNow.Ticks - requestedTicks <= s_gpuPurgeMaxAgeTicks)
+                    lease.GrContext.PurgeUnlockedResources(scratchResourcesOnly: purgeMode == 1);
+            }
 
             switch (_pass)
             {
@@ -125,8 +150,22 @@ namespace LiquidGlassAvaloniaUI
             }
         }
 
+        private static readonly object s_transparentImageLock = new();
+        private static SKImage? s_transparentPixelImage;
+
         private void RenderLens(SKCanvas canvas, GRContext? grContext)
         {
+            SKSize size = new((float)_bounds.Width, (float)_bounds.Height);
+            if (size.Width <= 0 || size.Height <= 0)
+                return;
+
+            float opacity = double.IsNaN(_parameters.BackdropOpacity) ? 0f : (float)Clamp(_parameters.BackdropOpacity, 0.0, 1.0);
+            if (opacity <= 0.0005f)
+            {
+                RenderOverlayWithoutBackdrop(canvas, size);
+                return;
+            }
+
             if (s_lensEffect is null)
             {
                 DrawErrorHint(canvas);
@@ -152,10 +191,6 @@ namespace LiquidGlassAvaloniaUI
                     0, 0, 1);
             }
             if (!currentTransform.TryInvert(out SKMatrix currentInvertedTransform))
-                return;
-
-            SKSize size = new((float)_bounds.Width, (float)_bounds.Height);
-            if (size.Width <= 0 || size.Height <= 0)
                 return;
 
             float maxRadius = Math.Min(size.Width, size.Height) * 0.5f;
@@ -246,32 +281,9 @@ namespace LiquidGlassAvaloniaUI
                 SKShader? progressiveMaskShader = null;
                 try
                 {
-                    if (_parameters.ProgressiveBlurEnabled
-                        && s_progressiveMaskEffect is not null)
+                    if (_parameters.ProgressiveBlurEnabled)
                     {
-                        using SKRuntimeEffectUniforms uniforms = new(s_progressiveMaskEffect);
-                        uniforms["size"] = new[]
-                        {
-                            size.Width, size.Height
-                        };
-                        uniforms["start"] = (float)Clamp(_parameters.ProgressiveBlurStart, 0.0, 1.0);
-                        uniforms["end"] = (float)Clamp(_parameters.ProgressiveBlurEnd, 0.0, 1.0);
-
-                        Color tint = _parameters.ProgressiveTintColor;
-                        uniforms["tint"] = new[]
-                        {
-                            tint.R / 255f, tint.G / 255f, tint.B / 255f, tint.A / 255f
-                        };
-
-                        float tintIntensity = tint.A > 0
-                            ? (float)Clamp(_parameters.ProgressiveTintIntensity, 0.0, 1.0)
-                            : 0.0f;
-                        uniforms["tintIntensity"] = tintIntensity;
-
-                        using SKRuntimeEffectChildren children = new(s_progressiveMaskEffect);
-                        children["content"] = baseShader;
-
-                        progressiveMaskShader = s_progressiveMaskEffect.ToShader(uniforms, children);
+                        progressiveMaskShader = CreateProgressiveMaskShader(size, baseShader);
                         if (progressiveMaskShader is not null)
                             baseShader = progressiveMaskShader;
                     }
@@ -324,6 +336,88 @@ namespace LiquidGlassAvaloniaUI
 
         }
 
+        private void RenderOverlayWithoutBackdrop(SKCanvas canvas, SKSize size)
+        {
+            if (!LiquidGlassSurface.HasVisibleSurfaceOverlay(_parameters))
+                return;
+
+            float maxRadius = Math.Min(size.Width, size.Height) * 0.5f;
+            float[] cornerRadii = GetCornerRadii(_parameters.CornerRadius, maxRadius);
+            SKRect rect = SKRect.Create(0, 0, size.Width, size.Height);
+            using SKPath clipPath = CreateRoundRectPath(rect, cornerRadii);
+
+            canvas.Save();
+            canvas.ClipPath(clipPath, SKClipOperation.Intersect, true);
+
+            if (_parameters.ProgressiveBlurEnabled
+                && _parameters.ProgressiveTintColor.A > 0
+                && !double.IsNaN(_parameters.ProgressiveTintIntensity)
+                && _parameters.ProgressiveTintIntensity > 0.0005)
+            {
+                using SKShader transparentShader = SKShader.CreateColor(SKColors.Transparent);
+                using SKShader? maskShader = CreateProgressiveMaskShader(size, transparentShader);
+                if (maskShader is not null)
+                {
+                    using SKPaint paint = new()
+                    {
+                        Shader = maskShader,
+                        IsAntialias = true
+                    };
+                    canvas.DrawRect(rect, paint);
+                }
+            }
+
+            DrawSurfaceOverlay(canvas, rect);
+            canvas.Restore();
+        }
+
+        private SKShader? CreateProgressiveMaskShader(SKSize size, SKShader contentShader)
+        {
+            if (s_progressiveMaskEffect is null)
+                return null;
+
+            using SKRuntimeEffectUniforms uniforms = new(s_progressiveMaskEffect);
+            uniforms["size"] = new[]
+            {
+                size.Width, size.Height
+            };
+            uniforms["start"] = (float)Clamp(_parameters.ProgressiveBlurStart, 0.0, 1.0);
+            uniforms["end"] = (float)Clamp(_parameters.ProgressiveBlurEnd, 0.0, 1.0);
+
+            Color tint = _parameters.ProgressiveTintColor;
+            uniforms["tint"] = new[]
+            {
+                tint.R / 255f, tint.G / 255f, tint.B / 255f, tint.A / 255f
+            };
+
+            float tintIntensity = tint.A > 0
+                ? (float)Clamp(_parameters.ProgressiveTintIntensity, 0.0, 1.0)
+                : 0.0f;
+            uniforms["tintIntensity"] = tintIntensity;
+
+            using SKRuntimeEffectChildren children = new(s_progressiveMaskEffect);
+            children["content"] = contentShader;
+            return s_progressiveMaskEffect.ToShader(uniforms, children);
+        }
+
+        private static SKImage GetOrCreateTransparentBackdropImage()
+        {
+            if (s_transparentPixelImage is not null)
+                return s_transparentPixelImage;
+
+            lock (s_transparentImageLock)
+            {
+                if (s_transparentPixelImage is null)
+                {
+                    using SKBitmap bitmap = new(1, 1, SKColorType.Bgra8888, SKAlphaType.Premul);
+                    bitmap.Erase(SKColors.Transparent);
+                    s_transparentPixelImage = SKImage.FromBitmap(bitmap);
+                }
+
+                return s_transparentPixelImage;
+            }
+        }
+
         private static LiquidGlassBackdropSnapshot.FilteredResult GetOrCreateFilteredBackdrop(
             LiquidGlassBackdropSnapshot snapshot,
             LiquidGlassDrawParameters parameters,
@@ -336,6 +430,9 @@ namespace LiquidGlassAvaloniaUI
             float saturation = (float)Clamp(parameters.Vibrancy, 0.0, 4.0);
             float exposureEv = (float)Clamp(parameters.ExposureEv, -8.0, 8.0);
             float opacity = (float)Clamp(parameters.BackdropOpacity, 0.0, 1.0);
+
+            if (opacity <= 0.0005f)
+                return new LiquidGlassBackdropSnapshot.FilteredResult(GetOrCreateTransparentBackdropImage(), snapshot.OriginInPixels);
 
             float blurSigmaPx = (float)(Clamp(parameters.BlurRadius, 0.0, 256.0) * snapshot.Scaling);
 

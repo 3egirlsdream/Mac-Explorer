@@ -100,11 +100,20 @@ public static class SearchSchema
 
     public static bool Initialize(SqliteConnection connection)
     {
+        using var check = connection.CreateCommand();
+        check.CommandText = "SELECT count(*) FROM pragma_table_info('search_entries') WHERE name='parent_path'";
+        var likelyLegacy = (long)check.ExecuteScalar()! != 0;
+        check.CommandText = "SELECT count(*) FROM sqlite_master WHERE name='search_names'";
+        var likelyExisted = (long)check.ExecuteScalar()! != 0;
+        var needsHeavyBudget = likelyLegacy || !likelyExisted;
+        if (!needsHeavyBudget)
+            return InitializeCore(connection);
+
         using var command = connection.CreateCommand();
         command.CommandText = "PRAGMA cache_size";
         var previousCache = Convert.ToInt64(command.ExecuteScalar());
-        // The shared parent lookup otherwise thrashes SQLite's 2 MiB default cache
-        // when migrating millions of entries. This budget exists only during setup.
+        // The shared parent lookup otherwise thrashes SQLite's compact cache
+        // when migrating or rebuilding millions of entries. Only escalate when needed.
         command.CommandText = "PRAGMA cache_size=-65536";
         command.ExecuteNonQuery();
         try { return InitializeCore(connection); }

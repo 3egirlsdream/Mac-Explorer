@@ -2310,6 +2310,7 @@
     "settings.feedback.saved": "Rapport enregistré",
     "toolbar.more.quick_actions": "Actions rapides",
     "toolbar.more.view": "Affichage",
-    "toolbar.more.tools": "Outils"
+    "toolbar.more.tools": "Outils",
+    "folder.read_denied": "Vous n’avez pas l’autorisation de lire ce dossier"
   }
 }

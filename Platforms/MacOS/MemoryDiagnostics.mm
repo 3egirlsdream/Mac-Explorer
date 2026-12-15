@@ -23,6 +23,20 @@ int me_memory_thread_count() {
     return info.pti_threadnum;
 }
 
+typedef void (*OcclusionCallback)(int occluded);
+
+@interface MacExplorerOcclusionObserver : NSObject
+@property(nonatomic, weak) NSWindow *window;
+@property(nonatomic, strong) id observer;
+@property(nonatomic) OcclusionCallback callback;
+@end
+
+@implementation MacExplorerOcclusionObserver
+- (void)dealloc {
+    if (self.observer) [NSNotificationCenter.defaultCenter removeObserver:self.observer];
+}
+@end
+
 extern "C" __attribute__((visibility("default")))
 int me_window_is_occluded(void *viewPointer) {
     if (!viewPointer || !NSThread.isMainThread) return -1;
@@ -33,6 +47,41 @@ int me_window_is_occluded(void *viewPointer) {
         if (!window.isVisible || window.isMiniaturized) return 1;
         return (window.occlusionState & NSWindowOcclusionStateVisible) ? 0 : 1;
     } @catch (NSException *exception) { return -1; }
+}
+
+extern "C" __attribute__((visibility("default")))
+void *me_window_occlusion_observe(void *viewPointer, OcclusionCallback callback) {
+    if (!viewPointer || !callback || !NSThread.isMainThread) return nullptr;
+    @try {
+        NSView *view = (__bridge NSView *)viewPointer;
+        NSWindow *window = view.window;
+        if (!window) return nullptr;
+        MacExplorerOcclusionObserver *holder = [MacExplorerOcclusionObserver new];
+        holder.window = window;
+        holder.callback = callback;
+        __weak MacExplorerOcclusionObserver *weakHolder = holder;
+        holder.observer = [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidChangeOcclusionStateNotification
+            object:window queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *notification) {
+                MacExplorerOcclusionObserver *current = weakHolder;
+                NSWindow *target = current.window;
+                if (!current.callback || !target) return;
+                int occluded = (!target.isVisible || target.isMiniaturized
+                    || !(target.occlusionState & NSWindowOcclusionStateVisible)) ? 1 : 0;
+                current.callback(occluded);
+            }];
+        return (__bridge_retained void *)holder;
+    } @catch (NSException *exception) { return nullptr; }
+}
+
+extern "C" __attribute__((visibility("default")))
+void me_window_occlusion_unobserve(void *handle) {
+    if (!handle) return;
+    MacExplorerOcclusionObserver *holder = (__bridge_transfer MacExplorerOcclusionObserver *)handle;
+    holder.callback = nullptr;
+    if (holder.observer) {
+        [NSNotificationCenter.defaultCenter removeObserver:holder.observer];
+        holder.observer = nil;
+    }
 }
 
 static NSArray *DiagnosticSize(NSSize size) { return @[@(size.width), @(size.height)]; }

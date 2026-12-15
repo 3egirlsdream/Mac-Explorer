@@ -329,6 +329,63 @@ public sealed class SidebarRedesignFeatureTests : FileListViewModelTestBase, IDi
         }
     }
 
+    [AvaloniaFact]
+    [Trait("Kind", "UI")]
+    public void CollapsedSidebarCentersGitIconWithAndWithoutDirtyBadge()
+    {
+        using var theme = new FastListTestTheme();
+        var files = new FakeFileService(_root);
+        using var vm = CreateViewModel(files);
+        var sidebar = new FinderSidebarView { DataContext = vm };
+        var window = new Window { Width = 48, Height = 600, Content = sidebar, RequestedThemeVariant = ThemeVariant.Dark };
+        window.Styles.Add((Styles)AvaloniaXamlLoader.Load(new Uri("avares://MacExplorer/Assets/Styles.axaml")));
+        window.Styles.Add((Styles)AvaloniaXamlLoader.Load(new Uri("avares://MacExplorer/Assets/ComponentStyles.axaml")));
+        try
+        {
+            window.Show();
+            sidebar.SetRailMode(true);
+            RenderIssue11(window);
+
+            var networkItem = sidebar.FindControl<Border>("NetworkItem")!;
+            var gitItem = sidebar.FindControl<Border>("GitWorkspaceItem")!;
+            var appsItem = sidebar.FindControl<Border>("ApplicationsItem")!;
+
+            var networkIcon = networkItem.GetVisualDescendants().OfType<PathIcon>().Single();
+            var gitIcon = gitItem.GetVisualDescendants().OfType<PathIcon>().Single();
+            var appsIcon = appsItem.GetVisualDescendants().OfType<PathIcon>().Single();
+            var gitBadge = gitItem.GetVisualDescendants().OfType<Border>().Single(b => b.Classes.Contains("sidebar-badge"));
+
+            double CenterX(Control c) => c.TranslatePoint(new Point(c.Bounds.Width / 2, c.Bounds.Height / 2), window)!.Value.X;
+
+            Assert.Contains("rail-dot", gitBadge.Classes);
+            Assert.Equal(0, Grid.GetColumn(gitBadge));
+            Assert.Equal(CenterX(networkIcon), CenterX(gitIcon), precision: 2);
+            Assert.Equal(CenterX(appsIcon), CenterX(gitIcon), precision: 2);
+            Assert.Equal(CenterX(gitItem), CenterX(gitIcon), precision: 2);
+
+            // Also verify with dirty-repo badge visible in collapsed rail mode
+            gitBadge.IsVisible = true;
+            RenderIssue11(window);
+
+            Assert.Equal(CenterX(networkIcon), CenterX(gitIcon), precision: 2);
+            Assert.Equal(CenterX(gitItem), CenterX(gitIcon), precision: 2);
+            var badgeRight = gitBadge.TranslatePoint(new Point(gitBadge.Bounds.Width, 0), gitItem)!.Value.X;
+            Assert.True(badgeRight <= gitItem.Bounds.Width, $"Expected rail dot right ({badgeRight}) <= item width ({gitItem.Bounds.Width})");
+
+            // Restoring expanded mode removes rail-dot and returns badge to column 2
+            window.Width = 240;
+            sidebar.SetRailMode(false);
+            RenderIssue11(window);
+
+            Assert.DoesNotContain("rail-dot", gitBadge.Classes);
+            Assert.Equal(2, Grid.GetColumn(gitBadge));
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
     public void Dispose()
     {
         SqliteConnection.ClearAllPools();

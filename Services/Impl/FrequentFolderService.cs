@@ -5,7 +5,8 @@ namespace MacExplorer.Services.Impl;
 
 public class FrequentFolderService : IFrequentFolderService, IDisposable
 {
-    private readonly SqliteConnection _connection;
+    private readonly DatabaseConnectionFactory _connectionFactory;
+    private SqliteConnection? _connection;
     private readonly SemaphoreSlim _connectionLock = new(1, 1);
     private readonly HashSet<string> _excludedPaths;
     private readonly string _homeDirectory;
@@ -23,7 +24,7 @@ public class FrequentFolderService : IFrequentFolderService, IDisposable
     public FrequentFolderService(DatabaseConnectionFactory connectionFactory, string homeDirectory, ILoggerFactory? loggerFactory = null)
     {
         _homeDirectory = homeDirectory;
-        _connection = connectionFactory.GetConnection();
+        _connectionFactory = connectionFactory;
         _logger = loggerFactory?.CreateLogger<FrequentFolderService>();
 
         // Build excluded paths: system folders + standard sidebar folders
@@ -71,7 +72,7 @@ public class FrequentFolderService : IFrequentFolderService, IDisposable
             try
             {
                 if (_disposed) return;
-                using var cmd = _connection.CreateCommand();
+                using var cmd = GetConnectionLocked().CreateCommand();
                 cmd.CommandText = """
                     INSERT INTO frequent_folders (path, name, visit_count, last_visited)
                     VALUES (@path, @name, 1, @now)
@@ -104,7 +105,8 @@ public class FrequentFolderService : IFrequentFolderService, IDisposable
             await _connectionLock.WaitAsync().ConfigureAwait(false);
             try
             {
-                using var cmd = _connection.CreateCommand();
+                if (_disposed) return [];
+                using var cmd = GetConnectionLocked().CreateCommand();
                 cmd.CommandText = """
                     SELECT path, name, visit_count, last_visited
                     FROM frequent_folders
@@ -137,16 +139,30 @@ public class FrequentFolderService : IFrequentFolderService, IDisposable
         return folders.Where(folder => Directory.Exists(folder.Path)).ToList();
     }
 
+    private SqliteConnection GetConnectionLocked()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return _connection ??= _connectionFactory.GetConnection();
+    }
+
     public void Dispose()
     {
-        _connectionLock.Wait();
+        if (_disposed) return;
+        var acquired = _connectionLock.Wait(TimeSpan.FromSeconds(2));
         try
         {
             if (_disposed) return;
             _disposed = true;
-            _connection.Dispose();
+            if (acquired)
+            {
+                _connection?.Dispose();
+                _connection = null;
+            }
         }
-        finally { _connectionLock.Release(); }
+        finally
+        {
+            if (acquired) _connectionLock.Release();
+        }
         // Queued visit workers still acquire this gate to observe _disposed.
     }
 }

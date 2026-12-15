@@ -16,7 +16,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace MacExplorer.Views;
 
-public partial class NetworkView : UserControl
+public partial class NetworkView : UserControl, IWorkspaceTabChangeAware
 {
     private INetworkLocationService? _locationsService;
     private INetworkDiscoveryService? _discovery;
@@ -60,6 +60,14 @@ public partial class NetworkView : UserControl
         AttachedToVisualTree += (_, _) => { _attached = true; UpdateLease(); };
         DetachedFromVisualTree += (_, _) => { _attached = false; Stop(); };
         PropertyChanged += (_, e) => { if (e.Property == IsVisibleProperty) UpdateLease(); };
+    }
+
+    void IWorkspaceTabChangeAware.OnTabChanging(ExplorerTabViewModel? oldTab, ExplorerTabViewModel? newTab)
+    {
+        if (ReferenceEquals(oldTab, newTab)) return;
+        RowMenu?.Close();
+        RowMenu = null;
+        if (newTab?.FileList.IsNetworkPage != true) Stop();
     }
 
     private void UpdateLease()

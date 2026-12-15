@@ -20,7 +20,7 @@ using MacExplorer.Services.Impl;
 namespace MacExplorer.Controls;
 
 /// <summary>Visible files and group headers share geometry for painting, selection and scrolling.</summary>
-public sealed partial class FastFileList : Control, ILogicalScrollable
+public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMemoryCache
 {
     public const double RowHeight = 30;
     internal const double Inset = 13;
@@ -118,6 +118,8 @@ public sealed partial class FastFileList : Control, ILogicalScrollable
     private static readonly IPen GitBadgePenGrid = new Pen(Brushes.White, 1.5);
     private static readonly IPen GitBadgePenList = new Pen(Brushes.White, 1);
     private readonly FastFileListImages _images = new();
+    private bool _workspaceVisible = true;
+    private DateTime _lastVisibleUse = DateTime.UtcNow;
     internal FastFileListImages Images => _images;
     private readonly FastFileListLayout _layout = new();
     private IReadOnlyList<FastFileListGroup> _groups = [];
@@ -190,6 +192,56 @@ public sealed partial class FastFileList : Control, ILogicalScrollable
         get => _images.ThumbnailProvider;
         set { _images.ThumbnailProvider = value; ScheduleVisibleUpdate(); }
     }
+
+    internal void SetWorkspaceVisible(bool visible)
+    {
+        var changed = _workspaceVisible != visible;
+        _workspaceVisible = visible;
+        if (!visible)
+        {
+            if (changed) _lastVisibleUse = DateTime.UtcNow;
+        }
+        else if (changed)
+        {
+            ScheduleVisibleUpdate();
+            InvalidateVisual();
+        }
+        _images.SetWorkspaceVisible(visible);
+    }
+
+    public void TrimMemory(DateTime unusedBefore)
+    {
+        if (!_workspaceVisible && _lastVisibleUse < unusedBefore
+            && (_texts.Count > 0 || _cellTexts.Count > 0 || _gridNames.Count > 0 || _listNames.Count > 0 || _badges.Count > 0))
+            ClearTexts();
+    }
+
+    internal int EvictDirectory(string directoryPath)
+    {
+        if (string.IsNullOrWhiteSpace(directoryPath)) return 0;
+        var normalizedDir = directoryPath == "/" ? "/" : directoryPath.TrimEnd('/', '\\');
+        var prefix = normalizedDir == "/" ? "/" : normalizedDir + "/";
+        var evictedTexts = 0;
+        var node = _textLru.First;
+        while (node != null)
+        {
+            var next = node.Next;
+            var path = node.Value.Entry.FullPath;
+            var isDirectEntry = string.Equals(path, normalizedDir, StringComparison.Ordinal)
+                || (path.StartsWith(prefix, StringComparison.Ordinal)
+                    && path.AsSpan(prefix.Length).IndexOfAny('/', '\\') < 0);
+            if (isDirectEntry && !_indices.ContainsKey(path))
+            {
+                _texts.Remove(path);
+                _textLru.Remove(node);
+                node.Value.Release();
+                evictedTexts++;
+            }
+            node = next;
+        }
+        return evictedTexts + _images.EvictDirectory(directoryPath);
+    }
+
     internal Func<FileSystemEntry, int, CancellationToken, Task<ThumbnailResult?>>? FolderCoverProvider
     {
         get => _images.FolderCoverProvider;
@@ -314,6 +366,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable
         RenderOptions.SetBitmapInterpolationMode(this, BitmapInterpolationMode.LowQuality);
         _images.Changed += QueueImageInvalidate;
         _images.ThumbnailDecoded += RecordEntryAspectRatio;
+        MemoryCacheMaintenance.Register(this);
         ActualThemeVariantChanged += (_, _) =>
         {
             ClearCardTextLayouts();
@@ -851,6 +904,13 @@ public sealed partial class FastFileList : Control, ILogicalScrollable
         else Offset = new Vector(_horizontalOffset, y);
     }
 
+    internal void ResetViewportOffset()
+    {
+        if (this.FindAncestorOfType<ScrollViewer>() is { } owner)
+            owner.SetCurrentValue(ScrollViewer.OffsetProperty, default);
+        Offset = default;
+    }
+
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         base.OnPointerMoved(e);
@@ -902,7 +962,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable
             _visibleUpdateQueued = false;
             if (!_attached || _isSizing) return;
             var (first, end) = VisibleRange;
-            var visible = IsEffectivelyVisible && !IsLoading ? Enumerable.Range(first, end - first).Select(i => _rows[i]).ToArray() : [];
+            var visible = _workspaceVisible && IsEffectivelyVisible && !IsLoading ? Enumerable.Range(first, end - first).Select(i => _rows[i]).ToArray() : [];
             ObserveRows(visible);
             var scale = _topLevel?.RenderScaling ?? 1;
             var pixels = IsGrid
@@ -913,7 +973,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable
             var typePixels = IsGrid ? Math.Clamp(pixels, 128, 256) : 48;
             _images.UpdateVisible(DetailTextProvider == null ? visible : [], pixels,
                 typePixels, IsGrid && _folderCoversEnabled, reuseSizes: IsGrid);
-            if (IsEffectivelyVisible && !IsLoading && IsGrid && GridLayoutStyle == GridLayoutStyle.Waterfall)
+            if (_workspaceVisible && IsEffectivelyVisible && !IsLoading && IsGrid && GridLayoutStyle == GridLayoutStyle.Waterfall)
                 ScheduleWaterfallRatioScan(first, end);
         }, DispatcherPriority.Background);
     }

@@ -1043,8 +1043,13 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     {
         try
         {
+            var token = _startupSidebarCts.Token;
+            if (RuntimePaths.TestRoot == null && displayNameService is Platforms.MacCatalyst.Services.MacDisplayNameService)
+                await Task.Delay(500, token).ConfigureAwait(false);
+
             var names = await Task.Run(() =>
             {
+                token.ThrowIfCancellationRequested();
                 var trashDisplayName = displayNameService.GetDisplayName(Path.Combine(home, ".Trash"));
                 if (string.IsNullOrEmpty(trashDisplayName) || trashDisplayName.StartsWith(".", StringComparison.Ordinal))
                     trashDisplayName = "废纸篓";
@@ -1308,7 +1313,8 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         }
 
         // Re-apply sort/group/filter when sort, group, or hide settings change
-        if (e.PropertyName is nameof(SortFilterViewModel.SortField)
+        if (!_isHibernated
+            && e.PropertyName is nameof(SortFilterViewModel.SortField)
             or nameof(SortFilterViewModel.SortAscending)
             or nameof(SortFilterViewModel.SortPriority)
             or nameof(SortFilterViewModel.GroupField)
@@ -1376,6 +1382,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
 
         if (path == FileDeliveryService.StagingPath && _deliveryStaging != null)
         {
+            ExitHibernationForDirectAction();
             CaptureCurrentNavigationViewState();
             await LoadDeliveryStagingAsync(recordHistory: true);
             return;
@@ -1394,6 +1401,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
                 path = selected[0].Path.LocalPath;
             }
         }
+        ExitHibernationForDirectAction();
         CaptureCurrentNavigationViewState();
         if (_navigation.IsSearchMode)
             _search.Reset();
@@ -1609,6 +1617,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
 
     private async Task ReloadAfterHistoryNavigation()
     {
+        ExitHibernationForDirectAction();
         try
         {
             await RestoreDirectoryPreferencesAsync(CurrentPath, _navigation.CurrentHistoryEntry?.Preferences);
@@ -1699,6 +1708,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     public void GoHome()
     {
         if (IsBrowseOnly) return;
+        ExitHibernationForDirectAction();
         CaptureCurrentNavigationViewState();
         CancelDirectoryWork();
         _navigation.GoHome();
@@ -2175,6 +2185,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public async Task RefreshAsync()
     {
+        ExitHibernationForDirectAction();
         if (IsDeliveryStaging) { await LoadDeliveryStagingAsync(recordHistory: false); return; }
         if (IsHomePage || IsSettingsPage) return;
         if (IsDiskManagementPage)
@@ -4535,6 +4546,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         await _ai.SearchAiTagsAsync(query, entries => { ApplyEntries(entries); ResolveRealEntries(entries); }, msg => StatusText = msg);
     }
 
+    public string? CurrentTextSearchQuery => _ai.CurrentTextSearchQuery;
     public void ClearTextSearchQuery() => _ai.ClearTextSearchQuery();
 
     // ── Sort/Filter ──
@@ -5311,6 +5323,16 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             _volumeMonitorService.VolumesChanged -= OnVolumesChanged;
         _metadataLoadDebounceCts?.Dispose();
         _startupSidebarCts.Dispose();
+        _selectedEntriesSet.Clear();
+        _selectionFlaggedEntries.Clear();
+        SelectedEntries.Clear();
+        Entries.Clear();
+        _sortFilter.ClearEntries();
+        SidebarTags.Clear();
+        _lastClickedEntry = null;
+        _lastClickedPath = null;
+        CurrentMetadata = null;
+        _navigation.ClearAllHistory();
     }
 
     private DirectoryWork BeginDirectoryWork()

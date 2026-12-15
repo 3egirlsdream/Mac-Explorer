@@ -14,7 +14,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace MacExplorer.Views;
 
-public partial class DiskManagementView : UserControl, IDisposable
+public partial class DiskManagementView : UserControl, IDisposable, IWorkspaceTabChangeAware
 {
     private readonly IVolumeMonitorService? _volumes;
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(5) };
@@ -58,13 +58,21 @@ public partial class DiskManagementView : UserControl, IDisposable
         PropertyChanged += (_, e) => { if (e.Property == IsVisibleProperty) UpdateActivity(); };
     }
 
+    void IWorkspaceTabChangeAware.OnTabChanging(ExplorerTabViewModel? oldTab, ExplorerTabViewModel? newTab)
+    {
+        if (ReferenceEquals(oldTab, newTab)) return;
+        _menu?.Close();
+        if (newTab?.FileList.IsDiskManagementPage != true)
+            DeactivateListening();
+    }
+
     internal void UpdateActivity()
     {
         var active = !_disposed && _attached && IsEffectivelyVisible;
         if (active == _listening) return;
-        _listening = active;
         if (active)
         {
+            _listening = true;
             if (_volumes != null) _volumes.VolumesChanged += OnVolumesChanged;
             _language = LocalizationService.Current;
             if (_language != null) _language.LanguageChanged += OnLanguageChanged;
@@ -74,13 +82,19 @@ public partial class DiskManagementView : UserControl, IDisposable
         }
         else
         {
-            _timer.Stop();
-            if (_volumes != null) _volumes.VolumesChanged -= OnVolumesChanged;
-            if (_language != null) _language.LanguageChanged -= OnLanguageChanged;
-            _language = null;
-            ViewModel.SetActive(false);
-            _menu?.Close();
+            DeactivateListening();
         }
+    }
+
+    private void DeactivateListening()
+    {
+        _timer.Stop();
+        if (_volumes != null) _volumes.VolumesChanged -= OnVolumesChanged;
+        if (_language != null) _language.LanguageChanged -= OnLanguageChanged;
+        _language = null;
+        ViewModel.SetActive(false);
+        _menu?.Close();
+        _listening = false;
     }
 
     private void OnTick(object? sender, EventArgs e) { if (!ViewModel.IsRefreshing && !ViewModel.IsEjecting) _ = RefreshAsync(showProgress: false); }
@@ -94,7 +108,7 @@ public partial class DiskManagementView : UserControl, IDisposable
         _visibilityAncestors = [];
     }
     private void OnVolumesChanged() => Dispatcher.UIThread.Post(() => { if (_listening) _ = RefreshAsync(showProgress: false); });
-    private void OnLanguageChanged() => Dispatcher.UIThread.Post(ViewModel.RefreshLanguage);
+    private void OnLanguageChanged() => Dispatcher.UIThread.Post(() => { if (_listening && !_disposed) ViewModel.RefreshLanguage(); });
     internal Task RefreshAsync(bool showProgress = true) => ViewModel.RefreshAsync(showProgress);
     private async void OnRefreshClick(object? sender, RoutedEventArgs e) => await RefreshAsync(showProgress: true);
 
@@ -195,7 +209,7 @@ public partial class DiskManagementView : UserControl, IDisposable
         _disposed = true;
         _attached = false;
         StopWatchingAncestors();
-        UpdateActivity();
+        DeactivateListening();
         _timer.Tick -= OnTick;
         ViewModel.Dispose();
     }

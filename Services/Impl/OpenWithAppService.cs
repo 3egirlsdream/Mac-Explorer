@@ -18,7 +18,10 @@ public class OpenWithAppService : IOpenWithAppService, IDisposable, IIdleMemoryC
     }
 
     private readonly DatabaseConnectionFactory _connectionFactory;
-    private readonly SqliteConnection _connection;
+    private SqliteConnection? _connectionInstance;
+    private bool _loaded;
+    private bool _iconBackfillScheduled;
+    private bool _disposed;
     private readonly ILogger<OpenWithAppService>? _logger;
     private readonly Func<string, string?> _extractIconByPath;
     private readonly int _maxIconEntries;
@@ -46,14 +49,11 @@ public class OpenWithAppService : IOpenWithAppService, IDisposable, IIdleMemoryC
         ILogger<OpenWithAppService>? logger = null)
     {
         _connectionFactory = connectionFactory;
-        _connection = connectionFactory.GetConnection();
         _extractIconByPath = extractIconByPath ?? ExtractIconBase64;
         _maxIconEntries = Math.Max(1, maxIconEntries);
         _maxIconBytes = Math.Max(1, maxIconBytes);
         _logger = logger;
         MemoryCacheMaintenance.Register(this);
-        LoadAll();
-        _ = Task.Run(FillMissingIcons);
     }
 
     internal int IconCacheCount
@@ -126,16 +126,47 @@ public class OpenWithAppService : IOpenWithAppService, IDisposable, IIdleMemoryC
         _iconCacheBytes -= node.Value.Bytes;
     }
 
+    private SqliteConnection EnsureConnectionLocked()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return _connectionInstance ??= _connectionFactory.GetConnection();
+    }
+
     private void LoadAll()
     {
         try
         {
-            var list = ReadAll(_connection);
+            var list = ReadAll(EnsureConnectionLocked());
             lock (_lock) { _cache = list; }
+            Volatile.Write(ref _loaded, true);
         }
         catch (Exception ex)
         {
             _logger?.LogError(ex, "Failed to load open_with_apps in {Method}", nameof(LoadAll));
+        }
+    }
+
+    private async Task EnsureLoadedAsync()
+    {
+        if (Volatile.Read(ref _loaded) || _disposed)
+            return;
+
+        await _connectionLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (_disposed || Volatile.Read(ref _loaded))
+                return;
+
+            LoadAll();
+            if (!_iconBackfillScheduled)
+            {
+                _iconBackfillScheduled = true;
+                _ = Task.Run(FillMissingIcons);
+            }
+        }
+        finally
+        {
+            _connectionLock.Release();
         }
     }
 
@@ -162,33 +193,43 @@ public class OpenWithAppService : IOpenWithAppService, IDisposable, IIdleMemoryC
 
     private void FillMissingIcons()
     {
+        if (_disposed) return;
         List<OpenWithApp> needsIcon;
         lock (_lock) { needsIcon = _cache.Where(a => a.IconBase64 == null).ToList(); }
 
         if (needsIcon.Count == 0) return;
 
-        using var connection = _connectionFactory.GetConnection();
+        var resolved = new List<(long Id, string Icon)>(needsIcon.Count);
         foreach (var app in needsIcon)
         {
+            if (_disposed) return;
             try
             {
                 var icon = BuiltInOpenWithActions.IsBuiltIn(app.BundleId)
                     ? ReadBuiltInIconBase64(app.BundleId)
                     : ReadAppIconBase64(app.BundleId);
                 if (icon != null)
-                {
-                    using var cmd = connection.CreateCommand();
-                    cmd.CommandText = "UPDATE open_with_apps SET icon_base64 = @icon WHERE id = @id";
-                    cmd.Parameters.AddWithValue("@id", app.Id);
-                    cmd.Parameters.AddWithValue("@icon", icon);
-                    cmd.ExecuteNonQuery();
-                }
+                    resolved.Add((app.Id, icon));
             }
             catch { }
         }
 
+        if (resolved.Count == 0 || _disposed) return;
+
+        _connectionLock.Wait();
         try
         {
+            if (_disposed) return;
+            var connection = EnsureConnectionLocked();
+            foreach (var (id, icon) in resolved)
+            {
+                using var cmd = connection.CreateCommand();
+                cmd.CommandText = "UPDATE open_with_apps SET icon_base64 = @icon WHERE id = @id AND icon_base64 IS NULL";
+                cmd.Parameters.AddWithValue("@id", id);
+                cmd.Parameters.AddWithValue("@icon", icon);
+                cmd.ExecuteNonQuery();
+            }
+
             var refreshed = ReadAll(connection);
             lock (_lock) { _cache = refreshed; }
         }
@@ -196,21 +237,28 @@ public class OpenWithAppService : IOpenWithAppService, IDisposable, IIdleMemoryC
         {
             _logger?.LogError(ex, "Failed to refresh open_with_apps cache after icon fill");
         }
+        finally
+        {
+            _connectionLock.Release();
+        }
     }
 
-    public Task<List<OpenWithApp>> GetAllAsync()
+    public async Task<List<OpenWithApp>> GetAllAsync()
     {
-        lock (_lock) { return Task.FromResult(new List<OpenWithApp>(_cache)); }
+        await EnsureLoadedAsync().ConfigureAwait(false);
+        lock (_lock) { return new List<OpenWithApp>(_cache); }
     }
 
-    public Task<List<OpenWithApp>> GetTopLevelAppsAsync()
+    public async Task<List<OpenWithApp>> GetTopLevelAppsAsync()
     {
-        lock (_lock) { return Task.FromResult(_cache.Where(a => a.IsTopLevel).ToList()); }
+        await EnsureLoadedAsync().ConfigureAwait(false);
+        lock (_lock) { return _cache.Where(a => a.IsTopLevel).ToList(); }
     }
 
-    public Task<List<OpenWithApp>> GetSubmenuAppsAsync()
+    public async Task<List<OpenWithApp>> GetSubmenuAppsAsync()
     {
-        lock (_lock) { return Task.FromResult(_cache.Where(a => !a.IsTopLevel).ToList()); }
+        await EnsureLoadedAsync().ConfigureAwait(false);
+        lock (_lock) { return _cache.Where(a => !a.IsTopLevel).ToList(); }
     }
 
     public Task<string?> GetAppIconBase64Async(string bundleId)
@@ -268,13 +316,14 @@ public class OpenWithAppService : IOpenWithAppService, IDisposable, IIdleMemoryC
     {
         try
         {
+            await EnsureLoadedAsync().ConfigureAwait(false);
             int maxOrder;
             lock (_lock) { maxOrder = _cache.Count > 0 ? _cache.Max(a => a.SortOrder) + 1 : 0; }
 
             await _connectionLock.WaitAsync();
             try
             {
-                using var cmd = _connection.CreateCommand();
+                using var cmd = EnsureConnectionLocked().CreateCommand();
                 cmd.CommandText = """
                     INSERT INTO open_with_apps (bundle_id, label, is_top_level, sort_order, icon_base64)
                     VALUES (@bundleId, @label, @isTopLevel, @sortOrder, @iconBase64)
@@ -306,6 +355,7 @@ public class OpenWithAppService : IOpenWithAppService, IDisposable, IIdleMemoryC
     {
         try
         {
+            await EnsureLoadedAsync().ConfigureAwait(false);
             OpenWithApp? existing;
             lock (_lock) { existing = _cache.FirstOrDefault(a => a.Id == id); }
             if (existing == null) return;
@@ -317,7 +367,7 @@ public class OpenWithAppService : IOpenWithAppService, IDisposable, IIdleMemoryC
             await _connectionLock.WaitAsync();
             try
             {
-                using var cmd = _connection.CreateCommand();
+                using var cmd = EnsureConnectionLocked().CreateCommand();
                 cmd.CommandText = """
                     UPDATE open_with_apps SET label = @label, is_top_level = @isTopLevel, sort_order = @sortOrder WHERE id = @id
                     """;
@@ -347,7 +397,7 @@ public class OpenWithAppService : IOpenWithAppService, IDisposable, IIdleMemoryC
             await _connectionLock.WaitAsync();
             try
             {
-                using var cmd = _connection.CreateCommand();
+                using var cmd = EnsureConnectionLocked().CreateCommand();
                 cmd.CommandText = "DELETE FROM open_with_apps WHERE id = @id";
                 cmd.Parameters.AddWithValue("@id", id);
                 await cmd.ExecuteNonQueryAsync();
@@ -367,6 +417,7 @@ public class OpenWithAppService : IOpenWithAppService, IDisposable, IIdleMemoryC
 
     public async Task<int> RemoveUnavailableAppsAsync()
     {
+        await EnsureLoadedAsync().ConfigureAwait(false);
         List<OpenWithApp> configuredApps;
         lock (_lock) { configuredApps = new List<OpenWithApp>(_cache); }
 
@@ -381,10 +432,11 @@ public class OpenWithAppService : IOpenWithAppService, IDisposable, IIdleMemoryC
         await _connectionLock.WaitAsync();
         try
         {
-            using var transaction = _connection.BeginTransaction();
+            var connection = EnsureConnectionLocked();
+            using var transaction = connection.BeginTransaction();
             foreach (var id in unavailableIds)
             {
-                using var cmd = _connection.CreateCommand();
+                using var cmd = connection.CreateCommand();
                 cmd.Transaction = transaction;
                 cmd.CommandText = "DELETE FROM open_with_apps WHERE id = @id";
                 cmd.Parameters.AddWithValue("@id", id);
@@ -615,6 +667,7 @@ public class OpenWithAppService : IOpenWithAppService, IDisposable, IIdleMemoryC
 
     public void Dispose()
     {
+        if (_disposed) return;
         lock (_iconCacheLock)
         {
             _iconCache.Clear();
@@ -622,9 +675,22 @@ public class OpenWithAppService : IOpenWithAppService, IDisposable, IIdleMemoryC
             _iconCacheBytes = 0;
         }
         lock (_lock) { _installedApps = null; }
-        _connection.Close();
-        _connection.Dispose();
-        _connectionLock.Dispose();
+        var acquired = _connectionLock.Wait(TimeSpan.FromSeconds(2));
+        try
+        {
+            if (_disposed) return;
+            _disposed = true;
+            if (acquired)
+            {
+                _connectionInstance?.Close();
+                _connectionInstance?.Dispose();
+                _connectionInstance = null;
+            }
+        }
+        finally
+        {
+            if (acquired) _connectionLock.Release();
+        }
     }
 
     private static string? ReadPlistValue(string plistPath, string key)

@@ -2310,6 +2310,7 @@
     "settings.feedback.saved": "Issue report saved",
     "toolbar.more.quick_actions": "Quick actions",
     "toolbar.more.view": "View",
-    "toolbar.more.tools": "Tools"
+    "toolbar.more.tools": "Tools",
+    "folder.read_denied": "You don’t have permission to read this folder"
   }
 }

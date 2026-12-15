@@ -8,7 +8,7 @@ using MacExplorer.ViewModels;
 
 namespace MacExplorer.Views;
 
-public partial class AiView : UserControl
+public partial class AiView : UserControl, IWorkspaceTabChangeAware
 {
     private FileListViewModel? _subscribedViewModel;
     private bool _hasSearched;
@@ -59,8 +59,20 @@ public partial class AiView : UserControl
             _subscribedViewModel.TextTokens.CollectionChanged += OnTextTokensChanged;
             _subscribedViewModel.PropertyChanged += OnViewModelPropertyChanged;
         }
+        var activeQuery = _subscribedViewModel?.CurrentTextSearchQuery ?? string.Empty;
+        _hasSearched = !string.IsNullOrWhiteSpace(activeQuery);
+        if (!string.Equals(AiSearchBox.Text, activeQuery, StringComparison.Ordinal))
+            AiSearchBox.Text = activeQuery;
         UpdateTextTokens();
         UpdateState();
+    }
+
+    void IWorkspaceTabChangeAware.OnTabChanging(ExplorerTabViewModel? oldTab, ExplorerTabViewModel? newTab)
+    {
+        if (ReferenceEquals(oldTab, newTab)) return;
+        var activeQuery = newTab?.FileList.CurrentTextSearchQuery ?? string.Empty;
+        AiSearchBox.Text = activeQuery;
+        _hasSearched = !string.IsNullOrWhiteSpace(activeQuery);
     }
 
     private void RefreshLanguage()
@@ -154,9 +166,11 @@ public partial class AiView : UserControl
 
     private async Task SearchAsync(string query)
     {
-        if (ViewModel == null) return;
-        await ViewModel.SearchAiTagsCommand.ExecuteAsync(query);
-        _hasSearched = true;
+        var target = ViewModel;
+        if (target == null) return;
+        await target.SearchAiTagsCommand.ExecuteAsync(query);
+        if (!ReferenceEquals(ViewModel, target)) return;
+        _hasSearched = !string.IsNullOrWhiteSpace(target.CurrentTextSearchQuery);
         UpdateState();
     }
 
@@ -165,11 +179,13 @@ public partial class AiView : UserControl
 
     private async Task ClearSearchAsync()
     {
-        if (ViewModel == null) return;
+        var target = ViewModel;
+        if (target == null) return;
         AiSearchBox.Text = "";
         _hasSearched = false;
-        ViewModel.ClearTextSearchQuery();
-        await ViewModel.RefreshCommand.ExecuteAsync(null);
+        target.ClearTextSearchQuery();
+        await target.RefreshCommand.ExecuteAsync(null);
+        if (!ReferenceEquals(ViewModel, target)) return;
         UpdateState();
     }
 }

@@ -128,6 +128,15 @@ public partial class SortFilterViewModel : ObservableObject
         _rawEntries = entries;
     }
 
+    internal int RawEntryCount => _rawEntries.Count;
+
+    public void ClearEntries()
+    {
+        _rawEntries = [];
+        if (Groups.Count > 0)
+            Groups = [];
+    }
+
     internal IComparer<FileSystemEntry> BuildEntriesComparer() => new EntriesComparer(SortField, SortAscending, SortPriority);
 
     // Inserts a streamed batch into the already sorted collection so batched directory

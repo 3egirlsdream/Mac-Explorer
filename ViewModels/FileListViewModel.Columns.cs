@@ -420,7 +420,7 @@ public partial class FileListViewModel
 
             if (snapshot == null) return;
             if (!wasReadable && snapshot.RawEntries.Count == 0)
-                throw new UnauthorizedAccessException(LocalizationText.Get("无权读取此文件夹"));
+                throw new UnauthorizedAccessException(LocalizationText.Get("folder.read_denied"));
 
             var currentQuery = _sortFilter.CaptureQuery() with { GroupField = GroupField.None };
             if (snapshot.Query != currentQuery)
@@ -498,7 +498,7 @@ public partial class FileListViewModel
 
     private void SyncRootColumnFromEntries(bool notify = true)
     {
-        if (ViewMode != ViewMode.Column) return;
+        if (_isHibernated || ViewMode != ViewMode.Column) return;
         if (IsHomePage || IsCustomWorkspacePage || string.IsNullOrEmpty(CurrentPath))
         {
             ClearAllColumnBranches();
@@ -838,10 +838,18 @@ public partial class FileListViewModel
         }
     }
 
-    private void StopColumnWork()
+    private void ClearColumnBranchesForHibernation()
     {
         CancelPendingColumnExpand();
         ClearAllColumnBranches();
+        _columnRootPath = "";
+        ActiveColumnIndex = 0;
+        MillerColumns = [];
+    }
+
+    private void StopColumnWork()
+    {
+        ClearColumnBranchesForHibernation();
         _columnRefreshGate.Dispose();
     }
 

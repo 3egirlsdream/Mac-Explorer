@@ -39,6 +39,7 @@ public sealed class CopilotWindowReviewViewModelTests : FileListViewModelTestBas
             consentSettings.AllowMetadataSharing();
             var engine = new CopilotEngine(null!, consentSettings, consentKeychain, store, null!, () => null);
             fixture.Window.CopilotForTesting = engine;
+            fixture.Window.EnsureCopilotPanelForTesting();
             fixture.Window.FindControl<Border>("CopilotPanel")!.IsVisible = true;
             var zone = fixture.Window.FindControl<Border>("CopilotAttachmentDropZone")!;
             using var data = new DataTransfer();
@@ -82,6 +83,7 @@ public sealed class CopilotWindowReviewViewModelTests : FileListViewModelTestBas
         var window = fixture.Window;
         window.Width = window.MinWidth;
         window.Height = window.MinHeight;
+        window.EnsureCopilotPanelForTesting();
         var panel = window.FindControl<Border>("CopilotPanel")!;
         panel.IsVisible = true;
 
@@ -179,6 +181,7 @@ public sealed class CopilotWindowReviewViewModelTests : FileListViewModelTestBas
                 null!, null!, null!, null!, null!, null!, null!, null!, null!, null!, null!, null!);
             var engine = new CopilotEngine(registry, new CopilotSettings(new StartupSettings()), new CopilotCredentialStore(), store, null!, () => fixture.Model.SelectedTab!.FileList);
             fixture.Window.CopilotForTesting = engine;
+            fixture.Window.EnsureCopilotPanelForTesting();
             fixture.Window.FindControl<Border>("CopilotPanel")!.IsVisible = true;
             var history = fixture.Window.FindControl<Border>("CopilotHistoryPane")!;
             history.IsVisible = true;

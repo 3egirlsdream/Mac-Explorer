@@ -2316,6 +2316,7 @@
     "settings.feedback.saved": "已儲存回報內容",
     "toolbar.more.quick_actions": "快捷操作",
     "toolbar.more.view": "檢視",
-    "toolbar.more.tools": "工具"
+    "toolbar.more.tools": "工具",
+    "folder.read_denied": "無權讀取此資料夾"
   }
 }

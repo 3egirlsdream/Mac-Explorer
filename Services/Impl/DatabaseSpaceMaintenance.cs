@@ -41,6 +41,7 @@ internal readonly record struct DatabaseOptimizationResult(
 internal static class DatabaseSpaceMaintenance
 {
     internal const long JournalSizeLimit = 16L * 1024 * 1024;
+    internal const int DefaultConnectionCacheKiB = 512;
     internal const int IncrementalVacuumPagesPerTick = 512;
     internal const int ExitIncrementalVacuumPages = 256;
 
@@ -48,7 +49,7 @@ internal static class DatabaseSpaceMaintenance
     {
         using var command = connection.CreateCommand();
         // These pragmas are connection-local, including when a pooled handle is reused.
-        command.CommandText = $"PRAGMA journal_size_limit={JournalSizeLimit}; PRAGMA wal_autocheckpoint=1000;";
+        command.CommandText = $"PRAGMA journal_size_limit={JournalSizeLimit}; PRAGMA wal_autocheckpoint=1000; PRAGMA cache_size=-{DefaultConnectionCacheKiB};";
         command.ExecuteNonQuery();
     }
 

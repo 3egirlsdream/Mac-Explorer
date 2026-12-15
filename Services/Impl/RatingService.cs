@@ -13,7 +13,8 @@ public class RatingService : IRatingService, IDisposable, IIdleMemoryCache
         public DateTime LastUsedUtc = DateTime.UtcNow;
     }
 
-    private readonly SqliteConnection _connection;
+    private readonly DatabaseConnectionFactory _connectionFactory;
+    private SqliteConnection? _connection;
     private readonly SemaphoreSlim _connectionLock = new(1, 1);
     private readonly object _cacheLock = new();
     private readonly Dictionary<string, LinkedListNode<RatingEntry>> _cache = new(StringComparer.Ordinal);
@@ -27,7 +28,7 @@ public class RatingService : IRatingService, IDisposable, IIdleMemoryCache
 
     internal RatingService(DatabaseConnectionFactory connectionFactory, int maxCacheEntries, int idleRetainEntries = DefaultIdleRetainEntries)
     {
-        _connection = connectionFactory.GetConnection();
+        _connectionFactory = connectionFactory;
         _maxCacheEntries = Math.Max(1, maxCacheEntries);
         _idleRetainEntries = Math.Clamp(idleRetainEntries, 0, _maxCacheEntries);
         MemoryCacheMaintenance.Register(this);
@@ -95,8 +96,9 @@ public class RatingService : IRatingService, IDisposable, IIdleMemoryCache
         await _connectionLock.WaitAsync();
         try
         {
-            using var transaction = _connection.BeginTransaction();
-            using var command = _connection.CreateCommand(); command.Transaction = transaction;
+            var conn = GetConnectionLocked();
+            using var transaction = conn.BeginTransaction();
+            using var command = conn.CreateCommand(); command.Transaction = transaction;
             var scope = SqlitePathScope.Match("file_path");
             command.CommandText = $"""
                 INSERT OR REPLACE INTO file_ratings(file_path, rating, updated_at)
@@ -120,7 +122,7 @@ public class RatingService : IRatingService, IDisposable, IIdleMemoryCache
         await _connectionLock.WaitAsync();
         try
         {
-            using var command = _connection.CreateCommand();
+            using var command = GetConnectionLocked().CreateCommand();
             command.CommandText = $"DELETE FROM file_ratings WHERE {SqlitePathScope.Match("file_path")}";
             SqlitePathScope.Bind(command, path);
             await command.ExecuteNonQueryAsync(); ClearCache();
@@ -153,7 +155,7 @@ public class RatingService : IRatingService, IDisposable, IIdleMemoryCache
         {
             if (rating == 0)
             {
-                using var cmd = _connection.CreateCommand();
+                using var cmd = GetConnectionLocked().CreateCommand();
                 cmd.CommandText = "DELETE FROM file_ratings WHERE file_path = @path";
                 cmd.Parameters.AddWithValue("@path", filePath);
                 await cmd.ExecuteNonQueryAsync();
@@ -161,7 +163,7 @@ public class RatingService : IRatingService, IDisposable, IIdleMemoryCache
             }
             else
             {
-                using var cmd = _connection.CreateCommand();
+                using var cmd = GetConnectionLocked().CreateCommand();
                 cmd.CommandText = """
                     INSERT OR REPLACE INTO file_ratings (file_path, rating, updated_at)
                     VALUES (@path, @rating, @updatedAt)
@@ -188,7 +190,7 @@ public class RatingService : IRatingService, IDisposable, IIdleMemoryCache
         try
         {
             // Build parameterized query for batch
-            using var cmd = _connection.CreateCommand();
+            using var cmd = GetConnectionLocked().CreateCommand();
             var paramNames = new List<string>();
             for (int i = 0; i < paths.Count; i++)
             {
@@ -213,15 +215,31 @@ public class RatingService : IRatingService, IDisposable, IIdleMemoryCache
         }
     }
 
+    private SqliteConnection GetConnectionLocked()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return _connection ??= _connectionFactory.GetConnection();
+    }
+
     public void Dispose()
     {
-        if (!_disposed)
+        if (_disposed) return;
+        ClearCache();
+        var acquired = _connectionLock.Wait(TimeSpan.FromSeconds(2));
+        try
         {
-            ClearCache();
-            _connection.Close();
-            _connection.Dispose();
-            _connectionLock.Dispose();
+            if (_disposed) return;
             _disposed = true;
+            if (acquired)
+            {
+                _connection?.Close();
+                _connection?.Dispose();
+                _connection = null;
+            }
+        }
+        finally
+        {
+            if (acquired) _connectionLock.Release();
         }
     }
 }

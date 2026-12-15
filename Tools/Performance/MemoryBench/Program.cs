@@ -41,11 +41,15 @@ internal static class Program
         Output = Path.GetFullPath(args.FirstOrDefault(arg => !arg.StartsWith("--", StringComparison.Ordinal)) ?? "outputs/memory-benchmark");
         var soakArgument = args.FirstOrDefault(arg => arg.StartsWith("--soak-minutes=", StringComparison.Ordinal));
         var soakMinutes = soakArgument == null ? 0 : double.Parse(soakArgument.Split('=')[1], System.Globalization.CultureInfo.InvariantCulture);
+        var tabPerfArgument = args.FirstOrDefault(arg => arg.StartsWith("--tab-perf-minutes=", StringComparison.Ordinal));
+        var tabPerfMinutes = tabPerfArgument == null ? 0 : double.Parse(tabPerfArgument.Split('=')[1], System.Globalization.CultureInfo.InvariantCulture);
         var lifetimeKind = args.FirstOrDefault(arg => arg.StartsWith("--lifetime-kind=", StringComparison.Ordinal))?.Split('=')[1];
         if (lifetimeKind != null && lifetimeKind is not ("tab" or "window" or "settings"))
             throw new ArgumentException("Unknown lifetime scenario.");
         if (soakArgument != null && (!double.IsFinite(soakMinutes) || soakMinutes < 1 || soakMinutes > 720))
             throw new ArgumentOutOfRangeException(nameof(args), "Soak duration must be between 1 and 720 minutes.");
+        if (tabPerfArgument != null && (!double.IsFinite(tabPerfMinutes) || tabPerfMinutes < 0.5 || tabPerfMinutes > 720))
+            throw new ArgumentOutOfRangeException(nameof(args), "Tab perf duration must be between 0.5 and 720 minutes.");
         Directory.CreateDirectory(Output);
         using var diagnostics = MacExplorer.Services.MemoryDiagnostics.Start(Path.Combine(Output, "diagnostics"));
         using var jitListener = MemoryRetentionProbe.Enabled ? new RetentionJitListener() : null;
@@ -58,7 +62,8 @@ internal static class Program
             {
                 Dispatcher.UIThread.Post(async () =>
                 {
-                    if (soakArgument != null) await MemorySoak.RunAsync(Output, TimeSpan.FromMinutes(soakMinutes), lifetimeKind);
+                    if (tabPerfArgument != null) await TabPerformanceBenchmark.RunAsync(Output, TimeSpan.FromMinutes(tabPerfMinutes));
+                    else if (soakArgument != null) await MemorySoak.RunAsync(Output, TimeSpan.FromMinutes(soakMinutes), lifetimeKind);
                     else await RunAsync();
                 });
             })

@@ -1,10 +1,10 @@
-using System;
-using System.IO;
+using System.Threading;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Styling;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 
 namespace MacExplorer.Controls;
@@ -14,32 +14,46 @@ public sealed class SidebarBackdrop : BackgroundThemeSurface
 {
     public bool UseWindowCoordinates { get; set; }
     private Bitmap? _bitmap;
-    private (bool Dark, double Scale) _key;
+    private bool _darkKey;
 
     public SidebarBackdrop() => ActualThemeVariantChanged += (_, _) => InvalidateVisual();
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        InvalidateVisual();
+    }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
-        if (change.Property == BoundsProperty)
+        if (change.Property == BoundsProperty || change.Property == IsVisibleProperty)
             InvalidateVisual();
     }
 
     public override void Render(DrawingContext context)
     {
-        if (RenderTheme(context)) return;
-        var scale = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
-        var key = (Dark: ActualThemeVariant == ThemeVariant.Dark, Scale: scale);
-        if (Bounds.Width <= 0 || Bounds.Height <= 0) return;
-        if (_bitmap == null || key != _key)
+        if (RenderTheme(context))
         {
-            // Keep one normalized texture throughout expansion; drawing stretches it with the pane.
-            using var stream = new MemoryStream(SidebarAppearance.CreateBackdrop(key.Dark,
-                (int)Math.Ceiling(520 * scale), (int)Math.Ceiling(440 * scale)));
-            var bitmap = new Bitmap(stream);
-            _bitmap?.Dispose();
+            ReleaseBitmap(invalidate: false);
+            return;
+        }
+        var dark = ActualThemeVariant == ThemeVariant.Dark;
+        if (Bounds.Width <= 0 || Bounds.Height <= 0) return;
+        if (_bitmap == null || dark != _darkKey)
+        {
+            // Keep one tiny smooth radial texture throughout expansion; drawing stretches it cleanly.
+            var bitmap = SidebarAppearance.CreateBackdropBitmap(dark);
+            var old = _bitmap;
             _bitmap = bitmap;
-            _key = key;
+            _darkKey = dark;
+            if (old != null)
+            {
+                if (this.IsAttachedToVisualTree())
+                    Dispatcher.UIThread.Post(old.Dispose, DispatcherPriority.Background);
+                else
+                    old.Dispose();
+            }
         }
         if (UseWindowCoordinates && TopLevel.GetTopLevel(this) is { } window && this.TranslatePoint(default, window) is { } offset)
         {
@@ -49,10 +63,29 @@ public sealed class SidebarBackdrop : BackgroundThemeSurface
         else context.DrawImage(_bitmap, new Rect(Bounds.Size));
     }
 
+    internal void ReleaseBitmap(bool invalidate = true)
+    {
+        var bitmap = Interlocked.Exchange(ref _bitmap, null);
+        _darkKey = false;
+        if (bitmap == null)
+            return;
+
+        if (this.IsAttachedToVisualTree())
+        {
+            if (invalidate)
+                InvalidateVisual();
+            // Dispose after the render pass drops any scene-graph reference to the previous bitmap.
+            Dispatcher.UIThread.Post(bitmap.Dispose, DispatcherPriority.Background);
+        }
+        else
+        {
+            bitmap.Dispose();
+        }
+    }
+
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnDetachedFromVisualTree(e);
-        _bitmap?.Dispose();
-        _bitmap = null;
+        ReleaseBitmap();
     }
 }

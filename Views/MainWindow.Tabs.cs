@@ -179,7 +179,7 @@ public partial class MainWindow
         menu.Closed += (_, _) =>
         {
             if (ReferenceEquals(_tabContextMenu, menu)) _tabContextMenu = null;
-            VerticalTabBarControl.CollapseHoverIfPointerOutside();
+            _verticalTabBarControl?.CollapseHoverIfPointerOutside();
         };
         menu.Open(target);
     }

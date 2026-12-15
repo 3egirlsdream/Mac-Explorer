@@ -2,7 +2,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:icons="using:MacExplorer.Assets"
         xmlns:converters="using:Avalonia.Data.Converters"
-        xmlns:glass="clr-namespace:LiquidGlassAvaloniaUI;assembly=LiquidGlassAvaloniaUI">
+        xmlns:glass="clr-namespace:LiquidGlassAvaloniaUI;assembly=LiquidGlassAvaloniaUI"
+        x:Class="MacExplorer.Assets.ToastStyles">
     <Styles.Resources>
         <ResourceDictionary>
             <ResourceDictionary.ThemeDictionaries>
@@ -10,27 +11,11 @@
                     <Color x:Key="ToastSurfaceColor">#DCFAFCFF</Color>
                     <SolidColorBrush x:Key="ToastBorderBrush" Color="#E6FFFFFF"/>
                     <Color x:Key="ToastShadowColor">#240F233F</Color>
-                    <SolidColorBrush x:Key="ToastSuccessBrush" Color="#20A844"/>
-                    <SolidColorBrush x:Key="ToastSuccessSurfaceBrush" Color="#1920B64B"/>
-                    <SolidColorBrush x:Key="ToastErrorBrush" Color="#E52636"/>
-                    <SolidColorBrush x:Key="ToastErrorSurfaceBrush" Color="#18FF3B4D"/>
-                    <SolidColorBrush x:Key="ToastWarningBrush" Color="#CE7900"/>
-                    <SolidColorBrush x:Key="ToastWarningSurfaceBrush" Color="#1AF5A623"/>
-                    <SolidColorBrush x:Key="ToastInfoBrush" Color="#007AFF"/>
-                    <SolidColorBrush x:Key="ToastInfoSurfaceBrush" Color="#18007AFF"/>
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
                     <Color x:Key="ToastSurfaceColor">#EB292D35</Color>
                     <SolidColorBrush x:Key="ToastBorderBrush" Color="#20FFFFFF"/>
                     <Color x:Key="ToastShadowColor">#50000000</Color>
-                    <SolidColorBrush x:Key="ToastSuccessBrush" Color="#65D884"/>
-                    <SolidColorBrush x:Key="ToastSuccessSurfaceBrush" Color="#2465D884"/>
-                    <SolidColorBrush x:Key="ToastErrorBrush" Color="#FF7582"/>
-                    <SolidColorBrush x:Key="ToastErrorSurfaceBrush" Color="#24FF7582"/>
-                    <SolidColorBrush x:Key="ToastWarningBrush" Color="#FFC266"/>
-                    <SolidColorBrush x:Key="ToastWarningSurfaceBrush" Color="#24FFC266"/>
-                    <SolidColorBrush x:Key="ToastInfoBrush" Color="#65ADFF"/>
-                    <SolidColorBrush x:Key="ToastInfoSurfaceBrush" Color="#2465ADFF"/>
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
             <ControlTheme x:Key="{x:Type NotificationCard}" TargetType="NotificationCard">

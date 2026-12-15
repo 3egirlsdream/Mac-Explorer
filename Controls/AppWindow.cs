@@ -215,7 +215,7 @@ public class AppWindow : Window
 
     internal void ShowUpgrade(PremiumFeature feature = PremiumFeature.None)
     {
-        AppToast.For(this).CloseAll();
+        AppToast.CloseAllIfCreated(this);
         _upgradeFeature = feature;
         UpdateSubscription();
     }

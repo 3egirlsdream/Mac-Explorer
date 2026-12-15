@@ -1,7 +1,6 @@
-<Styles xmlns="https://github.com/avaloniaui"
+<Styles xmlns:controls="using:MacExplorer.Controls" xmlns:views="using:MacExplorer.Views" xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <StyleInclude Source="avares://MacExplorer/Assets/ScrollBarStyles.axaml"/>
-    <StyleInclude Source="avares://MacExplorer/Assets/SidebarStyles.axaml"/>
 
     <!-- ═══════════════════════════════════════
        MacExplorer Design System v3 — Avalonia
@@ -19,7 +18,7 @@
     </Style>
 
     <!-- ═══ Toolbar Styles ═══ -->
-    <Style Selector="Border.finder-toolbar">
+    <Style Selector="views|FinderToolbar Border.finder-toolbar">
         <Setter Property="Height" Value="40"/>
         <Setter Property="Background" Value="Transparent"/>
         <Setter Property="Padding" Value="12,0"/>
@@ -60,30 +59,29 @@
         <Setter Property="BoxShadow" Value="{DynamicResource PopupShadow}"/>
     </Style>
 
-    <Style Selector="TextBlock.more-panel-section">
+    <Style Selector="views|FinderToolbar TextBlock.more-panel-section">
         <Setter Property="FontSize" Value="{DynamicResource FontSizeCaption}"/>
         <Setter Property="FontWeight" Value="{StaticResource FontWeightSemibold}"/>
         <Setter Property="Foreground" Value="{DynamicResource TextSubtleBrush}"/>
         <Setter Property="Margin" Value="2,0,2,6"/>
     </Style>
 
-    <Style Selector="Border.more-panel-dock">
+    <Style Selector="views|FinderToolbar Border.more-panel-dock">
         <Setter Property="Background" Value="{DynamicResource MorePanelTileBrush}"/>
-        <Setter Property="CornerRadius" Value="{DynamicResource RadiusMd}"/>
+        <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}"/>
         <Setter Property="Padding" Value="3"/>
     </Style>
 
-    <Style Selector="Border.more-view-track">
+    <Style Selector="views|FinderToolbar Border.more-view-track">
         <Setter Property="Height" Value="34"/>
         <Setter Property="Background" Value="{DynamicResource ViewModeToggleBg}"/>
-        <Setter Property="CornerRadius" Value="{DynamicResource RadiusMd}"/>
+        <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}"/>
         <Setter Property="Padding" Value="2"/>
     </Style>
 
 
 
-    <Style Selector="ListBox.toolbar-popup-items ListBoxItem:pointerover /template/ ContentPresenter,
-                     ListBox.toolbar-popup-items ListBoxItem:selected /template/ ContentPresenter">
+    <Style Selector="ListBox.toolbar-popup-items ListBoxItem:pointerover /template/ ContentPresenter, ListBox.toolbar-popup-items ListBoxItem:selected /template/ ContentPresenter">
         <Setter Property="Background" Value="{DynamicResource InteractionHoverBrush}"/>
         <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
         <Setter Property="CornerRadius" Value="{DynamicResource InteractionCornerRadius}"/>
@@ -121,7 +119,7 @@
         <Setter Property="VerticalContentAlignment" Value="Center"/>
     </Style>
 
-    <Style Selector="Border.breadcrumb-bar.home-location">
+    <Style Selector="views|BreadcrumbBar Border.breadcrumb-bar.home-location">
         <Setter Property="Background" Value="Transparent"/>
         <Setter Property="BoxShadow" Value="none"/>
         <Setter Property="Cursor" Value="Arrow"/>
@@ -320,7 +318,7 @@
     </Style>
 
     <!-- ═══ Empty State ═══ -->
-    <Style Selector="TextBlock.empty-state-text">
+    <Style Selector="views|FileListView TextBlock.empty-state-text">
         <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
         <Setter Property="FontSize" Value="{DynamicResource FontSizeBodyLarge}"/>
         <Setter Property="HorizontalAlignment" Value="Center"/>

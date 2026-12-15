@@ -435,6 +435,7 @@ public sealed class ShortcutViewModelTests : FileListViewModelTestBase
                 .AddTransient<FileListViewModel>(_ => CreateViewModel(new FakeFileService("/tmp/ShortcutCreatedTab"))));
         var window = fixture.Window;
         window.Shortcuts = service;
+        window.EnsureGlobalSearchOverlayForTesting();
         var overlay = window.FindControl<Border>("GlobalSearchOverlay")!;
         var input = window.FindControl<TextBox>("GlobalSearchBox")!;
         const KeyModifiers commandShift = KeyModifiers.Meta | KeyModifiers.Shift;

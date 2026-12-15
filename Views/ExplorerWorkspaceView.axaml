@@ -97,7 +97,7 @@
               <Grid x:Name="SidebarPane" ClipToBounds="False">
                 <Grid x:Name="SidebarMaterialHost" ClipToBounds="False">
                     <Border CornerRadius="{StaticResource RadiusLg}" ClipToBounds="True" IsHitTestVisible="False">
-                        <controls:SidebarBackdrop/>
+                        <controls:SidebarBackdrop x:Name="SidebarBackdropControl"/>
                     </Border>
                     <glass:LiquidGlassSurface x:Name="SidebarSurface"
                         glass:LiquidGlassBackdrop.IsExcludedFromCapture="True"
@@ -214,7 +214,7 @@
                                            DisplayMode="Inline"
                                            PanePlacement="Right"
                                            PaneBackground="{DynamicResource WorkspaceInfoBrush}"
-                                           OpenPaneLength="{Binding InfoPanelWidth, Mode=TwoWay}"
+                                           OpenPaneLength="{Binding InfoPanelWidth, Mode=OneWay}"
                                            CompactPaneLength="0"
                                            IsPaneOpen="False">
                                     <SplitView.Pane>

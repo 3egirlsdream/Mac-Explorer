@@ -24,6 +24,7 @@ internal sealed class FastFileListImages : IIdleMemoryCache, IMemoryDiagnosticSo
     private int _pixelSize = 64;
     private int _typePixelSize = 48;
     private bool _reuseSizes;
+    private bool _workspaceVisible = true;
     private int _lifetime;
     private long _bytes;
     private CancellationTokenSource? _coverSchedule;
@@ -52,6 +53,28 @@ internal sealed class FastFileListImages : IIdleMemoryCache, IMemoryDiagnosticSo
     public event Action<FileSystemEntry, int, int>? ThumbnailDecoded;
     internal int PendingCount => _requests.Count + _queuedKeys.Count;
     internal long CachedBytes => _bytes;
+    internal bool IsWorkspaceVisible => _workspaceVisible;
+
+    internal void SetWorkspaceVisible(bool visible)
+    {
+        if (_workspaceVisible == visible) return;
+        _workspaceVisible = visible;
+        if (visible) return;
+
+        var now = DateTime.UtcNow;
+        _lastVisibleUse = now;
+        foreach (var key in _visible)
+            if (_cache.TryGetValue(key, out var node))
+                node.Value.LastUsed = now;
+
+        _coverSchedule?.Cancel();
+        _coverSchedule = null;
+        _thumbnailQueue.Clear();
+        _queuedKeys.Clear();
+        foreach (var cancellation in _requests.Values)
+            cancellation.Cancel();
+        _requests.Clear();
+    }
 
     public Bitmap? Get(FileSystemEntry entry, bool folderCoversEnabled = false)
         => Get(entry, folderCoversEnabled, out _);
@@ -144,6 +167,7 @@ internal sealed class FastFileListImages : IIdleMemoryCache, IMemoryDiagnosticSo
 
     private void PumpThumbnailQueue()
     {
+        if (!_workspaceVisible) return;
         while (_requests.Count < MaxConcurrentThumbnailRequests && _thumbnailQueue.Count > 0)
         {
             var (entry, key) = _thumbnailQueue.Dequeue();
@@ -210,9 +234,10 @@ internal sealed class FastFileListImages : IIdleMemoryCache, IMemoryDiagnosticSo
                         ? SvgIconCache.GetAiIcon(key.Icon, key.Pixels)
                         : SvgIconCache.GetFolderIcon(key.Pixels, key.Style);
                 }
+                catch (Exception) { return (Bitmap?)null; }
                 finally { DecodeGate.Release(); }
             });
-            if (lifetime != _lifetime) return;
+            if (bitmap == null || lifetime != _lifetime) return;
             if (key.IsDirectory && !key.Icon.StartsWith("ai-", StringComparison.Ordinal) && key.Style != _folderStyle) return;
             // These bitmaps belong to SvgIconCache. Thumbnail eviction never disposes them.
             if (_types.Count >= 256) _types.Clear();
@@ -254,7 +279,7 @@ internal sealed class FastFileListImages : IIdleMemoryCache, IMemoryDiagnosticSo
                 if (bytes is not { Length: > 0 }) return null;
                 return BoundedImageDecoder.Decode(bytes, key.Pixels, token);
             }, token);
-            if (token.IsCancellationRequested || !_requests.TryGetValue(key, out var active)
+            if (!_workspaceVisible || token.IsCancellationRequested || !_requests.TryGetValue(key, out var active)
                 || !ReferenceEquals(active, cancellation) || !_visible.Contains(key)) return;
             if (bitmap == null) { MarkFailed(key); return; }
             var decodedWidth = bitmap.PixelSize.Width;
@@ -353,13 +378,69 @@ internal sealed class FastFileListImages : IIdleMemoryCache, IMemoryDiagnosticSo
     public void TrimMemory(DateTime unusedBefore)
     {
         foreach (var node in _cache.Values.Where(n => n.Value.LastUsed < unusedBefore
-            && !_visible.Contains(n.Value.Key)
-            && (!_reuseSizes || !_visible.Contains(n.Value.Key with { Pixels = _pixelSize }))).ToArray())
+            && (!_workspaceVisible
+                || (!_visible.Contains(n.Value.Key)
+                    && (!_reuseSizes || !_visible.Contains(n.Value.Key with { Pixels = _pixelSize }))))).ToArray())
         {
             _cache.Remove(node.Value.Key); _lru.Remove(node); _bytes -= node.Value.Bytes;
             node.Value.Bitmap.Dispose();
         }
-        if (!_hasVisibleEntries && _lastVisibleUse < unusedBefore) { _types.Clear(); _failed.Clear(); }
+        if ((!_hasVisibleEntries || !_workspaceVisible) && _lastVisibleUse < unusedBefore)
+        {
+            _types.Clear();
+            _failed.Clear();
+        }
+    }
+
+    internal int EvictDirectory(string directoryPath)
+    {
+        if (string.IsNullOrWhiteSpace(directoryPath)) return 0;
+        var normalizedDir = NormalizeDirectoryPath(directoryPath);
+        var prefix = NormalizeDirectoryPrefix(normalizedDir);
+        var removed = 0;
+
+        foreach (var pair in _requests.Where(p =>
+            IsDirectEntryInDirectory(p.Key.Path, normalizedDir, prefix)
+            && (!_workspaceVisible
+                || (!_visible.Contains(p.Key)
+                    && (!_reuseSizes || !_visible.Contains(p.Key with { Pixels = _pixelSize }))))).ToArray())
+        {
+            _requests.Remove(pair.Key);
+            pair.Value.Cancel();
+        }
+
+        foreach (var node in _cache.Values.Where(n =>
+            IsDirectEntryInDirectory(n.Value.Key.Path, normalizedDir, prefix)
+            && (!_workspaceVisible
+                || (!_visible.Contains(n.Value.Key)
+                    && (!_reuseSizes || !_visible.Contains(n.Value.Key with { Pixels = _pixelSize }))))).ToArray())
+        {
+            _cache.Remove(node.Value.Key);
+            _lru.Remove(node);
+            _bytes -= node.Value.Bytes;
+            node.Value.Bitmap.Dispose();
+            removed++;
+        }
+
+        foreach (var key in _failed.Keys.Where(k => IsDirectEntryInDirectory(k.Path, normalizedDir, prefix)).ToArray())
+            _failed.Remove(key);
+
+        return removed;
+    }
+
+    private static string NormalizeDirectoryPath(string directoryPath)
+        => directoryPath == "/" ? "/" : directoryPath.TrimEnd('/', '\\');
+
+    private static string NormalizeDirectoryPrefix(string normalizedDir)
+        => normalizedDir == "/" ? "/" : normalizedDir + "/";
+
+    private static bool IsDirectEntryInDirectory(string path, string normalizedDir, string prefix)
+    {
+        if (string.Equals(path, normalizedDir, StringComparison.Ordinal))
+            return true;
+        if (!path.StartsWith(prefix, StringComparison.Ordinal))
+            return false;
+        return path.AsSpan(prefix.Length).IndexOfAny('/', '\\') < 0;
     }
 
     private readonly record struct TypeKey(string Icon, string Extension, bool IsDirectory, int Pixels, FolderPhotoCoverStyle Style)

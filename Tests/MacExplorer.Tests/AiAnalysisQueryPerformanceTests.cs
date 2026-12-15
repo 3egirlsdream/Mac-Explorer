@@ -142,8 +142,9 @@ public sealed class AiAnalysisQueryPerformanceTests : IDisposable
         Seed(Enumerable.Range(0, 2000).Select(i => ($"/other/{i}.jpg", 10L, 1)));
         Seed([("/photos/wanted.jpg", 10L, 1)]);
         using var service = new AiTagService(_factory);
+        await service.IsFileAnalyzedAsync("/photos/nonexistent.jpg", 0);
         // A view exposes a probe over the real table without adding production hooks.
-        var field = typeof(AiTagService).GetField("_connection", BindingFlags.Instance | BindingFlags.NonPublic);
+        var field = typeof(AiTagService).GetField("_connectionInstance", BindingFlags.Instance | BindingFlags.NonPublic);
         Assert.NotNull(field);
         var connection = Assert.IsType<SqliteConnection>(field.GetValue(service));
         var reads = 0;

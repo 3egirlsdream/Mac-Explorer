@@ -5,6 +5,9 @@
              xmlns:loc="using:MacExplorer.Controls"
              xmlns:icons="using:MacExplorer.Assets"
              x:Class="MacExplorer.Views.FileGalleryView">
+    <UserControl.Styles>
+        <StyleInclude Source="avares://MacExplorer/Assets/GalleryStyles.axaml"/>
+    </UserControl.Styles>
     <Grid RowDefinitions="*,Auto,Auto">
         <!-- Main Symmetrical Rounded Gallery Stage -->
         <Border Grid.Row="0" x:Name="GalleryStage" Classes="gallery-stage">

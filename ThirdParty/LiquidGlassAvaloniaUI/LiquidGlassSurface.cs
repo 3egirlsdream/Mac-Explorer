@@ -481,15 +481,37 @@ namespace LiquidGlassAvaloniaUI
             if (ShadowEnabled && ShadowOpacity > 0.001 && ShadowColor.A > 0 && ShadowRadius > 0.001)
                 context.Custom(new LiquidGlassShadowDrawOperation(controlBounds, parameters));
 
-            LiquidGlassBackdropProvider.EnsureSnapshot(this);
-            LiquidGlassBackdropSnapshot? snapshot = LiquidGlassBackdropProvider.TryGetSnapshot(this);
+            bool hasBackdrop = HasVisibleBackdrop(parameters.BackdropOpacity);
+            bool hasSurfaceOverlay = HasVisibleSurfaceOverlay(parameters);
+            if (!hasBackdrop && !hasSurfaceOverlay)
+                return;
 
-            TopLevel? topLevel = LiquidGlassBackdropProvider.GetBackdropRoot(this);
-            if (topLevel is not null)
-                _backdropRoot = new WeakReference<TopLevel>(topLevel);
-            Matrix? backdropTransform = topLevel is null ? null : LiquidGlassBackdropProvider.GetBackdropTransform(this, topLevel);
+            LiquidGlassBackdropSnapshot? snapshot = null;
+            Matrix? backdropTransform = null;
+            if (hasBackdrop)
+            {
+                LiquidGlassBackdropProvider.EnsureSnapshot(this);
+                snapshot = LiquidGlassBackdropProvider.TryGetSnapshot(this);
+
+                TopLevel? topLevel = LiquidGlassBackdropProvider.GetBackdropRoot(this);
+                if (topLevel is not null)
+                    _backdropRoot = new WeakReference<TopLevel>(topLevel);
+                backdropTransform = topLevel is null ? null : LiquidGlassBackdropProvider.GetBackdropTransform(this, topLevel);
+            }
+
             context.Custom(new LiquidGlassDrawOperation(controlBounds, parameters, snapshot, LiquidGlassDrawPass.Lens, backdropTransform));
         }
+
+        internal static bool HasVisibleBackdrop(double backdropOpacity)
+            => !double.IsNaN(backdropOpacity) && backdropOpacity > 0.0005;
+
+        internal static bool HasVisibleSurfaceOverlay(in LiquidGlassDrawParameters parameters)
+            => parameters.TintColor.A > 0
+               || parameters.SurfaceColor.A > 0
+               || (parameters.ProgressiveBlurEnabled
+                   && parameters.ProgressiveTintColor.A > 0
+                   && !double.IsNaN(parameters.ProgressiveTintIntensity)
+                   && parameters.ProgressiveTintIntensity > 0.0005);
 
         internal LiquidGlassDrawParameters CreateDrawParameters()
         {
@@ -597,6 +619,16 @@ namespace LiquidGlassAvaloniaUI
             {
                 FrontOverlay?.InvalidateVisual();
                 return;
+            }
+
+            if ((change.Property == BackdropOpacityProperty || change.Property == AdaptiveLuminanceEnabledProperty)
+                && !HasVisibleBackdrop(BackdropOpacity)
+                && !AdaptiveLuminanceEnabled)
+            {
+                TopLevel? root = LiquidGlassBackdropProvider.GetBackdropRoot(this);
+                if (root is null && _backdropRoot is not null && _backdropRoot.TryGetTarget(out TopLevel? cachedRoot))
+                    root = cachedRoot;
+                LiquidGlassBackdropProvider.DetachSubscriber(this, root);
             }
 
             if (change.Property == AdaptiveLuminanceEnabledProperty

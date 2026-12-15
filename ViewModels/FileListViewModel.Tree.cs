@@ -1,5 +1,6 @@
 using MacExplorer.Models;
 using MacExplorer.Services;
+using MacExplorer.Services.Impl;
 
 namespace MacExplorer.ViewModels;
 
@@ -105,7 +106,7 @@ public partial class FileListViewModel
                 snapshot = received;
             if (snapshot == null) return;
             if (!wasReadable && snapshot.RawEntries.Count == 0)
-                throw new UnauthorizedAccessException("无权读取此文件夹");
+                throw new UnauthorizedAccessException(LocalizationText.Get("folder.read_denied"));
             var currentQuery = _sortFilter.CaptureQuery() with { GroupField = GroupField.None };
             if (snapshot.Query != currentQuery)
                 snapshot = await Task.Run(() => FileListDataPipeline.Reproject(snapshot, currentQuery, load.Token), load.Token);
@@ -309,7 +310,7 @@ public partial class FileListViewModel
 
     private void RebuildTreeRows(bool restoreSelection = false, string? collapsedPath = null)
     {
-        if (ViewMode != ViewMode.Tree || _treeProjectionPending) return;
+        if (_isHibernated || ViewMode != ViewMode.Tree || _treeProjectionPending) return;
         if (_treeRootPath != CurrentPath) OnTreeLocationChanged();
         if (!CanShowTreeChildren)
         {

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.ComponentModel;
 using Avalonia;
 using Avalonia.Automation;
@@ -23,6 +24,11 @@ public partial class HomeDashboard : UserControl
     private const string AllTagKey = "__all__";
     private const int CollectionPageSize = 24;
     private static readonly TimeSpan PeriodicRefreshInterval = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan FinderReconcileCooldown = TimeSpan.FromMinutes(2);
+    private static readonly ConcurrentDictionary<string, Geometry> IconGeometries = new(StringComparer.Ordinal);
+
+    private static Geometry GetIconGeometry(string pathData)
+        => IconGeometries.GetOrAdd(pathData, static data => Geometry.Parse(data));
 
     private FileListViewModel? _navigation;
     private IFileTagService? _tags;
@@ -40,6 +46,8 @@ public partial class HomeDashboard : UserControl
     private CancellationTokenSource? _inboxCancellation;
     private CancellationTokenSource? _collectionsCancellation;
     private CancellationTokenSource? _collectionEntriesCancellation;
+    private CancellationTokenSource? _finderReconcileCancellation;
+    private long _lastFinderReconcileUtcTicks;
 
     private HomeSectionPreferences _prefs = new();
     private HomeInboxFilter _inboxFilter = HomeInboxFilter.All;
@@ -51,6 +59,7 @@ public partial class HomeDashboard : UserControl
     private bool _workspacesDirty = true;
     private bool _inboxDirty = true;
     private bool _collectionsDirty = true;
+    private int _selfCollectionVerifyDepth;
     private DateTime _lastStorageLoadedUtc;
     private DateTime _lastInboxLoadedUtc;
 
@@ -173,6 +182,7 @@ public partial class HomeDashboard : UserControl
         Cancel(ref _inboxCancellation);
         Cancel(ref _collectionsCancellation);
         Cancel(ref _collectionEntriesCancellation);
+        Cancel(ref _finderReconcileCancellation);
     }
 
     private static void Cancel(ref CancellationTokenSource? cts)
@@ -197,11 +207,14 @@ public partial class HomeDashboard : UserControl
     }
 
     private void OnTagsChanged(object? sender, EventArgs e)
-        => Dispatcher.UIThread.Post(() =>
+    {
+        if (Volatile.Read(ref _selfCollectionVerifyDepth) > 0) return;
+        Dispatcher.UIThread.Post(() =>
         {
             _collectionsDirty = true;
             if (_attached && _navigation?.IsHomePage == true) _ = RefreshCollectionsAsync();
         });
+    }
 
     private void OnHistoryChanged(object? sender, EventArgs e)
         => Dispatcher.UIThread.Post(() =>
@@ -576,7 +589,7 @@ public partial class HomeDashboard : UserControl
         Classes = { "home-disk-icon-box" },
         Child = new PathIcon
         {
-            Data = Geometry.Parse(IsNetworkDisk(disk) ? Icons.Network : Icons.ExternalDrive),
+            Data = GetIconGeometry(IsNetworkDisk(disk) ? Icons.Network : Icons.ExternalDrive),
             Width = 16,
             Height = 16,
             HorizontalAlignment = HorizontalAlignment.Center,
@@ -603,7 +616,7 @@ public partial class HomeDashboard : UserControl
         var ejectBtn = new AppButton
         {
             Classes = { "ghost", "home-disk-eject" },
-            Content = new PathIcon { Data = Geometry.Parse(Icons.Eject), Width = 12, Height = 12 }
+            Content = new PathIcon { Data = GetIconGeometry(Icons.Eject), Width = 12, Height = 12 }
         };
         ToolTip.SetTip(ejectBtn, LocalizationText.Get("home.disk.eject_tooltip", disk.Name));
         AutomationProperties.SetName(ejectBtn, LocalizationText.Get("home.disk.eject_tooltip", disk.Name));
@@ -742,7 +755,7 @@ public partial class HomeDashboard : UserControl
                 Classes = { "home-preset-icon-box" },
                 Child = new PathIcon
                 {
-                    Data = Geometry.Parse(Icons.SquareMultiple),
+                    Data = GetIconGeometry(Icons.SquareMultiple),
                     Width = 14,
                     Height = 14,
                     HorizontalAlignment = HorizontalAlignment.Center,
@@ -780,7 +793,8 @@ public partial class HomeDashboard : UserControl
     private Control CreateFolderRow(
         FileSystemEntry entry, string homeDir, DateTime lastUsedUtc, string? gitBranch, HomeItemActions actions)
     {
-        var row = new Border { Classes = { "home-row-container" }, ContextMenu = actions.CreateItemContextMenu(entry) };
+        var row = new Border { Classes = { "home-row-container" } };
+        HomeItemActions.AttachLazyContextMenu(row, () => actions.CreateItemContextMenu(entry));
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 12 };
 
         var hit = new AppButton { Classes = { "ghost", "home-row-hit" } };
@@ -928,7 +942,8 @@ public partial class HomeDashboard : UserControl
 
     private Control CreateInboxRow(FileSystemEntry entry, string homeDir, DateTime timestampUtc, HomeItemActions actions)
     {
-        var row = new Border { Classes = { "home-row-container" }, ContextMenu = actions.CreateItemContextMenu(entry) };
+        var row = new Border { Classes = { "home-row-container" } };
+        HomeItemActions.AttachLazyContextMenu(row, () => actions.CreateItemContextMenu(entry));
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 12 };
 
         var hit = new AppButton { Classes = { "ghost", "home-row-hit" } };
@@ -980,53 +995,51 @@ public partial class HomeDashboard : UserControl
         try
         {
             await Task.Delay(60, token);
-            // Gather all tag membership off the UI thread in one batch (no per-tag UI hops).
+            // Render immediately from the local SQLite cache; do not run full mdfind + xattr on startup.
             var snapshot = await Task.Run(async () =>
             {
-                var tags = await tagsService.GetSidebarTagsAsync(token).ConfigureAwait(false);
-                var tagPaths = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
-                var pathTags = new Dictionary<string, List<FileTag>>(StringComparer.Ordinal);
-                foreach (var tag in tags)
-                {
-                    token.ThrowIfCancellationRequested();
-                    var paths = (await tagsService.FindFilePathsAsync(tag, token).ConfigureAwait(false))
-                        .Distinct(StringComparer.Ordinal)
-                        .OrderBy(System.IO.Path.GetFileName, StringComparer.CurrentCultureIgnoreCase)
-                        .ThenBy(p => p, StringComparer.Ordinal)
-                        .ToArray();
-                    tagPaths[TagKey(tag)] = paths;
-                    foreach (var path in paths)
-                    {
-                        if (!pathTags.TryGetValue(path, out var list))
-                            pathTags[path] = list = [];
-                        list.Add(tag);
-                    }
-                }
-                var allUnique = pathTags.Keys
-                    .OrderBy(System.IO.Path.GetFileName, StringComparer.CurrentCultureIgnoreCase)
-                    .ThenBy(p => p, StringComparer.Ordinal)
-                    .ToArray();
-                return (tags, tagPaths, pathTags, allUnique);
+                var cached = await tagsService.GetCachedCollectionsSnapshotAsync(token).ConfigureAwait(false);
+                return BuildCollectionSnapshot(cached);
             }, token);
 
             token.ThrowIfCancellationRequested();
             if (!_attached || _navigation?.IsHomePage != true) return;
 
-            _collectionsDirty = false;
-            _loadedTags = snapshot.tags;
-            _tagPaths = snapshot.tagPaths;
-            _pathTags = snapshot.pathTags;
-            _allUniqueCollectionPaths = snapshot.allUnique;
-            _entryCache.Clear();
-
-            if (_activeTagKey != AllTagKey && !_tagPaths.ContainsKey(_activeTagKey))
-            {
-                _activeTagKey = AllTagKey;
-                _collectionVisibleLimit = CollectionPageSize;
-            }
-
+            ApplyCollectionSnapshot(snapshot);
             RenderTagPills();
             await RenderCollectionsBodyAsync();
+
+            var visiblePaths = GetVisibleCollectionPaths();
+            if (visiblePaths.Length > 0)
+            {
+                bool visibleChanged;
+                Interlocked.Increment(ref _selfCollectionVerifyDepth);
+                try
+                {
+                    visibleChanged = await Task.Run(() => tagsService.VerifyCachedPathsAsync(visiblePaths, token), token);
+                }
+                finally
+                {
+                    Interlocked.Decrement(ref _selfCollectionVerifyDepth);
+                }
+                token.ThrowIfCancellationRequested();
+                if (visibleChanged && _attached && _navigation?.IsHomePage == true)
+                {
+                    var refreshed = await Task.Run(async () =>
+                    {
+                        var cached = await tagsService.GetCachedCollectionsSnapshotAsync(token).ConfigureAwait(false);
+                        return BuildCollectionSnapshot(cached);
+                    }, token);
+                    token.ThrowIfCancellationRequested();
+                    if (!_attached || _navigation?.IsHomePage != true) return;
+
+                    ApplyCollectionSnapshot(refreshed);
+                    RenderTagPills();
+                    await RenderCollectionsBodyAsync();
+                }
+            }
+
+            ScheduleFinderReconciliation(tagsService);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
@@ -1034,6 +1047,95 @@ public partial class HomeDashboard : UserControl
             if (!token.IsCancellationRequested)
                 SetStatus(LocalizationText.Get("读取收藏夹失败：") + ex.Message);
         }
+    }
+
+    private (IReadOnlyList<FileTag> tags, Dictionary<string, IReadOnlyList<string>> tagPaths, Dictionary<string, List<FileTag>> pathTags, string[] allUnique)
+        BuildCollectionSnapshot(CachedTagCollectionsSnapshot cached)
+    {
+        var grouped = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (tagName, filePath) in cached.Memberships)
+        {
+            if (!grouped.TryGetValue(tagName, out var set))
+                grouped[tagName] = set = new HashSet<string>(StringComparer.Ordinal);
+            set.Add(filePath);
+        }
+
+        var tagPaths = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+        var pathTags = new Dictionary<string, List<FileTag>>(StringComparer.Ordinal);
+        foreach (var tag in cached.Tags)
+        {
+            var paths = grouped.TryGetValue(tag.Name, out var set)
+                ? set.OrderBy(System.IO.Path.GetFileName, StringComparer.CurrentCultureIgnoreCase)
+                    .ThenBy(p => p, StringComparer.Ordinal)
+                    .ToArray()
+                : [];
+            tagPaths[TagKey(tag)] = paths;
+            foreach (var path in paths)
+            {
+                if (!pathTags.TryGetValue(path, out var list))
+                    pathTags[path] = list = [];
+                list.Add(tag);
+            }
+        }
+
+        var allUnique = pathTags.Keys
+            .OrderBy(System.IO.Path.GetFileName, StringComparer.CurrentCultureIgnoreCase)
+            .ThenBy(p => p, StringComparer.Ordinal)
+            .ToArray();
+        return (cached.Tags, tagPaths, pathTags, allUnique);
+    }
+
+    private void ApplyCollectionSnapshot((IReadOnlyList<FileTag> tags, Dictionary<string, IReadOnlyList<string>> tagPaths, Dictionary<string, List<FileTag>> pathTags, string[] allUnique) snapshot)
+    {
+        _collectionsDirty = false;
+        _loadedTags = snapshot.tags;
+        _tagPaths = snapshot.tagPaths;
+        _pathTags = snapshot.pathTags;
+        _allUniqueCollectionPaths = snapshot.allUnique;
+        _entryCache.Clear();
+
+        if (_activeTagKey != AllTagKey && !_tagPaths.ContainsKey(_activeTagKey))
+        {
+            _activeTagKey = AllTagKey;
+            _collectionVisibleLimit = CollectionPageSize;
+        }
+    }
+
+    private string[] GetVisibleCollectionPaths()
+    {
+        IReadOnlyList<string> fullPaths = _activeTagKey == AllTagKey
+            ? _allUniqueCollectionPaths
+            : (_tagPaths.TryGetValue(_activeTagKey, out var list) ? list : []);
+        return fullPaths.Take(_collectionVisibleLimit).ToArray();
+    }
+
+    private void ScheduleFinderReconciliation(IFileTagService tagsService)
+    {
+        var now = DateTime.UtcNow;
+        var lastTicks = Interlocked.Read(ref _lastFinderReconcileUtcTicks);
+        if (lastTicks != 0 && now - new DateTime(lastTicks, DateTimeKind.Utc) < FinderReconcileCooldown)
+            return;
+
+        Cancel(ref _finderReconcileCancellation);
+        _finderReconcileCancellation = new CancellationTokenSource();
+        var reconcileToken = _finderReconcileCancellation.Token;
+        var delay = RuntimePaths.TestRoot != null ? TimeSpan.FromMilliseconds(350) : TimeSpan.FromSeconds(4);
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(delay, reconcileToken).ConfigureAwait(false);
+                reconcileToken.ThrowIfCancellationRequested();
+                await tagsService.ReconcileFinderTagsAsync(reconcileToken).ConfigureAwait(false);
+                Interlocked.Exchange(ref _lastFinderReconcileUtcTicks, DateTime.UtcNow.Ticks);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[HomeDashboard] Background tag reconcile skipped: {ex.Message}");
+            }
+        }, reconcileToken);
     }
 
     private void RenderTagPills()
@@ -1107,7 +1209,8 @@ public partial class HomeDashboard : UserControl
 
         if (tag != null && _actions != null)
         {
-            btn.ContextMenu = _actions.CreateFolderMenu(tag);
+            var capturedActions = _actions;
+            HomeItemActions.AttachLazyContextMenu(btn, () => capturedActions.CreateFolderMenu(tag));
             EnableTagDrop(btn, tag);
         }
         return btn;
@@ -1192,9 +1295,9 @@ public partial class HomeDashboard : UserControl
         var row = new Border
         {
             Classes = { "home-row-container" },
-            Opacity = entry.IsReadable ? 1 : 0.55,
-            ContextMenu = actions.CreateItemContextMenu(entry, activeTag)
+            Opacity = entry.IsReadable ? 1 : 0.55
         };
+        HomeItemActions.AttachLazyContextMenu(row, () => actions.CreateItemContextMenu(entry, activeTag));
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto,Auto"), ColumnSpacing = 10 };
 
         var hit = new AppButton { Classes = { "ghost", "home-row-hit" } };
@@ -1251,7 +1354,7 @@ public partial class HomeDashboard : UserControl
                         VerticalAlignment = VerticalAlignment.Center,
                         Children =
                         {
-                            new PathIcon { Data = Geometry.Parse(Icons.Play), Width = 10, Height = 10 },
+                            new PathIcon { Data = GetIconGeometry(Icons.Play), Width = 10, Height = 10 },
                             new TextBlock { Text = primary.Name, VerticalAlignment = VerticalAlignment.Center }
                         }
                     }
@@ -1307,9 +1410,9 @@ public partial class HomeDashboard : UserControl
             Classes = { "ghost", "home-grid-tile" },
             Width = 206,
             Margin = new Thickness(0, 0, 8, 8),
-            Opacity = entry.IsReadable ? 1 : 0.55,
-            ContextMenu = actions.CreateItemContextMenu(entry, activeTag)
+            Opacity = entry.IsReadable ? 1 : 0.55
         };
+        HomeItemActions.AttachLazyContextMenu(btn, () => actions.CreateItemContextMenu(entry, activeTag));
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("28,*"), ColumnSpacing = 10 };
         grid.Children.Add(actions.CreateFileIcon(entry, 26));
         var labels = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
@@ -1365,7 +1468,7 @@ public partial class HomeDashboard : UserControl
         var btn = new AppButton
         {
             Classes = { "ghost", "icon-action", "small" },
-            Content = new PathIcon { Data = Geometry.Parse(iconData), Width = 14, Height = 14 }
+            Content = new PathIcon { Data = GetIconGeometry(iconData), Width = 14, Height = 14 }
         };
         ToolTip.SetTip(btn, tooltip);
         AutomationProperties.SetName(btn, tooltip);

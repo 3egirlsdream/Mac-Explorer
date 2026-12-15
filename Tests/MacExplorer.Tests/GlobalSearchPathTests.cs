@@ -31,7 +31,7 @@ public sealed class GlobalSearchPathViewModelTests : FileListViewModelTestBase
             fixture.Files.Seed(new FileSystemEntry { FullPath = path, Name = Path.GetFileName(path) });
             var viewModel = fixture.Model.FileList;
             var window = fixture.Window;
-            var overlay = window.FindControl<Border>("GlobalSearchOverlay")!;
+            var overlay = window.EnsureGlobalSearchOverlayForTesting().FindControl<Border>("GlobalSearchOverlay")!;
             var input = window.FindControl<TextBox>("GlobalSearchBox")!;
             var results = window.FindControl<ListBox>("GlobalSearchResults")!;
             var suggestions = Assert.IsAssignableFrom<ICollection<OmniboxSuggestion>>(results.ItemsSource);
@@ -81,7 +81,7 @@ public sealed class GlobalSearchPathViewModelTests : FileListViewModelTestBase
         using var theme = new FastListTestTheme();
         await using var fixture = await TabCacheFixture.CreateAsync(entries: 0);
         var window = fixture.Window;
-        var overlay = window.FindControl<Border>("GlobalSearchOverlay")!;
+        var overlay = window.EnsureGlobalSearchOverlayForTesting().FindControl<Border>("GlobalSearchOverlay")!;
         var input = window.FindControl<TextBox>("GlobalSearchBox")!;
         var results = window.FindControl<ListBox>("GlobalSearchResults")!;
         window.KeyPress(Key.K, RawInputModifiers.Meta, PhysicalKey.K, null);
@@ -107,7 +107,7 @@ public sealed class GlobalSearchPathViewModelTests : FileListViewModelTestBase
         using var theme = new FastListTestTheme();
         await using var fixture = await TabCacheFixture.CreateAsync(entries: 0);
         var window = fixture.Window;
-        var overlay = window.FindControl<Border>("GlobalSearchOverlay")!;
+        var overlay = window.EnsureGlobalSearchOverlayForTesting().FindControl<Border>("GlobalSearchOverlay")!;
         var input = window.FindControl<TextBox>("GlobalSearchBox")!;
         window.Focus();
         window.KeyPress(Key.D, RawInputModifiers.None, PhysicalKey.D, null);

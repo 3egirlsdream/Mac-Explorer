@@ -28,7 +28,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace MacExplorer.Views;
 
-public partial class InfoPanelView : UserControl
+public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
 {
     public static readonly StyledProperty<bool> IsLivePreviewEnabledProperty =
         AvaloniaProperty.Register<InfoPanelView, bool>(nameof(IsLivePreviewEnabled));
@@ -71,6 +71,7 @@ public partial class InfoPanelView : UserControl
     private Task? _previewLoadTask;
     private MindMapPreviewView? _mindMapPreview;
     private PreviewSelectionIdentity? _currentPreviewSelection;
+    private bool _deferInitialUpdateForTabSwitch;
 
     public event EventHandler<bool>? PreviewExpandedChanged;
 
@@ -187,6 +188,8 @@ public partial class InfoPanelView : UserControl
 
     protected override void OnDataContextChanged(EventArgs e)
     {
+        var deferForTabSwitch = _deferInitialUpdateForTabSwitch;
+        _deferInitialUpdateForTabSwitch = false;
         CloseTagSuggestions();
         CancelQueuedPanelUpdate();
         CancelPanelLoad();
@@ -200,14 +203,27 @@ public partial class InfoPanelView : UserControl
 
         base.OnDataContextChanged(e);
         _memoryLifetime?.Link(ViewModel?.DiagnosticId ?? 0);
-        if (ViewModel != null)
+        _subscribedViewModel = ViewModel;
+        if (_subscribedViewModel != null)
         {
-            _subscribedViewModel = ViewModel;
             _subscribedViewModel.SelectedEntries.CollectionChanged += OnSelectionChanged;
             _subscribedViewModel.PropertyChanged += OnViewModelPropertyChanged;
             _subscribedViewModel.TransientInteractionStarted += OnTransientInteractionStarted;
-            _ = UpdatePanelAsync();
+            if (deferForTabSwitch && IsLivePreviewEnabled && !IsEmbeddedInColumnView && _subscribedViewModel.SelectedEntries.Count == 1)
+                QueuePanelUpdate();
+            else
+                _ = UpdatePanelAsync();
         }
+    }
+
+    void IWorkspaceTabChangeAware.OnTabChanging(ExplorerTabViewModel? oldTab, ExplorerTabViewModel? newTab)
+    {
+        if (ReferenceEquals(oldTab, newTab)) return;
+        _deferInitialUpdateForTabSwitch = newTab != null;
+        CancelPanelLoad();
+        ClearMindMapPreview();
+        _currentPreviewSelection = null;
+        ClearPanel();
     }
 
     private void OnTransientInteractionStarted()
@@ -679,7 +695,12 @@ public partial class InfoPanelView : UserControl
         var imageToDispose = PreviewImage.Source as IDisposable;
         PreviewImage.Source = null;
         if (imageToDispose != null)
-            _ = Task.Run(imageToDispose.Dispose);
+        {
+            if (VisualRoot != null)
+                Dispatcher.UIThread.Post(imageToDispose.Dispose, DispatcherPriority.Background);
+            else
+                imageToDispose.Dispose();
+        }
         PreviewImage.IsVisible = false;
         PreviewText.Text = string.Empty;
         PreviewText.IsVisible = false;

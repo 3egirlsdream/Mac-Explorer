@@ -75,19 +75,22 @@ public partial class App : Application
         e.Handled = true;
     }
 
-    private static void RegisterOmniboxProviders()
+    internal static void RegisterOmniboxProviders()
     {
-        var frequentFolderService = Services.GetService<IFrequentFolderService>();
         OmniboxService.RegisterProvider(new PathOmniboxProvider());
         OmniboxService.RegisterProvider(new CommandOmniboxProvider(
             () => Services.GetRequiredService<Copilot.IAppCapabilityRegistry>()));
         // Search suggestions are backed by the app-wide FTS index, so the omnibox
         // reuses the same pipeline as in-window search, including OCR/AI tags.
-        OmniboxService.RegisterProvider(new SearchOmniboxProvider(
-            Services.GetService<IFileIndex>(), Services.GetService<IGlobalSearchScopeService>(),
-            Services.GetRequiredService<ISearchService>()));
-        OmniboxService.RegisterProvider(new PinnedFolderOmniboxProvider(Services.GetService<IPinnedFolderService>()));
-        OmniboxService.RegisterProvider(new RecentDirectoryOmniboxProvider(frequentFolderService));
+        // Defer DI resolution of heavy index/DB services until the user opens omnibox search.
+        OmniboxService.RegisterProvider(new OmniboxService.LazyOmniboxProvider(
+            "Search", 10, () => new SearchOmniboxProvider(
+                Services.GetService<IFileIndex>(), Services.GetService<IGlobalSearchScopeService>(),
+                Services.GetRequiredService<ISearchService>())));
+        OmniboxService.RegisterProvider(new OmniboxService.LazyOmniboxProvider(
+            "Pinned folders", 12, () => new PinnedFolderOmniboxProvider(Services.GetService<IPinnedFolderService>())));
+        OmniboxService.RegisterProvider(new OmniboxService.LazyOmniboxProvider(
+            "Recent", 15, () => new RecentDirectoryOmniboxProvider(Services.GetService<IFrequentFolderService>())));
     }
 
     public override void OnFrameworkInitializationCompleted()
@@ -125,6 +128,8 @@ public partial class App : Application
             mainWindow = CreateWindow(
                 string.IsNullOrEmpty(startupPath) ? null : Path.GetFullPath(startupPath),
                 isPrimary: true);
+            _ = Task.Run(() => TabHibernationStore.Default.CleanupOrphanedSessions());
+            MemoryPressureRelief.Current.Start();
             desktop.MainWindow = mainWindow;
             if (Services.GetRequiredService<IBackgroundTaskManager>() is BackgroundTaskManager operations)
                 operations.OperationQueued += task => FileOperationWindow.Observe(operations, task, desktop);
@@ -145,6 +150,7 @@ public partial class App : Application
                     { stoppingPlugins = false; return; }
                 }
                 IsShuttingDown = true;
+                MemoryPressureRelief.Current.Stop();
                 SaveFolderTabSession();
                 _startupUpdateCancellation.Cancel();
                 try
@@ -472,7 +478,8 @@ public partial class App : Application
         var ct = _startupUpdateCancellation.Token;
         try
         {
-            await Task.Delay(TimeSpan.FromSeconds(2), ct).ConfigureAwait(false);
+            var delay = RuntimePaths.TestRoot != null ? TimeSpan.FromSeconds(2) : TimeSpan.FromSeconds(30);
+            await Task.Delay(delay, ct).ConfigureAwait(false);
             var indexer = Services.GetRequiredService<SearchIndexer>();
             foreach (var root in RuntimePaths.StartupIndexRoots)
             {

@@ -48,5 +48,18 @@ namespace LiquidGlassAvaloniaUI
         /// </summary>
         public static IDisposable? BeginExcludedSceneSuppression(Visual? source)
             => LiquidGlassBackdropProvider.BeginExcludedSceneSuppression(source);
+
+        /// <summary>
+        /// Requests purging unlocked Skia GPU resources on the next GPU render pass.
+        /// When <paramref name="scratchOnly"/> is true, keeps glyph atlases and cached textures warm.
+        /// </summary>
+        public static void RequestGpuCachePurge(bool scratchOnly = false)
+            => LiquidGlassDrawOperation.RequestGpuCachePurge(scratchOnly);
+
+        /// <summary>
+        /// Releases idle scratch capture bitmaps while keeping active backdrop snapshots intact.
+        /// </summary>
+        public static void TrimIdleResources()
+            => LiquidGlassBackdropProvider.TrimIdleResources();
     }
 }

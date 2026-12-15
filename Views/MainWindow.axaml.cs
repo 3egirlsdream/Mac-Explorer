@@ -14,14 +14,17 @@ using Avalonia.Animation.Easings;
 using Avalonia.Controls;
 using Avalonia.Controls.Chrome;
 using Avalonia.Controls.Notifications;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.LogicalTree;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Rendering.Composition;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using LiquidGlassAvaloniaUI;
 using MacExplorer.Controls;
 using MacExplorer.Converters;
 using MacExplorer.Platforms.MacOS;
@@ -61,10 +64,12 @@ public partial class MainWindow : AppWindow
     private MainWindowViewModel? _vm;
     private FileListViewModel? _activeFileList;
     private readonly Dictionary<ExplorerTabViewModel, IServiceScope?> _tabScopes = [];
-    private readonly Dictionary<ExplorerTabViewModel, ExplorerWorkspaceView> _workspaceViews = [];
+    private readonly List<ExplorerWorkspaceView> _paneSlots = [];
     private readonly Dictionary<ExplorerWorkspaceView, Task> _workspaceDetachTasks = [];
-    private readonly LinkedList<ExplorerTabViewModel> _workspaceRecency = [];
-    private const int BackgroundWorkspaceLimit = 3;
+    private readonly HashSet<Task> _deferredWorkspaceDisposalTasks = [];
+    private const int PaneShrinkPreviewTimeoutMs = 2000;
+    private readonly TabHibernationCoordinator _hibernation = new();
+    private readonly DispatcherTimer _hibernationTimer = new() { Interval = TimeSpan.FromSeconds(60) };
     private readonly LivePreviewCoordinator _livePreviewCoordinator;
     private readonly IDragDropBridge _dragDropBridge;
     private readonly IBackgroundTaskManager _taskManager;
@@ -81,32 +86,249 @@ public partial class MainWindow : AppWindow
 
     // Global quick-search state. The backing providers query the app-wide file index
     // and never start a new recursive scan while the user is typing.
+    private GlobalSearchOverlayView? _globalSearchView;
     private readonly ObservableCollection<OmniboxSuggestion> _globalSearchSuggestions = [];
     private CancellationTokenSource? _globalSearchCts;
     private SuperPreviewView? _globalSearchPreview;
     private IDisposable? _globalSearchDismissGhost;
 
     // Task overlay panel opens only on an explicit user action.
+    private TaskOverlayPanelView? _taskOverlayView;
     private bool _isTaskPanelAnimating;
     private TaskPanelMotion? _taskPanelMotion;
     private ExplorerWorkspaceView? _taskPanelAnchorWorkspace;
     private const double TaskPanelMaxWidth = 360;
     private static readonly TaskProgressSummary EmptyTaskSummary = TaskProgressSummary.FromTasks([]);
 
+    private SuperPreviewView? _superPreviewControl;
+    private PaneLayoutPopupView? _paneLayoutPopupView;
+    private Popup? _paneLayoutPopup => _paneLayoutPopupView?.PopupControl;
+
     internal AppButton? StatusTaskButton => ResolveTaskHostWorkspace()?.StatusTaskButton;
     internal AnimatedProgressBar? StatusTaskProgressBar => ResolveTaskHostWorkspace()?.StatusTaskProgressBar;
+
+    private bool IsGlobalSearchOpen => _globalSearchView?.Overlay.IsVisible == true;
+    private bool IsSuperPreviewOpen => _superPreviewControl?.IsVisible == true;
+    private bool IsTaskOverlayOpen => _taskPanelMotion?.TargetOpen ?? (_taskOverlayView?.OverlayPanel.IsVisible == true);
+    private bool IsPaneLayoutPopupOpen => _paneLayoutPopup?.IsOpen == true;
+
+    internal SuperPreviewView EnsureSuperPreviewForTesting() => EnsureSuperPreview();
+    internal TaskOverlayPanelView EnsureTaskOverlayForTesting() => EnsureTaskOverlayPanel();
+    internal GlobalSearchOverlayView EnsureGlobalSearchOverlayForTesting() => EnsureGlobalSearchOverlay();
+    internal Popup EnsurePaneLayoutPopupForTesting() => EnsurePaneLayoutPopup();
+
+    private readonly NameScope _dynamicNameScope = new();
+
+    private void RegisterHostNames(params (string Name, Control Control)[] entries)
+    {
+        foreach (var (name, control) in entries)
+        {
+            if (_dynamicNameScope.Find(name) == null)
+                _dynamicNameScope.Register(name, control);
+        }
+    }
+
+    private static void AttachLazyHost(ContentControl host, Control content)
+    {
+        host.Content = content;
+        host.IsVisible = true;
+        host.ApplyTemplate();
+        host.UpdateLayout();
+        content.ApplyTemplate();
+    }
+
+    private SuperPreviewView EnsureSuperPreview()
+    {
+        if (_superPreviewControl != null)
+            return _superPreviewControl;
+
+        var preview = new SuperPreviewView
+        {
+            Name = "SuperPreviewControl",
+            IsVisible = false
+        };
+        LiquidGlassBackdrop.SetIsExcludedFromCapture(preview, true);
+        preview.RequestClose += OnSuperPreviewClosed;
+        _superPreviewControl = preview;
+        AttachLazyHost(SuperPreviewHost, preview);
+        RegisterHostNames(("SuperPreviewControl", preview));
+        return preview;
+    }
+
+    private Popup EnsurePaneLayoutPopup()
+    {
+        if (_paneLayoutPopupView != null)
+            return _paneLayoutPopupView.PopupControl;
+
+        var view = new PaneLayoutPopupView();
+        view.LayoutChosen += ChoosePaneLayout;
+        var popup = view.PopupControl;
+        popup.PlacementTarget = _isVerticalTabsEnabled && _verticalTabBarControl != null
+            ? _verticalTabBarControl.PaneLayoutButton
+            : PaneLayoutButton;
+        popup.Placement = _isVerticalTabsEnabled ? PlacementMode.RightEdgeAlignedBottom : PlacementMode.BottomEdgeAlignedRight;
+        popup.Closed += (_, _) => _verticalTabBarControl?.CollapseHoverIfPointerOutside();
+
+        _paneLayoutPopupView = view;
+        AttachLazyHost(PaneLayoutPopupHost, view);
+        RegisterHostNames(("PaneLayoutPopup", popup));
+        return popup;
+    }
+
+    private void ClosePaneLayoutPopup()
+    {
+        if (_paneLayoutPopup != null)
+            _paneLayoutPopup.IsOpen = false;
+    }
+
+    private TaskOverlayPanelView EnsureTaskOverlayPanel()
+    {
+        if (_taskOverlayView != null)
+            return _taskOverlayView;
+
+        var view = new TaskOverlayPanelView();
+        view.ClearAllRequested += ClearAllPanelTasks;
+        view.ClearCompletedRequested += ClearCompletedPanel;
+        view.CloseRequested += CloseTaskPanel;
+        _taskOverlayView = view;
+        _taskPanelMotion = new TaskPanelMotion(view.OverlayPanel, view.MotionHost);
+        AttachLazyHost(TaskOverlayHost, view);
+        RegisterHostNames(
+            ("TaskOverlayPanel", view.OverlayPanel),
+            ("TaskPanelMotionHost", view.MotionHost),
+            ("TaskPanelTitle", view.TitleBlock),
+            ("TaskRunningCountText", view.RunningCountBlock),
+            ("ClearCompletedButton", view.ClearCompletedBtn),
+            ("ClosePanelButton", view.CloseBtn),
+            ("TaskListScrollViewer", view.ListScrollViewer),
+            ("TaskItemsPanel", view.ItemsStack));
+        return view;
+    }
+
+    private GlobalSearchOverlayView EnsureGlobalSearchOverlay()
+    {
+        if (_globalSearchView != null)
+            return _globalSearchView;
+
+        var view = new GlobalSearchOverlayView();
+        view.Results.ItemsSource = _globalSearchSuggestions;
+        view.BackdropPointerPressed += CloseGlobalSearchFromBackdrop;
+        view.ScopeSelectionChanged += OnGlobalSearchScopeChanged;
+        view.AddFolderRequested += OnAddGlobalSearchFolder;
+        view.SearchTextChanged += OnGlobalSearchTextChanged;
+        view.SearchKeyDown += OnGlobalSearchKeyDown;
+        view.ResultsSelectionChanged += OnGlobalSearchSelectionChanged;
+        view.ResultDoubleTapped += OnGlobalSearchResultDoubleTapped;
+        view.LocateResultRequested += OnLocateGlobalSearchResult;
+
+        _globalSearchView = view;
+        AttachLazyHost(GlobalSearchHost, view);
+        RegisterHostNames(
+            ("GlobalSearchOverlay", view.Overlay),
+            ("GlobalSearchPanel", view.Panel),
+            ("GlobalSearchScopeCombo", view.ScopeCombo),
+            ("GlobalSearchAddFolderButton", view.AddFolderButton),
+            ("GlobalSearchBox", view.SearchBox),
+            ("GlobalSearchEmptyHint", view.EmptyHint),
+            ("GlobalSearchResults", view.Results),
+            ("GlobalSearchPreviewHost", view.PreviewHost),
+            ("GlobalSearchResultCount", view.ResultCount));
+        return view;
+    }
+
+    private Border GlobalSearchOverlay => EnsureGlobalSearchOverlay().Overlay;
+    private Border GlobalSearchPanel => EnsureGlobalSearchOverlay().Panel;
+    private AppComboBox GlobalSearchScopeCombo => EnsureGlobalSearchOverlay().ScopeCombo;
+    private AppButton GlobalSearchAddFolderButton => EnsureGlobalSearchOverlay().AddFolderButton;
+    private TextBox GlobalSearchBox => EnsureGlobalSearchOverlay().SearchBox;
+    private TextBlock GlobalSearchEmptyHint => EnsureGlobalSearchOverlay().EmptyHint;
+    private ListBox GlobalSearchResults => EnsureGlobalSearchOverlay().Results;
+    private ContentControl GlobalSearchPreviewHost => EnsureGlobalSearchOverlay().PreviewHost;
+    private TextBlock GlobalSearchResultCount => EnsureGlobalSearchOverlay().ResultCount;
+
+    private Border TaskOverlayPanel => EnsureTaskOverlayPanel().OverlayPanel;
+    private TextBlock TaskPanelTitle => EnsureTaskOverlayPanel().TitleBlock;
+    private TextBlock TaskRunningCountText => EnsureTaskOverlayPanel().RunningCountBlock;
+    private MenuItem CancelAllTasksMenuItem => EnsureTaskOverlayPanel().CancelAllMenuItem;
+    private MenuItem ClearFinishedTasksMenuItem => EnsureTaskOverlayPanel().ClearFinishedMenuItem;
+    private AppButton ClearCompletedButton => EnsureTaskOverlayPanel().ClearCompletedBtn;
+    private StackPanel TaskItemsPanel => EnsureTaskOverlayPanel().ItemsStack;
+
+    private static int s_occludedWindowCount;
+    internal static bool HasOccludedWindows => Volatile.Read(ref s_occludedWindowCount) > 0;
 
     private long _paneLayoutGeneration;
     private bool _shutdownStarted;
     private bool _shutdownCompleted;
+    private bool _windowOccluded;
+    private IDisposable? _occlusionObserver;
+    private readonly CancellationTokenSource _hibernationCts = new();
     private FeatureAccessService? _subscribedFeatureAccess;
     private Services.Impl.AppUpdateMonitor? _updateMonitor;
     private VersionInfo? _availableUpdateVersion;
 
-    private ExplorerWorkspaceView? ActiveWorkspace
-        => _vm?.SelectedTab != null && _workspaceViews.TryGetValue(_vm.SelectedTab, out var workspace)
-            ? workspace
-            : null;
+    internal IReadOnlyList<ExplorerWorkspaceView> PaneSlots => _paneSlots;
+    internal TabHibernationCoordinator Hibernation => _hibernation;
+    internal int PaneLayoutRebuildCount { get; private set; }
+    internal bool IsBusyForMemoryCompaction =>
+        IsModalInteractionBlocked
+        || IsSuperPreviewOpen
+        || IsMarkdownEditorOpen
+        || IsTaskOverlayOpen
+        || IsGlobalSearchOpen
+        || _closingTabs;
+
+    internal bool IsWorkspaceContentVisible()
+        => !_shutdownStarted
+           && IsVisible
+           && WindowState != WindowState.Minimized
+           && !_windowOccluded;
+
+    private void SyncAllWorkspaceVisibility()
+    {
+        var windowVisible = IsWorkspaceContentVisible();
+        foreach (var workspace in _paneSlots)
+            workspace.SetWindowVisible(windowVisible);
+    }
+
+    private void SetWindowOccluded(bool occluded)
+    {
+        if (_windowOccluded == occluded) return;
+        _windowOccluded = occluded;
+        if (occluded) Interlocked.Increment(ref s_occludedWindowCount);
+        else Interlocked.Decrement(ref s_occludedWindowCount);
+    }
+
+    internal void RestoreVisibleGraphicsIfNeeded()
+    {
+        if (!_windowOccluded || _shutdownStarted || !IsVisible || WindowState == WindowState.Minimized)
+            return;
+        SetWindowOccluded(false);
+        SyncAllWorkspaceVisibility();
+        foreach (var workspace in _paneSlots)
+            workspace.InvalidateBackdrop();
+    }
+
+    internal void ReleaseHiddenGraphicsCaches()
+    {
+        SetWindowOccluded(true);
+        SyncAllWorkspaceVisibility();
+        foreach (var workspace in _paneSlots)
+        {
+            workspace.ReleaseBackdropBitmap(invalidate: false);
+            workspace.FileListView.ReleaseHiddenCaches();
+        }
+    }
+
+    private ExplorerWorkspaceView? FindWorkspace(ExplorerTabViewModel? tab)
+    {
+        if (tab == null) return null;
+        for (var i = 0; i < _paneSlots.Count; i++)
+            if (ReferenceEquals(_paneSlots[i].Tab, tab)) return _paneSlots[i];
+        return null;
+    }
+
+    private ExplorerWorkspaceView? ActiveWorkspace => FindWorkspace(_vm?.SelectedTab);
 
     public string? InitialNavigationPath { get; init; }
     internal bool RestoreFolderTabsOnOpen { get; init; }
@@ -118,13 +340,31 @@ public partial class MainWindow : AppWindow
     public MainWindow()
     {
         InitializeComponent();
+        if (NameScope.GetNameScope(this) is { } completedScope)
+        {
+            ILogical?[] roots = [this, TitleBarContent, TitleBarBackgroundContent, BackgroundContent];
+            foreach (var root in roots)
+            {
+                if (root == null) continue;
+                foreach (var named in root.GetSelfAndLogicalDescendants().OfType<INamed>())
+                {
+                    if (!string.IsNullOrEmpty(named.Name)
+                        && ReferenceEquals(completedScope.Find(named.Name), named)
+                        && _dynamicNameScope.Find(named.Name) == null)
+                    {
+                        _dynamicNameScope.Register(named.Name, named);
+                    }
+                }
+            }
+            NameScope.SetNameScope(this, _dynamicNameScope);
+        }
         if (App.Services.GetService<Services.Impl.BackgroundThemeService>() is { } backgroundTheme)
             _ = new WindowBackgroundTheme(this, backgroundTheme);
         WindowDecorationProperties.SetElementRole(TitleBarDragArea,
             OperatingSystem.IsMacOS() ? WindowDecorationsElementRole.User : WindowDecorationsElementRole.TitleBar);
         TabSurface.TabStrip = TabList;
         _tabInteraction = new TabStripInteraction(TabList, TabStripAvailableArea, TabStripContent, NewTabButton, TabSurface,
-            () => _vm != null && !IsModalInteractionBlocked && !_shutdownStarted && !GlobalSearchOverlay.IsVisible,
+            () => _vm != null && !IsModalInteractionBlocked && !_shutdownStarted && !IsGlobalSearchOpen,
             (item, anchor, after, ungroup) => _vm?.MoveStripItem(item, anchor, after, ungroup), ShowTabContextMenu,
             group => _vm?.ToggleGroup(group), ShowGroupContextMenu);
         InitializeVerticalTabBar();
@@ -132,13 +372,14 @@ public partial class MainWindow : AppWindow
         {
             _tabInteraction.FinishGroupMotion();
             _tabInteraction.Cancel();
-            _verticalTabInteraction.Cancel();
-            VerticalTabBarControl.ForceCollapseHover();
+            _verticalTabInteraction?.Cancel();
+            _verticalTabBarControl?.ForceCollapseHover();
         };
         Closed += (_, _) => { _tabContextMenu?.Close(); _tabInteraction.Dispose(); DisposeVerticalTabBar(); };
         _dragDropBridge = App.Services.GetRequiredService<IDragDropBridge>();
+        _hibernationTimer.Tick += OnHibernationTimerTick;
+        _hibernationTimer.Start();
         _taskManager = App.Services.GetRequiredService<IBackgroundTaskManager>();
-        _taskPanelMotion = new TaskPanelMotion(TaskOverlayPanel, TaskPanelMotionHost);
         _globalSearchScopeService = App.Services.GetRequiredService<IGlobalSearchScopeService>();
         _livePreviewCoordinator = new LivePreviewCoordinator(workspace =>
             workspace is ExplorerWorkspaceView view
@@ -153,8 +394,7 @@ public partial class MainWindow : AppWindow
         Closed += (_, _) => DetachFeatureAccessChanged();
         RootLayout.SizeChanged += (_, e) =>
         {
-            CopilotPanel.MaxWidth = Math.Max(0, e.NewSize.Width - CopilotPanel.Margin.Left - CopilotPanel.Margin.Right);
-            CopilotPanel.MaxHeight = Math.Max(0, e.NewSize.Height - CopilotPanel.Margin.Top - CopilotPanel.Margin.Bottom);
+            UpdateCopilotPanelMaxSize(e.NewSize);
             UpdateTaskPanelWidth();
         };
         Activated += OnActivated;
@@ -179,30 +419,63 @@ public partial class MainWindow : AppWindow
         ApplyCopilotEnabled();
         ApplyAppearanceSettings();
         AddHandler(PointerPressedEvent, OnWindowPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(PointerWheelChangedEvent, OnWindowPointerWheelChanged, RoutingStrategies.Tunnel, handledEventsToo: true);
         AddHandler(KeyDownEvent, OnWindowKeyDown, RoutingStrategies.Tunnel, handledEventsToo: true);
 
-        SuperPreviewControl.RequestClose += OnSuperPreviewClosed;
-        CopilotPanel.PropertyChanged += (_, e) =>
-        {
-            if (e.Property == IsVisibleProperty && !CopilotPanel.IsVisible) RequestFileListFocus();
-        };
         Activated += (_, _) =>
         {
+            RestoreVisibleGraphicsIfNeeded();
             if (_restoreFileListOnActivation || FocusManager?.GetFocusedElement() is not Control { IsEffectivelyVisible: true } focused
                 || ReferenceEquals(focused, this))
                 RequestFileListFocus();
         };
         PositionChanged += (_, _) => ActiveWorkspace?.CloseTransientUi(null);
+        PointerEntered += (_, _) => RestoreVisibleGraphicsIfNeeded();
         Deactivated += (_, _) =>
         {
             ActiveWorkspace?.CloseTransientUi(null);
-            PaneLayoutPopup.IsOpen = false;
+            ClosePaneLayoutPopup();
+            if (Platforms.MacOS.MacWindowOcclusion.IsWindowOccluded(this))
+            {
+                SetWindowOccluded(true);
+                SyncAllWorkspaceVisibility();
+            }
         };
-        GlobalSearchResults.ItemsSource = _globalSearchSuggestions;
+        _occlusionObserver = Platforms.MacOS.MacWindowOcclusion.Observe(this, occluded =>
+        {
+            if (!occluded)
+            {
+                RestoreVisibleGraphicsIfNeeded();
+            }
+            else if (!IsActive && !_shutdownStarted)
+            {
+                SetWindowOccluded(true);
+                SyncAllWorkspaceVisibility();
+            }
+        });
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == WindowStateProperty || change.Property == IsVisibleProperty)
+        {
+            if (IsVisible && WindowState != WindowState.Minimized)
+                SetWindowOccluded(false);
+            SyncAllWorkspaceVisibility();
+        }
+    }
+
+    private void OnWindowPointerWheelChanged(object? sender, PointerWheelEventArgs e)
+    {
+        MemoryPressureRelief.Current.NotifyUserActivity();
+        RestoreVisibleGraphicsIfNeeded();
     }
 
     private void OnWindowPointerPressed(object? sender, PointerPressedEventArgs e)
     {
+        MemoryPressureRelief.Current.NotifyUserActivity();
+        RestoreVisibleGraphicsIfNeeded();
         if (IsUpgradeOpen) return;
         if (IsMarkdownEditorOpen && !IsModalInteractionBlocked)
             return;
@@ -237,23 +510,25 @@ public partial class MainWindow : AppWindow
         var sourceVisual = e.Source as Visual;
         if (_isVerticalTabsEnabled)
         {
-            if (!IsInsideVisual(sourceVisual, PaneLayoutPopup.Child as Visual)
-                && !IsInsideVisual(sourceVisual, VerticalTabBarControl.PaneLayoutButton))
-                PaneLayoutPopup.IsOpen = false;
+            var popup = _paneLayoutPopup;
+            if (popup is { IsOpen: true }
+                && !IsInsideVisual(sourceVisual, popup.Child as Visual)
+                && !IsInsideVisual(sourceVisual, _verticalTabBarControl?.PaneLayoutButton))
+                popup.IsOpen = false;
 
-            if (!_isVerticalTabsPinned && VerticalTabBarControl.IsHoverExpanded
-                && !IsInsideVisual(sourceVisual, VerticalTabBarControl)
-                && !IsInsideVisual(sourceVisual, PaneLayoutPopup.Child as Visual))
-                VerticalTabBarControl.ForceCollapseHover();
+            if (!_isVerticalTabsPinned && _verticalTabBarControl is { IsHoverExpanded: true } vBar
+                && !IsInsideVisual(sourceVisual, vBar)
+                && !IsInsideVisual(sourceVisual, popup?.Child as Visual))
+                vBar.ForceCollapseHover();
         }
-        else
+        else if (_paneLayoutPopup is { IsOpen: true } popup)
         {
             // Keep the layout picker open during native title-bar dragging. Popup light-dismiss
             // closes on window movement, so dismiss outside clicks in the window instead.
             var isTitleBarPress = e.GetPosition(this).Y < (RootLayout.TranslatePoint(default, this)?.Y ?? 0);
             if (IsInsideVisual(sourceVisual, TabScrollViewer)
-                || (!isTitleBarPress && !IsInsideVisual(sourceVisual, PaneLayoutPopup.Child as Visual)))
-                PaneLayoutPopup.IsOpen = false;
+                || (!isTitleBarPress && !IsInsideVisual(sourceVisual, popup.Child as Visual)))
+                popup.IsOpen = false;
         }
         ClearTextInputFocusFromPointerSource(e.Source);
     }
@@ -309,17 +584,19 @@ public partial class MainWindow : AppWindow
 
     private void OnWindowKeyDown(object? sender, KeyEventArgs e)
     {
+        MemoryPressureRelief.Current.NotifyUserActivity();
+        RestoreVisibleGraphicsIfNeeded();
         if (IsUpgradeOpen) return;
-        if (e.Key == Key.Escape && (_tabInteraction.IsPointerDown || _verticalTabInteraction.IsPointerDown))
+        if (e.Key == Key.Escape && (_tabInteraction.IsPointerDown || _verticalTabInteraction?.IsPointerDown == true))
         {
             _tabInteraction.Cancel();
-            _verticalTabInteraction.Cancel();
+            _verticalTabInteraction?.Cancel();
             e.Handled = true;
             return;
         }
 
         if (e.Handled || Shortcuts.IsRecording) return;
-        var isGlobalSearchCloseShortcut = GlobalSearchOverlay.IsVisible && Shortcuts.Matches(ShortcutIds.GlobalSearch, e);
+        var isGlobalSearchCloseShortcut = IsGlobalSearchOpen && Shortcuts.Matches(ShortcutIds.GlobalSearch, e);
         if (!isGlobalSearchCloseShortcut && IsInsideTextInput(e.Source as Visual)
             && Services.Impl.ShortcutService.IsTextEditingGesture(e)) return;
         if (_homeFolderTransition != null)
@@ -340,29 +617,29 @@ public partial class MainWindow : AppWindow
             return;
         }
 
-        if (CopilotPanel.IsVisible && IsInsideVisual(e.Source as Visual, CopilotInput))
+        if (IsCopilotOpen && IsInsideVisual(e.Source as Visual, _copilotPanelView!.Input))
         {
             CopilotInputKeyDown(sender, e);
             if (e.Handled) return;
         }
 
-        if (e.Key == Key.Escape && PaneLayoutPopup.IsOpen)
+        if (e.Key == Key.Escape && IsPaneLayoutPopupOpen)
         {
-            PaneLayoutPopup.IsOpen = false;
+            ClosePaneLayoutPopup();
             RequestFileListFocus();
             e.Handled = true;
             return;
         }
 
-        if (e.Key == Key.Escape && SuperPreviewControl.IsVisible)
+        if (e.Key == Key.Escape && IsSuperPreviewOpen)
         {
             e.Handled = true;
-            if (!SuperPreviewControl.TryCloseMindMapSheetPicker())
-                SuperPreviewControl.Close();
+            if (!_superPreviewControl!.TryCloseMindMapSheetPicker())
+                _superPreviewControl.Close();
             return;
         }
 
-        if (GlobalSearchOverlay.IsVisible)
+        if (IsGlobalSearchOpen)
         {
             if (isGlobalSearchCloseShortcut || e.Key == Key.Escape)
             {
@@ -385,7 +662,7 @@ public partial class MainWindow : AppWindow
         // Space opens the in-window super preview for the active pane. The
         // preview owns the rest of the keyboard interaction until it closes,
         // so normal file commands cannot leak through the overlay.
-        if (SuperPreviewControl.IsVisible)
+        if (IsSuperPreviewOpen)
             return;
 
         if (ActiveWorkspace?.HasOpenToolbarPopup == true)
@@ -419,7 +696,7 @@ public partial class MainWindow : AppWindow
             return;
         }
 
-        if (e.Key == Key.Escape && (_taskPanelMotion?.TargetOpen ?? TaskOverlayPanel.IsVisible))
+        if (e.Key == Key.Escape && IsTaskOverlayOpen)
         {
             e.Handled = true;
             _ = SlideTaskPanelAsync(show: false);
@@ -510,8 +787,8 @@ public partial class MainWindow : AppWindow
         {
             if (request != _fileListFocusRequest || _shutdownStarted)
                 return;
-            if (IsModalInteractionBlocked || IsUpgradeOpen || IsMarkdownEditorOpen || SuperPreviewControl.IsVisible
-                || GlobalSearchOverlay.IsVisible || PaneLayoutPopup.IsOpen || _homeFolderTransition != null)
+            if (IsModalInteractionBlocked || IsUpgradeOpen || IsMarkdownEditorOpen || IsSuperPreviewOpen
+                || IsGlobalSearchOpen || IsPaneLayoutPopupOpen || _homeFolderTransition != null)
                 return;
             var list = ActiveWorkspace?.FileListView;
             if (list == null || source != null && !ReferenceEquals(list, source))
@@ -539,8 +816,8 @@ public partial class MainWindow : AppWindow
         if (blocked)
         {
             ActiveWorkspace?.CloseTransientUi(null);
-            PaneLayoutPopup.IsOpen = false;
-            VerticalTabBarControl.ForceCollapseHover();
+            ClosePaneLayoutPopup();
+            _verticalTabBarControl?.ForceCollapseHover();
         }
     }
 
@@ -645,6 +922,7 @@ public partial class MainWindow : AppWindow
         {
             _vm.PropertyChanged -= OnMainWindowViewModelPropertyChanged;
             _vm.VisiblePanes.CollectionChanged -= OnVisiblePanesChanged;
+            _vm.PaneLayoutUpdateCompleted -= SchedulePaneLayoutRebuild;
             DeactivateFileList();
         }
 
@@ -653,6 +931,7 @@ public partial class MainWindow : AppWindow
             _vm = vm;
             vm.PropertyChanged += OnMainWindowViewModelPropertyChanged;
             vm.VisiblePanes.CollectionChanged += OnVisiblePanesChanged;
+            vm.PaneLayoutUpdateCompleted += SchedulePaneLayoutRebuild;
             ActivateFileList(vm.FileList);
             SchedulePaneLayoutRebuild();
         }
@@ -669,22 +948,23 @@ public partial class MainWindow : AppWindow
 
         if (e.PropertyName == nameof(MainWindowViewModel.FileList))
             ActivateFileList(_vm.FileList);
-        else if (e.PropertyName is nameof(MainWindowViewModel.PaneLayout)
-                 or nameof(MainWindowViewModel.PaneCount)
-                 or nameof(MainWindowViewModel.IsMultiPane))
+        else if (e.PropertyName == nameof(MainWindowViewModel.PaneLayout))
             SchedulePaneLayoutRebuild();
         else if (e.PropertyName is nameof(MainWindowViewModel.SelectedTab)
                  or nameof(MainWindowViewModel.ActivePaneSlotIndex))
         {
             if (e.PropertyName == nameof(MainWindowViewModel.SelectedTab))
             {
+                if (_vm.SelectedTab != null)
+                    _vm.SelectedTab.LastActiveUtc = DateTime.UtcNow;
                 MemoryDiagnostics.Operation(DiagnosticAction.TabSelected, DiagnosticId, _vm.SelectedTab?.DiagnosticId ?? 0);
                 var focused = FocusManager?.GetFocusedElement() as Visual;
-                if (!IsInsideTextInput(focused) || !IsInsideVisual(focused, ActiveWorkspace))
+                var targetWorkspace = FindWorkspace(_vm.SelectedTab);
+                if (!IsInsideTextInput(focused)
+                    || (IsInsideVisual(focused, PaneLayoutRoot) && (targetWorkspace == null || !IsInsideVisual(focused, targetWorkspace))))
                     RequestFileListFocus();
             }
             CloseHomeFolderImmediately();
-            TouchSelectedWorkspace();
             _ = ActivateSelectedWorkspaceAsync();
         }
     }
@@ -762,7 +1042,7 @@ public partial class MainWindow : AppWindow
 
     private void OnRequestShowTaskPanel()
     {
-        if (!TaskOverlayPanel.IsVisible)
+        if (!IsTaskOverlayOpen)
             ToggleTaskPanel();
     }
 
@@ -844,6 +1124,8 @@ public partial class MainWindow : AppWindow
 
     private void OnActivated(object? sender, EventArgs e)
     {
+        SetWindowOccluded(false);
+        SyncAllWorkspaceVisibility();
         if (_vm == null) return;
         App.RecordActiveMainWindow(this);
         _dragDropBridge.SetActive(_vm.FileList);
@@ -886,19 +1168,24 @@ public partial class MainWindow : AppWindow
 
     private async Task ShutdownWorkspaceStateAsync()
     {
+        _hibernationTimer.Stop();
+        _hibernationTimer.Tick -= OnHibernationTimerTick;
+        try { _hibernationCts.Cancel(); } catch { }
+        _hibernation.Dispose();
         if (_vm != null)
         {
             _vm.PropertyChanged -= OnMainWindowViewModelPropertyChanged;
             _vm.VisiblePanes.CollectionChanged -= OnVisiblePanesChanged;
+            _vm.PaneLayoutUpdateCompleted -= SchedulePaneLayoutRebuild;
         }
 
         try
         {
-            foreach (var tab in _workspaceViews.Keys.ToArray())
+            foreach (var workspace in _paneSlots.ToArray())
             {
                 try
                 {
-                    await DetachWorkspaceAsync(tab, "window-closing");
+                    await DetachWorkspaceSlotAsync(workspace, "window-closing");
                 }
                 catch (Exception ex)
                 {
@@ -907,6 +1194,12 @@ public partial class MainWindow : AppWindow
             }
 
             await Task.WhenAll(_workspaceDetachTasks.Values.ToArray());
+
+            Task[] deferredDisposals;
+            lock (_deferredWorkspaceDisposalTasks)
+                deferredDisposals = _deferredWorkspaceDisposalTasks.ToArray();
+            if (deferredDisposals.Length > 0)
+                await Task.WhenAll(deferredDisposals);
 
             try
             {
@@ -932,6 +1225,11 @@ public partial class MainWindow : AppWindow
 
     private void OnClosed(object? sender, EventArgs e)
     {
+        _occlusionObserver?.Dispose();
+        _occlusionObserver = null;
+        SetWindowOccluded(false);
+        try { _hibernationCts.Cancel(); } catch { }
+        _hibernationCts.Dispose();
         App.Services.GetRequiredService<ISettingsService>().SettingChanged -= OnCopilotSettingChanged;
         _copilot?.Dispose();
         _copilot = null;
@@ -953,12 +1251,38 @@ public partial class MainWindow : AppWindow
         CloseGlobalSearchPreview();
         _globalSearchPreview?.ReleaseDiagnosticLifetime();
         _globalSearchPreview = null;
-        GlobalSearchPreviewHost.Content = null;
+        if (_globalSearchView != null)
+        {
+            _globalSearchView.PreviewHost.Content = null;
+            GlobalSearchHost.Content = null;
+            _globalSearchView = null;
+        }
+        if (_copilotPanelView != null)
+        {
+            CopilotPanelHost.Content = null;
+            _copilotPanelView = null;
+        }
+        if (_taskOverlayView != null)
+        {
+            TaskOverlayHost.Content = null;
+            _taskOverlayView = null;
+        }
+        if (_paneLayoutPopupView != null)
+        {
+            _paneLayoutPopupView.PopupControl.IsOpen = false;
+            PaneLayoutPopupHost.Content = null;
+            _paneLayoutPopupView = null;
+        }
         DisposeMarkdownEditor();
-        SuperPreviewControl.Close();
-        SuperPreviewControl.RequestClose -= OnSuperPreviewClosed;
-        ClearSuperPreviewContext();
-        SuperPreviewControl.ReleaseDiagnosticLifetime();
+        if (_superPreviewControl != null)
+        {
+            _superPreviewControl.Close();
+            _superPreviewControl.RequestClose -= OnSuperPreviewClosed;
+            ClearSuperPreviewContext();
+            _superPreviewControl.ReleaseDiagnosticLifetime();
+            SuperPreviewHost.Content = null;
+            _superPreviewControl = null;
+        }
         _taskManager.TasksChanged -= OnTasksChanged;
         if (_taskLocalization != null)
         {
@@ -979,22 +1303,23 @@ public partial class MainWindow : AppWindow
 
     private async Task OpenSuperPreviewAsync(FileSystemEntry entry)
     {
-        if (IsMarkdownEditorOpen || SuperPreviewControl.IsVisible)
+        if (IsMarkdownEditorOpen || IsSuperPreviewOpen)
             return;
 
+        var preview = EnsureSuperPreview();
         var fileList = _vm?.FileList;
         if (fileList != null)
         {
-            SuperPreviewControl.PasswordPrompt = fileList.RequestArchivePasswordAsync;
-            SuperPreviewControl.ExtractToNamedFolder = fileList.ExtractToNamedFolder;
-            SuperPreviewControl.AttachFileListContext(fileList);
+            preview.PasswordPrompt = fileList.RequestArchivePasswordAsync;
+            preview.ExtractToNamedFolder = fileList.ExtractToNamedFolder;
+            preview.AttachFileListContext(fileList);
         }
-        await SuperPreviewControl.OpenAsync(entry, fileList?.GetSelectableEntries());
+        await preview.OpenAsync(entry, fileList?.GetSelectableEntries());
     }
 
     private void OnSuperPreviewClosed(object? sender, EventArgs e)
     {
-        if (SuperPreviewControl.IsVisible)
+        if (IsSuperPreviewOpen)
             return;
         ClearSuperPreviewContext();
         RequestFileListFocus();
@@ -1002,9 +1327,11 @@ public partial class MainWindow : AppWindow
 
     private void ClearSuperPreviewContext()
     {
-        SuperPreviewControl.PasswordPrompt = null;
-        SuperPreviewControl.ExtractToNamedFolder = null;
-        SuperPreviewControl.AttachFileListContext(null);
+        if (_superPreviewControl == null)
+            return;
+        _superPreviewControl.PasswordPrompt = null;
+        _superPreviewControl.ExtractToNamedFolder = null;
+        _superPreviewControl.AttachFileListContext(null);
     }
 
     private void QueuePendingDialogs(FileListViewModel vm)
@@ -1089,7 +1416,7 @@ public partial class MainWindow : AppWindow
         if (_shutdownStarted) return;
         var tasks = _taskManager.PanelTasks.ToList();
         UpdateTaskButton(tasks);
-        if (TaskOverlayPanel.IsVisible && !_isTaskPanelAnimating)
+        if (IsTaskOverlayOpen && !_isTaskPanelAnimating)
             RebuildTaskPanelItems(tasks);
     }
 
@@ -1103,7 +1430,7 @@ public partial class MainWindow : AppWindow
             && active.StatusTaskButton.IsVisible)
             return active;
 
-        foreach (var workspace in _workspaceViews.Values)
+        foreach (var workspace in _paneSlots)
         {
             if (workspace.IsVisible && !workspace.IsDetaching && workspace.StatusTaskButton.IsVisible)
                 return workspace;
@@ -1121,7 +1448,7 @@ public partial class MainWindow : AppWindow
         ExplorerWorkspaceView? best = null;
         var bestBottom = -1;
         var bestRight = -1;
-        foreach (var workspace in _workspaceViews.Values)
+        foreach (var workspace in _paneSlots)
         {
             if (!workspace.IsVisible || workspace.IsDetaching) continue;
             if (workspace.Tab?.FileList.IsSettingsPage == true) continue;
@@ -1207,8 +1534,8 @@ public partial class MainWindow : AppWindow
     private void UpdateTaskButton(IReadOnlyList<BackgroundTaskInfo>? tasks = null)
     {
         var panelTasks = tasks ?? _taskManager.PanelTasks;
-        var visibleWorkspaces = new List<ExplorerWorkspaceView>(_workspaceViews.Count);
-        foreach (var workspace in _workspaceViews.Values)
+        var visibleWorkspaces = new List<ExplorerWorkspaceView>(_paneSlots.Count);
+        foreach (var workspace in _paneSlots)
         {
             if (workspace.IsVisible && !workspace.IsDetaching)
                 visibleWorkspaces.Add(workspace);
@@ -1228,7 +1555,7 @@ public partial class MainWindow : AppWindow
             list.Add(task);
         }
 
-        var panelOpen = _taskPanelMotion?.TargetOpen ?? TaskOverlayPanel.IsVisible;
+        var panelOpen = IsTaskOverlayOpen;
         if (_taskPanelAnchorWorkspace != null
             && (!visibleWorkspaces.Contains(_taskPanelAnchorWorkspace) || !grouped.ContainsKey(_taskPanelAnchorWorkspace)))
         {
@@ -1242,7 +1569,7 @@ public partial class MainWindow : AppWindow
                 ? ActiveWorkspace
                 : grouped.Keys.FirstOrDefault());
 
-        foreach (var workspace in _workspaceViews.Values)
+        foreach (var workspace in _paneSlots)
         {
             if (grouped.TryGetValue(workspace, out var paneTasks))
             {
@@ -1272,7 +1599,7 @@ public partial class MainWindow : AppWindow
 
     private void ToggleTaskPanel(ExplorerWorkspaceView? sourceWorkspace = null)
     {
-        var isOpen = _taskPanelMotion?.TargetOpen ?? TaskOverlayPanel.IsVisible;
+        var isOpen = IsTaskOverlayOpen;
         if (isOpen && sourceWorkspace != null && _taskPanelAnchorWorkspace != null
             && !ReferenceEquals(sourceWorkspace, _taskPanelAnchorWorkspace))
         {
@@ -1290,13 +1617,16 @@ public partial class MainWindow : AppWindow
 
     private void CloseTaskPanel(object? sender, RoutedEventArgs e)
     {
-        if (!(_taskPanelMotion?.TargetOpen ?? TaskOverlayPanel.IsVisible)) return;
+        if (!IsTaskOverlayOpen) return;
         _ = SlideTaskPanelAsync(show: false);
     }
 
     private async Task SlideTaskPanelAsync(bool show)
     {
-        if (_shutdownStarted || _taskPanelMotion == null) return;
+        if (_shutdownStarted) return;
+        if (!show && _taskPanelMotion == null) return;
+        if (show) EnsureTaskOverlayPanel();
+        if (_taskPanelMotion == null) return;
         _isTaskPanelAnimating = true;
         try
         {
@@ -1314,7 +1644,7 @@ public partial class MainWindow : AppWindow
             if (!_isTaskPanelAnimating && !_shutdownStarted)
             {
                 UpdateTaskButton();
-                if (TaskOverlayPanel.IsVisible)
+                if (IsTaskOverlayOpen)
                     RebuildTaskPanelItems(_taskManager.PanelTasks);
             }
         }
@@ -1334,7 +1664,7 @@ public partial class MainWindow : AppWindow
             _fileTaskPresenter = new FileTaskPanelPresenter(_taskManager, _taskHistory, async path =>
             {
                 if (_vm == null) return;
-                if (TaskOverlayPanel.IsVisible) await SlideTaskPanelAsync(show: false);
+                if (IsTaskOverlayOpen) await SlideTaskPanelAsync(show: false);
                 await _vm.FileList.RevealFileAsync(new FileSystemEntry
                 {
                     FullPath = path, Name = Path.GetFileName(path), IsDirectory = Directory.Exists(path)
@@ -1347,16 +1677,19 @@ public partial class MainWindow : AppWindow
 
     private void UpdateTaskPanelWidth()
     {
-        TaskOverlayPanel.Width = Math.Min(TaskPanelMaxWidth, Math.Max(280, Bounds.Width - 32));
+        if (_taskOverlayView is not { } view) return;
+        view.OverlayPanel.Width = Math.Min(TaskPanelMaxWidth, Math.Max(280, Bounds.Width - 32));
         UpdateTaskPanelPlacement();
     }
 
     private void UpdateTaskPanelPlacement()
     {
+        if (_taskOverlayView is not { } view) return;
+        var panel = view.OverlayPanel;
         var defaultMargin = new Thickness(0, 0, 6, 34);
         if (_vm?.IsMultiPane != true)
         {
-            TaskOverlayPanel.Margin = defaultMargin;
+            panel.Margin = defaultMargin;
             return;
         }
 
@@ -1364,10 +1697,10 @@ public partial class MainWindow : AppWindow
             && preferred.StatusTaskButton.IsVisible
             ? preferred
             : ResolveTaskHostWorkspace();
-        if (anchor == null || TaskOverlayPanel.Parent is not Control container
-            || container.Bounds.Width <= 0 || container.Bounds.Height <= 0)
+        Control container = MainShellGrid;
+        if (anchor == null || container.Bounds.Width <= 0 || container.Bounds.Height <= 0)
         {
-            TaskOverlayPanel.Margin = defaultMargin;
+            panel.Margin = defaultMargin;
             return;
         }
 
@@ -1379,16 +1712,16 @@ public partial class MainWindow : AppWindow
             : new Point(anchorControl.Bounds.Width, 0);
         if (anchorControl.TranslatePoint(anchorPoint, container) is not { } position)
         {
-            TaskOverlayPanel.Margin = defaultMargin;
+            panel.Margin = defaultMargin;
             return;
         }
 
-        var panelWidth = double.IsNaN(TaskOverlayPanel.Width) ? TaskPanelMaxWidth : TaskOverlayPanel.Width;
+        var panelWidth = double.IsNaN(panel.Width) ? TaskPanelMaxWidth : panel.Width;
         var maxRight = Math.Max(6, container.Bounds.Width - panelWidth - 6);
         var right = Math.Clamp(container.Bounds.Width - position.X - 10, 6, maxRight);
         var maxBottom = Math.Max(34, container.Bounds.Height - 120);
         var bottom = Math.Clamp(container.Bounds.Height - position.Y - 4, 34, maxBottom);
-        TaskOverlayPanel.Margin = new Thickness(0, 0, right, bottom);
+        panel.Margin = new Thickness(0, 0, right, bottom);
     }
 
     private void ClearAllPanelTasks(object? sender, RoutedEventArgs e)
@@ -1404,7 +1737,7 @@ public partial class MainWindow : AppWindow
 
     private void OnTabFileDragOver(object? sender, DragEventArgs e)
         => FileTabDragNavigation.DragOver(TabList, e,
-            !IsModalInteractionBlocked && !_shutdownStarted && !GlobalSearchOverlay.IsVisible);
+            !IsModalInteractionBlocked && !_shutdownStarted && !IsGlobalSearchOpen);
 
     private void OnTabFileDrop(object? sender, DragEventArgs e)
         => FileTabDragNavigation.Drop(e);
@@ -1422,7 +1755,7 @@ public partial class MainWindow : AppWindow
             return null;
 
         _tabInteraction.Cancel();
-        _verticalTabInteraction.Cancel();
+        _verticalTabInteraction?.Cancel();
         var sourcePath = directoryPath ?? _vm.FileList.CurrentPath;
         var navigate = directoryPath != null || (!string.IsNullOrWhiteSpace(sourcePath)
             && Path.IsPathFullyQualified(sourcePath) && await Task.Run(() => Directory.Exists(sourcePath)));
@@ -1503,18 +1836,24 @@ public partial class MainWindow : AppWindow
             return;
 
         StopRestoringFolderTab(tab);
+        _hibernation.DiscardTab(tab);
+        var closedPath = tab.FileList.CurrentPath;
         _tabInteraction.Cancel();
-        _verticalTabInteraction.Cancel();
-        var activeTabList = _isVerticalTabsEnabled ? VerticalTabBarControl.TabList : TabList;
+        _verticalTabInteraction?.Cancel();
+        var activeTabList = _isVerticalTabsEnabled && _verticalTabBarControl != null ? _verticalTabBarControl.TabList : TabList;
         var header = activeTabList.ContainerFromItem(tab);
         var releaseHeader = Platforms.MacOS.MacAutomationLifetime.Capture(header, tab);
-        var release = DetachWorkspaceAsync(tab, "tab-close");
+        tab.FileList.StopDirectoryWork();
         if (_vm.RemoveTab(tab) != true)
             return;
         if (header is ContentControl content) content.Content = null;
         if (header != null) header.DataContext = null;
         releaseHeader?.Invoke();
-        await release;
+
+        // If any slot is still bound to the closed tab (e.g. layout rebuild suppressed), detach it.
+        if (FindWorkspace(tab) is { } residualSlot)
+            await DetachWorkspaceSlotAsync(residualSlot, "tab-close");
+        await _livePreviewCoordinator.DeactivateIfIdentityAsync(tab);
         await Task.WhenAll(_workspaceDetachTasks.Where(pair => ReferenceEquals(pair.Key.Tab, tab))
             .Select(pair => pair.Value).ToArray());
 
@@ -1522,8 +1861,28 @@ public partial class MainWindow : AppWindow
         tab.FileList.Dispose();
         if (_tabScopes.Remove(tab, out var scope))
             scope?.Dispose();
+        ReleaseUnusedWorkspacePages();
+        EvictClosedTabDirectoryCache(closedPath);
+        MemoryPressureRelief.Current.NotifyTabClosed(closedTabs: 1, reclaimedSlots: 0);
         await Dispatcher.UIThread.InvokeAsync(Platforms.MacOS.MacAutomationLifetime.ReleaseDetached,
             DispatcherPriority.Background);
+    }
+
+    private void EvictClosedTabDirectoryCache(string? closedPath)
+    {
+        if (_vm == null || string.IsNullOrWhiteSpace(closedPath) || !Path.IsPathFullyQualified(closedPath))
+            return;
+        var normalized = NormalizeWorkspacePath(closedPath);
+        var prefix = normalized == "/" ? "/" : normalized + "/";
+        foreach (var remaining in _vm.Tabs)
+        {
+            var remainingPath = NormalizeWorkspacePath(remaining.FileList.CurrentPath);
+            if (string.Equals(remainingPath, normalized, StringComparison.Ordinal)
+                || remainingPath.StartsWith(prefix, StringComparison.Ordinal))
+                return;
+        }
+        foreach (var workspace in _paneSlots)
+            workspace.EvictDirectoryCache(closedPath);
     }
 
     private void TogglePaneLayoutPopup(object? sender, RoutedEventArgs e)
@@ -1535,18 +1894,19 @@ public partial class MainWindow : AppWindow
     private void TogglePaneLayoutPopupForControl(Control target)
     {
         _tabContextMenu?.Close();
-        PaneLayoutPopup.PlacementTarget = target;
-        PaneLayoutPopup.Placement = ReferenceEquals(target, VerticalTabBarControl.PaneLayoutButton)
+        var popup = EnsurePaneLayoutPopup();
+        popup.PlacementTarget = target;
+        popup.Placement = _verticalTabBarControl != null && ReferenceEquals(target, _verticalTabBarControl.PaneLayoutButton)
             ? PlacementMode.RightEdgeAlignedBottom
             : PlacementMode.BottomEdgeAlignedRight;
-        PaneLayoutPopup.IsOpen = !PaneLayoutPopup.IsOpen;
-        if (PaneLayoutPopup.IsOpen)
+        popup.IsOpen = !popup.IsOpen;
+        if (popup.IsOpen)
             Dispatcher.UIThread.Post(UpdatePaneLayoutPickerSelection);
     }
 
     private void UpdatePaneLayoutPickerSelection()
     {
-        if (_vm == null || PaneLayoutPopup.Child is not Control popupContent)
+        if (_vm == null || _paneLayoutPopup?.Child is not Control popupContent)
             return;
 
         foreach (var button in popupContent.GetVisualDescendants().OfType<Button>()
@@ -1563,7 +1923,7 @@ public partial class MainWindow : AppWindow
 
     private async void ChoosePaneLayout(object? sender, RoutedEventArgs e)
     {
-        PaneLayoutPopup.IsOpen = false;
+        ClosePaneLayoutPopup();
         if (sender is not Button { Tag: string value }
             || !Enum.TryParse<PaneLayout>(value, out var layout))
             return;
@@ -1627,7 +1987,7 @@ public partial class MainWindow : AppWindow
 
     private void SchedulePaneLayoutRebuild()
     {
-        if (_shutdownStarted) return;
+        if (_shutdownStarted || _vm?.IsUpdatingPaneLayout == true) return;
         Interlocked.Increment(ref _paneLayoutGeneration);
         RebuildPaneLayout();
     }
@@ -1635,61 +1995,119 @@ public partial class MainWindow : AppWindow
     private void RebuildPaneLayout()
     {
         if (_vm == null || _shutdownStarted) return;
-        var visible = _vm.VisiblePanes.Take(_vm.PaneCount).ToArray();
-        var visibleSet = visible.ToHashSet();
-        foreach (var (tab, workspace) in _workspaceViews)
-        {
-            if (!visibleSet.Contains(tab))
-            {
-                if (workspace.IsVisible)
-                {
-                    workspace.FileListView.SaveTabViewState(tab);
-                    workspace.DeactivateTransientUi();
-                    workspace.IsVisible = false;
-                    tab.FileList.SetWorkspaceVisible(false);
-                }
-                // Hidden cached children still belong to Grid. Clear old placements before
-                // shrinking its definitions so its cell cache cannot reference removed slots.
-                Grid.SetRow(workspace, 0);
-                Grid.SetColumn(workspace, 0);
-                Grid.SetRowSpan(workspace, 1);
-                Grid.SetColumnSpan(workspace, 1);
-            }
-        }
-
+        PaneLayoutRebuildCount++;
         var definition = MainWindowViewModel.GetPaneLayoutDefinition(_vm.PaneLayout);
+        var visible = _vm.VisiblePanes.Take(Math.Min(_vm.PaneCount, definition.Slots.Count)).ToArray();
         var layoutChanged = PaneLayoutRoot.RenderedLayout != _vm.PaneLayout;
         Dictionary<ExplorerTabViewModel, Rect>? previousPaneRects = null;
         if (layoutChanged && ViewMotion.ShouldAnimate(PaneLayoutRoot))
         {
-            foreach (var (tab, workspace) in _workspaceViews)
+            foreach (var workspace in _paneSlots)
             {
-                if (!workspace.IsVisible || workspace.Bounds.Width <= 1 || workspace.Bounds.Height <= 1) continue;
+                if (!workspace.IsVisible || workspace.Tab is not { } currentTab
+                    || workspace.Bounds.Width <= 1 || workspace.Bounds.Height <= 1) continue;
                 var origin = workspace.TranslatePoint(default, PaneLayoutRoot);
                 if (origin.HasValue)
                 {
                     previousPaneRects ??= new Dictionary<ExplorerTabViewModel, Rect>();
-                    previousPaneRects[tab] = new Rect(origin.Value, workspace.Bounds.Size);
+                    previousPaneRects[currentTab] = new Rect(origin.Value, workspace.Bounds.Size);
                 }
             }
         }
+
+        // Preserve slot affinity for tabs that remain visible across layout or split transitions.
+        var assigned = new ExplorerWorkspaceView?[visible.Length];
+        var reusable = new List<ExplorerWorkspaceView>();
+        foreach (var workspace in _paneSlots)
+        {
+            var matchedIndex = -1;
+            if (workspace.Tab is { } currentTab)
+            {
+                for (var i = 0; i < visible.Length; i++)
+                {
+                    if (assigned[i] == null && ReferenceEquals(visible[i], currentTab))
+                    {
+                        matchedIndex = i;
+                        break;
+                    }
+                }
+            }
+
+            if (matchedIndex >= 0)
+            {
+                assigned[matchedIndex] = workspace;
+                continue;
+            }
+
+            if (workspace.Tab is { } leavingTab)
+            {
+                leavingTab.LastActiveUtc = DateTime.UtcNow;
+                if (workspace.IsVisible && !leavingTab.IsHibernated && !leavingTab.FileList.IsWakingFromHibernation)
+                    workspace.FileListView.SaveTabViewState(leavingTab);
+                workspace.DeactivateTransientUi();
+                workspace.FileListView.SetWorkspaceVisible(false);
+                leavingTab.FileList.SetWorkspaceVisible(false);
+            }
+            reusable.Add(workspace);
+        }
+
+        var needed = 0;
+        for (var i = 0; i < assigned.Length; i++)
+            if (assigned[i] == null) needed++;
+
+        // Immediately dispose surplus slots when shrinking from split view to fewer panes.
+        var shrunkSlots = 0;
+        while (reusable.Count > needed)
+        {
+            var surplus = reusable[^1];
+            reusable.RemoveAt(reusable.Count - 1);
+            _ = DetachWorkspaceSlotAsync(surplus, "pane-shrink", PaneShrinkPreviewTimeoutMs);
+            shrunkSlots++;
+        }
+        if (shrunkSlots > 0)
+            MemoryPressureRelief.Current.NotifyTabClosed(closedTabs: 0, reclaimedSlots: shrunkSlots);
+
+        // Reset Grid placements on remaining slots before shrinking column/row definitions.
+        foreach (var workspace in _paneSlots)
+        {
+            Grid.SetRow(workspace, 0);
+            Grid.SetColumn(workspace, 0);
+            Grid.SetRowSpan(workspace, 1);
+            Grid.SetColumnSpan(workspace, 1);
+        }
+
         PaneLayoutHost.Classes.Set("split", _vm.IsMultiPane);
         PaneLayoutRoot.ApplyLayout(_vm.PaneLayout, definition, _vm.SelectedTab?.Group);
 
-        for (var index = 0; index < Math.Min(visible.Length, definition.Slots.Count); index++)
+        var reboundAny = false;
+        for (var index = 0; index < visible.Length; index++)
         {
             var tab = visible[index];
-            if (!_workspaceViews.TryGetValue(tab, out var workspace))
+            var workspace = assigned[index];
+            var wasSameTabVisible = workspace is { IsVisible: true };
+
+            if (workspace == null)
             {
-                workspace = new ExplorerWorkspaceView(App.Services.GetRequiredService<ISettingsService>())
-                    { DataContext = tab, IsVisible = false };
-                workspace.WorkspaceActivated += OnWorkspaceActivated;
-                workspace.TaskPanelRequested += OnWorkspaceTaskPanelRequested;
-                _workspaceViews.Add(tab, workspace);
-                _workspaceRecency.AddLast(tab);
-                PaneLayoutRoot.Children.Add(workspace);
+                if (reusable.Count > 0)
+                {
+                    workspace = reusable[0];
+                    reusable.RemoveAt(0);
+                    var releaseNative = Platforms.MacOS.MacAutomationLifetime.Capture(workspace);
+                    workspace.DataContext = tab;
+                    releaseNative?.Invoke();
+                    reboundAny = true;
+                }
+                else
+                {
+                    workspace = new ExplorerWorkspaceView(App.Services.GetRequiredService<ISettingsService>())
+                        { DataContext = tab, IsVisible = false };
+                    workspace.WorkspaceActivated += OnWorkspaceActivated;
+                    workspace.TaskPanelRequested += OnWorkspaceTaskPanelRequested;
+                    _paneSlots.Add(workspace);
+                    PaneLayoutRoot.Children.Add(workspace);
+                }
             }
-            var wasVisible = workspace.IsVisible;
+
             var slot = definition.Slots[index];
             workspace.ForceCompact = _vm.IsMultiPane;
             workspace.Classes.Set("flush-bottom", !_vm.IsMultiPane);
@@ -1698,21 +2116,34 @@ public partial class MainWindow : AppWindow
             Grid.SetRowSpan(workspace, slot.RowSpan);
             Grid.SetColumnSpan(workspace, slot.ColumnSpan);
             workspace.IsVisible = true;
-            tab.FileList.SetWorkspaceVisible(true);
-            if (!wasVisible) workspace.FileListView.RestoreTabViewState(tab);
+            workspace.SetWindowVisible(IsWorkspaceContentVisible());
+            workspace.SyncWorkspaceVisibility();
+            tab.LastActiveUtc = DateTime.UtcNow;
+            if (tab.IsHibernated)
+                _ = WakeHibernatedTabAsync(tab);
+            else
+            {
+                if (!string.IsNullOrEmpty(tab.HibernationSnapshotPath))
+                    _hibernation.DiscardTab(tab);
+                if (!wasSameTabVisible)
+                    workspace.FileListView.RestoreTabViewState(tab);
+            }
         }
+
+        if (reboundAny)
+            Dispatcher.UIThread.Post(Platforms.MacOS.MacAutomationLifetime.ReleaseDetached, DispatcherPriority.Background);
 
         if (previousPaneRects is { Count: > 0 })
         {
             var capturedRects = previousPaneRects;
             var expectedGeneration = Volatile.Read(ref _paneLayoutGeneration);
-            var animatingTabs = visible.Take(definition.Slots.Count).ToArray();
+            var animatingTabs = visible.ToArray();
             Dispatcher.UIThread.Post(() =>
             {
                 if (_shutdownStarted || expectedGeneration != Volatile.Read(ref _paneLayoutGeneration)) return;
                 foreach (var tab in animatingTabs)
                 {
-                    if (!_workspaceViews.TryGetValue(tab, out var workspace) || !workspace.IsVisible) continue;
+                    if (FindWorkspace(tab) is not { IsVisible: true } workspace) continue;
                     var origin = workspace.TranslatePoint(default, PaneLayoutRoot);
                     if (capturedRects.TryGetValue(tab, out var fromRect) && origin.HasValue)
                         ViewMotion.AnimateFromRect(workspace, fromRect, new Rect(origin.Value, workspace.Bounds.Size), 220);
@@ -1722,20 +2153,57 @@ public partial class MainWindow : AppWindow
             }, DispatcherPriority.Render);
         }
 
-        TouchSelectedWorkspace();
         UpdateTaskButton();
-        foreach (var tab in _workspaceRecency.Where(tab => !visibleSet.Contains(tab))
-                     .Skip(BackgroundWorkspaceLimit).ToArray())
-            _ = DetachWorkspaceAsync(tab, "cache-eviction");
-
         _ = ActivateSelectedWorkspaceAsync();
     }
 
-    private void TouchSelectedWorkspace()
+    private async void OnHibernationTimerTick(object? sender, EventArgs e)
     {
-        if (_vm?.SelectedTab is not { } tab || !_workspaceViews.ContainsKey(tab)) return;
-        _workspaceRecency.Remove(tab);
-        _workspaceRecency.AddFirst(tab);
+        if (_shutdownStarted || _vm == null || _vm.Tabs.Count <= _vm.PaneCount + TabHibernationCoordinator.DefaultHotBackgroundTabLimit)
+            return;
+        try
+        {
+            await _hibernation.SweepAsync(_vm.Tabs, _vm.VisiblePanes, cancellationToken: _hibernationCts.Token);
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Tab hibernation sweep failed: {ex}");
+        }
+    }
+
+    private async Task WakeHibernatedTabAsync(ExplorerTabViewModel tab)
+    {
+        if (_shutdownStarted || _vm?.Tabs.Contains(tab) != true) return;
+        try
+        {
+            await _hibernation.WakeTabAsync(tab, restored =>
+            {
+                if (!_shutdownStarted && FindWorkspace(restored) is { IsVisible: true } workspace)
+                    workspace.FileListView.RestoreTabViewState(restored);
+            });
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Failed to wake hibernated tab: {ex}");
+        }
+    }
+
+    private void ReleaseUnusedWorkspacePages()
+    {
+        if (_vm == null || _paneSlots.Count == 0) return;
+        bool keepHome = false, keepAi = false, keepNetwork = false, keepDisk = false, keepGit = false, keepSettings = false;
+        foreach (var openTab in _vm.Tabs)
+        {
+            var fl = openTab.FileList;
+            if (fl.IsHomePage) keepHome = true;
+            if (fl.IsAiTextSearchPage) keepAi = true;
+            if (fl.IsNetworkPage) keepNetwork = true;
+            if (fl.IsDiskManagementPage) keepDisk = true;
+            if (fl.IsGitWorkspacePage) keepGit = true;
+            if (fl.IsSettingsPage) keepSettings = true;
+        }
+        foreach (var workspace in _paneSlots)
+            workspace.ReleaseUnusedPages(keepHome, keepAi, keepNetwork, keepDisk, keepGit, keepSettings);
     }
 
     private async Task ActivateSelectedWorkspaceAsync()
@@ -1745,12 +2213,10 @@ public partial class MainWindow : AppWindow
         await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
         if (_shutdownStarted || generation != Volatile.Read(ref _paneLayoutGeneration)
             || _vm?.SelectedTab == null
-            || !_workspaceViews.TryGetValue(_vm.SelectedTab, out var workspace)
-            || !workspace.IsVisible || workspace.IsDetaching)
+            || FindWorkspace(_vm.SelectedTab) is not { IsVisible: true, IsDetaching: false } workspace)
             return;
 
-        TouchSelectedWorkspace();
-        foreach (var inactive in _workspaceViews.Values.Where(candidate => !ReferenceEquals(candidate, workspace)))
+        foreach (var inactive in _paneSlots.Where(candidate => !ReferenceEquals(candidate, workspace)))
             inactive.DeactivateTransientUi();
 
         _dragDropBridge.SetActive(_vm.FileList);
@@ -1764,33 +2230,81 @@ public partial class MainWindow : AppWindow
         }
     }
 
-    private Task DetachWorkspaceAsync(ExplorerTabViewModel tab, string reason)
+    private Task DetachWorkspaceSlotAsync(ExplorerWorkspaceView workspace, string reason, int? previewReleaseTimeoutMs = null)
     {
-        if (!_workspaceViews.Remove(tab, out var workspace))
+        if (!_paneSlots.Remove(workspace))
             return Task.CompletedTask;
 
         var releaseNative = Platforms.MacOS.MacAutomationLifetime.Capture(workspace);
-        _workspaceRecency.Remove(tab);
-        if (workspace.IsVisible) workspace.FileListView.SaveTabViewState(tab);
+        if (workspace.Tab is { } tab)
+        {
+            if (workspace.IsVisible) workspace.FileListView.SaveTabViewState(tab);
+            tab.FileList.SetWorkspaceVisible(false);
+        }
         workspace.MarkDetaching();
         workspace.IsVisible = false;
+        workspace.FileListView.SetWorkspaceVisible(false);
         PaneLayoutRoot.Children.Remove(workspace);
         releaseNative?.Invoke();
         workspace.WorkspaceActivated -= OnWorkspaceActivated;
         workspace.TaskPanelRequested -= OnWorkspaceTaskPanelRequested;
         if (ReferenceEquals(_taskPanelAnchorWorkspace, workspace))
             _taskPanelAnchorWorkspace = null;
-        var task = DetachWorkspaceCoreAsync(workspace, reason);
+        var task = DetachWorkspaceCoreAsync(workspace, reason, previewReleaseTimeoutMs);
         _workspaceDetachTasks.Add(workspace, task);
         _ = RemoveDetachTaskWhenCompleteAsync(workspace, task);
         return task;
     }
 
-    private async Task DetachWorkspaceCoreAsync(ExplorerWorkspaceView workspace, string reason)
+    private Task DetachWorkspaceCoreAsync(ExplorerWorkspaceView workspace, string reason, int? previewReleaseTimeoutMs)
+        => DetachWorkspaceWithTimeoutAsync(
+            () => _livePreviewCoordinator.DeactivateAndReleaseAsync(workspace),
+            () =>
+            {
+                workspace.DataContext = null;
+                workspace.Dispose();
+            },
+            previewReleaseTimeoutMs,
+            reason,
+            TrackDeferredWorkspaceDisposal);
+
+    internal static async Task DetachWorkspaceWithTimeoutAsync(
+        Func<Task> releaseAction,
+        Action disposeOnUi,
+        int? previewReleaseTimeoutMs,
+        string reason,
+        Action<Task>? onDeferredDisposal = null)
     {
+        Task releaseTask;
         try
         {
-            await _livePreviewCoordinator.DeactivateAndReleaseAsync(workspace);
+            releaseTask = releaseAction();
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Failed to start releasing workspace preview during {reason}: {ex}");
+            disposeOnUi();
+            return;
+        }
+
+        if (previewReleaseTimeoutMs is int timeoutMs && timeoutMs > 0)
+        {
+            using var timeoutCts = new CancellationTokenSource();
+            var delayTask = Task.Delay(timeoutMs, timeoutCts.Token);
+            var completed = await Task.WhenAny(releaseTask, delayTask);
+            if (!ReferenceEquals(completed, releaseTask))
+            {
+                Debug.WriteLine($"Timed out waiting {timeoutMs}ms to release workspace preview during {reason}.");
+                var deferred = ObserveAndDisposeAfterReleaseAsync(releaseTask, disposeOnUi, reason);
+                onDeferredDisposal?.Invoke(deferred);
+                return;
+            }
+            timeoutCts.Cancel();
+        }
+
+        try
+        {
+            await releaseTask;
         }
         catch (Exception ex)
         {
@@ -1798,8 +2312,51 @@ public partial class MainWindow : AppWindow
         }
         finally
         {
-            workspace.DataContext = null;
-            workspace.Dispose();
+            disposeOnUi();
+        }
+    }
+
+    private static async Task ObserveAndDisposeAfterReleaseAsync(Task releaseTask, Action disposeOnUi, string reason)
+    {
+        try
+        {
+            await releaseTask;
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Failed to release workspace preview after timeout during {reason}: {ex}");
+        }
+        finally
+        {
+            try
+            {
+                if (Dispatcher.UIThread.CheckAccess() || Application.Current == null)
+                    disposeOnUi();
+                else
+                    await Dispatcher.UIThread.InvokeAsync(disposeOnUi);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Failed to dispose workspace after timeout during {reason}: {ex}");
+            }
+        }
+    }
+
+    private void TrackDeferredWorkspaceDisposal(Task task)
+    {
+        lock (_deferredWorkspaceDisposalTasks)
+            _deferredWorkspaceDisposalTasks.Add(task);
+        _ = RemoveDeferredDisposalWhenCompleteAsync(task);
+    }
+
+    private async Task RemoveDeferredDisposalWhenCompleteAsync(Task task)
+    {
+        try { await task; }
+        finally
+        {
+            lock (_deferredWorkspaceDisposalTasks)
+                _deferredWorkspaceDisposalTasks.Remove(task);
         }
     }
 
@@ -1833,8 +2390,8 @@ public partial class MainWindow : AppWindow
     {
         if (_vm == null) return;
         _vm.RefreshSplitAccess();
-        if (!FeatureAccess.CanUse(PremiumFeature.GlobalSearch) && GlobalSearchOverlay.IsVisible) CloseGlobalSearch();
-        if (!FeatureAccess.CanUse(PremiumFeature.Copilot) && !_copilotBusy) CopilotPanel.IsVisible = false;
+        if (!FeatureAccess.CanUse(PremiumFeature.GlobalSearch) && IsGlobalSearchOpen) CloseGlobalSearch();
+        if (!FeatureAccess.CanUse(PremiumFeature.Copilot) && !_copilotBusy && _copilotPanelView != null) _copilotPanelView.Panel.IsVisible = false;
         foreach (var tab in _vm.Tabs)
         {
             if (FeatureAccess.ForPath(tab.FileList.CurrentPath) is var feature && !FeatureAccess.CanUse(feature))
@@ -1881,13 +2438,21 @@ public partial class MainWindow : AppWindow
         GlobalSearchResultCount.Text = MacExplorer.Services.Impl.LocalizationText.Get("范围：{0}", GetGlobalSearchScopeDisplay());
         Dispatcher.UIThread.Post(() =>
         {
-            if (GlobalSearchOverlay.IsVisible) GlobalSearchBox.Focus();
+            if (!_shutdownStarted && IsGlobalSearchOpen) GlobalSearchBox.Focus();
         });
     }
 
     private void CloseGlobalSearch()
     {
-        var wasVisible = GlobalSearchOverlay.IsVisible;
+        if (_globalSearchView == null)
+        {
+            _globalSearchCts?.Cancel();
+            _globalSearchCts?.Dispose();
+            _globalSearchCts = null;
+            CloseGlobalSearchPreview();
+            return;
+        }
+        var wasVisible = IsGlobalSearchOpen;
         _globalSearchCts?.Cancel();
         _globalSearchCts?.Dispose();
         _globalSearchCts = null;
@@ -1908,7 +2473,7 @@ public partial class MainWindow : AppWindow
 
     private async Task RefreshGlobalSearchAsync()
     {
-        if (!GlobalSearchOverlay.IsVisible || _vm?.FileList == null)
+        if (_shutdownStarted || !IsGlobalSearchOpen || _vm?.FileList == null)
             return;
 
         _globalSearchCts?.Cancel();
@@ -1940,7 +2505,7 @@ public partial class MainWindow : AppWindow
             await Task.Delay(TimeSpan.FromMilliseconds(90), cancellationToken);
             var suggestions = await OmniboxService.GetSuggestionsAsync(
                 _vm.FileList, query, cancellationToken);
-            if (cancellationToken.IsCancellationRequested || !GlobalSearchOverlay.IsVisible)
+            if (cancellationToken.IsCancellationRequested || _shutdownStarted || !IsGlobalSearchOpen)
                 return;
 
             _globalSearchSuggestions.Clear();
@@ -2054,6 +2619,8 @@ public partial class MainWindow : AppWindow
             if (_globalSearchScopeService.CustomFolders.Count == 0)
             {
                 var selectedPaths = await PickGlobalSearchFoldersAsync("选择搜索文件夹");
+                if (_shutdownStarted || _globalSearchView == null)
+                    return;
                 if (selectedPaths.Count == 0)
                 {
                     RestoreGlobalSearchScopeSelection();
@@ -2080,7 +2647,7 @@ public partial class MainWindow : AppWindow
             return;
 
         var selectedPaths = await PickGlobalSearchFoldersAsync("添加搜索文件夹");
-        if (selectedPaths.Count == 0)
+        if (_shutdownStarted || _globalSearchView == null || selectedPaths.Count == 0)
             return;
 
         _globalSearchScopeService.SetCustomFolders(
@@ -2287,7 +2854,8 @@ public partial class MainWindow : AppWindow
         _availableUpdateVersion = version;
         var hasUpdate = version != null && !string.IsNullOrWhiteSpace(version.Version);
         UpdateAvailableButton.IsVisible = hasUpdate;
-        VerticalTabBarControl.UpdateAvailableButton.IsVisible = hasUpdate;
+        if (_verticalTabBarControl is { } verticalBar)
+            SyncUpdateBadgeToVerticalTabBar(verticalBar, version);
         if (!hasUpdate)
             return;
 
@@ -2296,8 +2864,18 @@ public partial class MainWindow : AppWindow
         UpdateAvailableButtonText.Text = label;
         ToolTip.SetTip(UpdateAvailableButton, tip);
         Avalonia.Automation.AutomationProperties.SetName(UpdateAvailableButton, tip);
-        ToolTip.SetTip(VerticalTabBarControl.UpdateAvailableButton, tip);
-        Avalonia.Automation.AutomationProperties.SetName(VerticalTabBarControl.UpdateAvailableButton, tip);
+    }
+
+    private static void SyncUpdateBadgeToVerticalTabBar(VerticalTabBar verticalBar, VersionInfo? version)
+    {
+        var hasUpdate = version != null && !string.IsNullOrWhiteSpace(version.Version);
+        verticalBar.UpdateAvailableButton.IsVisible = hasUpdate;
+        if (!hasUpdate)
+            return;
+
+        var tip = MacExplorer.Services.Impl.LocalizationText.Get("updates.badge_tooltip", version!.Version);
+        ToolTip.SetTip(verticalBar.UpdateAvailableButton, tip);
+        Avalonia.Automation.AutomationProperties.SetName(verticalBar.UpdateAvailableButton, tip);
     }
 
     private void OnUpdateAvailableClicked(object? sender, RoutedEventArgs e)

@@ -46,6 +46,11 @@ public sealed partial class ExplorerTabViewModel : ObservableObject, IDisposable
     public FileListViewModel FileList { get; }
     internal MacExplorer.Services.FileListTabViewState? CachedListState { get; set; }
     internal bool IsSplitSidebarOpen { get; set; }
+    internal DateTime LastActiveUtc { get; set; } = DateTime.UtcNow;
+    internal string? HibernationSnapshotPath { get; set; }
+
+    [ObservableProperty]
+    private bool _isHibernated;
 
     [ObservableProperty]
     private TabGroupViewModel? _group;
@@ -81,6 +86,11 @@ public sealed partial class ExplorerTabViewModel : ObservableObject, IDisposable
     {
         if (e.PropertyName == nameof(FileListViewModel.CurrentLocationTitle))
             Title = GetTitle(FileList);
+        else if (e.PropertyName == nameof(FileListViewModel.IsHibernated)
+            && !FileList.IsHibernated
+            && !FileList.IsWakingFromHibernation
+            && IsHibernated)
+            IsHibernated = false;
     }
 
     private static string GetTitle(FileListViewModel fileList)
@@ -100,6 +110,10 @@ public partial class MainWindowViewModel : ObservableObject
 {
     private bool _suppressSelectedTabRouting;
     private bool _suppressActiveSlotRouting;
+    private int _paneLayoutUpdateDepth;
+    private bool _paneLayoutBatchDirty;
+    internal bool IsUpdatingPaneLayout => _paneLayoutUpdateDepth > 0;
+    internal event Action? PaneLayoutUpdateCompleted;
 
     public ObservableCollection<ExplorerTabViewModel> Tabs { get; } = [];
     public ObservableCollection<ExplorerTabViewModel> VisiblePanes { get; } = [];
@@ -122,6 +136,10 @@ public partial class MainWindowViewModel : ObservableObject
     public MainWindowViewModel()
     {
         Tabs.CollectionChanged += (_, _) => RefreshTabStrip();
+        VisiblePanes.CollectionChanged += (_, _) =>
+        {
+            if (IsUpdatingPaneLayout) _paneLayoutBatchDirty = true;
+        };
     }
 
     public MainWindowViewModel(FileListViewModel fileList) : this()
@@ -236,31 +254,61 @@ public partial class MainWindowViewModel : ObservableObject
         if (GetPaneCount(value) > 1) FeatureAccess.Require(PremiumFeature.SplitView);
     }
 
+    partial void OnPaneLayoutChanged(PaneLayout value)
+    {
+        if (IsUpdatingPaneLayout) _paneLayoutBatchDirty = true;
+    }
+
+    private void BeginPaneLayoutUpdate() => _paneLayoutUpdateDepth++;
+
+    private void EndPaneLayoutUpdate()
+    {
+        if (_paneLayoutUpdateDepth == 0 || --_paneLayoutUpdateDepth > 0) return;
+        if (!_paneLayoutBatchDirty) return;
+        _paneLayoutBatchDirty = false;
+        PaneLayoutUpdateCompleted?.Invoke();
+    }
+
     public void SetPaneLayout(PaneLayout layout)
     {
         if (GetPaneCount(layout) > 1 && !FeatureAccess.TryUse(PremiumFeature.SplitView)) return;
         if (SelectedTab == null) return;
+        ExplorerTabViewModel[]? splitCandidates = null;
         if (layout != PaneLayout.Single && SelectedTab.Group == null)
         {
-            var candidates = GetSplitCandidates(GetPaneCount(layout));
-            if (candidates.Length < GetPaneCount(layout)) return;
-            CreateGroup(candidates, GetSplitLayoutName(layout), isAutoSplitName: true);
+            splitCandidates = GetSplitCandidates(GetPaneCount(layout));
+            if (splitCandidates.Length < GetPaneCount(layout)) return;
         }
-        if (SelectedTab.Group != null && Members(SelectedTab.Group).Count() < GetPaneCount(layout)) return;
-        if (layout != PaneLayout.Single && SelectedTab.Group is { IsAutoSplitName: true } splitGroup)
-            splitGroup.SetAutoSplitName(AllocateUniqueGroupName(GetSplitLayoutName(layout), splitGroup));
-        var active = SelectedTab;
-        var oldCount = PaneCount;
-        var oldSlot = ActivePaneSlotIndex;
-        var oldPanes = VisiblePanes.ToArray();
-        _restrictedGroupDisplay = false;
-        PaneLayout = layout;
-        var panes = BuildNormalizedPanes(oldPanes, PaneCount, active,
-            Math.Min(oldSlot, PaneCount - 1), PaneCount >= oldCount);
-        ApplyPaneState(panes, Math.Max(0, panes.IndexOf(active)), active);
-        SaveActiveGroupState();
-        OnPropertyChanged(nameof(PaneCount));
-        OnPropertyChanged(nameof(IsMultiPane));
+        else if (SelectedTab.Group != null && Members(SelectedTab.Group).Count() < GetPaneCount(layout))
+        {
+            return;
+        }
+
+        BeginPaneLayoutUpdate();
+        try
+        {
+            if (splitCandidates != null)
+                CreateGroup(splitCandidates, GetSplitLayoutName(layout), isAutoSplitName: true);
+            if (layout != PaneLayout.Single && SelectedTab.Group is { IsAutoSplitName: true } splitGroup)
+                splitGroup.SetAutoSplitName(AllocateUniqueGroupName(GetSplitLayoutName(layout), splitGroup));
+            var active = SelectedTab!;
+            var oldCount = PaneCount;
+            var oldMultiPane = IsMultiPane;
+            var oldSlot = ActivePaneSlotIndex;
+            var oldPanes = VisiblePanes.ToArray();
+            _restrictedGroupDisplay = false;
+            PaneLayout = layout;
+            var panes = BuildNormalizedPanes(oldPanes, PaneCount, active,
+                Math.Min(oldSlot, PaneCount - 1), PaneCount >= oldCount);
+            ApplyPaneState(panes, Math.Max(0, panes.IndexOf(active)), active);
+            SaveActiveGroupState();
+            if (PaneCount != oldCount) OnPropertyChanged(nameof(PaneCount));
+            if (IsMultiPane != oldMultiPane) OnPropertyChanged(nameof(IsMultiPane));
+        }
+        finally
+        {
+            EndPaneLayoutUpdate();
+        }
     }
 
     private List<ExplorerTabViewModel> BuildNormalizedPanes(IEnumerable<ExplorerTabViewModel> source,
@@ -288,8 +336,15 @@ public partial class MainWindowViewModel : ObservableObject
     {
         for (var i = 0; i < panes.Count; i++)
         {
-            if (i < VisiblePanes.Count) VisiblePanes[i] = panes[i];
-            else VisiblePanes.Add(panes[i]);
+            if (i < VisiblePanes.Count)
+            {
+                if (!ReferenceEquals(VisiblePanes[i], panes[i]))
+                    VisiblePanes[i] = panes[i];
+            }
+            else
+            {
+                VisiblePanes.Add(panes[i]);
+            }
         }
         while (VisiblePanes.Count > panes.Count) VisiblePanes.RemoveAt(VisiblePanes.Count - 1);
         SetActiveSlotWithoutRouting(Math.Clamp(activeIndex, 0, Math.Max(0, panes.Count - 1)));

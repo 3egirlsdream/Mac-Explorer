@@ -359,6 +359,7 @@ public partial class AiViewModel : ObservableObject
         }
     }
 
+    public string? CurrentTextSearchQuery => _currentTextSearchQuery;
     public void ClearTextSearchQuery() => _currentTextSearchQuery = null;
 
     public Task TriggerImageAnalysisAsync(IReadOnlyList<FileSystemEntry> entries, string currentPath,

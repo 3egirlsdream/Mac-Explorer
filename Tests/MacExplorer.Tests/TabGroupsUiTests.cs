@@ -180,7 +180,9 @@ public sealed class TabGroupsUiTests : FileListViewModelTestBase
         Assert.Same(home, model.SelectedTab);
         Assert.Same(home, Assert.Single(model.VisiblePanes));
         Assert.Equal(PaneLayout.Single, model.PaneLayout);
-        Assert.All(workspaces, workspace => Assert.True(workspace.IsDisposed));
+        Assert.Equal(3, workspaces.Count(workspace => workspace.IsDisposed));
+        var reusedSlot = Assert.Single(workspaces, workspace => !workspace.IsDisposed);
+        Assert.Same(home, reusedSlot.Tab);
     }
 
     private static async Task WaitForGroupMotionAsync(MainWindow window)

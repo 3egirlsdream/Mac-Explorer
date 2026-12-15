@@ -75,4 +75,7 @@ internal sealed record DiagnosticTaskFailure(string TaskId, string Kind, string?
     bool DetailTruncated);
 internal sealed record DiagnosticRetryStateReleased(int Count, int RetainedLimit, long ByteLimit);
 internal sealed record SearchHistoryTrim(int Evicted, int History, long SnapshotBytes);
+internal sealed record TabHibernationReport(string Action, long TabId, int EntriesReleased, double ElapsedMs, bool SnapshotUsed);
+internal sealed record MemoryCompactReport(string Trigger, long? FootprintBeforeBytes, long? FootprintAfterBytes,
+    long HeapBeforeBytes, long HeapAfterBytes, long FragmentedBeforeBytes, long FragmentedAfterBytes, double PauseMs);
 internal sealed record EmptyDiagnosticData;

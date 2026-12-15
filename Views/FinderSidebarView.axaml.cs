@@ -89,6 +89,8 @@ public partial class FinderSidebarView : UserControl
             var compactItem = control as Border;
             var isCompactItem = compactItem?.Classes.Contains("sidebar-item") == true;
             control.Classes.Set("rail-compact-item", railMode && isCompactItem);
+            if (compactItem?.Classes.Contains("sidebar-badge") == true)
+                compactItem.Classes.Set("rail-dot", railMode);
             control.Classes.Set("rail-action-hidden",
                 railMode && control is Button && (control.Classes.Contains("sidebar-item-action") || control.Classes.Contains("sidebar-header-action")));
             if (isCompactItem)

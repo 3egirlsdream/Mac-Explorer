@@ -16,8 +16,8 @@ public partial class MainWindow
         if (definition.Id.StartsWith("editor."))
             return IsMarkdownEditorOpen || text && definition.Id is "editor.copy" or "editor.cut" or "editor.paste" or "editor.all" or "editor.undo" or "editor.redo";
         if (IsModalInteractionBlocked || IsMarkdownEditorOpen || _homeFolderTransition != null
-            || SuperPreviewControl.IsVisible) return false;
-        if (GlobalSearchOverlay.IsVisible) return definition.Id == ShortcutIds.GlobalSearch;
+            || IsSuperPreviewOpen) return false;
+        if (IsGlobalSearchOpen) return definition.Id == ShortcutIds.GlobalSearch;
         if (definition.Id.StartsWith("fixed.git-", StringComparison.Ordinal))
             return !text && ActiveWorkspace?.Tab?.FileList.IsGitWorkspacePage == true;
         if (text && Shortcuts.GetBindings(definition.Id).Any(b => Services.Impl.ShortcutService.IsTextEditingGesture(

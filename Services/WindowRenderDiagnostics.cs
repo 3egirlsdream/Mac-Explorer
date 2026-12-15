@@ -6,6 +6,7 @@ using Avalonia.Controls;
 using Avalonia.Platform;
 using Avalonia.Threading;
 using MacExplorer.Controls;
+using MacExplorer.Platforms.MacOS;
 
 namespace MacExplorer.Services;
 
@@ -144,22 +145,12 @@ internal sealed class WindowRenderDiagnostics : IDisposable
         }
     }
 
-    private IntPtr GetNativeView()
-    {
-        if (!OperatingSystem.IsMacOS()) return IntPtr.Zero;
-        var handle = _window.TryGetPlatformHandle();
-        return handle is IMacOSTopLevelPlatformHandle mac ? mac.NSView
-            : handle?.HandleDescriptor == "NSView" ? handle.Handle : IntPtr.Zero;
-    }
+    private IntPtr GetNativeView() => MacWindowOcclusion.GetNativeView(_window);
 
     private bool IsNativeOccluded()
     {
         if (_isNativeOccluded != null) return _isNativeOccluded();
-        var view = GetNativeView();
-        if (view == IntPtr.Zero) return false;
-        try { return NativeIsOccluded(view) == 1; }
-        catch (DllNotFoundException) { return false; }
-        catch (EntryPointNotFoundException) { return false; }
+        return MacWindowOcclusion.IsWindowOccluded(_window);
     }
 
     private JsonElement? ReadNative()
@@ -181,9 +172,6 @@ internal sealed class WindowRenderDiagnostics : IDisposable
 
     [DllImport("libMacExplorerNativeDrag", EntryPoint = "me_window_render_snapshot")]
     private static extern int NativeSnapshot(IntPtr view, [Out] byte[] buffer, int capacity);
-
-    [DllImport("libMacExplorerNativeDrag", EntryPoint = "me_window_is_occluded")]
-    private static extern int NativeIsOccluded(IntPtr view);
 
     private static bool Different(Size a, Size b, double tolerance = 1) =>
         Math.Abs(a.Width - b.Width) > tolerance || Math.Abs(a.Height - b.Height) > tolerance;

@@ -20,6 +20,7 @@ namespace MacExplorer.Views;
 
 public partial class MainWindow
 {
+    private CopilotPanelView? _copilotPanelView;
     private CopilotEngine? _copilot;
     private bool _copilotBusy;
     private bool _copilotPreparingSend;
@@ -32,6 +33,78 @@ public partial class MainWindow
 
     internal CopilotEngine? CopilotForTesting { get => _copilot; set => _copilot = value; }
     internal Task? CopilotRunTaskForTesting { get => _copilotRunTask; set => _copilotRunTask = value; }
+    internal bool IsCopilotOpen => _copilotPanelView?.Panel.IsVisible == true;
+    internal CopilotPanelView EnsureCopilotPanelForTesting() => EnsureCopilotPanel();
+
+    private Border CopilotPanel => EnsureCopilotPanel().Panel;
+    private Border CopilotHistoryPane => EnsureCopilotPanel().HistoryPane;
+    private StackPanel CopilotHistoryList => EnsureCopilotPanel().HistoryList;
+    private AppButton CopilotHistoryToggle => EnsureCopilotPanel().HistoryToggle;
+    private ScrollViewer CopilotTranscriptScroll => EnsureCopilotPanel().TranscriptScroll;
+    private StackPanel CopilotTranscript => EnsureCopilotPanel().Transcript;
+    private Border CopilotApprovalCard => EnsureCopilotPanel().ApprovalCard;
+    private TextBlock CopilotApprovalText => EnsureCopilotPanel().ApprovalText;
+    private AppButton CopilotApproveButton => EnsureCopilotPanel().ApproveButton;
+    private Border CopilotAttachmentDropZone => EnsureCopilotPanel().AttachmentDropZone;
+    private StackPanel CopilotAttachmentEmptyHint => EnsureCopilotPanel().AttachmentEmptyHint;
+    private ScrollViewer CopilotAttachmentScroll => EnsureCopilotPanel().AttachmentScroll;
+    private WrapPanel CopilotAttachmentList => EnsureCopilotPanel().AttachmentList;
+    private TextBox CopilotInput => EnsureCopilotPanel().Input;
+    private AppButton CopilotSendButton => EnsureCopilotPanel().SendButton;
+    private AppButton CopilotStopButton => EnsureCopilotPanel().StopButton;
+
+    private CopilotPanelView EnsureCopilotPanel()
+    {
+        if (_copilotPanelView != null)
+            return _copilotPanelView;
+
+        var view = new CopilotPanelView();
+        view.ToggleHistoryRequested += ToggleCopilotHistory;
+        view.NewSessionRequested += NewCopilotSession;
+        view.CloseRequested += ToggleCopilot;
+        view.RejectPlanRequested += RejectCopilotPlan;
+        view.ApprovePlanRequested += ApproveCopilotPlan;
+        view.AttachmentDragOver += CopilotAttachmentDragOver;
+        view.AttachmentDragLeave += CopilotAttachmentDragLeave;
+        view.AttachmentDrop += CopilotAttachmentDrop;
+        view.SendRequested += SendCopilotMessage;
+        view.StopRequested += StopCopilotResponse;
+        view.Panel.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == IsVisibleProperty && !view.Panel.IsVisible)
+                RequestFileListFocus();
+        };
+
+        _copilotPanelView = view;
+        UpdateCopilotPanelMaxSize(RootLayout.Bounds.Size);
+        AttachLazyHost(CopilotPanelHost, view);
+        RegisterHostNames(
+            ("CopilotPanel", view.Panel),
+            ("CopilotHistoryPane", view.HistoryPane),
+            ("CopilotHistoryList", view.HistoryList),
+            ("CopilotHistoryToggle", view.HistoryToggle),
+            ("CopilotTranscriptScroll", view.TranscriptScroll),
+            ("CopilotTranscript", view.Transcript),
+            ("CopilotApprovalCard", view.ApprovalCard),
+            ("CopilotApprovalText", view.ApprovalText),
+            ("CopilotApproveButton", view.ApproveButton),
+            ("CopilotAttachmentDropZone", view.AttachmentDropZone),
+            ("CopilotAttachmentEmptyHint", view.AttachmentEmptyHint),
+            ("CopilotAttachmentScroll", view.AttachmentScroll),
+            ("CopilotAttachmentList", view.AttachmentList),
+            ("CopilotInput", view.Input),
+            ("CopilotSendButton", view.SendButton),
+            ("CopilotStopButton", view.StopButton));
+        return view;
+    }
+
+    private void UpdateCopilotPanelMaxSize(Size rootSize)
+    {
+        if (_copilotPanelView is not { } view || rootSize.Width <= 0 || rootSize.Height <= 0)
+            return;
+        view.Panel.MaxWidth = Math.Max(0, rootSize.Width - view.Panel.Margin.Left - view.Panel.Margin.Right);
+        view.Panel.MaxHeight = Math.Max(0, rootSize.Height - view.Panel.Margin.Top - view.Panel.Margin.Bottom);
+    }
 
     private CopilotEngine Copilot => _copilot ??= CreateCopilot();
 
@@ -58,14 +131,22 @@ public partial class MainWindow
     {
         var enabled = App.Services.GetRequiredService<ISettingsService>().Get(CopilotSettings.EnabledKey, false);
         CopilotStatusButton.IsVisible = enabled;
-        VerticalTabBarControl.CopilotStatusButton.IsVisible = enabled;
+        if (_verticalTabBarControl is { } verticalBar)
+            verticalBar.CopilotStatusButton.IsVisible = enabled;
         if (enabled) return;
         _copilotWidthAnim?.Dispose();
         _copilotWidthAnim = null;
         _copilotDismissGhost?.Dispose();
         _copilotDismissGhost = null;
-        CopilotPanel.IsVisible = false;
-        if (_copilotBusy && CopilotStopButton.IsEnabled) _copilotRunCts?.Cancel();
+        if (_copilotPanelView is { } view)
+        {
+            view.Panel.IsVisible = false;
+            if (_copilotBusy && view.StopButton.IsEnabled) _copilotRunCts?.Cancel();
+        }
+        else if (_copilotBusy)
+        {
+            _copilotRunCts?.Cancel();
+        }
     }
 
     private void ToggleCopilot(object? sender, RoutedEventArgs e) => ToggleCopilotCore();
@@ -74,24 +155,28 @@ public partial class MainWindow
     {
         if (!FeatureAccess.TryUse(PremiumFeature.Copilot)) return;
         if (!App.Services.GetRequiredService<ISettingsService>().Get(CopilotSettings.EnabledKey, false)) return;
-        var show = !CopilotPanel.IsVisible;
+        var show = !IsCopilotOpen;
         if (show)
         {
             _copilotDismissGhost?.Dispose();
             _copilotDismissGhost = null;
-            CopilotPanel.IsVisible = true;
-            CopilotPanel.UpdateLayout();
-            ViewMotion.AnimateEnter(CopilotPanel, fromY: 16, fromScale: 0.96, fromOpacity: 0, durationMs: ViewMotion.StandardDurationMs);
-            if (CopilotHistoryPane.IsVisible) RefreshCopilotHistory();
+            var view = EnsureCopilotPanel();
+            view.Panel.IsVisible = true;
+            view.Panel.UpdateLayout();
+            ViewMotion.AnimateEnter(view.Panel, fromY: 16, fromScale: 0.96, fromOpacity: 0, durationMs: ViewMotion.StandardDurationMs);
+            if (view.HistoryPane.IsVisible) RefreshCopilotHistory();
             ShowCopilotSession();
             return;
         }
 
+        if (_copilotPanelView is not { } existing)
+            return;
+
         _copilotWidthAnim?.Dispose();
         _copilotWidthAnim = null;
         _copilotDismissGhost?.Dispose();
-        _copilotDismissGhost = ViewMotion.PlayDismissGhost(MainShellGrid, CopilotPanel, toY: 12, toScale: 0.97, durationMs: ViewMotion.FastDurationMs);
-        CopilotPanel.IsVisible = false;
+        _copilotDismissGhost = ViewMotion.PlayDismissGhost(MainShellGrid, existing.Panel, toY: 12, toScale: 0.97, durationMs: ViewMotion.FastDurationMs);
+        existing.Panel.IsVisible = false;
     }
 
     private void ShowCopilotSession()
@@ -533,7 +618,7 @@ public partial class MainWindow
         _copilotDismissGhost = null;
         if (_copilotRunTask != null && !_copilotRunTask.IsCompleted)
         {
-            if (CopilotStopButton.IsEnabled) _copilotRunCts?.Cancel();
+            if (_copilotPanelView == null || _copilotPanelView.StopButton.IsEnabled) _copilotRunCts?.Cancel();
             await _copilotRunTask;
         }
         _copilot?.Dispose();

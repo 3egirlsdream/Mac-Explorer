@@ -58,6 +58,7 @@ public sealed class TaskPanelMotionTests : FileListViewModelTestBase
         await PumpUntilAsync(() => (int)Field("_taskRefreshPending").GetValue(window)! == 0);
         Assert.Null(Field("_fileTaskPresenter").GetValue(window));
 
+        window.EnsureTaskOverlayForTesting();
         var panel = window.FindControl<Border>("TaskOverlayPanel")!;
         Assert.False(panel.IsVisible);
         var opening = Slide(window, true);

@@ -18,6 +18,31 @@ public static class OmniboxService
     /// <summary>Clear all registered providers (for testing).</summary>
     public static void ClearProviders() => _providers.Clear();
 
+    internal static IReadOnlyList<IOmniboxProvider> Providers => _providers;
+
+    internal sealed class LazyOmniboxProvider(string name, int priority, Func<IOmniboxProvider> factory) : IOmniboxProvider
+    {
+        private readonly object _gate = new();
+        private IOmniboxProvider? _instance;
+
+        public string Name => name;
+        public int Priority => priority;
+        internal bool IsMaterialized => Volatile.Read(ref _instance) != null;
+
+        private IOmniboxProvider GetOrCreate()
+        {
+            var existing = Volatile.Read(ref _instance);
+            if (existing != null)
+                return existing;
+            lock (_gate)
+                return _instance ??= factory();
+        }
+
+        public Task<IReadOnlyList<OmniboxSuggestion>> GetSuggestionsAsync(
+            FileListViewModel viewModel, string input, CancellationToken cancellationToken)
+            => GetOrCreate().GetSuggestionsAsync(viewModel, input, cancellationToken);
+    }
+
     public static async Task<IReadOnlyList<OmniboxSuggestion>> GetSuggestionsAsync(
         FileListViewModel viewModel,
         string? input,

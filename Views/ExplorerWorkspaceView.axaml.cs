@@ -41,11 +41,13 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
     private bool _isCompact;
     private bool _isPageSearchExpanded;
     private bool _isRestoringSearch;
+    private bool _isSwitchingTab;
     private bool _resizingPreview;
     private double _normalPreviewWidth = 380;
     private double _pendingPreviewWidth;
     private bool _previewResizeFramePending;
     private bool _disposed;
+    private bool _windowVisible = true;
     private long _activationGeneration;
     private IPointer? _zoomSliderPointer;
     private IPointer? _sidebarResizePointer;
@@ -220,6 +222,8 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
     bool ILivePreviewWorkspace.CanActivateLivePreview
         => !_disposed && !IsDetaching && IsEffectivelyVisible && VisualRoot != null && Tab != null;
 
+    object? ILivePreviewWorkspace.LivePreviewIdentity => _tab;
+
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
@@ -228,37 +232,137 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
             WorkspaceSurface.Classes.Set("split", ForceCompact);
             ApplyResponsiveLayout(Bounds.Width);
         }
+        else if (change.Property == IsVisibleProperty)
+        {
+            SyncWorkspaceVisibility();
+        }
     }
 
     protected override void OnDataContextChanged(EventArgs e)
     {
         ThumbnailZoomPopup.IsOpen = false;
-        if (_tab != null)
+        var oldTab = _tab;
+        _isSwitchingTab = true;
+        try
         {
-            _tab.PropertyChanged -= OnTabPropertyChanged;
-            _tab.FileList.PropertyChanged -= OnFileListPropertyChanged;
-            _tab.FileList.DiskManagementRefreshRequested -= OnRefreshDisks;
-            _tab.FileList.GitWorkspaceRefreshRequested -= OnRefreshGitWorkspace;
-            _tab.FileList.SettingsTargetRequested -= OnSettingsTargetRequested;
-        }
+            if (_tab != null)
+            {
+                _tab.PropertyChanged -= OnTabPropertyChanged;
+                _tab.FileList.PropertyChanged -= OnFileListPropertyChanged;
+                _tab.FileList.DiskManagementRefreshRequested -= OnRefreshDisks;
+                _tab.FileList.GitWorkspaceRefreshRequested -= OnRefreshGitWorkspace;
+                _tab.FileList.SettingsTargetRequested -= OnSettingsTargetRequested;
+            }
 
-        base.OnDataContextChanged(e);
-        _tab = Tab;
-        if (ForceCompact)
-            SidebarSplitView.IsPaneOpen = _tab?.IsSplitSidebarOpen == true;
-        _memoryLifetime?.Link(_tab?.DiagnosticId ?? 0);
-        if (_tab != null)
+            NotifyLoadedPagesTabChanging(oldTab, Tab);
+            base.OnDataContextChanged(e);
+            _tab = Tab;
+            if (oldTab != null && !ReferenceEquals(oldTab, _tab) && !IsDetaching && !oldTab.FileList.IsDisposed)
+                oldTab.FileList.SetWorkspaceVisible(false);
+            if (ForceCompact)
+                SidebarSplitView.IsPaneOpen = _tab?.IsSplitSidebarOpen == true;
+            _memoryLifetime?.Link(_tab?.DiagnosticId ?? 0);
+            if (_tab != null)
+            {
+                _tab.PropertyChanged += OnTabPropertyChanged;
+                _tab.FileList.PropertyChanged += OnFileListPropertyChanged;
+                _tab.FileList.DiskManagementRefreshRequested += OnRefreshDisks;
+                _tab.FileList.GitWorkspaceRefreshRequested += OnRefreshGitWorkspace;
+                _tab.FileList.SettingsTargetRequested += OnSettingsTargetRequested;
+                _normalPreviewWidth = _tab.InfoPanelWidth;
+                var expanded = _tab.IsPreviewExpanded;
+                InfoPanelResizeHandle.IsVisible = !expanded;
+                InfoPanelPane.ColumnDefinitions[0].Width = new GridLength(expanded ? 0 : 6);
+                _infoPanel?.RestorePreviewExpanded(expanded);
+                _infoPanel?.SetExpandedChrome(expanded);
+                if (Bounds.Width > 0)
+                    InfoDrawer.SetCurrentValue(SplitView.OpenPaneLengthProperty,
+                        expanded ? GetInfoPanelMaxWidth() : ClampInfoPanelWidth(_normalPreviewWidth));
+            }
+
+            _isPageSearchExpanded = _tab?.FileList.IsSearchMode == true;
+            var query = _tab?.FileList.SearchQuery ?? string.Empty;
+            if (!string.Equals(SearchBox.Text, query, StringComparison.Ordinal))
+                SearchBox.SetCurrentValue(TextBox.TextProperty, query);
+            SearchClearButton.IsVisible = !string.IsNullOrWhiteSpace(query);
+
+            RefreshState();
+        }
+        finally
         {
-            _tab.PropertyChanged += OnTabPropertyChanged;
-            _tab.FileList.PropertyChanged += OnFileListPropertyChanged;
-            _tab.FileList.DiskManagementRefreshRequested += OnRefreshDisks;
-            _tab.FileList.GitWorkspaceRefreshRequested += OnRefreshGitWorkspace;
-            _tab.FileList.SettingsTargetRequested += OnSettingsTargetRequested;
-            _normalPreviewWidth = _tab.InfoPanelWidth;
-            _infoPanel?.RestorePreviewExpanded(_tab.IsPreviewExpanded);
+            _isSwitchingTab = false;
         }
+    }
 
-        RefreshState();
+    private void NotifyLoadedPagesTabChanging(ExplorerTabViewModel? oldTab, ExplorerTabViewModel? newTab)
+    {
+        if (ReferenceEquals(oldTab, newTab)) return;
+        (_infoPanel as IWorkspaceTabChangeAware)?.OnTabChanging(oldTab, newTab);
+        (HomeViewHost.Content as IWorkspaceTabChangeAware)?.OnTabChanging(oldTab, newTab);
+        (AiViewHost.Content as IWorkspaceTabChangeAware)?.OnTabChanging(oldTab, newTab);
+        (NetworkViewHost.Content as IWorkspaceTabChangeAware)?.OnTabChanging(oldTab, newTab);
+        (_diskManagement as IWorkspaceTabChangeAware)?.OnTabChanging(oldTab, newTab);
+        (_gitWorkspace as IWorkspaceTabChangeAware)?.OnTabChanging(oldTab, newTab);
+        (_settingsView as IWorkspaceTabChangeAware)?.OnTabChanging(oldTab, newTab);
+    }
+
+    internal void ReleaseBackdropBitmap(bool invalidate = true) => SidebarBackdropControl?.ReleaseBitmap(invalidate);
+    internal void InvalidateBackdrop() => SidebarBackdropControl?.InvalidateVisual();
+
+    internal int EvictDirectoryCache(string directoryPath) => FileListControl.EvictDirectoryCache(directoryPath);
+
+    internal void SetWindowVisible(bool visible)
+    {
+        if (_windowVisible == visible) return;
+        _windowVisible = visible;
+        SyncWorkspaceVisibility();
+    }
+
+    internal void SyncWorkspaceVisibility()
+    {
+        var workspaceVisible = !_disposed && !IsDetaching && IsVisible && _windowVisible;
+        var fileListVisible = workspaceVisible && FileListControl.IsVisible;
+        FileListControl.SetWorkspaceVisible(fileListVisible);
+        _tab?.FileList.SetWorkspaceVisible(fileListVisible);
+    }
+
+    internal void ReleaseUnusedPages(bool keepHome, bool keepAi, bool keepNetwork, bool keepDisk, bool keepGit, bool keepSettings)
+    {
+        if (_disposed) return;
+        if (!keepHome && HomeViewHost.Content != null)
+        {
+            (HomeViewHost.Content as IWorkspaceTabChangeAware)?.OnTabChanging(_tab, null);
+            HomeViewHost.Content = null;
+        }
+        if (!keepAi && AiViewHost.Content != null)
+        {
+            (AiViewHost.Content as IWorkspaceTabChangeAware)?.OnTabChanging(_tab, null);
+            AiViewHost.Content = null;
+        }
+        if (!keepNetwork && NetworkViewHost.Content != null)
+        {
+            (NetworkViewHost.Content as IWorkspaceTabChangeAware)?.OnTabChanging(_tab, null);
+            NetworkViewHost.Content = null;
+        }
+        if (!keepDisk && _diskManagement != null)
+        {
+            DiskManagementViewHost.Content = null;
+            _diskManagement.Dispose();
+            _diskManagement = null;
+        }
+        if (!keepGit && _gitWorkspace != null)
+        {
+            GitWorkspaceViewHost.Content = null;
+            _gitWorkspace.ViewModel.ActiveRepositoryNameChanged -= OnGitActiveRepositoryChanged;
+            _gitWorkspace.Dispose();
+            _gitWorkspace = null;
+        }
+        if (!keepSettings && _settingsView != null)
+        {
+            SettingsViewHost.Content = null;
+            _settingsView.Dispose();
+            _settingsView = null;
+        }
     }
 
     private void OnTabPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -355,6 +459,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         ToolbarSurface.IsVisible = fileList != null && !isCustomPage;
         SyncThumbnailZoomSlider();
         UpdatePageSearchPresentation();
+        SyncWorkspaceVisibility();
     }
 
     private void UpdateStatusBarVisibility()
@@ -837,6 +942,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
     {
         IsDetaching = true;
         DeactivateTransientUi();
+        SyncWorkspaceVisibility();
     }
 
     async Task ILivePreviewWorkspace.SetLivePreviewStateAsync(bool enabled, long activationGeneration)
@@ -855,7 +961,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
     {
         ApplyResponsiveLayout(e.NewSize.Width);
         if (_tab?.IsPreviewExpanded == true && InfoDrawer.Bounds.Width > 0)
-            InfoDrawer.OpenPaneLength = GetInfoPanelMaxWidth();
+            InfoDrawer.SetCurrentValue(SplitView.OpenPaneLengthProperty, GetInfoPanelMaxWidth());
     }
 
     protected override Size MeasureOverride(Size availableSize)
@@ -893,8 +999,8 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         SidebarSplitView.CompactPaneLength = layout.SidebarCompactPaneLength;
         InfoDrawer.DisplayMode = layout.InfoPanelDisplayMode;
         if (Bounds.Width > 0)
-            InfoDrawer.OpenPaneLength = ClampInfoPanelWidth(
-                _tab?.InfoPanelWidth ?? InfoDrawer.OpenPaneLength);
+            InfoDrawer.SetCurrentValue(SplitView.OpenPaneLengthProperty, ClampInfoPanelWidth(
+                _tab?.InfoPanelWidth ?? InfoDrawer.OpenPaneLength));
     }
 
     private void OnSidebarResizePressed(object? sender, PointerPressedEventArgs e)
@@ -996,7 +1102,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
                 _previewResizeFramePending = false;
                 if (!_resizingPreview)
                     return;
-                InfoDrawer.OpenPaneLength = _pendingPreviewWidth;
+                InfoDrawer.SetCurrentValue(SplitView.OpenPaneLengthProperty, _pendingPreviewWidth);
                 if (_tab != null)
                     _tab.InfoPanelWidth = _pendingPreviewWidth;
             }, DispatcherPriority.Render);
@@ -1026,11 +1132,12 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         InfoPanelResizeHandle.IsVisible = !expanded;
         InfoPanelPane.ColumnDefinitions[0].Width = new GridLength(expanded ? 0 : 6);
         InfoPanelControl.SetExpandedChrome(expanded);
-        InfoDrawer.OpenPaneLength = expanded
+        var targetWidth = expanded
             ? GetInfoPanelMaxWidth()
             : ClampInfoPanelWidth(_normalPreviewWidth);
+        InfoDrawer.SetCurrentValue(SplitView.OpenPaneLengthProperty, targetWidth);
         if (!expanded)
-            _tab.InfoPanelWidth = InfoDrawer.OpenPaneLength;
+            _tab.InfoPanelWidth = targetWidth;
         ViewMotion.AnimateEnter(InfoPanelHost, fromOpacity: 0.4, durationMs: ViewMotion.FastDurationMs);
         InfoPanelControl.CompletePreviewTransition(expanded);
     }
@@ -1116,9 +1223,12 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
 
     private async void OnSearchTextChanged(object? sender, TextChangedEventArgs e)
     {
-        var hasQuery = !string.IsNullOrWhiteSpace(SearchBox.Text);
+        var currentText = SearchBox.Text ?? string.Empty;
+        var hasQuery = !string.IsNullOrWhiteSpace(currentText);
         SearchClearButton.IsVisible = hasQuery;
-        if (!hasQuery && _tab?.FileList.IsSearchMode == true)
+        if (_isSwitchingTab) return;
+        if (!hasQuery && _tab?.FileList.IsSearchMode == true
+            && !string.Equals(currentText, _tab.FileList.SearchQuery ?? string.Empty, StringComparison.Ordinal))
             await RestoreSearchOriginAsync();
     }
 
@@ -1165,13 +1275,24 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         FinishSidebarResize();
         _memoryLifetime?.SetState(DiagnosticObjectState.Disposed);
         _infoPanel?.ReleaseDiagnosticLifetime();
+        InfoPanelHost.Content = null;
+        HomeViewHost.Content = null;
+        AiViewHost.Content = null;
+        NetworkViewHost.Content = null;
+        DiskManagementViewHost.Content = null;
+        GitWorkspaceViewHost.Content = null;
+        SettingsViewHost.Content = null;
+        ReleaseBackdropBitmap();
         _diskManagement?.Dispose();
+        _diskManagement = null;
         if (_gitWorkspace != null)
         {
             _gitWorkspace.ViewModel.ActiveRepositoryNameChanged -= OnGitActiveRepositoryChanged;
             _gitWorkspace.Dispose();
+            _gitWorkspace = null;
         }
         _settingsView?.Dispose();
+        _settingsView = null;
         SizeChanged -= OnWorkspaceSizeChanged;
         if (_infoPanel != null) _infoPanel.PreviewExpandedChanged -= OnPreviewExpandedChanged;
         if (_tab != null)

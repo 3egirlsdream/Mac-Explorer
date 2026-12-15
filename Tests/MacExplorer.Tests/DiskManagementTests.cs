@@ -268,8 +268,14 @@ public sealed class DiskManagementTests
         public bool IsExternalVolume(string path) => path.StartsWith("/Volumes/", StringComparison.Ordinal);
         public Task<bool> EjectVolumeAsync(string volumePath) => Task.FromResult(Result.Success);
         public Task<VolumeEjectResult> EjectVolumeWithResultAsync(string volumePath) { EjectCount++; return Pending ?? Task.FromResult(Result); }
-        public event Action? VolumesChanged;
-        public void Notify() => VolumesChanged?.Invoke();
+        public event Action? VolumesChanged
+        {
+            add { _volumesChanged += value; SubscriberCount++; }
+            remove { _volumesChanged -= value; SubscriberCount--; }
+        }
+        private event Action? _volumesChanged;
+        public int SubscriberCount { get; private set; }
+        public void Notify() => _volumesChanged?.Invoke();
         public void Dispose() { }
     }
 }

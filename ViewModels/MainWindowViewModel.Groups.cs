@@ -301,18 +301,28 @@ public partial class MainWindowViewModel
 
     private void RestoreContext(ExplorerTabViewModel selected)
     {
-        _activeGroup = selected.Group;
-        var group = _activeGroup;
-        var savedLayout = group == null ? PaneLayout.Single : FitLayout(group.Layout, Members(group).Count());
-        _restrictedGroupDisplay = savedLayout != PaneLayout.Single && !FeatureAccess.CanUse(PremiumFeature.SplitView);
-        PaneLayout = _restrictedGroupDisplay ? PaneLayout.Single : savedLayout;
-        var panes = BuildNormalizedPanes(group?.Panes ?? [], PaneCount, selected, group?.ActiveSlot ?? 0, true);
-        ApplyPaneState(panes, Math.Max(0, panes.IndexOf(selected)), selected);
-        FileList = selected.FileList;
-        SaveActiveGroupState();
-        UpdateStripSelection();
-        OnPropertyChanged(nameof(PaneCount));
-        OnPropertyChanged(nameof(IsMultiPane));
+        var oldCount = PaneCount;
+        var oldMultiPane = IsMultiPane;
+        BeginPaneLayoutUpdate();
+        try
+        {
+            _activeGroup = selected.Group;
+            var group = _activeGroup;
+            var savedLayout = group == null ? PaneLayout.Single : FitLayout(group.Layout, Members(group).Count());
+            _restrictedGroupDisplay = savedLayout != PaneLayout.Single && !FeatureAccess.CanUse(PremiumFeature.SplitView);
+            PaneLayout = _restrictedGroupDisplay ? PaneLayout.Single : savedLayout;
+            var panes = BuildNormalizedPanes(group?.Panes ?? [], PaneCount, selected, group?.ActiveSlot ?? 0, true);
+            ApplyPaneState(panes, Math.Max(0, panes.IndexOf(selected)), selected);
+            FileList = selected.FileList;
+            SaveActiveGroupState();
+            UpdateStripSelection();
+            if (PaneCount != oldCount) OnPropertyChanged(nameof(PaneCount));
+            if (IsMultiPane != oldMultiPane) OnPropertyChanged(nameof(IsMultiPane));
+        }
+        finally
+        {
+            EndPaneLayoutUpdate();
+        }
     }
 
     internal void RefreshSplitAccess()

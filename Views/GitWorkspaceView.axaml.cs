@@ -17,7 +17,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace MacExplorer.Views;
 
-public partial class GitWorkspaceView : UserControl, ITabOpener, IDisposable
+public partial class GitWorkspaceView : UserControl, ITabOpener, IDisposable, IWorkspaceTabChangeAware
 {
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(15) };
     private readonly DiffPreviewView _diffPreview;
@@ -92,6 +92,19 @@ public partial class GitWorkspaceView : UserControl, ITabOpener, IDisposable
     }
 
     public Task OpenFolderAsync(string path) => OpenDirectory?.Invoke(path) ?? Task.CompletedTask;
+
+    void IWorkspaceTabChangeAware.OnTabChanging(ExplorerTabViewModel? oldTab, ExplorerTabViewModel? newTab)
+    {
+        if (ReferenceEquals(oldTab, newTab)) return;
+        RepositoryMenu.Close();
+        if (newTab?.FileList.IsGitWorkspacePage != true)
+        {
+            _diffCts?.Cancel();
+            _timer.Stop();
+            ViewModel.UpdateActivity(false);
+            _listening = false;
+        }
+    }
 
     internal void UpdateActivity()
     {

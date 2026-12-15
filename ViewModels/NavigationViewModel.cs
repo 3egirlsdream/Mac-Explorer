@@ -64,12 +64,85 @@ public partial class NavigationViewModel : ObservableObject, IMemoryDiagnosticSo
 
     public bool CanGoBack => _historyIndex > 0;
     public bool CanGoForward => _historyIndex < _historyStack.Count - 1;
+    internal bool HasHistory => _historyStack.Count > 0;
     internal void ResetHistoryToCurrentLocation()
     {
         _historyStack.Clear();
         _historyIndex = -1;
         if (!string.IsNullOrEmpty(CurrentPath)) PushHistoryEntry(CreatePathHistoryEntry(CurrentPath));
         else NotifyHistoryChanged();
+    }
+
+    internal (TabHibernationHistoryItem[] Items, int Index) CaptureHibernationHistory()
+    {
+        if (_historyStack.Count == 0) return ([], -1);
+        var items = new List<TabHibernationHistoryItem>(_historyStack.Count);
+        var mappedIndex = -1;
+        for (var i = 0; i < _historyStack.Count; i++)
+        {
+            var entry = _historyStack[i];
+            if (entry.IsSearchMode)
+                continue;
+            if (!entry.IsHomePage && (string.IsNullOrWhiteSpace(entry.Path) || !Path.IsPathFullyQualified(entry.Path)))
+                continue;
+            if (i == _historyIndex) mappedIndex = items.Count;
+            items.Add(new TabHibernationHistoryItem(
+                entry.IsHomePage ? string.Empty : entry.Path,
+                entry.SelectedEntryPath,
+                entry.SelectedEntryViewportY,
+                entry.SelectedEntryScrollOffsetY,
+                entry.IsHomePage));
+        }
+        if (mappedIndex < 0 && items.Count > 0) mappedIndex = items.Count - 1;
+        return (items.ToArray(), mappedIndex);
+    }
+
+    internal void RestoreHibernationHistory(TabHibernationHistoryItem[]? items, int index)
+    {
+        if (items == null || items.Length == 0) return;
+        _historyStack.Clear();
+        var mappedIndex = -1;
+        for (var i = 0; i < items.Length && _historyStack.Count < HistoryLimit; i++)
+        {
+            var item = items[i];
+            if (!item.IsHomePage && string.IsNullOrWhiteSpace(item.Path)) continue;
+            if (i == index) mappedIndex = _historyStack.Count;
+            _historyStack.Add(new NavigationHistoryEntry
+            {
+                Path = item.IsHomePage ? string.Empty : item.Path,
+                IsHomePage = item.IsHomePage,
+                SelectedEntryPath = item.SelectedEntryPath,
+                SelectedEntryViewportY = item.SelectedEntryViewportY,
+                SelectedEntryScrollOffsetY = item.SelectedEntryScrollOffsetY
+            });
+        }
+        _historyIndex = _historyStack.Count == 0
+            ? -1
+            : mappedIndex >= 0
+                ? mappedIndex
+                : Math.Clamp(index, 0, _historyStack.Count - 1);
+        NotifyHistoryChanged();
+    }
+
+    internal void ClearSearchSnapshots()
+    {
+        for (var i = 0; i < _historyStack.Count; i++)
+        {
+            var entry = _historyStack[i];
+            if (!entry.IsSearchMode || !entry.HasSearchResultsSnapshot) continue;
+            entry.SearchResults = [];
+            entry.HasSearchResultsSnapshot = false;
+            entry.SearchSnapshotBytes = 0;
+        }
+    }
+
+    internal void ClearAllHistory()
+    {
+        _historyStack.Clear();
+        _historyIndex = -1;
+        _pathSelectedEntries.Clear();
+        _localizedNames.Clear();
+        NotifyHistoryChanged();
     }
     public NavigationHistoryEntry? CurrentHistoryEntry
         => _historyIndex >= 0 && _historyIndex < _historyStack.Count

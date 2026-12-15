@@ -29,6 +29,22 @@ public interface IFileTagService
 
     Task<IReadOnlyList<FileTag>> GetSidebarTagsAsync(CancellationToken cancellationToken = default);
     Task<IReadOnlyList<string>> FindFilePathsAsync(FileTag tag, CancellationToken cancellationToken = default);
+    async Task<CachedTagCollectionsSnapshot> GetCachedCollectionsSnapshotAsync(CancellationToken cancellationToken = default)
+    {
+        var tags = await GetSidebarTagsAsync(cancellationToken).ConfigureAwait(false);
+        var memberships = new List<(string TagName, string FilePath)>();
+        foreach (var tag in tags)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            foreach (var path in await FindFilePathsAsync(tag, cancellationToken).ConfigureAwait(false))
+                memberships.Add((tag.Name, path));
+        }
+        return new CachedTagCollectionsSnapshot(tags, memberships);
+    }
+    Task<bool> VerifyCachedPathsAsync(IReadOnlyList<string> filePaths, CancellationToken cancellationToken = default)
+        => Task.FromResult(false);
+    Task<bool> ReconcileFinderTagsAsync(CancellationToken cancellationToken = default)
+        => Task.FromResult(false);
     Task ReplaceFileTagsAsync(string filePath, IReadOnlyList<string> tags, CancellationToken cancellationToken = default);
     Task UpdatePathAsync(string oldPath, string newPath, CancellationToken cancellationToken = default);
     Task CopyPathAsync(string sourcePath, string destinationPath, CancellationToken cancellationToken = default);
@@ -42,6 +58,9 @@ public interface IFinderTagQueryService
 
 public sealed record TagSyncResult(int SyncedFiles, int PendingFiles);
 public sealed record FileTagSelection(IReadOnlyList<FileTag> Tags, IReadOnlyDictionary<string, int> Membership);
+public sealed record CachedTagCollectionsSnapshot(
+    IReadOnlyList<FileTag> Tags,
+    IReadOnlyList<(string TagName, string FilePath)> Memberships);
 public sealed class TagRenamedEventArgs(string oldName, string? newName) : EventArgs
 {
     public string OldName { get; } = oldName;

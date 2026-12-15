@@ -111,6 +111,14 @@
                     <SolidColorBrush x:Key="DialogContentBrush" Color="#FFFFFF"/>
                     <SolidColorBrush x:Key="DialogGroupBrush" Color="#F8F8F8"/>
                     <SolidColorBrush x:Key="DialogDividerBrush" Color="#EEEEEE"/>
+                    <SolidColorBrush x:Key="ToastSuccessBrush" Color="#20A844"/>
+                    <SolidColorBrush x:Key="ToastSuccessSurfaceBrush" Color="#1920B64B"/>
+                    <SolidColorBrush x:Key="ToastErrorBrush" Color="#E52636"/>
+                    <SolidColorBrush x:Key="ToastErrorSurfaceBrush" Color="#18FF3B4D"/>
+                    <SolidColorBrush x:Key="ToastWarningBrush" Color="#CE7900"/>
+                    <SolidColorBrush x:Key="ToastWarningSurfaceBrush" Color="#1AF5A623"/>
+                    <SolidColorBrush x:Key="ToastInfoBrush" Color="#007AFF"/>
+                    <SolidColorBrush x:Key="ToastInfoSurfaceBrush" Color="#18007AFF"/>
                     <SolidColorBrush x:Key="WindowBackgroundBrush" Color="#F3F4F6"/>
                     <SolidColorBrush x:Key="TitleBarBackgroundBrush" Color="#F7F7F8"/>
                     <!-- Main-window theme slots; ordinary windows retain these opaque defaults. -->
@@ -407,6 +415,39 @@
                         <GradientStop Color="#00FFFFFF" Offset="0"/>
                         <GradientStop Color="#FFFFFFFF" Offset="1"/>
                     </LinearGradientBrush>
+                    <sys:Double x:Key="HomeGlassBlur">8</sys:Double>
+                    <sys:Double x:Key="HomeExpandedGlassBlur">8</sys:Double>
+                    <sys:Double x:Key="HomeGlassRefraction">8</sys:Double>
+                    <sys:Double x:Key="HomeGlassRefractionHeight">14</sys:Double>
+                    <sys:Double x:Key="HomeGlassHighlight">0.35</sys:Double>
+                    <sys:Double x:Key="HomeExpandedGlassHighlight">0.35</sys:Double>
+                    <sys:Double x:Key="HomeGlassBackdrop">1</sys:Double>
+                    <sys:Double x:Key="HomeExpandedGlassBackdrop">1</sys:Double>
+                    <x:Boolean x:Key="HomeGlassDepth">false</x:Boolean>
+                    <x:Boolean x:Key="HomeGlassShadow">true</x:Boolean>
+                    <LinearGradientBrush x:Key="HomeLaunchpadScrimBrush" StartPoint="0%,0%" EndPoint="100%,100%">
+                        <GradientStop Offset="0" Color="#FFE5EDFA"/>
+                        <GradientStop Offset="0.5" Color="#FFF6F2EC"/>
+                        <GradientStop Offset="1" Color="#FFE8E2F4"/>
+                    </LinearGradientBrush>
+                    <Color x:Key="HomeGlassColor">#28FFFFFF</Color>
+                    <SolidColorBrush x:Key="HomeTileBrush" Color="#48FFFFFF"/>
+                    <SolidColorBrush x:Key="HomeEdgeBrush" Color="#B8FFFFFF"/>
+                    <SolidColorBrush x:Key="HomeCanvasBrush" Color="Transparent"/>
+                    <SolidColorBrush x:Key="HomeCardBrush" Color="#F7F8FA"/>
+                    <SolidColorBrush x:Key="HomeCardSubtleBrush" Color="#FFFFFF"/>
+                    <SolidColorBrush x:Key="HomeCardBorderBrush" Color="#E8EBF0"/>
+                    <SolidColorBrush x:Key="HomeCardDividerBrush" Color="#EAECEF"/>
+                    <SolidColorBrush x:Key="HomeRowHoverBrush" Color="#ECEFF4"/>
+                    <SolidColorBrush x:Key="HomeMeterTrackBrush" Color="#E5E8EE"/>
+                    <SolidColorBrush x:Key="HomeMiniSegBgBrush" Color="#EFF1F5"/>
+                    <SolidColorBrush x:Key="HomeKbdBgBrush" Color="#FFFFFF"/>
+                    <SolidColorBrush x:Key="HomeKbdBorderBrush" Color="#E1E4EA"/>
+                    <SolidColorBrush x:Key="HomeScriptRunBgBrush" Color="#E6F4EC"/>
+                    <SolidColorBrush x:Key="HomeScriptRunFgBrush" Color="#23784D"/>
+                    <SolidColorBrush x:Key="HomeScriptSetupBgBrush" Color="#EAECEF"/>
+                    <SolidColorBrush x:Key="HomeScriptSetupFgBrush" Color="#565D67"/>
+                    <BoxShadows x:Key="HomeCardShadow">0 0 0 0 Transparent</BoxShadows>
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
                     <SolidColorBrush x:Key="SliderRailBrush" Color="#454B56"/>
@@ -483,6 +524,14 @@
                     <SolidColorBrush x:Key="DialogContentBrush" Color="#1B1D21"/>
                     <SolidColorBrush x:Key="DialogGroupBrush" Color="#292D34"/>
                     <SolidColorBrush x:Key="DialogDividerBrush" Color="#343942"/>
+                    <SolidColorBrush x:Key="ToastSuccessBrush" Color="#65D884"/>
+                    <SolidColorBrush x:Key="ToastSuccessSurfaceBrush" Color="#2465D884"/>
+                    <SolidColorBrush x:Key="ToastErrorBrush" Color="#FF7582"/>
+                    <SolidColorBrush x:Key="ToastErrorSurfaceBrush" Color="#24FF7582"/>
+                    <SolidColorBrush x:Key="ToastWarningBrush" Color="#FFC266"/>
+                    <SolidColorBrush x:Key="ToastWarningSurfaceBrush" Color="#24FFC266"/>
+                    <SolidColorBrush x:Key="ToastInfoBrush" Color="#65ADFF"/>
+                    <SolidColorBrush x:Key="ToastInfoSurfaceBrush" Color="#2465ADFF"/>
                     <SolidColorBrush x:Key="WindowBackgroundBrush" Color="#17191D"/>
                     <SolidColorBrush x:Key="TitleBarBackgroundBrush" Color="#202329"/>
                     <!-- Main-window theme slots; ordinary windows retain these opaque defaults. -->
@@ -776,6 +825,39 @@
                         <GradientStop Color="#001B1D21" Offset="0"/>
                         <GradientStop Color="#FF1B1D21" Offset="1"/>
                     </LinearGradientBrush>
+                    <sys:Double x:Key="HomeGlassBlur">12</sys:Double>
+                    <sys:Double x:Key="HomeExpandedGlassBlur">12</sys:Double>
+                    <sys:Double x:Key="HomeGlassRefraction">0</sys:Double>
+                    <sys:Double x:Key="HomeGlassRefractionHeight">18</sys:Double>
+                    <sys:Double x:Key="HomeGlassHighlight">0</sys:Double>
+                    <sys:Double x:Key="HomeExpandedGlassHighlight">0</sys:Double>
+                    <sys:Double x:Key="HomeGlassBackdrop">0.28</sys:Double>
+                    <sys:Double x:Key="HomeExpandedGlassBackdrop">0.28</sys:Double>
+                    <x:Boolean x:Key="HomeGlassDepth">false</x:Boolean>
+                    <x:Boolean x:Key="HomeGlassShadow">false</x:Boolean>
+                    <LinearGradientBrush x:Key="HomeLaunchpadScrimBrush" StartPoint="0%,0%" EndPoint="100%,100%">
+                        <GradientStop Offset="0" Color="#FF2B3449"/>
+                        <GradientStop Offset="0.5" Color="#FF37353D"/>
+                        <GradientStop Offset="1" Color="#FF3B3049"/>
+                    </LinearGradientBrush>
+                    <Color x:Key="HomeGlassColor">#CC30302F</Color>
+                    <SolidColorBrush x:Key="HomeTileBrush" Color="#283F4148"/>
+                    <SolidColorBrush x:Key="HomeEdgeBrush" Color="Transparent"/>
+                    <SolidColorBrush x:Key="HomeCanvasBrush" Color="Transparent"/>
+                    <SolidColorBrush x:Key="HomeCardBrush" Color="#22252C"/>
+                    <SolidColorBrush x:Key="HomeCardSubtleBrush" Color="#2A2E37"/>
+                    <SolidColorBrush x:Key="HomeCardBorderBrush" Color="#303540"/>
+                    <SolidColorBrush x:Key="HomeCardDividerBrush" Color="#2D323C"/>
+                    <SolidColorBrush x:Key="HomeRowHoverBrush" Color="#2B303A"/>
+                    <SolidColorBrush x:Key="HomeMeterTrackBrush" Color="#2E333D"/>
+                    <SolidColorBrush x:Key="HomeMiniSegBgBrush" Color="#262A33"/>
+                    <SolidColorBrush x:Key="HomeKbdBgBrush" Color="#2A2E37"/>
+                    <SolidColorBrush x:Key="HomeKbdBorderBrush" Color="#383E4A"/>
+                    <SolidColorBrush x:Key="HomeScriptRunBgBrush" Color="#246FD196"/>
+                    <SolidColorBrush x:Key="HomeScriptRunFgBrush" Color="#6FD196"/>
+                    <SolidColorBrush x:Key="HomeScriptSetupBgBrush" Color="#2B303A"/>
+                    <SolidColorBrush x:Key="HomeScriptSetupFgBrush" Color="#B8BEC8"/>
+                    <BoxShadows x:Key="HomeCardShadow">0 0 0 0 Transparent</BoxShadows>
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
         </ResourceDictionary>

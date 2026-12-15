@@ -144,7 +144,7 @@ public sealed class HomeFileImage : Control
         _ = LoadAsync(_request, pixels);
     }
 
-    private int PixelSize() => FileThumbnailSizing.GetPixelSize(Math.Max(48, Width), TopLevel.GetTopLevel(this)?.RenderScaling ?? 1);
+    private int PixelSize() => FileThumbnailSizing.GetPixelSize(Width, TopLevel.GetTopLevel(this)?.RenderScaling ?? 1);
 
     private async Task LoadAsync(CancellationTokenSource request, int pixels)
     {

@@ -45,12 +45,11 @@ public sealed class VerticalTabBarUiTests : FileListViewModelTestBase
 
         var titleBar = fixture.Window.GetVisualDescendants().OfType<WindowTitleBar>().Single();
         var rootLayout = fixture.Window.FindControl<Border>("RootLayout")!;
-        var verticalBar = fixture.Window.FindControl<VerticalTabBar>("VerticalTabBarControl")!;
+        Assert.Null(fixture.Window.FindControl<VerticalTabBar>("VerticalTabBarControl"));
         var slot = fixture.Window.FindControl<Border>("VerticalTabSlot")!;
         var settings = App.Services.GetRequiredService<ISettingsService>();
 
         Assert.True(titleBar.IsVisible);
-        Assert.False(verticalBar.IsVisible);
         Assert.False(slot.IsVisible);
         var horizontalRootTop = rootLayout.TranslatePoint(default, fixture.Window)!.Value.Y;
         Assert.True(horizontalRootTop >= 40);
@@ -68,6 +67,7 @@ public sealed class VerticalTabBarUiTests : FileListViewModelTestBase
         Assert.True(fixture.Window.IsVerticalTabsEnabled);
         Assert.True(VerticalTabBarPreferences.IsEnabled(settings));
         Assert.False(titleBar.IsVisible);
+        var verticalBar = fixture.Window.FindControl<VerticalTabBar>("VerticalTabBarControl")!;
         Assert.True(verticalBar.IsVisible);
         var symbols = verticalBar.GetVisualDescendants().OfType<WindowControlSymbol>()
             .Where(symbol => symbol.Classes.Contains("window-control-symbol")).ToArray();
@@ -116,7 +116,7 @@ public sealed class VerticalTabBarUiTests : FileListViewModelTestBase
         Assert.Equal(4, fixture.Model.VisiblePanes.Count);
         Assert.True(verticalBar.IsVisible);
 
-        var popup = fixture.Window.FindControl<Popup>("PaneLayoutPopup")!;
+        var popup = fixture.Window.EnsurePaneLayoutPopupForTesting();
         Assert.Same(verticalBar.PaneLayoutButton, popup.PlacementTarget);
         Assert.Equal(PlacementMode.RightEdgeAlignedBottom, popup.Placement);
     }
@@ -323,6 +323,8 @@ public sealed class VerticalTabBarUiTests : FileListViewModelTestBase
         Assert.True(fixture.Window.IsVerticalTabsEnabled);
         Assert.False(fixture.Window.IsVerticalTabsPinned);
         Assert.True(verticalBar.IsVisible);
+        Assert.Same(fixture.Model, verticalBar.DataContext);
+        Assert.NotEmpty(verticalBar.TabList.Items);
         Assert.Equal(VerticalTabBarPreferences.CollapsedWidth, verticalBar.Width);
         Assert.Equal(264, verticalBar.ExpandedWidth);
     }

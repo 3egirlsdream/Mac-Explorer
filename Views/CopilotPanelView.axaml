@@ -1,0 +1,121 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:MacExplorer.Controls"
+             xmlns:controls="using:MacExplorer.Controls"
+             xmlns:icons="using:MacExplorer.Assets"
+             xmlns:glass="clr-namespace:LiquidGlassAvaloniaUI;assembly=LiquidGlassAvaloniaUI"
+             x:Class="MacExplorer.Views.CopilotPanelView"
+             ClipToBounds="False">
+    <UserControl.Styles>
+        <StyleInclude Source="avares://MacExplorer/Assets/CopilotStyles.axaml"/>
+    </UserControl.Styles>
+
+    <Border x:Name="CopilotPanel" IsVisible="False"
+            glass:LiquidGlassBackdrop.IsExcludedFromCapture="True"
+            HorizontalAlignment="Right" VerticalAlignment="Bottom"
+            Width="440" Height="570" Margin="0,0,12,46"
+            Background="{DynamicResource SurfaceBrush}"
+            BorderBrush="Transparent" BorderThickness="0"
+            CornerRadius="{DynamicResource RadiusLg}" BoxShadow="{DynamicResource WindowShadow}"
+            ClipToBounds="False">
+        <Grid ColumnDefinitions="Auto,*">
+            <Border x:Name="CopilotHistoryPane" IsVisible="False" Grid.Column="0"
+                    Width="224" Margin="8,8,0,8"
+                    Background="{DynamicResource SurfaceMutedBrush}"
+                    BorderBrush="Transparent" BorderThickness="0"
+                    CornerRadius="{DynamicResource RadiusLg}"
+                    BoxShadow="{DynamicResource SettingsSurfaceShadow}"
+                    ClipToBounds="False"
+                    Padding="12,14,10,12">
+                <Grid RowDefinitions="Auto,*">
+                    <TextBlock Text="{loc:Loc ui.045}" FontSize="{DynamicResource FontSizeLabel}" FontWeight="{StaticResource FontWeightSemibold}"
+                               Foreground="{DynamicResource TextSecondaryBrush}" Margin="6,0,0,12"/>
+                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel x:Name="CopilotHistoryList" Spacing="3"/>
+                    </ScrollViewer>
+                </Grid>
+            </Border>
+            <Grid Grid.Column="1" RowDefinitions="Auto,*,Auto,Auto,Auto" Margin="14,12,14,14">
+                <Grid ColumnDefinitions="*,Auto,Auto,Auto" Margin="2,0,0,12">
+                    <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                        <PathIcon Data="{x:Static icons:Icons.Copilot}" Width="16" Height="16"
+                                  Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
+                        <TextBlock Text="Copilot" FontWeight="{StaticResource FontWeightSemibold}" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <controls:AppButton x:Name="CopilotHistoryToggle" Grid.Column="1" Classes="ghost compact copilot-history-toggle"
+                            Click="OnToggleHistoryClick" ToolTip.Tip="{loc:Loc ui.045}"
+                            AutomationProperties.Name="{loc:Loc ui.054}">
+                        <PathIcon Data="{x:Static icons:Icons.ListTree}" Width="16" Height="16"/>
+                    </controls:AppButton>
+                    <controls:AppButton Grid.Column="2" Classes="ghost compact" Content="{loc:Loc ui.064}"
+                            Click="OnNewSessionClick" AutomationProperties.Name="{loc:Loc ui.065}"/>
+                    <controls:AppButton Grid.Column="3" Classes="ghost compact copilot-close"
+                            Click="OnCloseClick" ToolTip.Tip="{loc:Loc ui.042}"
+                            AutomationProperties.Name="{loc:Loc ui.042}">
+                        <PathIcon Data="{x:Static icons:Icons.Close}" Width="12" Height="12"/>
+                    </controls:AppButton>
+                </Grid>
+                <ScrollViewer Grid.Row="1" x:Name="CopilotTranscriptScroll"
+                              VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel x:Name="CopilotTranscript" Spacing="10" Margin="2,6,8,12"/>
+                </ScrollViewer>
+                <Border Grid.Row="2" x:Name="CopilotApprovalCard" Classes="copilot-approval-card"
+                        IsVisible="False" Margin="0,8,0,0">
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="{loc:Loc ui.063}" FontWeight="{StaticResource FontWeightSemibold}"/>
+                        <ScrollViewer MaxHeight="155" VerticalScrollBarVisibility="Auto">
+                            <TextBlock x:Name="CopilotApprovalText" TextWrapping="Wrap"/>
+                        </ScrollViewer>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+                            <controls:AppButton Classes="secondary compact" Content="{loc:Loc ui.061}" Click="OnRejectPlanClick"/>
+                            <controls:AppButton x:Name="CopilotApproveButton" Classes="primary compact"
+                                    Content="{loc:Loc ui.070}" Click="OnApprovePlanClick"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+                <Border Grid.Row="3" x:Name="CopilotAttachmentDropZone"
+                        Classes="copilot-attachment-drop-zone" Margin="0,2,0,0"
+                        DragDrop.AllowDrop="True" DragDrop.DragOver="OnAttachmentDragOver"
+                        DragDrop.DragLeave="OnAttachmentDragLeave"
+                        DragDrop.Drop="OnAttachmentDrop"
+                        ToolTip.Tip="{loc:Loc ui.053}">
+                    <StackPanel Spacing="3">
+                        <StackPanel x:Name="CopilotAttachmentEmptyHint" Orientation="Horizontal" Spacing="5">
+                            <PathIcon Data="{x:Static icons:Icons.File}" Width="12" Height="12"
+                                      Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
+                            <TextBlock Text="{loc:Loc ui.062}" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource TextMutedBrush}" FontSize="{DynamicResource FontSizeCaption}"/>
+                        </StackPanel>
+                        <ScrollViewer x:Name="CopilotAttachmentScroll" IsVisible="False"
+                                      MaxHeight="84" VerticalScrollBarVisibility="Auto"
+                                      HorizontalScrollBarVisibility="Disabled">
+                            <WrapPanel x:Name="CopilotAttachmentList" IsVisible="False"/>
+                        </ScrollViewer>
+                    </StackPanel>
+                </Border>
+                <Border Grid.Row="4" Classes="copilot-composer" Margin="0,4,0,0">
+                    <Grid RowDefinitions="Auto,Auto" RowSpacing="5">
+                        <TextBox x:Name="CopilotInput" Classes="multiline copilot-input"
+                                 MinHeight="50" MaxHeight="118" AcceptsReturn="True"
+                                 TextWrapping="Wrap"
+                                 PlaceholderText="{loc:Loc ui.073}"
+                                 AutomationProperties.Name="{loc:Loc ui.032}"/>
+                        <controls:AppButton x:Name="CopilotSendButton" Grid.Row="1" HorizontalAlignment="Right"
+                                Classes="primary compact copilot-send"
+                                Click="OnSendClick" ToolTip.Tip="{loc:Loc ui.047}"
+                                AutomationProperties.Name="{loc:Loc ui.046}">
+                            <PathIcon Data="{x:Static icons:Icons.Up}" Width="14" Height="14"/>
+                        </controls:AppButton>
+                        <controls:AppButton x:Name="CopilotStopButton" Grid.Row="1" HorizontalAlignment="Right"
+                                Margin="0,0,38,0" IsVisible="False" Classes="secondary compact"
+                                Click="OnStopClick" ToolTip.Tip="{loc:Loc ui.040}"
+                                AutomationProperties.Name="{loc:Loc ui.039}">
+                            <PathIcon Data="{x:Static icons:Icons.Stop}" Width="12" Height="12"/>
+                        </controls:AppButton>
+                    </Grid>
+                </Border>
+            </Grid>
+        </Grid>
+    </Border>
+</UserControl>

@@ -5,6 +5,9 @@
              xmlns:icons="using:MacExplorer.Assets"
              ClipToBounds="False"
              x:Class="MacExplorer.Views.PreviewActionBar">
+    <UserControl.Styles>
+        <StyleInclude Source="avares://MacExplorer/Assets/GalleryStyles.axaml"/>
+    </UserControl.Styles>
     <Grid ClipToBounds="False">
         <Border x:Name="BarSurface" Classes="gallery-floating-bar" ClipToBounds="False">
             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">

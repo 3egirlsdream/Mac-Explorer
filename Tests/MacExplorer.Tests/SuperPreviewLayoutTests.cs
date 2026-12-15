@@ -171,7 +171,7 @@ public sealed class SuperPreviewLayoutViewModelTests : FileListViewModelTestBase
                 fixture.Window.Styles.Add((Styles)AvaloniaXamlLoader.Load(new Uri($"avares://MacExplorer/Assets/{asset}.axaml")));
             fixture.Window.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
             fixture.Window.Width = 1100;
-            var preview = fixture.Window.FindControl<SuperPreviewView>("SuperPreviewControl")!;
+            var preview = fixture.Window.EnsureSuperPreviewForTesting();
             var fileList = fixture.Workspaces[fixture.Model.SelectedTab!].FileListView.FindControl<MacExplorer.Controls.FastFileList>("FastList")!;
             fileList.Focus();
             await preview.OpenAsync(entry);
@@ -276,7 +276,7 @@ public sealed class SuperPreviewLayoutViewModelTests : FileListViewModelTestBase
             var thumbnails = new PreviewThumbnailStub(imagePath);
             await using var fixture = await TabCacheFixture.CreateAsync(entries: 0, configureServices: services =>
                 services.AddSingleton<IFileService>(files).AddSingleton<IThumbnailService>(thumbnails));
-            var preview = fixture.Window.FindControl<SuperPreviewView>("SuperPreviewControl")!;
+            var preview = fixture.Window.EnsureSuperPreviewForTesting();
             await preview.OpenAsync(folder);
             RenderIssue11(fixture.Window);
             var tree = preview.FindControl<FastFileList>("PreviewTree")!;
@@ -357,7 +357,7 @@ public sealed class SuperPreviewLayoutViewModelTests : FileListViewModelTestBase
             files.Seed(last);
             await using var fixture = await TabCacheFixture.CreateAsync(entries: 0,
                 configureServices: services => services.AddSingleton<IFileService>(files));
-            var preview = fixture.Window.FindControl<SuperPreviewView>("SuperPreviewControl")!;
+            var preview = fixture.Window.EnsureSuperPreviewForTesting();
             var previous = preview.FindControl<Button>("PreviewPreviousButton")!;
             var next = preview.FindControl<Button>("PreviewNextButton")!;
             var tree = preview.FindControl<FastFileList>("PreviewTree")!;
@@ -417,7 +417,7 @@ public sealed class SuperPreviewLayoutViewModelTests : FileListViewModelTestBase
             using (var archive = ZipFile.Open(outer, ZipArchiveMode.Create)) archive.CreateEntryFromFile(nested, "nested.zip");
             await using var fixture = await TabCacheFixture.CreateAsync(entries: 0, configureServices: services =>
                 services.AddSingleton<IArchiveService>(new ArchiveService()));
-            var preview = fixture.Window.FindControl<SuperPreviewView>("SuperPreviewControl")!;
+            var preview = fixture.Window.EnsureSuperPreviewForTesting();
             await preview.OpenAsync(new FileSystemEntry { FullPath = outer, Name = "outer.zip" });
             var tree = preview.FindControl<FastFileList>("PreviewTree")!;
             Assert.Equal(2, tree.Rows.Count);
@@ -456,7 +456,7 @@ public sealed class SuperPreviewLayoutViewModelTests : FileListViewModelTestBase
             }
             await using var fixture = await TabCacheFixture.CreateAsync(entries: 0, configureServices: services =>
                 services.AddSingleton<IArchiveService>(new ArchiveService()));
-            var preview = fixture.Window.FindControl<SuperPreviewView>("SuperPreviewControl")!;
+            var preview = fixture.Window.EnsureSuperPreviewForTesting();
             var prompts = 0;
             preview.PasswordPrompt = Prompt;
             var folder = new FileSystemEntry
@@ -502,7 +502,7 @@ public sealed class SuperPreviewLayoutViewModelTests : FileListViewModelTestBase
             var thumbnails = new PreviewThumbnailStub(null);
             await using var fixture = await TabCacheFixture.CreateAsync(entries: 0, configureServices: services =>
                 services.AddSingleton<IFileService>(files).AddSingleton<IThumbnailService>(thumbnails));
-            var preview = fixture.Window.FindControl<SuperPreviewView>("SuperPreviewControl")!;
+            var preview = fixture.Window.EnsureSuperPreviewForTesting();
             var opening = preview.OpenAsync(folder);
             await WaitForPreviewAsync(() => thumbnails.CallCount == 1);
             preview.FindControl<FastFileList>("PreviewTree")!.RaiseEvent(new KeyEventArgs

@@ -81,6 +81,7 @@ public sealed class TaskProgressRingTests : FileListViewModelTestBase
         var bar = window.StatusTaskProgressBar!;
         var completedIcon = button.FindControl<PathIcon>("TaskCompletedIcon")!;
         var statusLabel = button.FindControl<TextBlock>("TaskStatusLabel")!;
+        window.EnsureTaskOverlayForTesting();
         var panel = window.FindControl<Border>("TaskOverlayPanel")!;
         Assert.False(button.IsVisible);
         var first = manager.AddTask("Copy", BackgroundTaskKind.Copy);
@@ -296,6 +297,7 @@ public sealed class TaskProgressRingTests : FileListViewModelTestBase
 
         // Clicking the left pane's task button opens the overlay anchored toward the left pane.
         leftWorkspace.StatusTaskButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        window.EnsureTaskOverlayForTesting();
         var panel = window.FindControl<Border>("TaskOverlayPanel")!;
         await PumpUntilAsync(() => panel.IsVisible);
         Assert.True(panel.Margin.Right > 100, $"Expected overlay anchored over left pane, got Right margin {panel.Margin.Right}.");

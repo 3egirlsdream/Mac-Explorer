@@ -315,7 +315,7 @@ public sealed class FolderTabViewStateTests : FileListViewModelTestBase
         using var theme = new FastListTestTheme();
         await using var fixture = await TabCacheFixture.CreateAsync(entries: 0);
         var button = fixture.Window.FindControl<MacExplorer.Controls.AppButton>("UpdateAvailableButton")!;
-        var verticalBar = fixture.Window.FindControl<MacExplorer.Controls.VerticalTabBar>("VerticalTabBarControl")!;
+        var verticalBar = fixture.Window.EnsureVerticalTabBarForTesting();
 
         Assert.False(button.IsVisible);
         Assert.False(verticalBar.UpdateAvailableButton.IsVisible);

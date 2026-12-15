@@ -153,11 +153,20 @@ public sealed class BackgroundThemeTests
         var material = new BackgroundThemeSurface { Frosted = true };
         first.Content = material;
         first.Show(); second.Show(); dialog.Show();
+        var firstReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnFirstFrame() { if (firstTheme.IsActive) firstReady.TrySetResult(); }
+        void OnSecondFrame() { if (secondTheme.IsActive) secondReady.TrySetResult(); }
+        firstTheme.FrameChanged += OnFirstFrame;
+        secondTheme.FrameChanged += OnSecondFrame;
         try
         {
             await fixture.ImportAsync();
             Assert.Same(fixture.Service, WindowBackgroundTheme.GetService(material));
             Assert.Null(WindowBackgroundTheme.GetService(dialog));
+            var ct = TestContext.Current.CancellationToken;
+            if (!firstTheme.IsActive) await firstReady.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+            if (!secondTheme.IsActive) await secondReady.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
             foreach (var window in new[] { first, second })
                 Assert.Equal(Colors.Transparent, BrushColor(window, "WorkspaceContentBrush"));
             Assert.Equal(Colors.White, BrushColor(dialog, "WorkspaceContentBrush"));
@@ -166,7 +175,12 @@ public sealed class BackgroundThemeTests
             Assert.Equal(Color.Parse("#1B1D21"), BrushColor(first, "WorkspaceContentBrush"));
             Assert.Equal(Colors.White, BrushColor(second, "WorkspaceContentBrush"));
         }
-        finally { first.Close(); second.Close(); dialog.Close(); }
+        finally
+        {
+            firstTheme.FrameChanged -= OnFirstFrame;
+            secondTheme.FrameChanged -= OnSecondFrame;
+            first.Close(); second.Close(); dialog.Close();
+        }
     }
 
     [AvaloniaTheory(Explicit = true)]
@@ -598,9 +612,10 @@ public sealed class BackgroundThemeTests
                 first.MouseMove(location);
                 Assert.True(button.IsPointerOver);
                 var presenter = button.GetVisualDescendants().OfType<ContentPresenter>().Single(v => v.Name == "PART_ContentPresenter");
-                Assert.InRange(Assert.IsAssignableFrom<ISolidColorBrush>(presenter.Background).Color.A, (byte)1, (byte)254);
+                var surface = button.GetVisualDescendants().OfType<Border>().FirstOrDefault(v => v.Name == "PART_ShadowSurface");
+                Assert.InRange(Assert.IsAssignableFrom<ISolidColorBrush>(surface?.Background ?? presenter.Background).Color.A, (byte)1, (byte)254);
                 first.MouseDown(location, MouseButton.Left);
-                Assert.InRange(Assert.IsAssignableFrom<ISolidColorBrush>(presenter.Background).Color.A, (byte)1, (byte)254);
+                Assert.InRange(Assert.IsAssignableFrom<ISolidColorBrush>(surface?.Background ?? presenter.Background).Color.A, (byte)1, (byte)254);
                 first.MouseUp(location, MouseButton.Left);
             }
             Assert.InRange(BrushColor(first, "GlassMenuBg").A, (byte)1, (byte)254);

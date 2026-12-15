@@ -123,10 +123,13 @@ public sealed partial class WindowBackgroundTheme : AvaloniaObject, IDisposable,
                 _hasBeenVisible = true;
                 _hiddenSinceUtc = null;
                 RegisterConsumer();
-                if (_service.Options.Enabled && !_service.HasFullArtwork)
-                    _ = _service.InitializeAsync();
-                else if (Frame == null && _service.IsActive)
-                    ScheduleRender();
+                if (Frame == null)
+                {
+                    if (_service.Options.Enabled && !_service.HasFullArtwork)
+                        _ = _service.InitializeAsync();
+                    else if (_service.IsActive)
+                        ScheduleRender();
+                }
             }
             else if (_hasBeenVisible || _window.WindowState == WindowState.Minimized)
             {
@@ -162,6 +165,7 @@ public sealed partial class WindowBackgroundTheme : AvaloniaObject, IDisposable,
         if (Frame != null)
         {
             var old = Frame; Frame = null;
+            UpdateChrome();
             FrameChanged?.Invoke();
             old.Dispose();
         }
@@ -172,26 +176,6 @@ public sealed partial class WindowBackgroundTheme : AvaloniaObject, IDisposable,
 
     private void Update()
     {
-        foreach (var key in ClearSurfaces)
-        {
-            if (_service.IsActive) _window.Resources[key] = Brushes.Transparent;
-            else _window.Resources.Remove(key);
-        }
-        if (_service.IsActive)
-        {
-            _window.Resources["WorkspaceSidebarRefraction"] = _window.ActualThemeVariant == ThemeVariant.Dark ? 24d : 36d;
-            _window.Resources["WorkspaceSidebarRefractionHeight"] = 24d;
-            _window.Resources["WorkspaceTabBrush"] = Brushes.Transparent;
-            if (_window.TryFindResource("ThemedWorkspaceStripeBrush", _window.ActualThemeVariant, out var stripe))
-                _window.Resources["WorkspaceStripeBrush"] = stripe;
-        }
-        else
-        {
-            _window.Resources.Remove("WorkspaceSidebarRefraction");
-            _window.Resources.Remove("WorkspaceSidebarRefractionHeight");
-            _window.Resources.Remove("WorkspaceTabBrush");
-            _window.Resources.Remove("WorkspaceStripeBrush");
-        }
         UpdateChrome();
         ScheduleRender();
     }
@@ -201,11 +185,23 @@ public sealed partial class WindowBackgroundTheme : AvaloniaObject, IDisposable,
         if (!IsActive)
         {
             _window.Classes.Remove("background-themed");
+            foreach (var key in ClearSurfaces) _window.Resources.Remove(key);
+            _window.Resources.Remove("WorkspaceSidebarRefraction");
+            _window.Resources.Remove("WorkspaceSidebarRefractionHeight");
+            _window.Resources.Remove("WorkspaceTabBrush");
+            _window.Resources.Remove("WorkspaceStripeBrush");
             foreach (var key in ChromeResources) _window.Resources.Remove(key);
             foreach (var key in _surfaceResources) _window.Resources.Remove(key);
             _surfaceResources.Clear();
             return;
         }
+        foreach (var key in ClearSurfaces)
+            _window.Resources[key] = Brushes.Transparent;
+        _window.Resources["WorkspaceSidebarRefraction"] = _window.ActualThemeVariant == ThemeVariant.Dark ? 24d : 36d;
+        _window.Resources["WorkspaceSidebarRefractionHeight"] = 24d;
+        _window.Resources["WorkspaceTabBrush"] = Brushes.Transparent;
+        if (_window.TryFindResource("ThemedWorkspaceStripeBrush", _window.ActualThemeVariant, out var stripe))
+            _window.Resources["WorkspaceStripeBrush"] = stripe;
         var colors = Frame!.TitleColors;
         _window.Resources["TitleBarBackgroundBrush"] = new LinearGradientBrush
         {
@@ -289,7 +285,7 @@ public sealed partial class WindowBackgroundTheme : AvaloniaObject, IDisposable,
         {
             // Coalesce slider/resize bursts. Every surface keeps using the same prior frame meanwhile.
             if (Frame != null) await Task.Delay(60, token);
-            using var artwork = _service.AcquireArtwork();
+            using var artwork = await _service.AcquireFullArtworkAsync(token);
             if (artwork == null || artwork.IsPreviewOnly) return;
             var options = _service.Options;
             frame = await Task.Run(async () =>
@@ -316,6 +312,7 @@ public sealed partial class WindowBackgroundTheme : AvaloniaObject, IDisposable,
             frame?.Dispose();
             if (ReferenceEquals(_renderCancellation, cancellation)) _renderCancellation = null;
             cancellation.Dispose();
+            _service.NotifyConsumerRenderSettled();
         }
     }
 

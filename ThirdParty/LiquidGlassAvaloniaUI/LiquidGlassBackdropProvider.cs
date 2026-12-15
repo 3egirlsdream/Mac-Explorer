@@ -38,6 +38,8 @@ namespace LiquidGlassAvaloniaUI
             public Rect SubscriberOnlyDirtyRect;
             public long SubscriberOnlyDirtyTicksUtc;
             public int ExcludedSceneSuppressionCount;
+            public long ExcludedScrollSuppressUntilTicksUtc;
+            public int TrailingScrollRecaptureScheduled;
             public List<WeakReference<Control>> Subscribers { get; } = new();
             public ConditionalWeakTable<Control, CapturedLayout> CapturedLayouts { get; } = new();
 
@@ -63,6 +65,8 @@ namespace LiquidGlassAvaloniaUI
         private static bool CapturesForeground(Control control) => control is LiquidGlassSurface { CaptureForeground: true };
 
         private static int s_captureDepth;
+        private static int s_scrollHandlerRegistered;
+        private static readonly long s_excludedScrollSuppressWindowTicks = TimeSpan.FromMilliseconds(250).Ticks;
         private const string RendererType = "Avalonia.Rendering.Composition.CompositingRenderer, Avalonia.Base";
 
         [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Renderer")]
@@ -137,6 +141,39 @@ namespace LiquidGlassAvaloniaUI
             DisposeAllSnapshots(state);
             state.ScratchBitmap?.Dispose();
             state.ScratchBitmap = null;
+        }
+
+        private static readonly long s_idleScratchReleaseTicks = TimeSpan.FromSeconds(5).Ticks;
+
+        public static void TrimIdleResources()
+        {
+            if (!Dispatcher.UIThread.CheckAccess())
+            {
+                Dispatcher.UIThread.Post(TrimIdleResources, DispatcherPriority.Background);
+                return;
+            }
+
+            if (IsCapturing)
+                return;
+
+            long nowTicks = DateTime.UtcNow.Ticks;
+            TrimTable(s_states, nowTicks);
+            TrimTable(s_foregroundStates, nowTicks);
+        }
+
+        private static void TrimTable(ConditionalWeakTable<TopLevel, BackdropState> table, long nowTicks)
+        {
+            foreach (KeyValuePair<TopLevel, BackdropState> entry in table)
+            {
+                BackdropState state = entry.Value;
+                if (state.ScratchBitmap is not null
+                    && !state.CaptureQueued
+                    && nowTicks - state.LastCaptureTicksUtc >= s_idleScratchReleaseTicks)
+                {
+                    state.ScratchBitmap.Dispose();
+                    state.ScratchBitmap = null;
+                }
+            }
         }
 
         internal static bool HasAllocatedBackdrop(TopLevel topLevel, bool foreground = false)
@@ -421,8 +458,88 @@ namespace LiquidGlassAvaloniaUI
             }
         }
 
+        private static void EnsureScrollHandlerRegistered()
+        {
+            if (System.Threading.Interlocked.Exchange(ref s_scrollHandlerRegistered, 1) != 0)
+                return;
+
+            ScrollViewer.ScrollChangedEvent.AddClassHandler<ScrollViewer>(OnScrollViewerScrollChanged);
+        }
+
+        private static void OnScrollViewerScrollChanged(ScrollViewer scrollViewer, ScrollChangedEventArgs e)
+        {
+            if (e.OffsetDelta == default || !IsWithinExcludedSubtree(scrollViewer))
+                return;
+
+            TopLevel? topLevel = GetBackdropRoot(scrollViewer);
+            if (topLevel is null || !s_states.TryGetValue(topLevel, out BackdropState? state))
+                return;
+
+            if (System.Threading.Volatile.Read(ref state.Snapshot) is null)
+                return;
+
+            long until = DateTime.UtcNow.Ticks + s_excludedScrollSuppressWindowTicks;
+            System.Threading.Volatile.Write(ref state.ExcludedScrollSuppressUntilTicksUtc, until);
+        }
+
+        private static bool IsExcludedSceneSuppressed(BackdropState state, TopLevel? topLevel = null)
+        {
+            if (state.CaptureForeground || System.Threading.Volatile.Read(ref state.Snapshot) is null)
+                return false;
+
+            if (System.Threading.Volatile.Read(ref state.ExcludedSceneSuppressionCount) > 0)
+                return true;
+
+            long until = System.Threading.Volatile.Read(ref state.ExcludedScrollSuppressUntilTicksUtc);
+            if (until != 0 && DateTime.UtcNow.Ticks < until)
+            {
+                if (topLevel is not null)
+                    ScheduleTrailingScrollRecapture(topLevel, state);
+                return true;
+            }
+            return false;
+        }
+
+        private static void ScheduleTrailingScrollRecapture(TopLevel topLevel, BackdropState state)
+        {
+            if (System.Threading.Interlocked.Exchange(ref state.TrailingScrollRecaptureScheduled, 1) != 0)
+                return;
+
+            void ScheduleOnUi()
+            {
+                long until = System.Threading.Volatile.Read(ref state.ExcludedScrollSuppressUntilTicksUtc);
+                long remainingTicks = Math.Max(TimeSpan.FromMilliseconds(30).Ticks, until - DateTime.UtcNow.Ticks + TimeSpan.FromMilliseconds(20).Ticks);
+                DispatcherTimer.RunOnce(() =>
+                {
+                    System.Threading.Volatile.Write(ref state.TrailingScrollRecaptureScheduled, 0);
+                    if (!topLevel.IsVisible)
+                        return;
+                    if (!GetStates(state.CaptureForeground).TryGetValue(topLevel, out BackdropState? current) || !ReferenceEquals(current, state))
+                        return;
+                    if (IsCapturing)
+                    {
+                        ScheduleTrailingScrollRecapture(topLevel, state);
+                        return;
+                    }
+                    if (IsExcludedSceneSuppressed(state, topLevel))
+                        return;
+                    CleanupSubscribers(state);
+                    if (state.Subscribers.Count == 0)
+                        return;
+                    state.RequireFullPixelCheck = true;
+                    QueueCapture(topLevel, state);
+                }, TimeSpan.FromTicks(remainingTicks), DispatcherPriority.Background);
+            }
+
+            if (Dispatcher.UIThread.CheckAccess())
+                ScheduleOnUi();
+            else
+                Dispatcher.UIThread.Post(ScheduleOnUi, DispatcherPriority.Background);
+        }
+
         private static void EnsureRendererSubscription(TopLevel topLevel, BackdropState state)
         {
+            EnsureScrollHandlerRegistered();
             if (state.SceneInvalidatedHandler is not null)
                 return;
 
@@ -437,9 +554,7 @@ namespace LiquidGlassAvaloniaUI
                 if (!topLevel.IsVisible)
                     return;
 
-                if (!state.CaptureForeground
-                    && System.Threading.Volatile.Read(ref state.ExcludedSceneSuppressionCount) > 0
-                    && System.Threading.Volatile.Read(ref state.Snapshot) is not null)
+                if (IsExcludedSceneSuppressed(state, topLevel))
                     return;
 
                 var dirtyRect = GetDirtyRect(args);
@@ -453,9 +568,7 @@ namespace LiquidGlassAvaloniaUI
                     if (!topLevel.IsVisible)
                         return;
 
-                    if (!state.CaptureForeground
-                        && System.Threading.Volatile.Read(ref state.ExcludedSceneSuppressionCount) > 0
-                        && System.Threading.Volatile.Read(ref state.Snapshot) is not null)
+                    if (IsExcludedSceneSuppressed(state, topLevel))
                         return;
 
                     if (!GetStates(state.CaptureForeground).TryGetValue(topLevel, out BackdropState? current) || !ReferenceEquals(current, state))
@@ -845,65 +958,58 @@ namespace LiquidGlassAvaloniaUI
 
         private static (SKImage? image, ulong hash) CreateSkImageWithHashFromFullCopy(Bitmap bitmap, SKImageInfo info, SKImage? previousImage, ulong previousHash)
         {
+            if (info.Width <= 0 || info.Height <= 0)
+                return (null, previousHash);
+
             int rowBytes = info.Width * info.BytesPerPixel;
             int length = rowBytes * info.Height;
-            byte[]? bytes = ArrayPool<byte>.Shared.Rent(length);
+            // Allocate native Skia pixel storage so large captures do not pin multi-MiB LOH arrays in ArrayPool.
+            using SKBitmap skBitmap = new(info);
+            IntPtr pixelsPtr = skBitmap.GetPixels();
+            if (pixelsPtr == IntPtr.Zero)
+                return (null, previousHash);
 
-            unsafe
-            {
-                fixed (byte* ptr = bytes)
-                {
-                    bitmap.CopyPixels(new PixelRect(bitmap.PixelSize), (IntPtr)ptr, length, rowBytes);
-                    LiquidGlassDiagnostics.RecordFullBitmapCopy(length);
-                }
-            }
+            bitmap.CopyPixels(new PixelRect(bitmap.PixelSize), pixelsPtr, length, skBitmap.RowBytes);
+            LiquidGlassDiagnostics.RecordFullBitmapCopy(length);
 
-            try
-            {
-                // CompositingRenderer reports the whole window as dirty, even for excluded
-                // file-list scrolling. Compare every pixel before replacing the snapshot:
-                // an 8x8 fingerprint alone can miss small text or background changes.
-                if (previousImage is not null && MatchesSnapshotPixels(bytes, length, rowBytes, previousImage))
-                    return (null, previousHash);
-                ulong hash = ComputeBackdropHash(bytes, rowBytes, info.Width, info.Height);
-                return (SKImage.FromPixelCopy(info, bytes, rowBytes), hash);
-            }
-            finally
-            {
-                ArrayPool<byte>.Shared.Return(bytes);
-            }
+            // CompositingRenderer reports the whole window as dirty, even for excluded
+            // file-list scrolling. Compare every pixel before replacing the snapshot:
+            // an 8x8 fingerprint alone can miss small text or background changes.
+            ReadOnlySpan<byte> pixelSpan = skBitmap.GetPixelSpan();
+            if (previousImage is not null && MatchesSnapshotPixelsSpan(pixelSpan, skBitmap.RowBytes, previousImage))
+                return (null, previousHash);
+
+            ulong hash = ComputeBackdropHash(pixelSpan, skBitmap.RowBytes, info.Width, info.Height);
+            skBitmap.SetImmutable();
+            return (SKImage.FromBitmap(skBitmap), hash);
         }
 
         private static bool MatchesSnapshotPixels(byte[] bytes, int length, int rowBytes, SKImage image)
+            => MatchesSnapshotPixelsSpan(bytes.AsSpan(0, length), rowBytes, image);
+
+        private static bool MatchesSnapshotPixelsSpan(ReadOnlySpan<byte> bytes, int rowBytes, SKImage image)
         {
             using SKPixmap? pixels = image.PeekPixels();
             return pixels is not null && pixels.RowBytes == rowBytes
-                && bytes.AsSpan(0, length).SequenceEqual(pixels.GetPixelSpan());
+                && bytes.SequenceEqual(pixels.GetPixelSpan());
         }
 
         private static SKImage? CreateSkImageFromBitmap(Bitmap bitmap, SKImageInfo info)
         {
+            if (info.Width <= 0 || info.Height <= 0)
+                return null;
+
             int rowBytes = info.Width * info.BytesPerPixel;
             int length = rowBytes * info.Height;
-            byte[]? bytes = ArrayPool<byte>.Shared.Rent(length);
+            using SKBitmap skBitmap = new(info);
+            IntPtr pixelsPtr = skBitmap.GetPixels();
+            if (pixelsPtr == IntPtr.Zero)
+                return null;
 
-            unsafe
-            {
-                fixed (byte* ptr = bytes)
-                {
-                    bitmap.CopyPixels(new PixelRect(bitmap.PixelSize), (IntPtr)ptr, length, rowBytes);
-                    LiquidGlassDiagnostics.RecordFullBitmapCopy(length);
-                }
-            }
-
-            try
-            {
-                return SKImage.FromPixelCopy(info, bytes, rowBytes);
-            }
-            finally
-            {
-                ArrayPool<byte>.Shared.Return(bytes);
-            }
+            bitmap.CopyPixels(new PixelRect(bitmap.PixelSize), pixelsPtr, length, skBitmap.RowBytes);
+            LiquidGlassDiagnostics.RecordFullBitmapCopy(length);
+            skBitmap.SetImmutable();
+            return SKImage.FromBitmap(skBitmap);
         }
 
         private static ulong ComputeBackdropHash(Bitmap bitmap, int bytesPerPixel, int width, int height)
@@ -953,7 +1059,7 @@ namespace LiquidGlassAvaloniaUI
             return hash;
         }
 
-        private static ulong ComputeBackdropHash(byte[] bytes, int rowBytes, int width, int height)
+        private static ulong ComputeBackdropHash(ReadOnlySpan<byte> bytes, int rowBytes, int width, int height)
         {
             // Fast, stable “good enough” fingerprint (8x8 samples) to avoid redundant invalidations.
             const ulong fnvOffset = 14695981039346656037UL;

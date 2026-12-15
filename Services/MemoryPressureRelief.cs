@@ -1,0 +1,484 @@
+using System.Diagnostics;
+using Avalonia;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Threading;
+using MacExplorer.Platforms.MacOS;
+using MacExplorer.Views;
+using Microsoft.Extensions.DependencyInjection;
+using SkiaSharp;
+
+namespace MacExplorer.Services;
+
+internal readonly record struct MemoryPressureSnapshot(
+    long? FootprintBytes,
+    long HeapBytes,
+    long FragmentedBytes);
+
+internal readonly record struct WindowCompactionReadiness(
+    bool AllWindowsOccluded,
+    bool AnyWindowBusy);
+
+/// <summary>
+/// Reclaims managed heap fragmentation and graphics caches safely after tab closes/pane shrinks
+/// and while all application windows are minimized or occluded.
+/// </summary>
+internal sealed class MemoryPressureRelief : IDisposable
+{
+    internal const string EnabledSettingKey = "memory_pressure_relief_enabled";
+    internal const long DefaultIdleFootprintThresholdBytes = 700L * 1024 * 1024;
+    internal const long DefaultIdleFragmentationThresholdBytes = 128L * 1024 * 1024;
+    internal const long DefaultPostCloseFragmentationThresholdBytes = 64L * 1024 * 1024;
+    internal const long DefaultPaneShrinkFragmentationThresholdBytes = 32L * 1024 * 1024;
+
+    internal static readonly TimeSpan DefaultIdleCooldown = TimeSpan.FromMinutes(10);
+    internal static readonly TimeSpan DefaultPostCloseCooldown = TimeSpan.FromMinutes(2);
+    internal static readonly TimeSpan DefaultNonBlockingGcCooldown = TimeSpan.FromSeconds(30);
+    internal static readonly TimeSpan DefaultPostCloseDebounce = TimeSpan.FromMilliseconds(2500);
+    internal static readonly TimeSpan DefaultPostCloseUserIdle = TimeSpan.FromSeconds(3);
+    internal static readonly TimeSpan DefaultPollInterval = TimeSpan.FromSeconds(30);
+
+    internal static MemoryPressureRelief Current { get; } = new();
+
+    private readonly Func<DateTime> _utcNow;
+    private readonly Func<MemoryPressureSnapshot> _readMemory;
+    private readonly Func<Task<WindowCompactionReadiness>> _readWindows;
+    private readonly Func<bool, Task> _trimCaches;
+    private readonly Func<Task> _releaseOccludedGraphics;
+    private readonly Action<bool> _collectGc;
+    private readonly Func<bool> _isEnabled;
+    private readonly long _idleFootprintThresholdBytes;
+    private readonly long _idleFragmentationThresholdBytes;
+    private readonly long _postCloseFragmentationThresholdBytes;
+    private readonly long _paneShrinkFragmentationThresholdBytes;
+    private readonly TimeSpan _idleCooldown;
+    private readonly TimeSpan _postCloseCooldown;
+    private readonly TimeSpan _nonBlockingGcCooldown;
+    private readonly TimeSpan _postCloseDebounce;
+    private readonly TimeSpan _postCloseUserIdle;
+
+    private readonly object _gate = new();
+    private Timer? _pollTimer;
+    private Timer? _postCloseTimer;
+    private int _running;
+    private int _pendingClosedTabs;
+    private int _pendingReclaimedSlots;
+    private long _lastUserActivityUtcTicks = DateTime.UtcNow.Ticks;
+    private DateTime _lastCompactionUtc = DateTime.MinValue;
+    private DateTime _lastNonBlockingGcUtc = DateTime.MinValue;
+    private bool _stopped;
+    private bool _disposed;
+
+    internal MemoryPressureRelief(
+        Func<DateTime>? utcNow = null,
+        Func<MemoryPressureSnapshot>? readMemory = null,
+        Func<Task<WindowCompactionReadiness>>? readWindows = null,
+        Func<Task>? trimCaches = null,
+        Func<Task>? releaseOccludedGraphics = null,
+        Action<bool>? collectGc = null,
+        Func<bool>? isEnabled = null,
+        long idleFootprintThresholdBytes = DefaultIdleFootprintThresholdBytes,
+        long idleFragmentationThresholdBytes = DefaultIdleFragmentationThresholdBytes,
+        long postCloseFragmentationThresholdBytes = DefaultPostCloseFragmentationThresholdBytes,
+        long paneShrinkFragmentationThresholdBytes = DefaultPaneShrinkFragmentationThresholdBytes,
+        TimeSpan? idleCooldown = null,
+        TimeSpan? postCloseCooldown = null,
+        TimeSpan? nonBlockingGcCooldown = null,
+        TimeSpan? postCloseDebounce = null,
+        TimeSpan? postCloseUserIdle = null,
+        Func<bool, Task>? trimCachesWithMode = null)
+    {
+        _utcNow = utcNow ?? (() => DateTime.UtcNow);
+        _readMemory = readMemory ?? ReadProcessMemory;
+        _readWindows = readWindows ?? ReadWindowReadinessAsync;
+        _trimCaches = trimCachesWithMode ?? (trimCaches != null ? _ => trimCaches() : TrimProcessCachesAsync);
+        _releaseOccludedGraphics = releaseOccludedGraphics ?? ReleaseOccludedWindowGraphicsAsync;
+        _collectGc = collectGc ?? RunGcCollection;
+        _isEnabled = isEnabled ?? ReadIsEnabledFromSettings;
+        _idleFootprintThresholdBytes = idleFootprintThresholdBytes;
+        _idleFragmentationThresholdBytes = idleFragmentationThresholdBytes;
+        _postCloseFragmentationThresholdBytes = postCloseFragmentationThresholdBytes;
+        _paneShrinkFragmentationThresholdBytes = paneShrinkFragmentationThresholdBytes;
+        _idleCooldown = idleCooldown ?? DefaultIdleCooldown;
+        _postCloseCooldown = postCloseCooldown ?? DefaultPostCloseCooldown;
+        _nonBlockingGcCooldown = nonBlockingGcCooldown ?? DefaultNonBlockingGcCooldown;
+        _postCloseDebounce = postCloseDebounce ?? DefaultPostCloseDebounce;
+        _postCloseUserIdle = postCloseUserIdle ?? DefaultPostCloseUserIdle;
+        _lastUserActivityUtcTicks = _utcNow().Ticks;
+    }
+
+    internal DateTime LastCompactionUtc
+    {
+        get { lock (_gate) return _lastCompactionUtc; }
+    }
+
+    internal int PendingClosedTabs
+    {
+        get { lock (_gate) return _pendingClosedTabs; }
+    }
+
+    internal int PendingReclaimedSlots
+    {
+        get { lock (_gate) return _pendingReclaimedSlots; }
+    }
+
+    internal void Start()
+    {
+        lock (_gate)
+        {
+            if (_disposed || _pollTimer != null) return;
+            _stopped = false;
+            _pollTimer = CreateSuppressedTimer(_ => _ = TryIdleCompactionAsync(), DefaultPollInterval, DefaultPollInterval);
+        }
+    }
+
+    internal void Stop()
+    {
+        lock (_gate)
+        {
+            _stopped = true;
+            _pollTimer?.Dispose();
+            _pollTimer = null;
+            _postCloseTimer?.Dispose();
+            _postCloseTimer = null;
+            _pendingClosedTabs = 0;
+            _pendingReclaimedSlots = 0;
+        }
+    }
+
+    internal void NotifyUserActivity()
+        => Interlocked.Exchange(ref _lastUserActivityUtcTicks, _utcNow().Ticks);
+
+    internal void NotifyTabClosed(int closedTabs = 1, int reclaimedSlots = 0)
+    {
+        if (!_isEnabled()) return;
+        lock (_gate)
+        {
+            if (_disposed || _stopped) return;
+            _pendingClosedTabs += Math.Max(0, closedTabs);
+            _pendingReclaimedSlots += Math.Max(0, reclaimedSlots);
+            SchedulePostCloseTimerLocked();
+        }
+    }
+
+    internal async Task<bool> RunPostCloseReclamationAsync()
+    {
+        if (!CanRun() || !_isEnabled()) return false;
+        if (Interlocked.Exchange(ref _running, 1) != 0)
+        {
+            ReschedulePostCloseIfPending();
+            return false;
+        }
+
+        var closedTabs = 0;
+        var reclaimedSlots = 0;
+        var requeue = false;
+        try
+        {
+            lock (_gate)
+            {
+                if (_disposed || _stopped) return false;
+                closedTabs = _pendingClosedTabs;
+                reclaimedSlots = _pendingReclaimedSlots;
+                _pendingClosedTabs = 0;
+                _pendingReclaimedSlots = 0;
+            }
+            if (closedTabs == 0 && reclaimedSlots == 0) return false;
+
+            var readiness = await _readWindows().ConfigureAwait(false);
+            if (!CanRun()) return false;
+            if (readiness.AnyWindowBusy)
+            {
+                requeue = true;
+                return false;
+            }
+
+            await _trimCaches(readiness.AllWindowsOccluded).ConfigureAwait(false);
+            if (!CanRun()) return false;
+
+            var now = _utcNow();
+            if (TryClaimNonBlockingGc(now))
+            {
+                // First perform a non-blocking Gen2 pass to drop dead tab graphs without UI stutter.
+                _collectGc(false);
+            }
+
+            now = _utcNow();
+            var sinceLastCompaction = now - LastCompactionUtc;
+            var sinceUserInput = now - new DateTime(Interlocked.Read(ref _lastUserActivityUtcTicks), DateTimeKind.Utc);
+            var before = _readMemory();
+            var fragThreshold = reclaimedSlots > 0
+                ? _paneShrinkFragmentationThresholdBytes
+                : _postCloseFragmentationThresholdBytes;
+
+            if (before.FragmentedBytes < fragThreshold
+                || sinceLastCompaction < _postCloseCooldown
+                || (!readiness.AllWindowsOccluded && sinceUserInput < _postCloseUserIdle))
+            {
+                return false;
+            }
+
+            if (!CanRun()) return false;
+            ExecuteCompaction(reclaimedSlots > 0 ? "pane-shrink" : "tab-close", before);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            if (requeue)
+                RequeuePendingPostClose(closedTabs, reclaimedSlots);
+            Volatile.Write(ref _running, 0);
+        }
+    }
+
+    internal async Task<bool> TryIdleCompactionAsync()
+    {
+        if (!CanRun()) return false;
+        if (MainWindow.HasOccludedWindows)
+            await RestoreUncoveredWindowsIfNeededAsync().ConfigureAwait(false);
+        if (!CanRun() || !_isEnabled()) return false;
+        if (Interlocked.Exchange(ref _running, 1) != 0) return false;
+        try
+        {
+            var now = _utcNow();
+            if (now - LastCompactionUtc < _idleCooldown) return false;
+
+            var before = _readMemory();
+            var footprintOk = before.FootprintBytes is { } fp
+                ? fp >= _idleFootprintThresholdBytes
+                : before.HeapBytes >= _idleFootprintThresholdBytes;
+            if (!footprintOk || before.FragmentedBytes < _idleFragmentationThresholdBytes)
+                return false;
+
+            var readiness = await _readWindows().ConfigureAwait(false);
+            if (!CanRun() || !readiness.AllWindowsOccluded || readiness.AnyWindowBusy)
+                return false;
+
+            await _releaseOccludedGraphics().ConfigureAwait(false);
+            if (!CanRun()) return false;
+            await _trimCaches(true).ConfigureAwait(false);
+            if (!CanRun()) return false;
+            ExecuteCompaction("idle-occluded", before);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            Volatile.Write(ref _running, 0);
+        }
+    }
+
+    private bool CanRun()
+    {
+        lock (_gate) return !_disposed && !_stopped;
+    }
+
+    private bool TryClaimNonBlockingGc(DateTime now)
+    {
+        lock (_gate)
+        {
+            if (_lastNonBlockingGcUtc != DateTime.MinValue && now - _lastNonBlockingGcUtc < _nonBlockingGcCooldown)
+                return false;
+            _lastNonBlockingGcUtc = now;
+            return true;
+        }
+    }
+
+    private void RequeuePendingPostClose(int closedTabs, int reclaimedSlots)
+    {
+        lock (_gate)
+        {
+            if (_disposed || _stopped) return;
+            _pendingClosedTabs += closedTabs;
+            _pendingReclaimedSlots += reclaimedSlots;
+            SchedulePostCloseTimerLocked();
+        }
+    }
+
+    private void ReschedulePostCloseIfPending()
+    {
+        lock (_gate)
+        {
+            if (_disposed || _stopped || (_pendingClosedTabs == 0 && _pendingReclaimedSlots == 0))
+                return;
+            SchedulePostCloseTimerLocked();
+        }
+    }
+
+    private void SchedulePostCloseTimerLocked()
+    {
+        if (_postCloseTimer == null)
+            _postCloseTimer = CreateSuppressedTimer(_ => _ = RunPostCloseReclamationAsync(), _postCloseDebounce, Timeout.InfiniteTimeSpan);
+        else
+            _postCloseTimer.Change(_postCloseDebounce, Timeout.InfiniteTimeSpan);
+    }
+
+    private void ExecuteCompaction(string trigger, MemoryPressureSnapshot before)
+    {
+        var sw = Stopwatch.StartNew();
+        _collectGc(true);
+        sw.Stop();
+        var compactedAt = _utcNow();
+        lock (_gate)
+        {
+            _lastCompactionUtc = compactedAt;
+            _lastNonBlockingGcUtc = compactedAt;
+        }
+        var after = _readMemory();
+
+        if (MemoryDiagnostics.IsEnabled)
+        {
+            MemoryDiagnostics.Record("memory.compact", new MemoryCompactReport(
+                trigger,
+                before.FootprintBytes,
+                after.FootprintBytes,
+                before.HeapBytes,
+                after.HeapBytes,
+                before.FragmentedBytes,
+                after.FragmentedBytes,
+                sw.Elapsed.TotalMilliseconds));
+        }
+    }
+
+    private static bool ReadIsEnabledFromSettings()
+    {
+        try
+        {
+            return App.Services?.GetService<ISettingsService>()?.Get(EnabledSettingKey, true) ?? true;
+        }
+        catch (ObjectDisposedException)
+        {
+            return true;
+        }
+    }
+
+    private static MemoryPressureSnapshot ReadProcessMemory()
+    {
+        var gc = GC.GetGCMemoryInfo();
+        return new MemoryPressureSnapshot(
+            MemoryDiagnostics.ReadPhysicalFootprint(),
+            gc.HeapSizeBytes,
+            gc.FragmentedBytes);
+    }
+
+    private static async Task<WindowCompactionReadiness> ReadWindowReadinessAsync()
+    {
+        if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop)
+            return new WindowCompactionReadiness(false, false);
+
+        return await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            var mainWindows = desktop.Windows.OfType<MainWindow>().ToArray();
+            if (mainWindows.Length == 0)
+                return new WindowCompactionReadiness(true, false);
+
+            var allOccluded = true;
+            var anyBusy = false;
+            foreach (var window in mainWindows)
+            {
+                if (!MacWindowOcclusion.IsWindowOccluded(window))
+                {
+                    allOccluded = false;
+                    window.RestoreVisibleGraphicsIfNeeded();
+                }
+                if (window.IsBusyForMemoryCompaction)
+                    anyBusy = true;
+            }
+            return new WindowCompactionReadiness(allOccluded, anyBusy);
+        }, DispatcherPriority.Background).GetTask().ConfigureAwait(false);
+    }
+
+    private static async Task RestoreUncoveredWindowsIfNeededAsync()
+    {
+        try
+        {
+            if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop)
+                return;
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                foreach (var window in desktop.Windows.OfType<MainWindow>())
+                {
+                    if (!MacWindowOcclusion.IsWindowOccluded(window))
+                        window.RestoreVisibleGraphicsIfNeeded();
+                }
+            }, DispatcherPriority.Background).GetTask().ConfigureAwait(false);
+        }
+        catch { }
+    }
+
+    private static async Task TrimProcessCachesAsync(bool aggressive)
+    {
+        try
+        {
+            if (Application.Current != null)
+            {
+                DateTime? cutoff = aggressive ? DateTime.UtcNow : null;
+                await Dispatcher.UIThread.InvokeAsync(
+                    () => MemoryCacheMaintenance.TrimNow(cutoff, purgeGpuCache: aggressive, purgeFullGpuCache: aggressive),
+                    DispatcherPriority.Background).GetTask().ConfigureAwait(false);
+            }
+        }
+        catch { }
+
+        if (aggressive)
+        {
+            try { SKGraphics.PurgeResourceCache(); }
+            catch { }
+        }
+    }
+
+    private static async Task ReleaseOccludedWindowGraphicsAsync()
+    {
+        try
+        {
+            if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop)
+                return;
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                foreach (var window in desktop.Windows.OfType<MainWindow>())
+                {
+                    if (MacWindowOcclusion.IsWindowOccluded(window))
+                        window.ReleaseHiddenGraphicsCaches();
+                }
+            }, DispatcherPriority.Background).GetTask().ConfigureAwait(false);
+        }
+        catch { }
+    }
+
+    private static void RunGcCollection(bool compacting)
+    {
+        if (compacting)
+            GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
+        else
+            GC.Collect(2, GCCollectionMode.Optimized, blocking: false);
+    }
+
+    private static Timer CreateSuppressedTimer(TimerCallback callback, TimeSpan dueTime, TimeSpan period)
+    {
+        if (ExecutionContext.IsFlowSuppressed())
+            return new Timer(callback, null, dueTime, period);
+        using (ExecutionContext.SuppressFlow())
+            return new Timer(callback, null, dueTime, period);
+    }
+
+    public void Dispose()
+    {
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _stopped = true;
+            _pollTimer?.Dispose();
+            _pollTimer = null;
+            _postCloseTimer?.Dispose();
+            _postCloseTimer = null;
+            _pendingClosedTabs = 0;
+            _pendingReclaimedSlots = 0;
+        }
+    }
+}

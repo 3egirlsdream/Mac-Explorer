@@ -7,7 +7,7 @@ namespace MacExplorer.Services.Impl;
 
 public sealed class FileTagService : IFileTagService, IDisposable
 {
-    private readonly SqliteConnection _connection;
+    private readonly SqliteConnection _connectionInstance;
     private readonly IFinderTagQueryService? _finderTagQueryService;
     private readonly IFileTagStore? _store;
     private readonly IBackgroundTaskManager? _tasks;
@@ -15,20 +15,33 @@ public sealed class FileTagService : IFileTagService, IDisposable
     // All reads, pending edits and native writes share this gate. Never write a stale per-view snapshot.
     private readonly SemaphoreSlim _connectionLock = new(1, 1);
     private readonly SemaphoreSlim _retryLock = new(1, 1);
+    private static readonly TimeSpan DisposeLockTimeout = TimeSpan.FromSeconds(2);
+    private readonly CancellationTokenSource _disposeCts = new();
+    private bool _disposing;
+    private bool _disposed;
     private List<FileTag>? _definitions;
     private long _definitionsChanges = -1;
     private long _definitionsDataVersion = -1;
+
+    private SqliteConnection _connection
+    {
+        get
+        {
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed), this);
+            return _connectionInstance;
+        }
+    }
 
     public FileTagService(DatabaseConnectionFactory connectionFactory,
         IFinderTagQueryService? finderTagQueryService = null, ILogger<FileTagService>? logger = null,
         IFileTagStore? store = null, IBackgroundTaskManager? tasks = null)
     {
-        _connection = connectionFactory.GetConnection();
+        _connectionInstance = connectionFactory.GetConnection();
         _finderTagQueryService = finderTagQueryService;
         _logger = logger;
         _store = store;
         _tasks = tasks;
-        FileTagSchema.Ensure(_connection);
+        FileTagSchema.Ensure(_connectionInstance);
     }
 
     public event EventHandler? TagsChanged;
@@ -142,7 +155,7 @@ public sealed class FileTagService : IFileTagService, IDisposable
             catch (Exception ex) { throw new IOException(LocalizationText.Get("无法查询 Finder 标签“{0}”，请重试", tag.Name), ex); }
         }
         var changed = false;
-        await _connectionLock.WaitAsync(cancellationToken);
+        await _connectionLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             paths.UnionWith(ReadPaths("SELECT file_path FROM file_tags WHERE tag = @tag COLLATE NOCASE", ("@tag", tag.Name)));
@@ -152,9 +165,10 @@ public sealed class FileTagService : IFileTagService, IDisposable
                 foreach (var path in paths.ToArray())
                 {
                     cancellationToken.ThrowIfCancellationRequested();
+                    if (Volatile.Read(ref _disposing) || Volatile.Read(ref _disposed)) break;
                     if (!IsSupportedPath(path) || !DirectoryAccess.Current.CanAccess(path)) continue;
                     IReadOnlyList<NativeFileTag> tags;
-                    try { tags = OverlayPending(path, await _store.ReadAsync(path, cancellationToken)); }
+                    try { tags = OverlayPending(path, await _store.ReadAsync(path, cancellationToken).ConfigureAwait(false)); }
                     catch (OperationCanceledException) { throw; }
                     catch (Exception ex)
                     {
@@ -174,14 +188,179 @@ public sealed class FileTagService : IFileTagService, IDisposable
         }
     }
 
+    public async Task<CachedTagCollectionsSnapshot> GetCachedCollectionsSnapshotAsync(CancellationToken cancellationToken = default)
+    {
+        await _connectionLock.WaitAsync(cancellationToken);
+        try
+        {
+            var tags = ReadDefinitions().OrderByDescending(tag => tag.IsPinned).ToArray();
+            var memberships = new List<(string TagName, string FilePath)>();
+            using var command = _connection.CreateCommand();
+            command.CommandText = """
+                SELECT f.tag, f.file_path
+                FROM file_tags f
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM pending_tag_changes p
+                    WHERE p.file_path = f.file_path AND p.tag = f.tag COLLATE NOCASE AND p.applied = 0
+                )
+                """;
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var tagName = reader.GetString(0);
+                var resolved = DirectoryAccess.Current.ResolvePath(reader.GetString(1));
+                if (DirectoryAccess.Current.CanAccess(resolved))
+                    memberships.Add((tagName, resolved));
+            }
+            return new CachedTagCollectionsSnapshot(tags, memberships);
+        }
+        finally
+        {
+            _connectionLock.Release();
+        }
+    }
+
+    public async Task<bool> VerifyCachedPathsAsync(IReadOnlyList<string> filePaths, CancellationToken cancellationToken = default)
+    {
+        if (Volatile.Read(ref _disposed) || _store == null || filePaths.Count == 0)
+            return false;
+
+        var candidates = filePaths
+            .Distinct(StringComparer.Ordinal)
+            .Where(path => IsSupportedPath(path) && DirectoryAccess.Current.CanAccess(path))
+            .ToArray();
+        if (candidates.Length == 0)
+            return false;
+
+        var changed = false;
+        try
+        {
+            for (var i = 0; i < candidates.Length; i++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (Volatile.Read(ref _disposed))
+                    return changed;
+                await _connectionLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    if (Volatile.Read(ref _disposed))
+                        return changed;
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var read = await RefreshFileTagsLockedAsync(candidates[i], cancellationToken).ConfigureAwait(false);
+                    changed |= read.Changed;
+                }
+                finally
+                {
+                    _connectionLock.Release();
+                }
+            }
+            return changed;
+        }
+        finally
+        {
+            if (changed && !Volatile.Read(ref _disposed))
+                TagsChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    public async Task<bool> ReconcileFinderTagsAsync(CancellationToken cancellationToken = default)
+    {
+        if (Volatile.Read(ref _disposed) || (_finderTagQueryService == null && _store == null))
+            return false;
+
+        IReadOnlyList<FileTag> tags;
+        try
+        {
+            tags = await GetSidebarTagsAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+            return false;
+        }
+
+        var discovered = new HashSet<string>(StringComparer.Ordinal);
+        if (_finderTagQueryService != null)
+        {
+            foreach (var tag in tags)
+            {
+                if (Volatile.Read(ref _disposed))
+                    return false;
+                cancellationToken.ThrowIfCancellationRequested();
+                try
+                {
+                    discovered.UnionWith(await _finderTagQueryService.FindFilePathsAsync(tag, cancellationToken).ConfigureAwait(false));
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex)
+                {
+                    _logger?.LogDebug(ex, "Skipping background Finder tag reconciliation for {Tag}", tag.Name);
+                }
+            }
+        }
+
+        string[] candidates;
+        if (Volatile.Read(ref _disposed))
+            return false;
+        await _connectionLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (Volatile.Read(ref _disposed))
+                return false;
+            discovered.UnionWith(ReadPaths("SELECT DISTINCT file_path FROM file_tags"));
+            candidates = discovered
+                .Select(DirectoryAccess.Current.ResolvePath)
+                .Where(path => IsSupportedPath(path) && DirectoryAccess.Current.CanAccess(path))
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
+        }
+        finally
+        {
+            _connectionLock.Release();
+        }
+
+        if (candidates.Length == 0 || _store == null)
+            return false;
+
+        var changed = false;
+        try
+        {
+            for (var i = 0; i < candidates.Length; i++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (Volatile.Read(ref _disposed))
+                    return changed;
+                await _connectionLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    if (Volatile.Read(ref _disposed))
+                        return changed;
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var read = await RefreshFileTagsLockedAsync(candidates[i], cancellationToken).ConfigureAwait(false);
+                    changed |= read.Changed;
+                }
+                finally
+                {
+                    _connectionLock.Release();
+                }
+            }
+            return changed;
+        }
+        finally
+        {
+            if (changed && !Volatile.Read(ref _disposed))
+                TagsChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
     public async Task<IReadOnlyList<FileTag>> GetFileTagsAsync(string filePath, CancellationToken cancellationToken = default)
     {
         IReadOnlyList<FileTag> result;
         bool changed;
-        await _connectionLock.WaitAsync(cancellationToken);
+        await _connectionLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var read = await RefreshFileTagsLockedAsync(filePath, cancellationToken);
+            var read = await RefreshFileTagsLockedAsync(filePath, cancellationToken).ConfigureAwait(false);
             changed = read.Changed;
             var names = read.Names;
             result = ReadDefinitions().Where(t => names.Contains(t.Name)).ToArray();
@@ -195,13 +374,13 @@ public sealed class FileTagService : IFileTagService, IDisposable
     {
         var membership = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var changed = false;
-        await _connectionLock.WaitAsync(cancellationToken);
+        await _connectionLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             foreach (var path in filePaths.Distinct(StringComparer.Ordinal))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var read = await RefreshFileTagsLockedAsync(path, cancellationToken);
+                var read = await RefreshFileTagsLockedAsync(path, cancellationToken).ConfigureAwait(false);
                 changed |= read.Changed;
                 foreach (var name in read.Names) membership[name] = membership.GetValueOrDefault(name) + 1;
             }
@@ -218,8 +397,8 @@ public sealed class FileTagService : IFileTagService, IDisposable
     private async Task<(HashSet<string> Names, bool Changed)> RefreshFileTagsLockedAsync(string path, CancellationToken cancellationToken)
     {
         var before = ReadIndexed(path);
-        if (ReadPending(path).Count > 0) await SyncFileLockedAsync(path, cancellationToken);
-        var tags = await ReadEffectiveLockedAsync(path, cancellationToken);
+        if (ReadPending(path).Count > 0) await SyncFileLockedAsync(path, cancellationToken).ConfigureAwait(false);
+        var tags = await ReadEffectiveLockedAsync(path, cancellationToken).ConfigureAwait(false);
         var changed = ReplaceIndexIfChangedLocked(path, tags, before);
         return (tags.Select(t => FileTagCatalog.NormalizeName(t.Name)).ToHashSet(StringComparer.OrdinalIgnoreCase), changed);
     }
@@ -440,34 +619,47 @@ public sealed class FileTagService : IFileTagService, IDisposable
 
     private async Task<TagSyncResult> RetryPendingAsync(BackgroundTaskInfo? existingTask, CancellationToken cancellationToken)
     {
+        if (Volatile.Read(ref _disposing) || Volatile.Read(ref _disposed))
+            return new TagSyncResult(0, 0);
         using var linkedCancellation = existingTask == null
-            ? null
-            : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, existingTask.Cts.Token);
-        var effectiveToken = linkedCancellation?.Token ?? cancellationToken;
+            ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _disposeCts.Token)
+            : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, existingTask.Cts.Token, _disposeCts.Token);
+        var effectiveToken = linkedCancellation.Token;
         try
         {
-            await _retryLock.WaitAsync(effectiveToken);
+            await _retryLock.WaitAsync(effectiveToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
+            if (Volatile.Read(ref _disposing) || Volatile.Read(ref _disposed))
+                return new TagSyncResult(0, 0);
             if (existingTask != null) _tasks?.CancelTask(existingTask.Id);
             throw;
         }
         try
         {
+            if (Volatile.Read(ref _disposing) || Volatile.Read(ref _disposed))
+                return new TagSyncResult(0, 0);
             IReadOnlyList<string> paths;
-            await _connectionLock.WaitAsync(effectiveToken);
-            try { paths = ReadPaths("SELECT DISTINCT file_path FROM pending_tag_changes"); }
+            await _connectionLock.WaitAsync(effectiveToken).ConfigureAwait(false);
+            try
+            {
+                if (Volatile.Read(ref _disposing) || Volatile.Read(ref _disposed))
+                    return new TagSyncResult(0, 0);
+                paths = ReadPaths("SELECT DISTINCT file_path FROM pending_tag_changes");
+            }
             finally { _connectionLock.Release(); }
             if (paths.Count == 0 && existingTask != null)
             {
                 _tasks?.CompleteTask(existingTask.Id);
                 return new TagSyncResult(0, 0);
             }
-            return await SyncPathsAsync(paths, effectiveToken, existingTask);
+            return await SyncPathsAsync(paths, effectiveToken, existingTask).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
+            if (Volatile.Read(ref _disposing) || Volatile.Read(ref _disposed))
+                return new TagSyncResult(0, 0);
             if (existingTask != null) _tasks?.CancelTask(existingTask.Id);
             throw;
         }
@@ -477,6 +669,8 @@ public sealed class FileTagService : IFileTagService, IDisposable
     private async Task<TagSyncResult> SyncPathsAsync(IReadOnlyList<string> paths, CancellationToken cancellationToken,
         BackgroundTaskInfo? existingTask = null)
     {
+        if (Volatile.Read(ref _disposing) || Volatile.Read(ref _disposed))
+            return new TagSyncResult(0, paths.Count);
         BackgroundTaskInfo? progress = existingTask;
         if (progress == null && paths.Count > 0 && _tasks != null)
         {
@@ -486,16 +680,23 @@ public sealed class FileTagService : IFileTagService, IDisposable
             progress = created;
         }
         using var linkedCancellation = progress == null || existingTask != null
-            ? null
-            : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, progress.Cts.Token);
-        cancellationToken = linkedCancellation?.Token ?? cancellationToken;
+            ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _disposeCts.Token)
+            : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, progress.Cts.Token, _disposeCts.Token);
+        var effectiveToken = linkedCancellation.Token;
         var synced = 0;
         try
         {
             for (var i = 0; i < paths.Count; i++)
             {
-                await _connectionLock.WaitAsync(cancellationToken);
-                try { if (await SyncFileLockedAsync(paths[i], cancellationToken)) synced++; }
+                if (Volatile.Read(ref _disposing) || Volatile.Read(ref _disposed))
+                    break;
+                await _connectionLock.WaitAsync(effectiveToken).ConfigureAwait(false);
+                try
+                {
+                    if (Volatile.Read(ref _disposing) || Volatile.Read(ref _disposed))
+                        break;
+                    if (await SyncFileLockedAsync(paths[i], effectiveToken).ConfigureAwait(false)) synced++;
+                }
                 finally { _connectionLock.Release(); }
                 if (progress != null) _tasks?.UpdateProgress(progress.Id, (i + 1d) / paths.Count * 100, Path.GetFileName(paths[i]));
             }
@@ -505,11 +706,14 @@ public sealed class FileTagService : IFileTagService, IDisposable
                 if (result.PendingFiles == 0) _tasks?.CompleteTask(progress.Id);
                 else _tasks?.FailTask(progress.Id, $"{result.PendingFiles} 个文件标签已保存，等待同步 Finder（文件不可访问、无写入权限；远程及压缩包内文件暂不支持同步）");
             }
-            TagsChanged?.Invoke(this, EventArgs.Empty);
+            if (!Volatile.Read(ref _disposing) && !Volatile.Read(ref _disposed))
+                TagsChanged?.Invoke(this, EventArgs.Empty);
             return result;
         }
         catch (OperationCanceledException)
         {
+            if (Volatile.Read(ref _disposing) || Volatile.Read(ref _disposed) && !cancellationToken.IsCancellationRequested)
+                return new TagSyncResult(synced, paths.Count - synced);
             if (progress != null) _tasks?.CancelTask(progress.Id);
             throw;
         }
@@ -522,9 +726,9 @@ public sealed class FileTagService : IFileTagService, IDisposable
         if (_store == null || !IsSupportedPath(path) || !DirectoryAccess.Current.CanAccess(path)) return false;
         try
         {
-            var desired = OverlayPending(path, await _store.ReadAsync(path, cancellationToken));
-            await _store.WriteAsync(path, desired, cancellationToken);
-            var persisted = await _store.ReadAsync(path, cancellationToken);
+            var desired = OverlayPending(path, await _store.ReadAsync(path, cancellationToken).ConfigureAwait(false));
+            await _store.WriteAsync(path, desired, cancellationToken).ConfigureAwait(false);
+            var persisted = await _store.ReadAsync(path, cancellationToken).ConfigureAwait(false);
             if (pending.Any(p => p.Applied
                 ? !persisted.Any(t => SameName(t.Name, p.Name) && t.ColorId == p.Color)
                 : persisted.Any(t => SameName(t.Name, p.Name)))) return false;
@@ -546,7 +750,7 @@ public sealed class FileTagService : IFileTagService, IDisposable
     {
         if (_store != null && IsSupportedPath(path) && DirectoryAccess.Current.CanAccess(path))
         {
-            try { return OverlayPending(path, await _store.ReadAsync(path, cancellationToken)); }
+            try { return OverlayPending(path, await _store.ReadAsync(path, cancellationToken).ConfigureAwait(false)); }
             catch (OperationCanceledException) { throw; }
             catch (Exception ex) { _logger?.LogDebug(ex, "Cannot refresh tags for {Path}", path); }
         }
@@ -717,5 +921,34 @@ public sealed class FileTagService : IFileTagService, IDisposable
         if (tag.IsFinderColor || FileTagCatalog.TryGetFinderColor(tag.Name, out _))
             throw new InvalidOperationException(LocalizationText.Get("tags.system-protected"));
     }
-    public void Dispose() { _connection.Dispose(); _connectionLock.Dispose(); _retryLock.Dispose(); }
+    public void Dispose()
+    {
+        if (Volatile.Read(ref _disposed)) return;
+        Volatile.Write(ref _disposing, true);
+        try { _disposeCts.Cancel(); } catch { }
+        var retryAcquired = _retryLock.Wait(DisposeLockTimeout);
+        try
+        {
+            var connectionAcquired = _connectionLock.Wait(DisposeLockTimeout);
+            try
+            {
+                if (Volatile.Read(ref _disposed)) return;
+                Volatile.Write(ref _disposed, true);
+                if (connectionAcquired)
+                {
+                    _connectionInstance.Close();
+                    _connectionInstance.Dispose();
+                }
+            }
+            finally
+            {
+                if (connectionAcquired) _connectionLock.Release();
+            }
+        }
+        finally
+        {
+            if (retryAcquired) _retryLock.Release();
+        }
+        // Queued background workers may still acquire these locks to observe _disposed cleanly.
+    }
 }

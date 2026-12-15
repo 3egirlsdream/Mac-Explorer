@@ -10,6 +10,9 @@
              x:DataType="vm:MainWindowViewModel"
              ClipToBounds="False"
              chrome:WindowDecorationProperties.ElementRole="User">
+    <UserControl.Styles>
+        <StyleInclude Source="avares://MacExplorer/Assets/VerticalTabBarStyles.axaml"/>
+    </UserControl.Styles>
     <Grid ClipToBounds="False">
         <Border x:Name="SurfaceBorder" Classes="vertical-tab-surface" ClipToBounds="False">
             <Grid RowDefinitions="40,*,Auto" ClipToBounds="True">
