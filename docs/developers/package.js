@@ -13,6 +13,7 @@ export async function readManifest(file) {
   if (length > 16 * 1024 * 1024 || offset + length > tailStart + end) throw new Error('插件目录过大或无效。');
   const bytes = new Uint8Array(await file.slice(offset, offset + length).arrayBuffer());
   const view = new DataView(bytes.buffer); let manifest = null, seen = 0;
+  const entryNames = new Set();
   for (let at = 0; at < bytes.length;) {
     if (at + 46 > bytes.length || view.getUint32(at, true) !== 0x02014b50) throw new Error('插件目录损坏。');
     const nameLength = view.getUint16(at + 28, true), extraLength = view.getUint16(at + 30, true), commentLength = view.getUint16(at + 32, true);
@@ -20,6 +21,7 @@ export async function readManifest(file) {
     if (next > bytes.length) throw new Error('插件目录损坏。');
     seen++;
     const name = new TextDecoder().decode(bytes.slice(at + 46, at + 46 + nameLength));
+    entryNames.add(name);
     if (name === 'plugin.json') {
       if (manifest) throw new Error('插件清单重复。');
       if (view.getUint16(at + 8, true) & 1) throw new Error('不支持加密清单。');
@@ -58,6 +60,12 @@ export async function readManifest(file) {
         typeof command.title !== 'string' || !command.title.trim() || ids.has(command.id))
       throw new Error('插件命令声明无效或存在重复标识。');
     ids.add(command.id);
+  }
+  if (result.apiVersion === 3) {
+    if (result.runtime !== 'wasm-wasip1' || result.architecture !== 'wasm32')
+      throw new Error('API v3 插件必须声明 runtime=wasm-wasip1 与 architecture=wasm32。');
+    if (typeof result.entry !== 'string' || !result.entry.toLowerCase().endsWith('.wasm') || !entryNames.has(result.entry))
+      throw new Error('API v3 插件缺少声明的 .wasm 入口文件。');
   }
   return result;
 }

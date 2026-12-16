@@ -1,7 +1,39 @@
 <!doctype html>
 <html lang="zh-CN">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>下载插件 SDK · Mac Explorer</title><link rel="canonical" href="https://macexplorer.top/developers/sdk.html"><link rel="preload" href="../Assets/fonts/montserrat-latin.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="../Assets/fonts/montserrat.css"><link rel="stylesheet" href="developer.css?v=5"><script type="module" src="sdk-page.js"></script></head>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>下载插件 SDK · Mac Explorer</title>
+  <link rel="canonical" href="https://macexplorer.top/developers/sdk.html">
+  <link rel="preload" href="../Assets/fonts/montserrat-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="../Assets/fonts/montserrat.css">
+  <link rel="stylesheet" href="developer.css?v=6">
+  <script type="module" src="sdk-page.js"></script>
+</head>
 <body>
-<header><a class="brand" href="../">Mac Explorer <span>插件 SDK</span></a><a href="index.html">发布插件</a></header>
-<main><section class="publish-panel"><h1>下载 SDK</h1><p id="sdk-status" role="status">正在获取最新 SDK…</p><div class="sdk-actions"><a id="sdk-download" hidden>下载 ZIP</a><button id="retry" type="button">重试</button><a href="https://github.com/3egirlsdream/Mac-Explorer/releases?q=sdk-v">查看 SDK 版本</a></div></section></main>
-</body></html>
+<header>
+  <a class="brand" href="../">Mac Explorer <span>插件 SDK</span></a>
+  <nav class="developer-links" aria-label="开发资源">
+    <a href="docs.html">开发文档</a>
+    <a href="index.html">发布插件</a>
+  </nav>
+</header>
+<main>
+  <section class="publish-panel">
+    <div class="section-title">
+      <h1>下载插件 SDK</h1>
+      <span class="badge">API v3 · Wasm</span>
+    </div>
+    <p class="muted">包含 Rust WASI Guest SDK（<code>macexplorer_plugin_sdk</code>）、最小示例插件 <code>WasmSimplePlugin</code>、<code>MacExplorer.PluginPack.dll</code> 打包校验工具与完整接口文档。一次编译，Apple Silicon 与 Intel Mac 全架构通用，免 Apple 签名公证。</p>
+    <p id="sdk-status" role="status">正在获取最新 SDK…</p>
+    <div class="sdk-actions">
+      <a id="sdk-download" hidden>下载 ZIP</a>
+      <button id="retry" type="button">重试</button>
+      <a href="docs.html">阅读开发文档</a>
+      <a href="https://github.com/3egirlsdream/Mac-Explorer/releases?q=sdk-v">查看 SDK 版本</a>
+    </div>
+  </section>
+</main>
+<footer>Mac Explorer</footer>
+</body>
+</html>

@@ -100,7 +100,22 @@ async function selectPackage(file) {
   try {
     const manifest = await readManifest(file); if (selection !== selectionId) return;
     $('plugin-name').textContent = manifest.name; $('plugin-description').textContent = manifest.description || ''; $('plugin-meta').replaceChildren();
-    const fields = [['插件 ID',manifest.id],['版本',manifest.version],['平台',`${manifest.platform || 'osx'} / ${manifest.architecture || 'arm64'}`],['使用方式',manifest.paid ? `付费${manifest.trialDays ? ` · 试用 ${manifest.trialDays} 天` : ''}` : '免费'],['功能',manifest.commands.map(c => c.title).join('、')]];
+    const permLabels = {
+      'files:read': '读取所选文件', 'files:write-output': '生成新文件', 'files:modify-in-place': '原地修改文件',
+      'storage': '插件配置存储', 'secrets': '加密凭证存储', 'clipboard': '读写剪贴板', 'network': '访问网络',
+      'tools:hash': '哈希计算', 'tools:zip': '压缩与解压', 'tools:image': '图像处理与 EXIF',
+      'tools:pdf': 'PDF 工具', 'tools:document': '文档转换', 'tools:media': '音视频转换', 'tools:canvas': '2D 画布渲染'
+    };
+    const isWasm = manifest.apiVersion === 3 || manifest.runtime === 'wasm-wasip1';
+    const fields = [
+      ['插件 ID', manifest.id],
+      ['版本', manifest.version],
+      ['运行时', isWasm ? 'WAMR Wasm (wasm-wasip1 · 全架构通用)' : `${manifest.platform || 'osx'} / ${manifest.architecture || 'arm64'}`],
+      ...(Array.isArray(manifest.permissions) && manifest.permissions.length > 0
+        ? [['所需权限', manifest.permissions.map(p => permLabels[p] || p).join('、')]] : []),
+      ['使用方式', manifest.paid ? `付费${manifest.trialDays ? ` · 试用 ${manifest.trialDays} 天` : ''}` : '免费'],
+      ['功能', manifest.commands.map(c => c.title).join('、')]
+    ];
     for (const [label,value] of fields) { const dt = document.createElement('dt'), dd = document.createElement('dd'); dt.textContent = label; dd.textContent = value; $('plugin-meta').append(dt,dd); }
     selected = { file, manifest };
     $('file-drop').classList.add('has-file');
