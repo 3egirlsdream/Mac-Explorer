@@ -2488,6 +2488,17 @@
     "plugins.lit.ui_unsupported": "此外掛需要視窗互動，目前環境不支援。",
     "plugins.lit.user_cancelled": "使用者已取消外掛操作。",
     "plugins.lit.updated_items": "已更新 {0} 個項目",
-    "plugins.lit.any_file": "任意檔案"
+    "plugins.lit.any_file": "任意檔案",
+    "settings.directory_defaults.section": "預設檢視與排序",
+    "settings.directory_defaults.override": "開啟全域預設",
+    "settings.directory_defaults.override_desc": "開啟後全域預設優先於單一目錄設定，在工具列修改會同步更新全域預設；關閉後僅套用於未單獨設定的目錄。",
+    "settings.directory_defaults.view": "檢視",
+    "settings.directory_defaults.view_grid": "圖示",
+    "settings.directory_defaults.view_list": "列表",
+    "settings.directory_defaults.view_tree": "樹狀",
+    "settings.directory_defaults.view_column": "分欄",
+    "settings.directory_defaults.view_gallery": "圖庫",
+    "settings.directory_defaults.order": "順序",
+    "settings.directory_defaults.group": "分組"
   }
 }

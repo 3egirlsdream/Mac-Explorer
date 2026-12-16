@@ -441,11 +441,12 @@ public sealed class StartupMemoryOptimizationTests : FileListViewModelTestBase, 
         try
         {
             Assert.False(window.TryGetResource("ToastSurfaceColor", ThemeVariant.Light, out _));
-            AppToast.For(window);
-            AppToast.For(window);
-            var toastIncludes = window.Styles.OfType<MacExplorer.Assets.ToastStyles>().Count();
-            Assert.Equal(1, toastIncludes);
-            Assert.True(window.TryGetResource("ToastSurfaceColor", ThemeVariant.Light, out _));
+            var manager = AppToast.For(window);
+            var second = AppToast.For(window);
+            Assert.Same(manager, second);
+            Assert.Empty(window.Styles.OfType<MacExplorer.Assets.ToastStyles>());
+            Assert.Single(manager.Styles.OfType<MacExplorer.Assets.ToastStyles>());
+            Assert.True(manager.TryGetResource("ToastSurfaceColor", ThemeVariant.Light, out _));
         }
         finally
         {

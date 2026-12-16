@@ -81,6 +81,7 @@ public partial class MainWindow : AppWindow
     private long _fileListFocusRequest;
     private bool _restoreFileListOnActivation;
     private bool _initialized;
+    private bool _singleSidebarOpen = true;
     private int _modalBlockDepth;
     private IServiceScope? _scope;
 
@@ -360,6 +361,7 @@ public partial class MainWindow : AppWindow
         }
         if (App.Services.GetService<Services.Impl.BackgroundThemeService>() is { } backgroundTheme)
             _ = new WindowBackgroundTheme(this, backgroundTheme);
+        _singleSidebarOpen = WorkspaceSidebarPreferences.IsOpen(App.Services.GetService<ISettingsService>());
         WindowDecorationProperties.SetElementRole(TitleBarDragArea,
             OperatingSystem.IsMacOS() ? WindowDecorationsElementRole.User : WindowDecorationsElementRole.TitleBar);
         TabSurface.TabStrip = TabList;
@@ -2003,6 +2005,20 @@ public partial class MainWindow : AppWindow
         await ActivateSelectedWorkspaceAsync();
     }
 
+    private void OnWorkspaceSingleSidebarOpenChanged(bool open)
+    {
+        _singleSidebarOpen = open;
+        foreach (var workspace in _paneSlots)
+            workspace.SetSingleSidebarOpen(open);
+    }
+
+    private void ApplyRestoredSingleSidebarOpen(bool open)
+    {
+        _singleSidebarOpen = open;
+        foreach (var workspace in _paneSlots)
+            workspace.SetSingleSidebarOpen(open);
+    }
+
     private void SchedulePaneLayoutRebuild()
     {
         if (_shutdownStarted || _vm?.IsUpdatingPaneLayout == true) return;
@@ -2119,8 +2135,10 @@ public partial class MainWindow : AppWindow
                 {
                     workspace = new ExplorerWorkspaceView(App.Services.GetRequiredService<ISettingsService>())
                         { DataContext = tab, IsVisible = false };
+                    workspace.SetSingleSidebarOpen(_singleSidebarOpen);
                     workspace.WorkspaceActivated += OnWorkspaceActivated;
                     workspace.TaskPanelRequested += OnWorkspaceTaskPanelRequested;
+                    workspace.SingleSidebarOpenChanged += OnWorkspaceSingleSidebarOpenChanged;
                     _paneSlots.Add(workspace);
                     PaneLayoutRoot.Children.Add(workspace);
                 }
@@ -2128,6 +2146,7 @@ public partial class MainWindow : AppWindow
 
             var slot = definition.Slots[index];
             workspace.ForceCompact = _vm.IsMultiPane;
+            workspace.SyncSidebarOpenState();
             workspace.Classes.Set("flush-bottom", !_vm.IsMultiPane);
             Grid.SetRow(workspace, slot.Row);
             Grid.SetColumn(workspace, slot.Column);
@@ -2197,7 +2216,10 @@ public partial class MainWindow : AppWindow
             await _hibernation.WakeTabAsync(tab, restored =>
             {
                 if (!_shutdownStarted && FindWorkspace(restored) is { IsVisible: true } workspace)
+                {
+                    workspace.SyncSidebarOpenState();
                     workspace.FileListView.RestoreTabViewState(restored);
+                }
             });
         }
         catch (Exception ex)
@@ -2266,6 +2288,7 @@ public partial class MainWindow : AppWindow
         releaseNative?.Invoke();
         workspace.WorkspaceActivated -= OnWorkspaceActivated;
         workspace.TaskPanelRequested -= OnWorkspaceTaskPanelRequested;
+        workspace.SingleSidebarOpenChanged -= OnWorkspaceSingleSidebarOpenChanged;
         if (ReferenceEquals(_taskPanelAnchorWorkspace, workspace))
             _taskPanelAnchorWorkspace = null;
         var task = DetachWorkspaceCoreAsync(workspace, reason, previewReleaseTimeoutMs);

@@ -11,20 +11,20 @@ internal static class AppToast
 {
     private static readonly ConditionalWeakTable<Window, WindowNotificationManager> Managers = new();
 
-    internal static void EnsureStyles(Window owner)
+    internal static void EnsureStyles(WindowNotificationManager manager)
     {
-        if (!owner.Styles.OfType<ToastStyles>().Any())
-            owner.Styles.Add(new ToastStyles());
+        if (!manager.Styles.OfType<ToastStyles>().Any())
+            manager.Styles.Add(new ToastStyles());
     }
 
     internal static WindowNotificationManager For(Window window) => Managers.GetValue(window, owner =>
     {
-        EnsureStyles(owner);
         var manager = new WindowNotificationManager(owner)
         {
             Position = NotificationPosition.BottomRight,
             MaxItems = 3
         };
+        EnsureStyles(manager);
         manager.ApplyTemplate();
         return manager;
     });

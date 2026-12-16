@@ -59,6 +59,57 @@ public sealed class WasmPluginSystemTests : IDisposable
 
     [Fact]
     [Trait("Kind", "Integration")]
+    public async Task PluginWorkerRunsWasmUnderMacOsHardenedRuntimeWithoutJitEntitlement()
+    {
+        if (!OperatingSystem.IsMacOS()) return;
+
+        var sourceWorker = WasmPluginSession.ResolveWorkerExecutable();
+        Assert.True(File.Exists(sourceWorker), $"Worker executable not found at {sourceWorker}");
+
+        var hardenedWorker = Path.Combine(_root, "MacExplorer.PluginWorker.hardened");
+        File.Copy(sourceWorker, hardenedWorker, overwrite: true);
+
+        using (var sign = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = "/usr/bin/codesign",
+            ArgumentList = { "--force", "--sign", "-", "--options", "runtime", hardenedWorker },
+            RedirectStandardError = true,
+            UseShellExecute = false
+        }))
+        {
+            Assert.NotNull(sign);
+            await sign!.WaitForExitAsync(Token);
+            var err = await sign.StandardError.ReadToEndAsync(Token);
+            Assert.True(sign.ExitCode == 0, $"codesign --options runtime failed: {err}");
+        }
+
+        var storage = new PluginStorageService(Path.Combine(_root, "hr-kv.db"));
+        var store = new PluginStore(
+            installedRoot: Path.Combine(_root, "hr-installed"),
+            dataRoot: Path.Combine(_root, "hr-data"),
+            storage: storage);
+        var builtIn = Assert.Single(store.LoadAll([]), p => p.Manifest.Id == PluginManager.BuiltInId);
+
+        var csvPath = Path.Combine(_root, "hr-sample.csv");
+        await File.WriteAllTextAsync(csvPath, "k,v\nok,1\n", Token);
+        var files = new[] { new PluginFile(csvPath) };
+
+        await using var session = new WasmPluginSession(
+            builtIn,
+            files,
+            Path.Combine(_root, "hr-session"),
+            storage,
+            workerExecutable: hardenedWorker);
+
+        var inv = new PluginInvocation("inv-hr", "to-json", files, Path.Combine(_root, "hr-session"));
+        var result = await session.ExecuteAsync(inv, TimeSpan.FromSeconds(30), Token);
+        var outFile = Assert.Single(result.Outputs);
+        var text = await File.ReadAllTextAsync(outFile.Path, Token);
+        Assert.Contains("\"ok\"", text);
+    }
+
+    [Fact]
+    [Trait("Kind", "Integration")]
     public async Task WatermarkWasmPluginInstallsRendersRealPhotoAndDrivesDeclarativePanel()
     {
         var watermarkPkg = WatermarkPackagePath;

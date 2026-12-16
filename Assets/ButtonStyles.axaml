@@ -487,31 +487,6 @@
         <Setter Property="Height" Value="12"/>
         <Setter Property="VerticalAlignment" Value="Center"/>
     </Style>
-    <Style Selector="views|FinderToolbar Button.sort-reset-btn">
-        <Setter Property="HorizontalAlignment" Value="Stretch"/>
-        <Setter Property="HorizontalContentAlignment" Value="Center"/>
-        <Setter Property="VerticalContentAlignment" Value="Center"/>
-        <Setter Property="MinHeight" Value="28"/>
-        <Setter Property="Padding" Value="8,0"/>
-        <Setter Property="Background" Value="Transparent"/>
-        <Setter Property="BorderThickness" Value="0"/>
-        <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}"/>
-        <Setter Property="FontSize" Value="{DynamicResource FontSizeLabel}"/>
-        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
-        <Setter Property="Cursor" Value="Hand"/>
-    </Style>
-    <Style Selector="views|FinderToolbar Button.sort-reset-btn:pointerover">
-        <Setter Property="Background" Value="{DynamicResource InteractionHoverBrush}"/>
-        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
-    </Style>
-    <Style Selector="views|FinderToolbar Button.sort-reset-btn:pressed">
-        <Setter Property="Background" Value="{DynamicResource InteractionSelectedBrush}"/>
-    </Style>
-    <Style Selector="views|FinderToolbar PathIcon.sort-reset-icon">
-        <Setter Property="Width" Value="12"/>
-        <Setter Property="Height" Value="12"/>
-        <Setter Property="VerticalAlignment" Value="Center"/>
-    </Style>
     <Style Selector="Button.toolbar-btn.dropdown-open">
         <Setter Property="Background" Value="{DynamicResource WorkspaceControlSelectedBrush}"/>
         <Setter Property="Foreground" Value="{DynamicResource ColorAccent}"/>
@@ -555,7 +530,7 @@
         <Setter Property="VerticalContentAlignment" Value="Center"/>
         <Setter Property="Template">
             <ControlTemplate>
-                <Border Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}">
+                <Border Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}" Padding="{TemplateBinding Padding}">
                     <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"/>
                 </Border>
             </ControlTemplate>

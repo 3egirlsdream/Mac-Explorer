@@ -117,13 +117,29 @@ static CGImageRef MECreateNineSliceShadowImage(CGFloat cornerRadius, CGFloat sha
     [[NSColor clearColor] setFill];
     NSRectFillUsingOperation(bounds, NSCompositingOperationCopy);
     NSRect body = NSInsetRect(bounds, MEWindowShadowMargin, MEWindowShadowMargin);
-    NSShadow *shadow = [NSShadow new];
-    shadow.shadowColor = [NSColor colorWithWhite:0 alpha:shadowAlpha];
-    shadow.shadowBlurRadius = 18;
-    shadow.shadowOffset = NSMakeSize(0, -4);
-    [shadow set];
+    NSBezierPath *caster = [NSBezierPath bezierPathWithRoundedRect:body xRadius:cornerRadius yRadius:cornerRadius];
+
+    // Restrained ambient drop shadow with tighter spread.
+    [NSGraphicsContext saveGraphicsState];
+    NSShadow *ambientShadow = [NSShadow new];
+    ambientShadow.shadowColor = [NSColor colorWithWhite:0 alpha:shadowAlpha];
+    ambientShadow.shadowBlurRadius = 11;
+    ambientShadow.shadowOffset = NSMakeSize(0, -3);
+    [ambientShadow set];
     [[NSColor blackColor] setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:body xRadius:cornerRadius yRadius:cornerRadius] fill];
+    [caster fill];
+    [NSGraphicsContext restoreGraphicsState];
+
+    // Tight contact shadow close to the frame for crisp edge separation.
+    [NSGraphicsContext saveGraphicsState];
+    NSShadow *contactShadow = [NSShadow new];
+    contactShadow.shadowColor = [NSColor colorWithWhite:0 alpha:shadowAlpha * 0.45];
+    contactShadow.shadowBlurRadius = 3;
+    contactShadow.shadowOffset = NSMakeSize(0, -1);
+    [contactShadow set];
+    [[NSColor blackColor] setFill];
+    [caster fill];
+    [NSGraphicsContext restoreGraphicsState];
 
     // Erase the caster and its antialiased edge so no dark rim or interior tint remains.
     ctx.compositingOperation = NSCompositingOperationClear;
@@ -265,7 +281,8 @@ static CGImageRef MECreateNineSliceShadowImage(CGFloat cornerRadius, CGFloat sha
         [self.window setFrame:frame display:NO];
     }
     if (self.window.level != owner.level) self.window.level = owner.level;
-    CGFloat alpha = owner.isKeyWindow ? 0.16 : 0.10;
+    BOOL emphasized = owner.isKeyWindow || owner.level > NSNormalWindowLevel;
+    CGFloat alpha = emphasized ? 0.24 : 0.14;
     if (self.surface.shadowAlpha != alpha) {
         self.surface.shadowAlpha = alpha;
         self.surface.needsDisplay = YES;

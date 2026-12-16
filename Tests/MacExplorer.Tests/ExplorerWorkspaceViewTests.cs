@@ -96,18 +96,19 @@ public sealed class ExplorerWorkspaceViewTests
     }
 
     [AvaloniaTheory(Explicit = true)]
-    [InlineData(1000, false, true)]
-    [InlineData(1280, false, false)]
-    [InlineData(1280, true, true)]
-    public void FirstMeasureAlreadyUsesTheFinalSidebarMode(double width, bool forceCompact, bool compact)
+    [InlineData(1000, false, true, true)]
+    [InlineData(1280, false, false, true)]
+    [InlineData(1280, true, true, false)]
+    public void FirstMeasureAlreadyUsesTheFinalSidebarMode(double width, bool forceCompact, bool compact, bool expectedOpen)
     {
         using var workspace = new ExplorerWorkspaceView { ForceCompact = forceCompact };
         workspace.Measure(new Size(width, 800));
 
         Assert.Equal(compact, workspace.IsCompact);
         var sidebar = workspace.FindControl<SplitView>("SidebarSplitView")!;
-        Assert.Equal(!compact, sidebar.IsPaneOpen);
-        Assert.Equal(compact, workspace.FindControl<FinderSidebarView>("SidebarControl")!.IsRailMode);
+        Assert.Equal(SplitViewDisplayMode.CompactInline, sidebar.DisplayMode);
+        Assert.Equal(expectedOpen, sidebar.IsPaneOpen);
+        Assert.Equal(!expectedOpen, workspace.FindControl<FinderSidebarView>("SidebarControl")!.IsRailMode);
     }
 
     [AvaloniaFact(Explicit = true)]
@@ -156,9 +157,14 @@ public sealed class ExplorerWorkspaceViewTests
 
         window.Width = 1000;
         Dispatcher.UIThread.RunJobs();
-        Assert.Equal(SplitViewDisplayMode.CompactOverlay, splitView.DisplayMode);
+        Assert.Equal(SplitViewDisplayMode.CompactInline, splitView.DisplayMode);
         Assert.Equal(48, splitView.CompactPaneLength);
         Assert.Equal(220, splitView.OpenPaneLength);
+        Assert.True(splitView.IsPaneOpen);
+        Assert.False(sidebar.IsRailMode);
+
+        workspace.ToggleSidebar();
+        Dispatcher.UIThread.RunJobs();
         Assert.False(splitView.IsPaneOpen);
         Assert.True(sidebar.IsRailMode);
         var secondarySection = sidebar.FindControl<ItemsControl>("PinnedFoldersControl")!;
@@ -221,15 +227,7 @@ public sealed class ExplorerWorkspaceViewTests
                     Dispatcher.UIThread.RunJobs();
                     var sidebar = workspace.FindControl<SplitView>("SidebarSplitView")!;
                     var handle = workspace.FindControl<Border>("SidebarResizeHandle")!;
-                    if (workspace.IsCompact)
-                    {
-                        Assert.False(handle.IsVisible);
-                        workspace.ToggleSidebar();
-                        AvaloniaHeadlessPlatform.ForceRenderTimerTick();
-                        await Task.Delay(250, cancellationToken);
-                        AvaloniaHeadlessPlatform.ForceRenderTimerTick();
-                        Dispatcher.UIThread.RunJobs();
-                    }
+                    Assert.True(sidebar.IsPaneOpen);
                     Assert.True(handle.IsVisible);
                     Assert.Equal(StandardCursorType.SizeWestEast.ToString(), handle.Cursor!.ToString());
                     var start = handle.TranslatePoint(new Rect(handle.Bounds.Size).Center, window)!.Value;
@@ -273,6 +271,111 @@ public sealed class ExplorerWorkspaceViewTests
                 Assert.Equal(initialWidth - 65, restoredWorkspace.FindControl<SplitView>("SidebarSplitView")!.OpenPaneLength);
             }
             finally { restoredWindow.Close(); }
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [AvaloniaFact(Explicit = true)]
+    public void SinglePaneSidebarStatePersistsAndSurvivesResizeDeactivateAndSplitRoundTrip()
+    {
+        using var theme = new FastListTestTheme();
+        var directory = Directory.CreateTempSubdirectory("sidebar-open-");
+        try
+        {
+            var database = new DatabaseConnectionFactory(Path.Combine(directory.FullName, "settings.db"));
+            using (var connection = database.GetConnection())
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText = "CREATE TABLE app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)";
+                command.ExecuteNonQuery();
+            }
+
+            using (var settings = new SettingsService(database))
+            {
+                using var workspace = new ExplorerWorkspaceView(settings);
+                var window = new Window { Width = 1280, Height = 800, Content = workspace };
+                window.Show();
+                try
+                {
+                    Dispatcher.UIThread.RunJobs();
+                    var splitView = workspace.FindControl<SplitView>("SidebarSplitView")!;
+                    var sidebar = workspace.FindControl<FinderSidebarView>("SidebarControl")!;
+                    Assert.True(splitView.IsPaneOpen);
+
+                    workspace.ToggleSidebar();
+                    Dispatcher.UIThread.RunJobs();
+                    Assert.False(splitView.IsPaneOpen);
+                    Assert.True(sidebar.IsRailMode);
+
+                    // Crossing breakpoint, split round-trip, deactivation, or Escape must not reset manual state.
+                    window.Width = 900;
+                    Dispatcher.UIThread.RunJobs();
+                    Assert.False(splitView.IsPaneOpen);
+                    window.Width = 1280;
+                    Dispatcher.UIThread.RunJobs();
+                    Assert.False(splitView.IsPaneOpen);
+
+                    workspace.ForceCompact = true;
+                    Dispatcher.UIThread.RunJobs();
+                    workspace.ForceCompact = false;
+                    Dispatcher.UIThread.RunJobs();
+                    Assert.False(splitView.IsPaneOpen);
+
+                    workspace.DeactivateTransientUi();
+                    Assert.False(workspace.TryHandleEscape());
+                    Assert.False(splitView.IsPaneOpen);
+                }
+                finally { window.Close(); }
+            }
+
+            // Reopen with persisted collapsed state.
+            using (var restoredSettings = new SettingsService(database))
+            {
+                using var workspace = new ExplorerWorkspaceView(restoredSettings);
+                var window = new Window { Width = 1280, Height = 800, Content = workspace };
+                window.Show();
+                try
+                {
+                    Dispatcher.UIThread.RunJobs();
+                    var splitView = workspace.FindControl<SplitView>("SidebarSplitView")!;
+                    var sidebar = workspace.FindControl<FinderSidebarView>("SidebarControl")!;
+                    Assert.False(splitView.IsPaneOpen);
+                    Assert.True(sidebar.IsRailMode);
+
+                    // Expand on a narrow window; clicking content, deactivating, or Escape must keep it open.
+                    window.Width = 960;
+                    Dispatcher.UIThread.RunJobs();
+                    workspace.ToggleSidebar();
+                    Dispatcher.UIThread.RunJobs();
+                    Assert.True(splitView.IsPaneOpen);
+                    Assert.False(sidebar.IsRailMode);
+                    Assert.Equal(SplitViewDisplayMode.CompactInline, splitView.DisplayMode);
+
+                    var content = workspace.FindControl<Grid>("PageSurface")!;
+                    var point = content.TranslatePoint(new Rect(content.Bounds.Size).Center, window)!.Value;
+                    window.MouseDown(point, MouseButton.Left);
+                    window.MouseUp(point, MouseButton.Left);
+                    workspace.DeactivateTransientUi();
+                    Assert.False(workspace.TryHandleEscape());
+                    Dispatcher.UIThread.RunJobs();
+                    Assert.True(splitView.IsPaneOpen);
+                }
+                finally { window.Close(); }
+            }
+
+            // Reopen with persisted expanded state.
+            using (var reopenedSettings = new SettingsService(database))
+            {
+                using var workspace = new ExplorerWorkspaceView(reopenedSettings);
+                var window = new Window { Width = 960, Height = 800, Content = workspace };
+                window.Show();
+                try
+                {
+                    Dispatcher.UIThread.RunJobs();
+                    Assert.True(workspace.FindControl<SplitView>("SidebarSplitView")!.IsPaneOpen);
+                }
+                finally { window.Close(); }
+            }
         }
         finally { directory.Delete(recursive: true); }
     }
@@ -354,7 +457,8 @@ public sealed class ExplorerWorkspaceViewViewModelTests : FileListViewModelTestB
         using var vm = CreateViewModel(new FakeFileService("/tmp/fkfinder-split-toolbar"));
         using var tab = new ExplorerTabViewModel(vm) { IsActive = true };
         using var workspace = new ExplorerWorkspaceView { ForceCompact = split, DataContext = tab };
-        var window = new Window { Width = 720, Height = 500, Content = workspace };
+        var initialWidth = split ? 720 : 900;
+        var window = new Window { Width = initialWidth, Height = 500, Content = workspace };
         window.Styles.Add((Styles)AvaloniaXamlLoader.Load(new Uri("avares://MacExplorer/Assets/Styles.axaml")));
         window.Styles.Add((Styles)AvaloniaXamlLoader.Load(new Uri("avares://MacExplorer/Assets/ComponentStyles.axaml")));
         window.Show();
@@ -384,7 +488,7 @@ public sealed class ExplorerWorkspaceViewViewModelTests : FileListViewModelTestB
             window.Width = 260;
             window.UpdateLayout();
             Assert.False(copy.IsEffectivelyVisible);
-            window.Width = 720;
+            window.Width = initialWidth;
             window.UpdateLayout();
             Assert.True(home.IsEffectivelyVisible);
         }

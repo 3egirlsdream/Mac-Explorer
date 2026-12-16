@@ -200,6 +200,41 @@ public sealed class FolderTabSessionTests
         Assert.Empty(FolderTabSession.Filter(paths, 0, _ => false, [group]).Groups);
     }
 
+    [Fact]
+    public void SidebarOpenAndSplitSidebarStatesRoundTripRemapAndStayBackwardsCompatible()
+    {
+        var settings = EnabledSettings();
+        var window0 = FolderTabSession.Capture(
+            ["/missing", "/a", "home://", "/b"],
+            selectedIndex: 3,
+            sidebarOpen: false,
+            splitSidebarOpen: new Dictionary<int, bool> { [0] = true, [1] = true, [2] = true, [3] = false });
+        var window1 = FolderTabSession.Capture(
+            ["/c"],
+            selectedIndex: 0,
+            sidebarOpen: true,
+            splitSidebarOpen: new Dictionary<int, bool> { [0] = true });
+
+        FolderWindowSession.Capture([window0, window1], 0).Save(settings);
+        var restored = FolderWindowSession.Read(settings, path => path != "/missing")!;
+        Assert.Equal(2, restored.Windows.Length);
+        Assert.False(restored.Windows[0].SidebarOpen);
+        Assert.Equal(new[] { "/a", "/b" }, restored.Windows[0].Paths);
+        Assert.NotNull(restored.Windows[0].SplitSidebarOpen);
+        Assert.True(restored.Windows[0].SplitSidebarOpen![0]);
+        Assert.False(restored.Windows[0].SplitSidebarOpen![1]);
+        Assert.Equal(2, restored.Windows[0].SplitSidebarOpen!.Count);
+
+        Assert.True(restored.Windows[1].SidebarOpen);
+        Assert.True(restored.Windows[1].SplitSidebarOpen![0]);
+
+        // Legacy session JSON without sidebar fields must still deserialize cleanly.
+        settings.Set(FolderTabSession.SessionKey, "{\"Windows\":[{\"Paths\":[\"/legacy\"],\"SelectedIndex\":0}],\"SelectedWindowIndex\":0}");
+        var legacy = Assert.Single(FolderWindowSession.Read(settings, _ => true)!.Windows);
+        Assert.Null(legacy.SidebarOpen);
+        Assert.Null(legacy.SplitSidebarOpen);
+    }
+
     private static InMemorySettingsService EnabledSettings()
     {
         var settings = new InMemorySettingsService();

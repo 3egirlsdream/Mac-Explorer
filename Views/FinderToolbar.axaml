@@ -248,17 +248,6 @@
                                 </Grid>
                             </Border>
                         </StackPanel>
-
-                        <StackPanel Spacing="6">
-                            <Border Classes="sort-divider"/>
-                            <controls:AppButton x:Name="ResetSortPreferencesButton" Classes="sort-reset-btn"
-                                                Click="ResetDirectoryPreferences" AutomationProperties.Name="{loc:Loc directory.reset}">
-                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                    <PathIcon Classes="sort-reset-icon" Data="{x:Static icons:Icons.ArrowUndo}"/>
-                                    <TextBlock Text="{loc:Loc directory.reset}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                </StackPanel>
-                            </controls:AppButton>
-                        </StackPanel>
                     </StackPanel>
                 </Border>
             </Popup>

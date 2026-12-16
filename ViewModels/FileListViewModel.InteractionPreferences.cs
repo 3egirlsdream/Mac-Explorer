@@ -93,6 +93,11 @@ public partial class FileListViewModel
             Avalonia.Threading.Dispatcher.UIThread.Post(() => { if (!_disposed) OnPropertyChanged(nameof(ShowToolbarTags)); });
             return;
         }
+        if (DirectoryDefaultsSettings.IsSettingKey(key) && !_disposed)
+        {
+            HandleGlobalDirectoryDefaultSettingChanged();
+            return;
+        }
         if (key is not (FolderPhotoCoverSettingKey or FolderPhotoCoverStyles.SettingKey) || _disposed) return;
         var property = key == FolderPhotoCoverSettingKey ? nameof(ShowFolderPhotoCovers) : nameof(PhotoCoverStyle);
         if (Avalonia.Threading.Dispatcher.UIThread.CheckAccess())

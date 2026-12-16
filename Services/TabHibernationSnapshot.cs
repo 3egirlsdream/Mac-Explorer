@@ -22,7 +22,8 @@ internal sealed record TabHibernationSnapshot(
     TabHibernationHistoryItem[] History,
     int HistoryIndex,
     DateTime HibernatedUtc,
-    int ActiveColumnIndex = 0)
+    int ActiveColumnIndex = 0,
+    bool? IsSplitSidebarOpen = null)
 {
     internal const int CurrentVersion = 1;
 }

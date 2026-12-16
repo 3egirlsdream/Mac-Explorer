@@ -55,46 +55,49 @@
                 </ControlTemplate>
             </Setter>
         </ControlTheme>
+        <ControlTheme x:Key="SettingsShellTabControl" TargetType="TabControl">
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="ItemsPanel">
+                <ItemsPanelTemplate><StackPanel/></ItemsPanelTemplate>
+            </Setter>
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Grid x:Name="PART_ShellRoot" ColumnDefinitions="232,*">
+                        <Border x:Name="PART_NavRail"
+                                Margin="12,48,8,12"
+                                CornerRadius="12"
+                                Background="{DynamicResource DialogGroupBrush}"
+                                BorderThickness="0"
+                                BoxShadow="{DynamicResource SettingsSurfaceShadow}"
+                                ClipToBounds="False">
+                            <DockPanel x:Name="PART_NavDock" Margin="8,10,8,10">
+                                <Grid x:Name="PART_SettingsBrandHeader" DockPanel.Dock="Top" ColumnDefinitions="28,*" ColumnSpacing="8" Margin="8,4,8,12">
+                                    <Image Source="/Assets/appicon.ico" Width="28" Height="28"/>
+                                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="{loc:Loc ui.072}" FontSize="{DynamicResource FontSizeBody}" FontWeight="{StaticResource FontWeightSemibold}"/>
+                                        <TextBlock Text="{loc:Loc app.name}" FontSize="{DynamicResource FontSizeCaption}" TextTrimming="CharacterEllipsis"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                    </StackPanel>
+                                </Grid>
+                                <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                                    <ItemsPresenter Name="PART_ItemsPresenter" ItemsPanel="{TemplateBinding ItemsPanel}"/>
+                                </ScrollViewer>
+                            </DockPanel>
+                        </Border>
+                        <Border x:Name="PART_ContentHostBorder" Grid.Column="1" Padding="0,44,0,0" Background="Transparent">
+                            <ContentPresenter Name="PART_SelectedContentHost"
+                                              Content="{TemplateBinding SelectedContent}"
+                                              ContentTemplate="{TemplateBinding SelectedContentTemplate}"
+                                              HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+                        </Border>
+                    </Grid>
+                </ControlTemplate>
+            </Setter>
+        </ControlTheme>
     </Styles.Resources>
 
     <Style Selector="TabControl.settings-shell">
-        <Setter Property="Padding" Value="0"/>
-        <Setter Property="ItemsPanel">
-            <ItemsPanelTemplate><StackPanel/></ItemsPanelTemplate>
-        </Setter>
-        <Setter Property="Template">
-            <ControlTemplate>
-                <Grid x:Name="PART_ShellRoot" ColumnDefinitions="232,*">
-                    <Border x:Name="PART_NavRail"
-                            Margin="12,48,8,12"
-                            CornerRadius="12"
-                            Background="{DynamicResource DialogGroupBrush}"
-                            BorderThickness="0"
-                            BoxShadow="{DynamicResource SettingsSurfaceShadow}"
-                            ClipToBounds="False">
-                        <DockPanel x:Name="PART_NavDock" Margin="8,10,8,10">
-                            <Grid x:Name="PART_SettingsBrandHeader" DockPanel.Dock="Top" ColumnDefinitions="28,*" ColumnSpacing="8" Margin="8,4,8,12">
-                                <Image Source="/Assets/appicon.ico" Width="28" Height="28"/>
-                                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-                                    <TextBlock Text="{loc:Loc ui.072}" FontSize="{DynamicResource FontSizeBody}" FontWeight="{StaticResource FontWeightSemibold}"/>
-                                    <TextBlock Text="{loc:Loc app.name}" FontSize="{DynamicResource FontSizeCaption}" TextTrimming="CharacterEllipsis"
-                                               Foreground="{DynamicResource TextSecondaryBrush}"/>
-                                </StackPanel>
-                            </Grid>
-                            <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-                                <ItemsPresenter Name="PART_ItemsPresenter" ItemsPanel="{TemplateBinding ItemsPanel}"/>
-                            </ScrollViewer>
-                        </DockPanel>
-                    </Border>
-                    <Border x:Name="PART_ContentHostBorder" Grid.Column="1" Padding="0,44,0,0" Background="Transparent">
-                        <ContentPresenter Name="PART_SelectedContentHost"
-                                          Content="{TemplateBinding SelectedContent}"
-                                          ContentTemplate="{TemplateBinding SelectedContentTemplate}"
-                                          HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
-                    </Border>
-                </Grid>
-            </ControlTemplate>
-        </Setter>
+        <Setter Property="Theme" Value="{StaticResource SettingsShellTabControl}"/>
     </Style>
     <Style Selector="TabControl.settings-shell /template/ Grid#PART_ShellRoot">
         <Setter Property="Background" Value="{DynamicResource DialogContentBrush}"/>
@@ -210,6 +213,90 @@
     <Style Selector="Border.settings-compact-row.settings-divider">
         <Setter Property="BorderBrush" Value="{DynamicResource DialogDividerBrush}"/>
         <Setter Property="BorderThickness" Value="0,0,0,1"/>
+    </Style>
+
+    <Style Selector="Border.settings-pill-row">
+        <Setter Property="Padding" Value="16,10"/>
+        <Setter Property="MinHeight" Value="48"/>
+    </Style>
+    <Style Selector="Border.settings-pill-row.settings-divider">
+        <Setter Property="BorderBrush" Value="{DynamicResource DialogDividerBrush}"/>
+        <Setter Property="BorderThickness" Value="0,0,0,1"/>
+    </Style>
+    <Style Selector="TextBlock.settings-pill-row-label">
+        <Setter Property="FontSize" Value="{DynamicResource FontSizeBody}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+    </Style>
+    <Style Selector="Border.settings-pill-track">
+        <Setter Property="Background" Value="{DynamicResource SettingsPillTrackBrush}"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="CornerRadius" Value="9"/>
+        <Setter Property="Padding" Value="3"/>
+        <Setter Property="ClipToBounds" Value="False"/>
+    </Style>
+    <Style Selector=":is(loc|AppWindow).background-themed Border.settings-pill-track">
+        <Setter Property="Background" Value="{DynamicResource SettingsInsetBrush}"/>
+    </Style>
+    <Style Selector="Button.settings-pill-item">
+        <Setter Property="Theme" Value="{StaticResource SurfaceButtonTheme}"/>
+        <Setter Property="MinHeight" Value="28"/>
+        <Setter Property="Height" Value="28"/>
+        <Setter Property="MinWidth" Value="0"/>
+        <Setter Property="Padding" Value="8,0"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="CornerRadius" Value="7"/>
+        <Setter Property="FontSize" Value="{DynamicResource FontSizeLabel}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+        <Setter Property="HorizontalAlignment" Value="Stretch"/>
+        <Setter Property="HorizontalContentAlignment" Value="Center"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="FocusAdorner" Value="{StaticResource KeyboardFocusAdorner}"/>
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Border Name="PillSurface"
+                        Background="{TemplateBinding Background}"
+                        CornerRadius="{TemplateBinding CornerRadius}"
+                        Padding="{TemplateBinding Padding}"
+                        ClipToBounds="False">
+                    <ContentPresenter Content="{TemplateBinding Content}"
+                                      ContentTemplate="{TemplateBinding ContentTemplate}"
+                                      HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                      VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                </Border>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+    <Style Selector="Button.settings-pill-item:pointerover">
+        <Setter Property="Background" Value="{DynamicResource SettingsPillHoverBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+    </Style>
+    <Style Selector="Button.settings-pill-item.active">
+        <Setter Property="Background" Value="{DynamicResource SettingsPillActiveBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+        <Setter Property="FontWeight" Value="{StaticResource FontWeightSemibold}"/>
+    </Style>
+    <Style Selector="Button.settings-pill-item.active /template/ Border#PillSurface">
+        <Setter Property="BoxShadow" Value="{DynamicResource SettingsPillActiveShadow}"/>
+    </Style>
+    <Style Selector="Button.settings-pill-item.active:pointerover">
+        <Setter Property="Background" Value="{DynamicResource SettingsPillActiveBrush}"/>
+    </Style>
+    <Style Selector="PathIcon.settings-pill-icon">
+        <Setter Property="Width" Value="13"/>
+        <Setter Property="Height" Value="13"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+    </Style>
+    <Style Selector="Button.settings-pill-item:pointerover PathIcon.settings-pill-icon">
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+    </Style>
+    <Style Selector="Button.settings-pill-item.active PathIcon.settings-pill-icon">
+        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
     </Style>
 
     <Style Selector="TextBox.settings-inline-input">
@@ -438,12 +525,74 @@
     <Style Selector="Border.plugin-tag-pill TextBlock">
         <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
     </Style>
+    <Style Selector="PathIcon.plugin-meta-icon">
+        <Setter Property="Width" Value="12"/>
+        <Setter Property="Height" Value="12"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
+    </Style>
+    <Style Selector="TextBox.plugin-search-input">
+        <Setter Property="Height" Value="28"/>
+        <Setter Property="MinHeight" Value="28"/>
+        <Setter Property="Padding" Value="10,0"/>
+        <Setter Property="FontSize" Value="{DynamicResource FontSizeLabel}"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="ComboBox.plugin-filter-combo">
+        <Setter Property="Height" Value="28"/>
+        <Setter Property="MinHeight" Value="28"/>
+        <Setter Property="FontSize" Value="{DynamicResource FontSizeLabel}"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="Button.plugin-title-link">
+        <Setter Property="Theme" Value="{StaticResource SurfaceButtonTheme}"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="Height" Value="NaN"/>
+        <Setter Property="MinHeight" Value="0"/>
+        <Setter Property="MinWidth" Value="0"/>
+        <Setter Property="Padding" Value="0"/>
+        <Setter Property="HorizontalContentAlignment" Value="Left"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+        <Setter Property="Cursor" Value="Hand"/>
+    </Style>
+    <Style Selector="Button.plugin-title-link:pointerover">
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+    </Style>
+    <Style Selector="Button.plugin-inline-action">
+        <Setter Property="Theme" Value="{StaticResource SurfaceButtonTheme}"/>
+        <Setter Property="Height" Value="22"/>
+        <Setter Property="MinHeight" Value="22"/>
+        <Setter Property="MinWidth" Value="0"/>
+        <Setter Property="Padding" Value="6,0"/>
+        <Setter Property="CornerRadius" Value="6"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
+        <Setter Property="FontSize" Value="{DynamicResource FontSizeCaption}"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="HorizontalContentAlignment" Value="Center"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="Cursor" Value="Hand"/>
+    </Style>
+    <Style Selector="Button.plugin-inline-action:pointerover">
+        <Setter Property="Background" Value="{DynamicResource InteractionHoverBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+    </Style>
     <Style Selector="Button.plugin-category-chip">
+        <Setter Property="Theme" Value="{StaticResource SurfaceButtonTheme}"/>
+        <Setter Property="Height" Value="28"/>
+        <Setter Property="MinHeight" Value="28"/>
         <Setter Property="Background" Value="Transparent"/>
         <Setter Property="BorderThickness" Value="0"/>
         <Setter Property="CornerRadius" Value="8"/>
-        <Setter Property="Padding" Value="10,5"/>
-        <Setter Property="MinHeight" Value="28"/>
+        <Setter Property="Padding" Value="10,0"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="HorizontalContentAlignment" Value="Center"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
         <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
         <Setter Property="FontSize" Value="{DynamicResource FontSizeLabel}"/>
     </Style>

@@ -88,6 +88,7 @@ public partial class SettingsView
                         HideDotFilesToggle.IsChecked = ViewModel.HideDotFiles;
                         HideDotFoldersToggle.IsChecked = ViewModel.HideDotFolders;
                     }
+                    LoadDirectoryDefaultsSettings();
                     break;
                 case "sidebar":
                     UsernameSettingLabel.Text = ViewModel?.UserName;

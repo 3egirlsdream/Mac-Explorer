@@ -48,6 +48,10 @@ public partial class SettingsView
     private ToggleSwitch HideDotFoldersToggle => GetPageControl<ToggleSwitch>("display", "HideDotFoldersToggle");
     private ToggleSwitch HideDotFilesToggle => GetPageControl<ToggleSwitch>("display", "HideDotFilesToggle");
     private ToggleSwitch HideSystemFilesToggle => GetPageControl<ToggleSwitch>("display", "HideSystemFilesToggle");
+    private StackPanel DirectoryDefaultsPanel => GetPageControl<StackPanel>("display", "DirectoryDefaultsPanel");
+    private ToggleSwitch GlobalDirectoryDefaultsOverrideToggle => GetPageControl<ToggleSwitch>("display", "GlobalDirectoryDefaultsOverrideToggle");
+    private Border DefaultGridLayoutRow => GetPageControl<Border>("display", "DefaultGridLayoutRow");
+    private Border DefaultGridDensityRow => GetPageControl<Border>("display", "DefaultGridDensityRow");
 
     // sidebar
     private TextBlock UsernameSettingLabel => GetPageControl<TextBlock>("sidebar", "UsernameSettingLabel");

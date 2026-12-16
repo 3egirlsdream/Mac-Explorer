@@ -29,7 +29,8 @@ public partial class FileListViewModel
 
     private const int MaxPersistedSelectedPaths = 4096;
 
-    internal TabHibernationSnapshot CaptureHibernationSnapshot(Guid tabId, string title, FileListTabViewState? listState)
+    internal TabHibernationSnapshot CaptureHibernationSnapshot(Guid tabId, string title, FileListTabViewState? listState,
+        bool? isSplitSidebarOpen = null)
     {
         var (history, historyIndex) = _navigation.CaptureHibernationHistory();
         var selectedPaths = SelectedEntries.Count > 0
@@ -54,7 +55,8 @@ public partial class FileListViewModel
             history,
             historyIndex,
             DateTime.UtcNow,
-            ViewMode == ViewMode.Column ? ActiveColumnIndex : 0);
+            ViewMode == ViewMode.Column ? ActiveColumnIndex : 0,
+            isSplitSidebarOpen);
     }
 
     internal void ExitHibernationForDirectAction()

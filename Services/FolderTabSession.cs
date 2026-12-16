@@ -1,5 +1,6 @@
 using MacExplorer.Serialization;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using MacExplorer.ViewModels;
 
 namespace MacExplorer.Services;
@@ -16,13 +17,18 @@ internal sealed record FolderTabSession(string[] Paths, int SelectedIndex)
     public FolderTabGroupSession[] Groups { get; set; } = [];
     public Dictionary<int, DirectoryPreferences> Preferences { get; set; } = [];
     public Dictionary<int, FolderTabViewState> ViewStates { get; set; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? SidebarOpen { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<int, bool>? SplitSidebarOpen { get; set; }
 
     internal const string EnabledKey = "restore_folder_tabs";
     internal const string SessionKey = "navigation_folder_tabs";
 
     internal static FolderTabSession Capture(IEnumerable<string?> paths, int selectedIndex, FolderTabGroupSession[]? groups = null,
-        Dictionary<int, DirectoryPreferences>? preferences = null, Dictionary<int, FolderTabViewState>? viewStates = null)
-        => Filter(paths, selectedIndex, _ => true, groups, preferences, viewStates);
+        Dictionary<int, DirectoryPreferences>? preferences = null, Dictionary<int, FolderTabViewState>? viewStates = null,
+        bool? sidebarOpen = null, Dictionary<int, bool>? splitSidebarOpen = null)
+        => Filter(paths, selectedIndex, _ => true, groups, preferences, viewStates, sidebarOpen, splitSidebarOpen);
 
     internal static FolderTabSession? Read(ISettingsService settings, Func<string, bool> canRestore)
     {
@@ -33,7 +39,8 @@ internal sealed record FolderTabSession(string[] Paths, int SelectedIndex)
         {
             var saved = JsonSerializer.Deserialize(json, AppJsonContext.Default.FolderTabSession);
             if (saved?.Paths == null) return null;
-            var session = Filter(saved.Paths, saved.SelectedIndex, canRestore, saved.Groups, saved.Preferences, saved.ViewStates);
+            var session = Filter(saved.Paths, saved.SelectedIndex, canRestore, saved.Groups, saved.Preferences, saved.ViewStates,
+                saved.SidebarOpen, saved.SplitSidebarOpen);
             return session.Paths.Length == 0 ? null : session;
         }
         catch (JsonException) { return null; }
@@ -46,7 +53,8 @@ internal sealed record FolderTabSession(string[] Paths, int SelectedIndex)
     }
 
     internal static FolderTabSession Filter(IEnumerable<string?> paths, int selectedIndex, Func<string, bool> accept, FolderTabGroupSession[]? groups = null,
-        Dictionary<int, DirectoryPreferences>? preferences = null, Dictionary<int, FolderTabViewState>? viewStates = null)
+        Dictionary<int, DirectoryPreferences>? preferences = null, Dictionary<int, FolderTabViewState>? viewStates = null,
+        bool? sidebarOpen = null, Dictionary<int, bool>? splitSidebarOpen = null)
     {
         var result = new List<string>();
         var remap = new Dictionary<int, int>();
@@ -100,10 +108,18 @@ internal sealed record FolderTabSession(string[] Paths, int SelectedIndex)
                 SelectedIndex = groupSelected, ActivePaneSlotIndex = panes.IndexOf(groupSelected)
             });
         }
-        return new FolderTabSession(result.ToArray(), selected) { Groups = filteredGroups.ToArray(),
+        var remappedSplitSidebar = splitSidebarOpen == null
+            ? null
+            : splitSidebarOpen.Where(p => remap.ContainsKey(p.Key)).ToDictionary(p => remap[p.Key], p => p.Value);
+        return new FolderTabSession(result.ToArray(), selected)
+        {
+            Groups = filteredGroups.ToArray(),
             Preferences = (preferences ?? []).Where(p => remap.ContainsKey(p.Key)).ToDictionary(p => remap[p.Key], p => p.Value),
             ViewStates = (viewStates ?? []).Where(p => remap.ContainsKey(p.Key) && p.Value?.Preferences != null)
-                .ToDictionary(p => remap[p.Key], p => p.Value) };
+                .ToDictionary(p => remap[p.Key], p => p.Value),
+            SidebarOpen = sidebarOpen,
+            SplitSidebarOpen = remappedSplitSidebar is { Count: > 0 } ? remappedSplitSidebar : null
+        };
     }
 }
 
@@ -154,7 +170,8 @@ internal sealed record FolderWindowSession(FolderTabSession[] Windows, int Selec
         {
             if (window?.Paths != null)
             {
-                var tabs = FolderTabSession.Filter(window.Paths, window.SelectedIndex, canRestore, window.Groups, window.Preferences, window.ViewStates);
+                var tabs = FolderTabSession.Filter(window.Paths, window.SelectedIndex, canRestore, window.Groups, window.Preferences, window.ViewStates,
+                    window.SidebarOpen, window.SplitSidebarOpen);
                 if (tabs.Paths.Length > 0)
                 {
                     if (index == selectedWindowIndex) selected = result.Count;

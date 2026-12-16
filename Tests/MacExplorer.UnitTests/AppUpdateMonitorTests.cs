@@ -78,4 +78,30 @@ public sealed class AppUpdateMonitorTests
         Assert.Null(monitor.AvailableUpdate);
         Assert.Equal(["3.0.0", null], events);
     }
+
+    [Fact]
+    public async Task SilentManualReportUpdatesAvailabilityWithoutDuplicateDiscoveryToast()
+    {
+        var discovered = new List<string>();
+        var changed = new List<string?>();
+        VersionInfo? nextCheck = new() { Version = "3.1.0", Memo = "v3.1.0" };
+        var monitor = new AppUpdateMonitor(_ => Task.FromResult(nextCheck));
+        monitor.NewUpdateDiscovered += v => discovered.Add(v.Version);
+        monitor.AvailableUpdateChanged += v => changed.Add(v?.Version);
+
+        monitor.ReportAvailableUpdate(new VersionInfo { Version = "3.1.0", Memo = "v3.1.0" }, notify: false);
+        Assert.Equal("3.1.0", monitor.AvailableUpdate?.Version);
+        Assert.Empty(discovered);
+        Assert.Equal(["3.1.0"], changed);
+
+        // Background check seeing the same version does not fire a delayed redundant toast.
+        await monitor.CheckOnceAsync(TestContext.Current.CancellationToken);
+        Assert.Empty(discovered);
+
+        // A newer version discovered in the background still notifies.
+        nextCheck = new VersionInfo { Version = "3.2.0", Memo = "v3.2.0" };
+        await monitor.CheckOnceAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(["3.2.0"], discovered);
+        Assert.Equal(["3.1.0", "3.2.0"], changed);
+    }
 }

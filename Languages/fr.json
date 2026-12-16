@@ -2482,6 +2482,17 @@
     "plugins.lit.ui_unsupported": "Ce plugin nécessite une interface interactive non prise en charge ici.",
     "plugins.lit.user_cancelled": "Action du plugin annulée.",
     "plugins.lit.updated_items": "{0} élément(s) mis à jour",
-    "plugins.lit.any_file": "Tout fichier"
+    "plugins.lit.any_file": "Tout fichier",
+    "settings.directory_defaults.section": "Affichage et tri par défaut",
+    "settings.directory_defaults.override": "Appliquer par défaut partout",
+    "settings.directory_defaults.override_desc": "Activé, ces réglages remplacent ceux des dossiers et la barre d’outils les met à jour. Désactivé, ils s’appliquent aux dossiers non configurés.",
+    "settings.directory_defaults.view": "Vue",
+    "settings.directory_defaults.view_grid": "Icônes",
+    "settings.directory_defaults.view_list": "Liste",
+    "settings.directory_defaults.view_tree": "Arbre",
+    "settings.directory_defaults.view_column": "Colonnes",
+    "settings.directory_defaults.view_gallery": "Galerie",
+    "settings.directory_defaults.order": "Ordre",
+    "settings.directory_defaults.group": "Grouper"
   }
 }

@@ -20,6 +20,8 @@ namespace MacExplorer.Views;
 
 public partial class FileDeliveryWindow : AppWindow
 {
+    internal const double DefaultWidth = 620;
+
     internal override bool IsShortcutAvailable(ShortcutDefinition definition)
     {
         if (!FeatureAccess.CanUse(PremiumFeature.FileDelivery)) return false;

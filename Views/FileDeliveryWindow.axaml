@@ -5,7 +5,7 @@
                    xmlns:icons="using:MacExplorer.Assets"
                    x:Class="MacExplorer.Views.FileDeliveryWindow"
                    ExtendContentToTop="True" ShowTitleBar="False" Classes="file-delivery" Title="{loc:Loc ui.552}"
-                   Width="560" Height="395.979797" CanResize="False" CanMaximize="False"
+                   Width="620" Height="438.406204" CanResize="False" CanMaximize="False"
                    ShowInTaskbar="False" ShowActivated="False" WindowDecorations="None">
     <controls:AppWindow.Styles>
         <StyleInclude Source="avares://MacExplorer/Assets/FileDeliveryStyles.axaml"/>

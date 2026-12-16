@@ -31,7 +31,9 @@ public partial class MainWindow
         return FolderTabSession.Capture(_vm.Tabs.Select(tab =>
             tab.FileList.IsSearchMode || tab.FileList.IsArchiveView ? null : tab.FileList.CurrentPath),
             _vm.Tabs.IndexOf(_vm.SelectedTab!), _vm.CaptureGroups(),
-            viewStates: _vm.Tabs.Select((tab, i) => (tab, i)).ToDictionary(p => p.i, p => p.tab.FileList.CaptureTabViewState()));
+            viewStates: _vm.Tabs.Select((tab, i) => (tab, i)).ToDictionary(p => p.i, p => p.tab.FileList.CaptureTabViewState()),
+            sidebarOpen: _singleSidebarOpen,
+            splitSidebarOpen: _vm.Tabs.Select((tab, i) => (tab, i)).ToDictionary(p => p.i, p => p.tab.IsSplitSidebarOpen));
     }
 
     internal bool CanStartFolderRestore => !_shutdownStarted && _vm?.Tabs.Count == 1
@@ -89,6 +91,8 @@ public partial class MainWindow
     private async Task<Queue<Guid>> PrepareRestoredFolderTabsAsync(FolderTabSession session, bool append = false)
     {
         if (_shutdownStarted || _vm?.SelectedTab is not { } initialTab) return new Queue<Guid>();
+        if (!append && session.SidebarOpen is { } savedSidebarOpen)
+            ApplyRestoredSingleSidebarOpen(savedSidebarOpen);
         var model = _vm;
         var tabs = new List<ExplorerTabViewModel>();
         var restored = new Dictionary<int, ExplorerTabViewModel>();
@@ -100,6 +104,7 @@ public partial class MainWindow
                 : await AddTabAsync(select: false, directoryPath: path, loadDirectory: false, inheritGroup: false);
             if (tab == null) continue;
             if (i == 0 && !append) await tab.FileList.PrepareRestoredDirectoryViewAsync(path);
+            tab.IsSplitSidebarOpen = session.SplitSidebarOpen?.GetValueOrDefault(i, false) == true;
             tab.FileList.PrepareTabViewState(path, session.ViewStates.GetValueOrDefault(i), session.Preferences.GetValueOrDefault(i));
             _restoringFolderTabs[tab.Id] = (tab, path);
             tabs.Add(tab);

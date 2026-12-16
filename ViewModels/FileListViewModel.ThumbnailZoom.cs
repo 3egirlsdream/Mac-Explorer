@@ -28,14 +28,14 @@ public partial class FileListViewModel
 
     private GridLayoutStyle ReadGridLayoutStyle()
     {
-        if (_directoryPreferences != null) return GridLayoutStyle.Standard;
+        if (_directoryPreferences != null) return ReadGlobalDirectoryDefaults().GridLayoutStyle;
         var raw = _settingsService?.Get(GridLayoutStyleSetting, (int)GridLayoutStyle.Standard) ?? 0;
         return Enum.IsDefined((GridLayoutStyle)raw) ? (GridLayoutStyle)raw : GridLayoutStyle.Standard;
     }
 
     private GridDensity ReadGridDensity()
     {
-        if (_directoryPreferences != null) return GridDensity.UltraCompact;
+        if (_directoryPreferences != null) return ReadGlobalDirectoryDefaults().GridDensity;
         var raw = _settingsService?.Get(GridDensitySetting, (int)GridDensity.UltraCompact) ?? 0;
         return Enum.IsDefined((GridDensity)raw) ? (GridDensity)raw : GridDensity.UltraCompact;
     }
@@ -78,7 +78,7 @@ public partial class FileListViewModel
         if (_restoringDirectoryPreferences) return;
         if (_directoryPreferences == null)
             _settingsService?.SetDeferred(GridLayoutStyleSetting, ((int)style).ToString(CultureInfo.InvariantCulture));
-        else
+        else if (!TrySyncGlobalDirectoryDefault(nameof(GridLayoutStyle)))
             SaveDirectoryPreferences();
     }
 
@@ -90,7 +90,7 @@ public partial class FileListViewModel
         if (_restoringDirectoryPreferences) return;
         if (_directoryPreferences == null)
             _settingsService?.SetDeferred(GridDensitySetting, ((int)density).ToString(CultureInfo.InvariantCulture));
-        else
+        else if (!TrySyncGlobalDirectoryDefault(nameof(GridDensity)))
             SaveDirectoryPreferences();
     }
 }

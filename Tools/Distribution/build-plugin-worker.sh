@@ -15,4 +15,4 @@ clang++ -std=c++17 -fobjc-arc -O2 -arch "$arch" -mmacosx-version-min="$min_versi
     "$root/ThirdParty/WAMR/$rid/libiwasm.a" \
     -framework Foundation -lm -ldl -lpthread \
     -o "$output"
-codesign --force --sign - "$output"
+codesign --force --sign - --options runtime "$output"

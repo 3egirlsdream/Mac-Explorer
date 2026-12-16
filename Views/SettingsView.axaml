@@ -15,7 +15,7 @@
         <StyleInclude Source="avares://MacExplorer/Views/Dialogs/SettingsStyles.axaml"/>
     </UserControl.Styles>
 
-    <TabControl x:Name="SettingsTabs" Classes="settings-shell in-tab" TabStripPlacement="Left">
+    <TabControl x:Name="SettingsTabs" Theme="{StaticResource SettingsShellTabControl}" Classes="settings-shell in-tab" TabStripPlacement="Left">
         <!-- 1. 通用 -->
         <controls:LazyTabItem AutomationProperties.Name="{loc:Loc ui.261}" PageKey="general">
             <TabItem.Header>
@@ -429,6 +429,284 @@
                                                     </ListBoxItem>
                                                 </ListBox>
                                             </StackPanel>
+                                        </Border>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+
+                            <StackPanel Spacing="6">
+                                <TextBlock Classes="settings-section-title" Text="{loc:Loc settings.directory_defaults.section}"/>
+                                <Border Classes="settings-group">
+                                    <StackPanel x:Name="DirectoryDefaultsPanel" Grid.IsSharedSizeScope="True">
+                                        <Border Classes="settings-row settings-divider">
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                                    <TextBlock Classes="settings-label" Text="{loc:Loc settings.directory_defaults.override}"/>
+                                                    <TextBlock Classes="settings-description" Text="{loc:Loc settings.directory_defaults.override_desc}"/>
+                                                </StackPanel>
+                                                <ToggleSwitch Grid.Column="1" x:Name="GlobalDirectoryDefaultsOverrideToggle"
+                                                              Classes="settings-toggle compact"
+                                                              AutomationProperties.Name="{loc:Loc settings.directory_defaults.override}"
+                                                              VerticalAlignment="Center"
+                                                              IsCheckedChanged="OnGlobalDirectoryDefaultsOverrideChanged"/>
+                                            </Grid>
+                                        </Border>
+
+                                        <Border Classes="settings-pill-row settings-divider">
+                                            <Grid ColumnSpacing="14">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" MinWidth="68" SharedSizeGroup="DirDefaultLabel"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Classes="settings-pill-row-label" Text="{loc:Loc settings.directory_defaults.view}"/>
+                                                <Border Grid.Column="1" Classes="settings-pill-track">
+                                                    <Grid ColumnDefinitions="*,*,*,*,*" ColumnSpacing="3">
+                                                        <controls:AppButton Tag="Grid" Classes="settings-pill-item dir-default-view"
+                                                                            Click="OnDefaultViewModeClicked"
+                                                                            AutomationProperties.Name="{loc:Loc ui.011}">
+                                                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                                <PathIcon Classes="settings-pill-icon" Data="{x:Static icons:Icons.Grid}"/>
+                                                                <TextBlock Text="{loc:Loc settings.directory_defaults.view_grid}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                            </StackPanel>
+                                                        </controls:AppButton>
+                                                        <controls:AppButton Grid.Column="1" Tag="List" Classes="settings-pill-item dir-default-view"
+                                                                            Click="OnDefaultViewModeClicked"
+                                                                            AutomationProperties.Name="{loc:Loc ui.005}">
+                                                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                                <PathIcon Classes="settings-pill-icon" Data="{x:Static icons:Icons.List}"/>
+                                                                <TextBlock Text="{loc:Loc settings.directory_defaults.view_list}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                            </StackPanel>
+                                                        </controls:AppButton>
+                                                        <controls:AppButton Grid.Column="2" Tag="Tree" Classes="settings-pill-item dir-default-view"
+                                                                            Click="OnDefaultViewModeClicked"
+                                                                            AutomationProperties.Name="{loc:Loc ui.023}">
+                                                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                                <PathIcon Classes="settings-pill-icon" Data="{x:Static icons:Icons.ListTree}"/>
+                                                                <TextBlock Text="{loc:Loc settings.directory_defaults.view_tree}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                            </StackPanel>
+                                                        </controls:AppButton>
+                                                        <controls:AppButton Grid.Column="3" Tag="Column" Classes="settings-pill-item dir-default-view"
+                                                                            Click="OnDefaultViewModeClicked"
+                                                                            AutomationProperties.Name="{loc:Loc file_list.column_view}">
+                                                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                                <PathIcon Classes="settings-pill-icon" Data="{x:Static icons:Icons.Columns}"/>
+                                                                <TextBlock Text="{loc:Loc settings.directory_defaults.view_column}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                            </StackPanel>
+                                                        </controls:AppButton>
+                                                        <controls:AppButton Grid.Column="4" Tag="Gallery" Classes="settings-pill-item dir-default-view"
+                                                                            Click="OnDefaultViewModeClicked"
+                                                                            AutomationProperties.Name="{loc:Loc file_list.gallery_view}">
+                                                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                                <PathIcon Classes="settings-pill-icon" Data="{x:Static icons:Icons.Gallery}"/>
+                                                                <TextBlock Text="{loc:Loc settings.directory_defaults.view_gallery}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                            </StackPanel>
+                                                        </controls:AppButton>
+                                                    </Grid>
+                                                </Border>
+                                            </Grid>
+                                        </Border>
+
+                                        <Border x:Name="DefaultGridLayoutRow" Classes="settings-pill-row settings-divider" IsVisible="False">
+                                            <Grid ColumnSpacing="14">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" MinWidth="68" SharedSizeGroup="DirDefaultLabel"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Classes="settings-pill-row-label" Text="{loc:Loc file_grid.layout}"/>
+                                                <Border Grid.Column="1" Classes="settings-pill-track">
+                                                    <Grid ColumnDefinitions="*,*,*" ColumnSpacing="3">
+                                                        <controls:AppButton Tag="Standard" Classes="settings-pill-item dir-default-grid-layout"
+                                                                            Click="OnDefaultGridLayoutClicked"
+                                                                            AutomationProperties.Name="{loc:Loc file_grid.layout.standard}">
+                                                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                                <PathIcon Classes="settings-pill-icon" Data="{x:Static icons:Icons.Grid}"/>
+                                                                <TextBlock Text="{loc:Loc file_grid.layout.standard}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                            </StackPanel>
+                                                        </controls:AppButton>
+                                                        <controls:AppButton Grid.Column="1" Tag="CompactGrid" Classes="settings-pill-item dir-default-grid-layout"
+                                                                            Click="OnDefaultGridLayoutClicked"
+                                                                            AutomationProperties.Name="{loc:Loc file_grid.layout.compact}">
+                                                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                                <PathIcon Classes="settings-pill-icon" Data="{x:Static icons:Icons.Table}"/>
+                                                                <TextBlock Text="{loc:Loc file_grid.layout.compact}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                            </StackPanel>
+                                                        </controls:AppButton>
+                                                        <controls:AppButton Grid.Column="2" Tag="Waterfall" Classes="settings-pill-item dir-default-grid-layout"
+                                                                            Click="OnDefaultGridLayoutClicked"
+                                                                            AutomationProperties.Name="{loc:Loc file_grid.layout.waterfall}">
+                                                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                                <PathIcon Classes="settings-pill-icon" Data="{x:Static icons:Icons.Workbench}"/>
+                                                                <TextBlock Text="{loc:Loc file_grid.layout.waterfall}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                            </StackPanel>
+                                                        </controls:AppButton>
+                                                    </Grid>
+                                                </Border>
+                                            </Grid>
+                                        </Border>
+
+                                        <Border x:Name="DefaultGridDensityRow" Classes="settings-pill-row settings-divider" IsVisible="False">
+                                            <Grid ColumnSpacing="14">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" MinWidth="68" SharedSizeGroup="DirDefaultLabel"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Classes="settings-pill-row-label" Text="{loc:Loc file_grid.density}"/>
+                                                <Border Grid.Column="1" Classes="settings-pill-track">
+                                                    <Grid ColumnDefinitions="*,*,*" ColumnSpacing="3">
+                                                        <controls:AppButton Tag="UltraCompact" Classes="settings-pill-item dir-default-grid-density"
+                                                                            Click="OnDefaultGridDensityClicked"
+                                                                            AutomationProperties.Name="{loc:Loc file_grid.density.ultra_compact}">
+                                                            <TextBlock Text="{loc:Loc file_grid.density.ultra_compact}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                        </controls:AppButton>
+                                                        <controls:AppButton Grid.Column="1" Tag="Compact" Classes="settings-pill-item dir-default-grid-density"
+                                                                            Click="OnDefaultGridDensityClicked"
+                                                                            AutomationProperties.Name="{loc:Loc file_grid.density.compact}">
+                                                            <TextBlock Text="{loc:Loc file_grid.density.compact}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                        </controls:AppButton>
+                                                        <controls:AppButton Grid.Column="2" Tag="Comfortable" Classes="settings-pill-item dir-default-grid-density"
+                                                                            Click="OnDefaultGridDensityClicked"
+                                                                            AutomationProperties.Name="{loc:Loc file_grid.density.comfortable}">
+                                                            <TextBlock Text="{loc:Loc file_grid.density.comfortable}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                        </controls:AppButton>
+                                                    </Grid>
+                                                </Border>
+                                            </Grid>
+                                        </Border>
+
+                                        <Border Classes="settings-pill-row settings-divider">
+                                            <Grid ColumnSpacing="14">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" MinWidth="68" SharedSizeGroup="DirDefaultLabel"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Classes="settings-pill-row-label" Text="{loc:Loc ui.015}"/>
+                                                <Border Grid.Column="1" Classes="settings-pill-track">
+                                                    <Grid ColumnDefinitions="*,*,*,*" ColumnSpacing="3">
+                                                        <controls:AppButton Tag="Name" Classes="settings-pill-item dir-default-sort"
+                                                                            Click="OnDefaultSortFieldClicked"
+                                                                            AutomationProperties.Name="{loc:Loc ui.010}">
+                                                            <TextBlock Text="{loc:Loc ui.010}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                        </controls:AppButton>
+                                                        <controls:AppButton Grid.Column="1" Tag="Modified" Classes="settings-pill-item dir-default-sort"
+                                                                            Click="OnDefaultSortFieldClicked"
+                                                                            AutomationProperties.Name="{loc:Loc ui.003}">
+                                                            <TextBlock Text="{loc:Loc ui.003}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                        </controls:AppButton>
+                                                        <controls:AppButton Grid.Column="2" Tag="Size" Classes="settings-pill-item dir-default-sort"
+                                                                            Click="OnDefaultSortFieldClicked"
+                                                                            AutomationProperties.Name="{loc:Loc ui.013}">
+                                                            <TextBlock Text="{loc:Loc ui.013}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                        </controls:AppButton>
+                                                        <controls:AppButton Grid.Column="3" Tag="Type" Classes="settings-pill-item dir-default-sort"
+                                                                            Click="OnDefaultSortFieldClicked"
+                                                                            AutomationProperties.Name="{loc:Loc ui.025}">
+                                                            <TextBlock Text="{loc:Loc ui.025}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                        </controls:AppButton>
+                                                    </Grid>
+                                                </Border>
+                                            </Grid>
+                                        </Border>
+
+                                        <Border Classes="settings-pill-row settings-divider">
+                                            <Grid ColumnSpacing="14">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" MinWidth="68" SharedSizeGroup="DirDefaultLabel"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Classes="settings-pill-row-label" Text="{loc:Loc settings.directory_defaults.order}"/>
+                                                <Border Grid.Column="1" Classes="settings-pill-track">
+                                                    <Grid ColumnDefinitions="*,*" ColumnSpacing="3">
+                                                        <controls:AppButton Tag="Ascending" Classes="settings-pill-item dir-default-order"
+                                                                            Click="OnDefaultSortOrderClicked"
+                                                                            AutomationProperties.Name="{loc:Loc sort.ascending}">
+                                                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                                <PathIcon Classes="settings-pill-icon" Data="{x:Static icons:Icons.SortAsc}"/>
+                                                                <TextBlock Text="{loc:Loc sort.ascending}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                            </StackPanel>
+                                                        </controls:AppButton>
+                                                        <controls:AppButton Grid.Column="1" Tag="Descending" Classes="settings-pill-item dir-default-order"
+                                                                            Click="OnDefaultSortOrderClicked"
+                                                                            AutomationProperties.Name="{loc:Loc sort.descending}">
+                                                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                                <PathIcon Classes="settings-pill-icon" Data="{x:Static icons:Icons.SortDesc}"/>
+                                                                <TextBlock Text="{loc:Loc sort.descending}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                            </StackPanel>
+                                                        </controls:AppButton>
+                                                    </Grid>
+                                                </Border>
+                                            </Grid>
+                                        </Border>
+
+                                        <Border Classes="settings-pill-row settings-divider">
+                                            <Grid ColumnSpacing="14">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" MinWidth="68" SharedSizeGroup="DirDefaultLabel"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Classes="settings-pill-row-label" Text="{loc:Loc ui.016}"/>
+                                                <Border Grid.Column="1" Classes="settings-pill-track">
+                                                    <Grid ColumnDefinitions="*,*,*" ColumnSpacing="3">
+                                                        <controls:AppButton Tag="Files" Classes="settings-pill-item dir-default-priority"
+                                                                            Click="OnDefaultSortPriorityClicked"
+                                                                            AutomationProperties.Name="{loc:Loc ui.019}">
+                                                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                                <PathIcon Classes="settings-pill-icon" Data="{x:Static icons:Icons.File}"/>
+                                                                <TextBlock Text="{loc:Loc ui.019}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                            </StackPanel>
+                                                        </controls:AppButton>
+                                                        <controls:AppButton Grid.Column="1" Tag="Folders" Classes="settings-pill-item dir-default-priority"
+                                                                            Click="OnDefaultSortPriorityClicked"
+                                                                            AutomationProperties.Name="{loc:Loc ui.020}">
+                                                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                                <PathIcon Classes="settings-pill-icon" Data="{x:Static icons:Icons.Folder}"/>
+                                                                <TextBlock Text="{loc:Loc ui.020}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                            </StackPanel>
+                                                        </controls:AppButton>
+                                                        <controls:AppButton Grid.Column="2" Tag="None" Classes="settings-pill-item dir-default-priority"
+                                                                            Click="OnDefaultSortPriorityClicked"
+                                                                            AutomationProperties.Name="{loc:Loc ui.001}">
+                                                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                                <PathIcon Classes="settings-pill-icon" Data="{x:Static icons:Icons.SortUpDown}"/>
+                                                                <TextBlock Text="{loc:Loc ui.001}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                            </StackPanel>
+                                                        </controls:AppButton>
+                                                    </Grid>
+                                                </Border>
+                                            </Grid>
+                                        </Border>
+
+                                        <Border Classes="settings-pill-row">
+                                            <Grid ColumnSpacing="14">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" MinWidth="68" SharedSizeGroup="DirDefaultLabel"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Classes="settings-pill-row-label" Text="{loc:Loc settings.directory_defaults.group}"/>
+                                                <Border Grid.Column="1" Classes="settings-pill-track">
+                                                    <Grid ColumnDefinitions="*,*,*,*" ColumnSpacing="3">
+                                                        <controls:AppButton Tag="None" Classes="settings-pill-item dir-default-group"
+                                                                            Click="OnDefaultGroupFieldClicked"
+                                                                            AutomationProperties.Name="{loc:Loc ui.000}">
+                                                            <TextBlock Text="{loc:Loc ui.000}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                        </controls:AppButton>
+                                                        <controls:AppButton Grid.Column="1" Tag="Type" Classes="settings-pill-item dir-default-group"
+                                                                            Click="OnDefaultGroupFieldClicked"
+                                                                            AutomationProperties.Name="{loc:Loc ui.025}">
+                                                            <TextBlock Text="{loc:Loc ui.025}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                        </controls:AppButton>
+                                                        <controls:AppButton Grid.Column="2" Tag="Modified" Classes="settings-pill-item dir-default-group"
+                                                                            Click="OnDefaultGroupFieldClicked"
+                                                                            AutomationProperties.Name="{loc:Loc ui.003}">
+                                                            <TextBlock Text="{loc:Loc ui.003}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                        </controls:AppButton>
+                                                        <controls:AppButton Grid.Column="3" Tag="Size" Classes="settings-pill-item dir-default-group"
+                                                                            Click="OnDefaultGroupFieldClicked"
+                                                                            AutomationProperties.Name="{loc:Loc ui.013}">
+                                                            <TextBlock Text="{loc:Loc ui.013}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                        </controls:AppButton>
+                                                    </Grid>
+                                                </Border>
+                                            </Grid>
                                         </Border>
                                     </StackPanel>
                                 </Border>

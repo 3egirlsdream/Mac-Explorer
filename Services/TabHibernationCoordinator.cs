@@ -136,7 +136,7 @@ internal sealed class TabHibernationCoordinator : IDisposable
         var stopwatch = Stopwatch.StartNew();
         var expectedPath = tab.FileList.CurrentPath;
         var expectedLastActiveUtc = tab.LastActiveUtc;
-        var snapshot = tab.FileList.CaptureHibernationSnapshot(tab.Id, tab.Title, tab.CachedListState);
+        var snapshot = tab.FileList.CaptureHibernationSnapshot(tab.Id, tab.Title, tab.CachedListState, tab.IsSplitSidebarOpen);
         string? path;
         try
         {
@@ -212,6 +212,8 @@ internal sealed class TabHibernationCoordinator : IDisposable
                 {
                     if (snapshot?.ListState != null && tab.CachedListState == null)
                         tab.CachedListState = snapshot.ListState;
+                    if (snapshot?.IsSplitSidebarOpen is { } earlySplitSidebarOpen)
+                        tab.IsSplitSidebarOpen = earlySplitSidebarOpen;
                     onRestored?.Invoke(tab);
                 }
                 return false;
@@ -236,6 +238,8 @@ internal sealed class TabHibernationCoordinator : IDisposable
 
             if (snapshot?.ListState != null)
                 tab.CachedListState = snapshot.ListState;
+            if (snapshot?.IsSplitSidebarOpen is { } splitSidebarOpen)
+                tab.IsSplitSidebarOpen = splitSidebarOpen;
             onRestored?.Invoke(tab);
             stopwatch.Stop();
 

@@ -16,8 +16,10 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using MacExplorer.Controls;
 using MacExplorer.Models;
+using MacExplorer.PluginSdk;
 using MacExplorer.Services;
 using MacExplorer.Services.Impl;
+using MacExplorer.Services.Plugins;
 using MacExplorer.ViewModels;
 using MacExplorer.Views;
 using MacExplorer.Views.Dialogs;
@@ -504,6 +506,262 @@ public sealed class SettingsTabTests : FileListViewModelTestBase
         }
     }
 
+    [AvaloniaFact]
+    public void PluginsDiscoverPageAlignsMetricsFilterBarAndCardFooter()
+    {
+        if (OperatingSystem.IsMacOS())
+            MacExplorer.Platforms.MacOS.MacFontLifetime.Prepare();
+
+        var settings = new InMemorySettingsService();
+        var root = Directory.CreateTempSubdirectory("fk-settings-plugins-align-");
+        var previousServices = App.Services;
+        using var language = new LocalizationService(settings, () => AppLanguage.ChineseSimplified);
+        var pluginStore = new PluginStore(Path.Combine(root.FullName, "plugins"));
+        var pluginManager = new PluginManager(Path.Combine(root.FullName, "work"), pluginStore);
+
+        using var provider = new ServiceCollection()
+            .AddSingleton<ISettingsService>(settings)
+            .AddSingleton<IDefaultAppService>(new AppUpdateTests.DefaultAppServiceStub())
+            .AddSingleton<IThemeService>(new AppUpdateTests.ThemeServiceStub())
+            .AddSingleton<ITypographyService>(new AppUpdateTests.TypographyServiceStub())
+            .AddSingleton<IOpenWithAppService>(new AppUpdateTests.OpenWithAppServiceStub())
+            .AddSingleton<IAppUpdateService>(new StubUpdateService("2.0.23"))
+            .AddSingleton<IInteractionStyleService>(new InteractionStyleService(settings))
+            .AddSingleton<IGlobalSearchScopeService>(new GlobalSearchScopeService(settings))
+            .AddSingleton<ILocalSendService>(_ => null!)
+            .AddSingleton<ILocalizationService>(language)
+            .AddSingleton<IPinnedFolderService>(_ => null!)
+            .AddSingleton(pluginManager)
+            .AddSingleton(new PhotoLocationConsent(settings, Path.Combine(root.FullName, "consent")))
+            .BuildServiceProvider();
+        App.Services = provider;
+
+        using var theme = new FastListTestTheme();
+        var componentStyles = (Styles)AvaloniaXamlLoader.Load(new Uri("avares://MacExplorer/Assets/ComponentStyles.axaml"));
+        var buttonStyles = (Styles)AvaloniaXamlLoader.Load(new Uri("avares://MacExplorer/Assets/ButtonStyles.axaml"));
+        var baseStyles = (Styles)AvaloniaXamlLoader.Load(new Uri("avares://MacExplorer/Assets/Styles.axaml"));
+        Application.Current!.Styles.Add(componentStyles);
+        Application.Current!.Styles.Add(buttonStyles);
+        Application.Current!.Styles.Add(baseStyles);
+
+        var settingsView = new SettingsView();
+        var window = new AppWindow
+        {
+            Width = 1100,
+            Height = 820,
+            RequestedThemeVariant = ThemeVariant.Light,
+            Content = settingsView
+        };
+
+        try
+        {
+            window.Show();
+            settingsView.SelectPage("plugins");
+            Dispatcher.UIThread.RunJobs();
+
+            var manifest = new PluginManifest
+            {
+                Id = "com.macexplorer.watermark",
+                Name = "轻影水印",
+                Version = "2.0.1",
+                Developer = PluginMarketClient.OfficialCommunityName,
+                Category = "media",
+                Summary = "使用轻影（Watermark）模板为选中的照片批量生成带相机边框与 EXIF 参数的水印新图。"
+            };
+            var item = new PluginMarketItem(
+                Manifest: manifest,
+                DownloadUrl: "https://example.com/watermark.mexplug",
+                Size: 64 * 1024,
+                Sha256: "abc",
+                PublisherName: PluginMarketClient.OfficialCommunityName,
+                IsOfficial: true,
+                Verified: true,
+                ReviewStatus: "official",
+                Category: "media",
+                Summary: manifest.Summary,
+                InstallCount: 1,
+                WeeklyInstallCount: 1,
+                LikeCount: 1,
+                Liked: false,
+                IsFeatured: true);
+            var discover = new PluginMarketDiscoverResponse(
+                WeekDate: "2026-12-16",
+                Featured: item,
+                TopUsed: [item],
+                TopLiked: [item],
+                Categories: [new PluginMarketCategoryCount("all", 1), new PluginMarketCategoryCount("media", 1)],
+                TotalCount: 1);
+
+            settingsView.SetPluginMarketSnapshotForTest(pluginManager, discover, [item]);
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+
+            var pluginRows = settingsView.FindControl<StackPanel>("PluginRows")!;
+
+            // 1. Search bar tools share a uniform 28px height and align vertically.
+            var searchBox = pluginRows.GetVisualDescendants().OfType<TextBox>().Single(t => t.Classes.Contains("plugin-search-input"));
+            var searchBtn = pluginRows.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, LocalizationText.Get("搜索")));
+            var refreshBtn = pluginRows.GetVisualDescendants().OfType<Button>().Single(b => ToolTip.GetTip(b) is string s && s == LocalizationText.Get("刷新"));
+            Assert.Equal(28, searchBox.Bounds.Height, precision: 1);
+            Assert.Equal(28, searchBtn.Bounds.Height, precision: 1);
+            Assert.Equal(28, refreshBtn.Bounds.Height, precision: 1);
+            Assert.Equal(28, refreshBtn.Bounds.Width, precision: 1);
+            Assert.InRange(Math.Abs(CenterY(searchBox, window) - CenterY(searchBtn, window)), 0, 0.5);
+            Assert.InRange(Math.Abs(CenterY(searchBox, window) - CenterY(refreshBtn, window)), 0, 0.5);
+
+            // 2. Hero metrics (1 / 图片与音视频 / v2.0.1 and 在用 / 类型 / 版本) align on exact shared rows.
+            var metricVal1 = pluginRows.GetVisualDescendants().OfType<TextBlock>().First(t => t.Text == "1" && t.FontSize == 15);
+            var metricValCat = pluginRows.GetVisualDescendants().OfType<TextBlock>().First(t => t.Text == "图片与音视频" && t.FontSize == 15);
+            var metricValVer = pluginRows.GetVisualDescendants().OfType<TextBlock>().First(t => t.Text == "v2.0.1" && t.FontSize == 15);
+            var metricLbl1 = pluginRows.GetVisualDescendants().OfType<TextBlock>().First(t => t.Text == "在用");
+            var metricLblCat = pluginRows.GetVisualDescendants().OfType<TextBlock>().First(t => t.Text == "类型");
+            var metricLblVer = pluginRows.GetVisualDescendants().OfType<TextBlock>().First(t => t.Text == "版本");
+
+            Assert.InRange(Math.Abs(CenterY(metricVal1, window) - CenterY(metricValCat, window)), 0, 0.5);
+            Assert.InRange(Math.Abs(CenterY(metricVal1, window) - CenterY(metricValVer, window)), 0, 0.5);
+            Assert.InRange(Math.Abs(TopY(metricLbl1, window) - TopY(metricLblCat, window)), 0, 0.5);
+            Assert.InRange(Math.Abs(TopY(metricLbl1, window) - TopY(metricLblVer, window)), 0, 0.5);
+
+            // 3. Title link buttons shrink-wrap text instead of inheriting 28px Button.compact height.
+            var titleLinks = pluginRows.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("plugin-title-link")).ToArray();
+            Assert.NotEmpty(titleLinks);
+            Assert.All(titleLinks, b => Assert.InRange(b.Bounds.Height, 16, 22));
+
+            // 4. Filter chips and ComboBoxes share 28px height and align vertically.
+            var categoryChips = pluginRows.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("plugin-category-chip")).ToArray();
+            var filterCombos = pluginRows.GetVisualDescendants().OfType<ComboBox>().Where(c => c.Classes.Contains("plugin-filter-combo")).ToArray();
+            Assert.NotEmpty(categoryChips);
+            Assert.Equal(2, filterCombos.Length);
+            Assert.All(categoryChips, c => Assert.Equal(28, c.Bounds.Height, precision: 1));
+            Assert.All(filterCombos, c => Assert.Equal(28, c.Bounds.Height, precision: 1));
+            Assert.InRange(Math.Abs(CenterY(categoryChips[0], window) - CenterY(filterCombos[0], window)), 0, 0.5);
+
+            // 5. Card footer meta row: category, people icon+count, heart like button, version, details align cleanly.
+            var peopleIcon = pluginRows.GetVisualDescendants().OfType<PathIcon>().First(p => p.Classes.Contains("plugin-meta-icon") && p.Width == 12);
+            Assert.DoesNotContain("settings-nav-icon", peopleIcon.Classes);
+            var cardFooterCat = pluginRows.GetVisualDescendants().OfType<TextBlock>().First(t => t.Text == "图片与音视频" && t.FontSize == 11);
+            var cardFooterVer = pluginRows.GetVisualDescendants().OfType<TextBlock>().First(t => t.Text == "v2.0.1" && t.FontSize == 11);
+            var inlineActions = pluginRows.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("plugin-inline-action")).ToArray();
+            Assert.Equal(2, inlineActions.Length);
+
+            var footerCenter = CenterY(cardFooterCat, window);
+            Assert.InRange(Math.Abs(CenterY(peopleIcon, window) - footerCenter), 0, 0.5);
+            Assert.InRange(Math.Abs(CenterY(cardFooterVer, window) - footerCenter), 0, 0.5);
+            Assert.InRange(Math.Abs(CenterY(inlineActions[0], window) - footerCenter), 0, 0.5);
+            Assert.InRange(Math.Abs(CenterY(inlineActions[1], window) - footerCenter), 0, 0.5);
+
+            // 6. AppWindow inherits FontFamilyUi so Latin/digit text matches button & CJK baseline.
+            Assert.Equal("System Font", window.FontFamily.Name);
+        }
+        finally
+        {
+            window.Close();
+            settingsView.Dispose();
+            Application.Current!.Styles.Remove(baseStyles);
+            Application.Current!.Styles.Remove(buttonStyles);
+            Application.Current!.Styles.Remove(componentStyles);
+            App.Services = previousServices;
+            root.Delete(true);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task CheckUpdateWithNewVersionAndFirstToastPreserveAboutTabSelection()
+    {
+        var settings = new InMemorySettingsService();
+        var root = Directory.CreateTempSubdirectory("fk-settings-update-tab-");
+        var previousServices = App.Services;
+        using var language = new LocalizationService(settings, () => AppLanguage.ChineseSimplified);
+        var updateService = new StubUpdateService("2.0.30", new VersionInfo { Version = "2.0.31", Memo = "新版本日志" });
+        var monitor = new AppUpdateMonitor(ct => updateService.CheckVersionAsync(ct));
+        var discovered = new List<string>();
+        monitor.NewUpdateDiscovered += v => discovered.Add(v.Version);
+        using var provider = new ServiceCollection()
+            .AddSingleton<ISettingsService>(settings)
+            .AddSingleton<IDefaultAppService>(new AppUpdateTests.DefaultAppServiceStub())
+            .AddSingleton<IThemeService>(new AppUpdateTests.ThemeServiceStub())
+            .AddSingleton<ITypographyService>(new AppUpdateTests.TypographyServiceStub())
+            .AddSingleton<IOpenWithAppService>(new AppUpdateTests.OpenWithAppServiceStub())
+            .AddSingleton<IAppUpdateService>(updateService)
+            .AddSingleton(monitor)
+            .AddSingleton<IInteractionStyleService>(new InteractionStyleService(settings))
+            .AddSingleton<IGlobalSearchScopeService>(new GlobalSearchScopeService(settings))
+            .AddSingleton<ILocalSendService>(_ => null!)
+            .AddSingleton<ILocalizationService>(language)
+            .AddSingleton<IPinnedFolderService>(_ => null!)
+            .AddSingleton(new PhotoLocationConsent(settings, Path.Combine(root.FullName, "consent")))
+            .BuildServiceProvider();
+        App.Services = provider;
+
+        using var theme = new FastListTestTheme();
+        using var fileList = CreateViewModel(new FakeFileService(root.FullName));
+        using var tab = new ExplorerTabViewModel(fileList);
+        using var workspace = new ExplorerWorkspaceView { DataContext = tab };
+        var window = new Window { Width = 1100, Height = 720, Content = workspace };
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+
+            await fileList.NavigateToAsync(VirtualPath.Settings);
+            Dispatcher.UIThread.RunJobs();
+
+            fileList.RequestSettingsTarget("about");
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+
+            var settingsView = Assert.IsType<SettingsView>(workspace.FindControl<ContentControl>("SettingsViewHost")!.Content);
+            var settingsTabs = settingsView.FindControl<TabControl>("SettingsTabs")!;
+            Assert.Equal("about", Assert.IsType<LazyTabItem>(settingsTabs.SelectedItem).PageKey);
+
+            // Manual check finding a newer version updates the monitor without firing a redundant discovery toast or resetting the page.
+            var updateButton = settingsView.FindControl<Button>("UpdateButton")!;
+            updateButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+
+            Assert.Equal("2.0.31", monitor.AvailableUpdate?.Version);
+            Assert.Empty(discovered);
+            Assert.Equal("about", Assert.IsType<LazyTabItem>(settingsTabs.SelectedItem).PageKey);
+
+            // Showing the first toast on this window attaches ToastStyles to the notification manager without resetting SettingsTabs.
+            AppToast.For(window).Show(new Avalonia.Controls.Notifications.Notification(
+                "提示", "内容", Avalonia.Controls.Notifications.NotificationType.Information));
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+
+            Assert.Equal("about", Assert.IsType<LazyTabItem>(settingsTabs.SelectedItem).PageKey);
+            Assert.Empty(window.Styles.OfType<MacExplorer.Assets.ToastStyles>());
+
+            // Even if another style collection is added to the host window later, SettingsTabs keeps its selected page.
+            var extraStyles = new Styles();
+            window.Styles.Add(extraStyles);
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            Assert.Equal("about", Assert.IsType<LazyTabItem>(settingsTabs.SelectedItem).PageKey);
+        }
+        finally
+        {
+            window.Close();
+            App.Services = previousServices;
+            root.Delete(true);
+        }
+    }
+
+    private static double TopY(Control control, Visual root)
+    {
+        var point = control.TranslatePoint(new Point(0, 0), root);
+        Assert.True(point.HasValue);
+        return point!.Value.Y;
+    }
+
+    private static double CenterY(Control control, Visual root)
+    {
+        var point = control.TranslatePoint(new Point(0, control.Bounds.Height / 2), root);
+        Assert.True(point.HasValue);
+        return point!.Value.Y;
+    }
+
     private sealed class TwoItemOpenWithStub : IOpenWithAppService
     {
         private readonly List<OpenWithApp> _apps =
@@ -537,12 +795,12 @@ public sealed class SettingsTabTests : FileListViewModelTestBase
         public Task<bool> LaunchFileAsync(IStorageItem storageItem) => Task.FromResult(true);
     }
 
-    private sealed class StubUpdateService(string version) : IAppUpdateService
+    private sealed class StubUpdateService(string version, VersionInfo? latest = null) : IAppUpdateService
     {
         public string CurrentVersion => version;
         public Uri? UpdatePageUri => null;
-        public Task<VersionInfo?> CheckVersionAsync(CancellationToken ct = default) => Task.FromResult<VersionInfo?>(null);
-        public Task<VersionInfo?> GetVersionDetailsAsync(CancellationToken ct = default) => Task.FromResult<VersionInfo?>(null);
+        public Task<VersionInfo?> CheckVersionAsync(CancellationToken ct = default) => Task.FromResult(latest);
+        public Task<VersionInfo?> GetVersionDetailsAsync(CancellationToken ct = default) => Task.FromResult(latest);
         public Task DownloadAndInstallAsync(VersionInfo versionInfo, IProgress<(double Progress, string Status)>? progress = null, CancellationToken ct = default) => Task.CompletedTask;
     }
 }

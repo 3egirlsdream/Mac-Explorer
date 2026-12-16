@@ -66,6 +66,29 @@ public sealed class FileDeliveryBrowseViewModelTests : FileListViewModelTestBase
     }
 
     [AvaloniaFact(Explicit = true)]
+    public async Task DeliveryPanelDefaultWidthFitsColumnsWithoutHorizontalScroll()
+    {
+        using var fixture = new FileDeliveryTests.Fixture();
+        using var service = new MacExplorer.Services.Impl.FileDeliveryService(fixture.Settings, fixture.Tags);
+        var fileService = new FakeFileService(fixture.Root);
+        using var panelVm = CreateViewModel(fileService, browseOnly: true);
+        var window = new FileDeliveryWindow(service, fixture.Tags, panelVm);
+        try
+        {
+            window.Show();
+            await window.ResumeAsync();
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.Equal(FileDeliveryWindow.DefaultWidth, window.Width);
+            Assert.Equal(FileDeliveryWindow.DefaultWidth / Math.Sqrt(2), window.Height, 2);
+            var fastList = window.FileList.GetVisualDescendants().OfType<FastFileList>().Single();
+            Assert.True(fastList.Viewport.Width > 0);
+            Assert.Equal(fastList.Viewport.Width, fastList.Extent.Width, 1);
+            window.Suspend();
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact(Explicit = true)]
     public async Task StagingLoadsMixedPathsReturnsThroughHistoryAndClearsWithoutChangingFiles()
     {
         using var fixture = new FileDeliveryTests.Fixture();

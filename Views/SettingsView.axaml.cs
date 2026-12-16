@@ -104,6 +104,7 @@ public partial class SettingsView : UserControl, IDisposable
         _defaultAppService = defaultAppService;
         _settingsService = settingsService;
         _settingsService.SettingChanged += OnFolderCoverSettingChanged;
+        _settingsService.SettingChanged += OnDirectoryDefaultsSettingChanged;
         _themeService = themeService;
         _typographyService = typographyService;
         _interactionStyleService = interactionStyleService ?? new InteractionStyleService(settingsService);
@@ -161,6 +162,7 @@ public partial class SettingsView : UserControl, IDisposable
         if (_ownsLocalizationService && _localizationService is IDisposable owned) owned.Dispose();
         _updateCancellation.Cancel();
         _settingsService.SettingChanged -= OnFolderCoverSettingChanged;
+        _settingsService.SettingChanged -= OnDirectoryDefaultsSettingChanged;
         DisposePlugins();
         DisposeFolderCoverPreviews();
     }
@@ -1081,7 +1083,7 @@ public partial class SettingsView : UserControl, IDisposable
             }
             else
             {
-                _updateMonitor?.ReportAvailableUpdate(details!);
+                _updateMonitor?.ReportAvailableUpdate(details!, notify: false);
                 DisplayAvailableUpdate(details!);
             }
         }

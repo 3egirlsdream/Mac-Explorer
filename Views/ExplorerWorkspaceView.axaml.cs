@@ -1,7 +1,6 @@
 using System;
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
@@ -23,7 +22,6 @@ namespace MacExplorer.Views;
 
 public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace, IDisposable
 {
-    private const string SidebarWidthSetting = "workspace_sidebar_width";
     private readonly MemoryDiagnosticLifetime? _memoryLifetime;
     private readonly ISettingsService? _settings;
     public static readonly StyledProperty<bool> ForceCompactProperty =
@@ -55,11 +53,13 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
     private double _sidebarResizeStartWidth;
     private int _sidebarWidth;
     private int? _sidebarDragWidth;
+    private bool _singleSidebarOpen;
     private bool _appliedForceCompact;
     private bool _hasVisibleTaskButton;
 
     public event Action<ExplorerTabViewModel>? WorkspaceActivated;
     internal event Action<ExplorerWorkspaceView>? TaskPanelRequested;
+    internal event Action<bool>? SingleSidebarOpenChanged;
     internal AppButton StatusTaskButton => TaskButton;
     internal AnimatedProgressBar StatusTaskProgressBar => TaskProgressBar;
 
@@ -68,6 +68,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
     internal ExplorerWorkspaceView(ISettingsService? settings)
     {
         _settings = settings;
+        _singleSidebarOpen = WorkspaceSidebarPreferences.IsOpen(_settings);
         _memoryLifetime = MemoryDiagnostics.Track(this, DiagnosticObjectKind.Workspace);
         InitializeComponent();
         SidebarSplitView.PropertyChanged += (_, change) =>
@@ -78,6 +79,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
             PseudoClasses.Set(":sidebar-rail", !open);
             SidebarControl.SetRailMode(!open);
         };
+        SyncSidebarOpenState();
         SidebarControl.SidebarToggleRequested += ToggleSidebar;
         ThumbnailZoomSlider.ValueChanged += OnThumbnailZoomValueChanged;
         ThumbnailZoomSlider.AddHandler(PointerPressedEvent, (_, e) =>
@@ -108,7 +110,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         base.OnAttachedToVisualTree(e);
         if (_settings == null || _disposed) return;
         _settings.SettingChanged += OnSidebarWidthSettingChanged;
-        OnSidebarWidthSettingChanged(SidebarWidthSetting);
+        OnSidebarWidthSettingChanged(WorkspaceSidebarPreferences.WidthKey);
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
@@ -121,8 +123,8 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
 
     private void OnSidebarWidthSettingChanged(string key)
     {
-        if (key != SidebarWidthSetting) return;
-        _sidebarWidth = _settings!.Get(SidebarWidthSetting, 0);
+        if (key != WorkspaceSidebarPreferences.WidthKey) return;
+        _sidebarWidth = WorkspaceSidebarPreferences.GetWidth(_settings);
         InvalidateMeasure();
     }
 
@@ -260,7 +262,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
             if (oldTab != null && !ReferenceEquals(oldTab, _tab) && !IsDetaching && !oldTab.FileList.IsDisposed)
                 oldTab.FileList.SetWorkspaceVisible(false);
             if (ForceCompact)
-                SidebarSplitView.IsPaneOpen = _tab?.IsSplitSidebarOpen == true;
+                SyncSidebarOpenState();
             _memoryLifetime?.Link(_tab?.DiagnosticId ?? 0);
             if (_tab != null)
             {
@@ -733,10 +735,6 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
     private void OnWorkspacePointerPressed(object? sender, PointerPressedEventArgs e)
     {
         ActivateWorkspace();
-        if (IsSidebarOverlayOpen && !IsInsideVisual(e.Source as Visual, SidebarPane))
-        {
-            SidebarSplitView.IsPaneOpen = false;
-        }
     }
 
     private void OnWorkspaceGotFocus(object? sender, RoutedEventArgs e)
@@ -766,14 +764,40 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
             BreadcrumbControl.FocusPathInput();
     }
 
-    private bool IsSidebarOverlayOpen => SidebarSplitView.IsPaneOpen
-        && SidebarSplitView.DisplayMode == SplitViewDisplayMode.CompactOverlay;
+    internal bool SingleSidebarOpen => _singleSidebarOpen;
+
+    private bool DesiredSidebarOpen => ForceCompact
+        ? _tab?.IsSplitSidebarOpen == true
+        : _singleSidebarOpen;
+
+    internal void SetSingleSidebarOpen(bool open)
+    {
+        _singleSidebarOpen = open;
+        if (!ForceCompact)
+            SyncSidebarOpenState();
+    }
+
+    internal void SyncSidebarOpenState()
+    {
+        var desired = DesiredSidebarOpen;
+        if (SidebarSplitView.IsPaneOpen != desired)
+            SidebarSplitView.IsPaneOpen = desired;
+    }
 
     public void ToggleSidebar()
     {
         var open = !SidebarSplitView.IsPaneOpen;
-        if (ForceCompact && _tab != null)
-            _tab.IsSplitSidebarOpen = open;
+        if (ForceCompact)
+        {
+            if (_tab != null)
+                _tab.IsSplitSidebarOpen = open;
+        }
+        else
+        {
+            _singleSidebarOpen = open;
+            WorkspaceSidebarPreferences.SetOpen(_settings, open);
+            SingleSidebarOpenChanged?.Invoke(open);
+        }
         SidebarSplitView.IsPaneOpen = open;
     }
 
@@ -858,8 +882,6 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         SidebarControl.CancelGroupDrag();
         CloseTransientUi(null);
         FileListControl.DeactivateTabInteraction();
-        if (IsSidebarOverlayOpen)
-            SidebarSplitView.IsPaneOpen = false;
     }
 
     public bool TryHandleEscape()
@@ -886,12 +908,6 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
             return true;
         }
         if (FileListControl.TryExitGallery()) return true;
-        if (IsSidebarOverlayOpen)
-        {
-            SidebarSplitView.IsPaneOpen = false;
-            SidebarControl.FocusSidebarToggle();
-            return true;
-        }
         if (IsCompact && InfoDrawer.IsPaneOpen && _tab?.FileList != null)
         {
             _tab.FileList.IsInfoPanelVisible = false;
@@ -979,7 +995,8 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
             return;
 
         var layout = ResponsiveWorkspaceLayout.Resolve(width, ForceCompact, _sidebarDragWidth ?? _sidebarWidth);
-        var sidebarModeChanged = IsCompact != layout.IsCompact || ForceCompact != _appliedForceCompact;
+        var forceCompactChanged = ForceCompact != _appliedForceCompact;
+        var sidebarModeChanged = IsCompact != layout.IsCompact || forceCompactChanged;
         if (IsCompact != layout.IsCompact)
         {
             IsCompact = layout.IsCompact;
@@ -992,9 +1009,10 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         {
             FinishSidebarResize();
             SidebarSplitView.DisplayMode = layout.SidebarDisplayMode;
-            SidebarSplitView.IsPaneOpen = !IsCompact || (ForceCompact && _tab?.IsSplitSidebarOpen == true);
             _appliedForceCompact = ForceCompact;
         }
+        if (forceCompactChanged)
+            SyncSidebarOpenState();
         SidebarSplitView.OpenPaneLength = layout.SidebarOpenPaneLength;
         SidebarSplitView.CompactPaneLength = layout.SidebarCompactPaneLength;
         InfoDrawer.DisplayMode = layout.InfoPanelDisplayMode;
@@ -1054,7 +1072,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         if (width != _sidebarResizeStartWidth)
         {
             _sidebarWidth = (int)width;
-            _settings?.SetDeferred(SidebarWidthSetting, _sidebarWidth.ToString(CultureInfo.InvariantCulture));
+            WorkspaceSidebarPreferences.SetWidthDeferred(_settings, _sidebarWidth);
         }
         if (pointer.Captured == SidebarResizeHandle) pointer.Capture(null);
         SidebarSplitView.Classes.Remove("resizing");
@@ -1253,16 +1271,6 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         {
             _isRestoringSearch = false;
         }
-    }
-
-    private static bool IsInsideVisual(Visual? visual, Visual? target)
-    {
-        if (target == null)
-            return false;
-        for (; visual != null; visual = visual.GetVisualParent())
-            if (ReferenceEquals(visual, target))
-                return true;
-        return false;
     }
 
     public void Dispose()

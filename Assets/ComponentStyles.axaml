@@ -581,7 +581,7 @@
             </Setter>
         </ControlTheme>
     </Styles.Resources>
-    <Style Selector="Window">
+    <Style Selector=":is(Window)">
         <Setter Property="FontFamily" Value="{StaticResource FontFamilyUi}"/>
         <Setter Property="FontSize" Value="{DynamicResource FontSizeBody}"/>
         <Setter Property="FontWeight" Value="{StaticResource FontWeightRegular}"/>

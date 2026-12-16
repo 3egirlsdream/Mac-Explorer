@@ -87,7 +87,7 @@ feat: 优化文件夹恢复
 
 - 同名冲突、编辑同步、正文命中和 Git 差异弹窗直接继承 `DialogWindow`，复用 `WindowTitleBar`、全局 `AppButton` / `AppSplitButton` 与 `SettingsStyles.axaml`，不增加中间弹窗基类。冲突和编辑同步保留紧凑分组、滚动正文与固定底部操作；按钮区按按钮自然宽度与间距独立换行，不复用正文分栏断点，恢复宽窗口时重新测量自然宽度；正文命中和 Git 差异由预览填满正文区域，不限制预览的固定高度，滚动由预览控件处理。正文命中使用 `ContentMatchDialog` / `DocumentPreviewHost` 的整页预览，沿用原搜索入口，不追加右侧命中片段面板，也不自动展开信息面板；信息面板保持原有单选展示，多选时回到选择提示。Git 差异复用双栏 Diff 预览。
 - 显示独立标题的弹窗由 `WindowTitleBar` 统一在底部绘制 1px `DialogDividerBrush` 细线，标题和内容更新时同步显隐；主窗口页签通过 `ShowTitleBarDivider=False` 保留原衔接。编辑同步使用居中标题、全局 `dialog-status-*` 状态图标与单层文件信息分组；本地副本通过 `Button.dialog-location` 定位，长路径按段省略，技术错误可选择复制；底部仅保留处理操作，窄窗口按操作实际宽度自动纵排，多文件通过全局 `AppComboBox` 切换。重试仅禁用当前文件的重复请求，停止、定位及其他会话继续可用。
-- 目录偏好按规范化目录路径独立保存视图模式（网格／列表／树形／分栏／画廊）、网格布局方式（标准／紧凑网格／瀑布流）与紧凑程度（极紧凑／紧凑／舒适）、分组、排序、筛选、列宽、列可见性和面板状态，未打开过的目录回退默认设置（列表视图、标准网格、无分组、全列默认宽度），不覆盖全局设置；工作组和会话通过可选 `ViewStates` 保存每个页签的视图、分组及目录偏好，同路径页签也独立恢复，包含未显示的组内页签，不反写全局或目录偏好；旧 `Preferences` 快照继续兼容，预设仅在显式保存时更新。
+- 目录偏好按规范化目录路径独立保存视图模式（网格／列表／树形／分栏／画廊）、网格布局方式（标准／紧凑网格／瀑布流）与紧凑程度（极紧凑／紧凑／舒适）、分组、排序、筛选、列宽、列可见性和面板状态；设置「浏览与显示」底部通过 `DirectoryDefaultsSettings` 与全局分段胶囊组（`settings-pill-row` / `settings-pill-track` / `settings-pill-item` / `settings-pill-icon`，复用 `SettingsPillTrackBrush` / `SettingsPillActiveBrush` / `SettingsPillActiveShadow`）配置默认视图（含网格布局与间距）、排序、顺序、优先级与分组，并提供「开启全局默认」开关：开启时全局默认优先于局部且工具栏调整联动更新全局默认并同步各页签（不覆盖已存目录记录），关闭时未配置目录回退全局默认、已配置目录继续局部优先；工作组和会话通过可选 `ViewStates` 保存每个页签的视图、分组及目录偏好，同路径页签也独立恢复，包含未显示的组内页签，不反写全局或目录偏好；旧 `Preferences` 快照继续兼容，预设仅在显式保存时更新。
 
 - 全局 `CheckBox` 使用 16px 无边框圆角色块，`RadioButton`、`Slider`、`ListBoxItem`、`TabItem` 及普通 `ToggleSwitch` 通过 `ThemeTokens.axaml` 与 `ComponentStyles.axaml` 统一浅深色悬停／按下／选中色阶，避免 Fluent 默认色穿透；文本／搜索／数字输入复用 `ComponentStyles.axaml`，无边框和聚焦描边，蓝色 2px 输入光标由 `InputCaret` 统一绘制。
 - 输入框内部不单独绘制悬停或点击背景；搜索／地址输入保持透明，首页与文件列表搜索框的外层背景在悬停、点击和聚焦时均保持不变。
@@ -106,7 +106,7 @@ feat: 优化文件夹恢复
 - 展开的侧栏在 `SidebarSplitView` 右缘提供透明拖拽区，悬停使用 `SizeWestEast` 光标；拖拽实时调整宽度，松手保存到应用设置。窄窗和分屏按可用空间临时收窄，折叠图标栏保留原宽度。
 - 分栏侧栏按页签记住展开状态，展开后与文件区并排常驻。展开／收起按钮常驻在「常用位置」标题右侧，普通尺寸和窄窗都显示；普通尺寸主动收起后与窄窗自动收起完全一致，保留 48 DIP 图标栏并使用相同的侧栏材质边距和悬停样式。折叠为图标栏时按钮铺满标题列并水平居中，标题文字隐藏，再次点击展开，复用全局 `ghost icon-action small` 与 Fluent Panel Left Expand／Contract 图标。单栏窄窗口保留临时浮层行为。
 
-- macOS 所有应用窗口统一继承 `AppWindow`，外沿由 `AppWindow.WindowOutline` 绘制 0.5px 细线，复用 `WindowBorderBrush`（浅色 `#E8E8E8`、深色 `#3A3D42`）；`MacWindowChrome` 统一关闭带深色外圈的原生阴影并保留窗口交互能力，通过 `WindowShadow.mm` 的不接收输入的原生附属层绘制轻柔外阴影（18px 模糊、向下 4px，激活 16%／未激活 10% 黑色），排除窗口内部并随移动、缩放、最小化及关闭同步；主窗口、对话框、任务窗口与文件速递共用该实现，隐藏后重显及浮动层级变化同步更新；阴影附属层允许越过菜单栏及屏幕边缘，不受可见区域约束，保持与主体外框对齐；仅原生全屏隐藏圆角、描边与轻阴影，桌面最大化（双击标题栏缩放）保持圆角、0.5px 描边与轻阴影，并通过 `WindowShadow.mm` 的 220ms AppKit 平滑缩放动画在最大化与原尺寸间切换（遵循系统减少动态效果），勿通过内部 `ColorBorder*` 调整窗口外框。首次显示前通过基类 `WindowOpenedEvent` 初始化外观，关闭原生开窗动画和内容渲染层的隐式几何／纹理动画，首帧按最终尺寸铺满，不从中心扩散。显示前仅做轻量动画准备，显示后的外观更新合并执行；渲染层按实例初始化一次，并在 Avalonia 替换实际渲染层时同步准备；旧帧按内容坐标方向固定在左上角，以窗口 backing scale 保持原像素比例，跨屏缩放时同步更新，拖拽调整大小不拉伸旧纹理，也不在外观层修改 drawable 尺寸或呈现方式。原生观察器随视图释放，阴影仅在尺寸、圆角或激活强度变化时重绘。
+- macOS 所有应用窗口统一继承 `AppWindow`，外沿由 `AppWindow.WindowOutline` 绘制 0.5px 细线，复用 `WindowBorderBrush`（浅色 `#E8E8E8`、深色 `#3A3D42`）；`MacWindowChrome` 统一关闭带深色外圈的原生阴影并保留窗口交互能力，通过 `WindowShadow.mm` 的不接收输入的原生附属层绘制收敛的双层外阴影（外层 11px 模糊／向下 3px，内层 3px 模糊／向下 1px，激活及悬浮层 24%／未激活 14% 黑色），排除窗口内部并随移动、缩放、最小化及关闭同步；主窗口、对话框、任务窗口与文件速递共用该实现，隐藏后重显及浮动层级变化同步更新；阴影附属层允许越过菜单栏及屏幕边缘，不受可见区域约束，保持与主体外框对齐；仅原生全屏隐藏圆角、描边与轻阴影，桌面最大化（双击标题栏缩放）保持圆角、0.5px 描边与轻阴影，并通过 `WindowShadow.mm` 的 220ms AppKit 平滑缩放动画在最大化与原尺寸间切换（遵循系统减少动态效果），勿通过内部 `ColorBorder*` 调整窗口外框。首次显示前通过基类 `WindowOpenedEvent` 初始化外观，关闭原生开窗动画和内容渲染层的隐式几何／纹理动画，首帧按最终尺寸铺满，不从中心扩散。显示前仅做轻量动画准备，显示后的外观更新合并执行；渲染层按实例初始化一次，并在 Avalonia 替换实际渲染层时同步准备；旧帧按内容坐标方向固定在左上角，以窗口 backing scale 保持原像素比例，跨屏缩放时同步更新，拖拽调整大小不拉伸旧纹理，也不在外观层修改 drawable 尺寸或呈现方式。原生观察器随视图释放，阴影仅在尺寸、圆角或激活强度变化时重绘。
 
 - `DialogWindow` 的 macOS 原生渲染层同步主题正文底色与窗口圆角，缩放期间由原生底色填补新露出的区域；主题切换和渲染层替换时同步更新，圆角外保持透明，旧纹理仍按原像素尺寸显示。
 
@@ -149,7 +149,7 @@ feat: 优化文件夹恢复
 
 - 快捷键设置复用紧凑设置字段行，Cmd 使用 `shortcut-fixed-key`，附加修饰键使用可切换的 `shortcut-modifier`，Control 直接显示文字，修饰键宽度随内容自适应；主键通过 `shortcut-binding shortcut-main-key` 点击录制，错误使用 `shortcut-error`；提示浮层复用窗口 `WindowOverlayHost`、`PopupGlass` 和全局 `shortcut-hint` / `shortcut-group-title` / `shortcut-name` / `shortcut-keys` 样式，不抢键盘焦点；命令按钮通过全局 `ShortcutTip.Command` 自动同步快捷键提示。
 
-- 排序和分组弹窗复用全局 `Border.toolbar-popup.sort-popover`（右对齐、宽 336px 紧凑面板）：顶部采用左右双列布局展示「排序方式」与「分组方式」（`Button.sort-option-item` 左对齐文字、右侧 `PathIcon.sort-option-check` Fluent Checkmark，选中态复用 `InteractionSelectedBrush` 与 `AccentBrush`），中间通过全局 `Border.segmented-control` + `Button.segment-btn.sort-segment` 提供「升序／降序」（带 Fluent `SortAsc`／`SortDesc` 图标）和「排序优先」（文件、文件夹、不区分），底部以细分隔线衔接 `Button.sort-reset-btn` 重置当前目录偏好；点选排序、方向、优先或分组时实时生效并保持弹窗打开，点击外部、按 Escape 或重置后收起。
+- 排序和分组弹窗复用全局 `Border.toolbar-popup.sort-popover`（右对齐、宽 336px 紧凑面板）：顶部采用左右双列布局展示「排序方式」与「分组方式」（`Button.sort-option-item` 左对齐文字、右侧 `PathIcon.sort-option-check` Fluent Checkmark，选中态复用 `InteractionSelectedBrush` 与 `AccentBrush`），下方通过全局 `Border.segmented-control` + `Button.segment-btn.sort-segment` 提供「升序／降序」（带 Fluent `SortAsc`／`SortDesc` 图标）和「排序优先」（文件、文件夹、不区分）；点选排序、方向、优先或分组时实时生效并保持弹窗打开，点击外部或按 Escape 后收起。
 
 - 通用按钮使用 `FontFamilyButton` 的西文字体优先、中文苹方回退顺序，内容默认水平与垂直居中；菜单及行操作仍由对应样式显式指定对齐，不按语言添加固定像素偏移。
 - 界面常规文字统一复用 `FontWeightRegular`，侧栏、文件／网络列表及行内名称编辑器不使用细体；标题和分组保留原有中等／半粗字重。字号使用 `TypographyTokens.axaml` 的语义资源，XAML 使用动态资源，代码创建控件通过 `AppTypography.BindFontSize` 绑定；命令编辑统一使用 `FontFamilyMono`，固定图标字形和拖拽位图徽标保留几何字号。

@@ -318,6 +318,24 @@ public partial class SettingsView
         await dialog.ShowDialog(owner);
     }
 
+    internal void SetPluginMarketSnapshotForTest(
+        PluginManager plugins,
+        PluginMarketDiscoverResponse discover,
+        IReadOnlyList<PluginMarketItem> items)
+    {
+        _plugins = plugins;
+        _pluginTab = PluginSubTab.Discover;
+        _marketDiscover = discover;
+        _marketItems.Clear();
+        _marketItems.AddRange(items);
+        _marketTotal = items.Count;
+        _marketCategories = discover.Categories ?? [];
+        _marketError = null;
+        _marketLoading = false;
+        _discoverLoading = false;
+        RenderPlugins();
+    }
+
     private void RenderPlugins()
     {
         PluginRows.Children.Clear();
@@ -354,11 +372,10 @@ public partial class SettingsView
             var rightTools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
             var searchBox = new TextBox
             {
+                Classes = { "plugin-search-input" },
                 PlaceholderText = LocalizationText.Get("搜索在线插件…"),
                 Text = _marketKeyword,
-                Width = 220,
-                Height = 30,
-                VerticalContentAlignment = VerticalAlignment.Center
+                Width = 220
             };
             searchBox.KeyDown += (_, e) =>
             {
@@ -372,6 +389,7 @@ public partial class SettingsView
             {
                 Content = LocalizationText.Get("搜索"),
                 Classes = { "secondary", "compact" },
+                VerticalAlignment = VerticalAlignment.Center,
                 IsEnabled = !_marketLoading
             };
             searchBtn.Click += (_, _) =>
@@ -382,6 +400,10 @@ public partial class SettingsView
             var refreshBtn = new AppButton
             {
                 Classes = { "ghost", "compact" },
+                Width = 28,
+                MinWidth = 28,
+                Padding = new Thickness(0),
+                VerticalAlignment = VerticalAlignment.Center,
                 IsEnabled = !_marketLoading && !_discoverLoading,
                 Content = new PathIcon { Data = Geometry.Parse(Icons.Refresh), Width = 14, Height = 14 }
             };
@@ -408,7 +430,12 @@ public partial class SettingsView
 
     private Button CreateSubTabButton(string label, PluginSubTab target)
     {
-        var btn = new Button { Content = label, Classes = { "segment-btn" } };
+        var btn = new Button
+        {
+            Content = label,
+            Classes = { "segment-btn" },
+            Padding = new Thickness(12, 0)
+        };
         if (_pluginTab == target) btn.Classes.Add("active");
         btn.Click += (_, _) =>
         {
@@ -458,13 +485,16 @@ public partial class SettingsView
             {
                 Text = LocalizationText.Get("本周精选"),
                 FontSize = 15,
-                FontWeight = FontWeight.SemiBold
+                LineHeight = 22,
+                FontWeight = FontWeight.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center
             });
             weekHeader.Children.Add(new TextBlock
             {
                 Text = FormatDisplayDate(_marketDiscover.WeekDate),
                 Classes = { "settings-description" },
-                VerticalAlignment = VerticalAlignment.Bottom
+                LineHeight = 18,
+                VerticalAlignment = VerticalAlignment.Center
             });
             PluginRows.Children.Add(weekHeader);
 
@@ -512,12 +542,15 @@ public partial class SettingsView
             {
                 Text = PluginMarketClient.CategoryLabel(_marketCategory),
                 FontSize = 14,
-                FontWeight = FontWeight.SemiBold
+                LineHeight = 20,
+                FontWeight = FontWeight.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center
             });
             sectionTitle.Children.Add(new TextBlock
             {
                 Text = _marketTotal.ToString(),
                 Classes = { "settings-description" },
+                LineHeight = 18,
                 VerticalAlignment = VerticalAlignment.Center
             });
             PluginRows.Children.Add(sectionTitle);
@@ -568,12 +601,13 @@ public partial class SettingsView
         {
             Classes = { "plugin-hero-badge" },
             HorizontalAlignment = HorizontalAlignment.Left,
-            Child = new TextBlock { Text = LocalizationText.Get("今日推荐") }
+            Child = new TextBlock { Text = LocalizationText.Get("今日推荐"), LineHeight = 16, VerticalAlignment = VerticalAlignment.Center }
         };
         stack.Children.Add(badge);
 
         var header = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 14 };
         var iconBox = CreatePluginIconBox(m.Icon, 48, 22, item.IconUrl);
+        iconBox.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(iconBox, 0);
 
         var titleCol = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
@@ -581,6 +615,7 @@ public partial class SettingsView
         {
             Text = m.Name,
             FontSize = 18,
+            LineHeight = 24,
             FontWeight = FontWeight.SemiBold,
             TextWrapping = TextWrapping.Wrap
         });
@@ -602,25 +637,37 @@ public partial class SettingsView
             });
         }
 
-        // Metrics row: Active / Category / Version
-        var metrics = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 28 };
-        metrics.Children.Add(CreateHeroMetric(PluginMarketClient.FormatCount(item.InstallCount), LocalizationText.Get("在用")));
-        metrics.Children.Add(CreateHeroMetric(PluginMarketClient.CategoryLabel(item.EffectiveCategory), LocalizationText.Get("类型")));
-        metrics.Children.Add(CreateHeroMetric($"v{m.Version}", LocalizationText.Get("版本")));
+        // Metrics row: Active / Category / Version — shared 2-row grid keeps CJK and Latin rows aligned.
+        var metrics = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("Auto,Auto,Auto"),
+            RowDefinitions = new RowDefinitions("Auto,Auto"),
+            ColumnSpacing = 28,
+            RowSpacing = 2,
+            HorizontalAlignment = HorizontalAlignment.Left
+        };
+        AddHeroMetric(metrics, 0, PluginMarketClient.FormatCount(item.InstallCount), LocalizationText.Get("在用"));
+        AddHeroMetric(metrics, 1, PluginMarketClient.CategoryLabel(item.EffectiveCategory), LocalizationText.Get("类型"));
+        AddHeroMetric(metrics, 2, $"v{m.Version}", LocalizationText.Get("版本"));
         stack.Children.Add(metrics);
 
         // Action buttons: Install + Details + Like
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        actions.Children.Add(CreateInstallActionButton(item, existing, primary: true));
+        var installHeroBtn = CreateInstallActionButton(item, existing, primary: true);
+        installHeroBtn.VerticalAlignment = VerticalAlignment.Center;
+        actions.Children.Add(installHeroBtn);
 
         var detailBtn = new AppButton
         {
             Content = LocalizationText.Get("详情"),
-            Classes = { "secondary", "compact" }
+            Classes = { "secondary", "compact" },
+            VerticalAlignment = VerticalAlignment.Center
         };
         detailBtn.Click += async (_, _) => await OpenPluginDetailAsync(item);
         actions.Children.Add(detailBtn);
-        actions.Children.Add(CreateLikeButton(item));
+        var likeHeroBtn = CreateLikeButton(item);
+        likeHeroBtn.VerticalAlignment = VerticalAlignment.Center;
+        actions.Children.Add(likeHeroBtn);
         stack.Children.Add(actions);
 
         return new Border
@@ -631,15 +678,31 @@ public partial class SettingsView
         };
     }
 
-    private static StackPanel CreateHeroMetric(string value, string label) => new()
+    private static void AddHeroMetric(Grid grid, int column, string value, string label)
     {
-        Spacing = 2,
-        Children =
+        var valueText = new TextBlock
         {
-            new TextBlock { Text = value, FontSize = 15, FontWeight = FontWeight.SemiBold },
-            new TextBlock { Text = label, Classes = { "settings-description" }, FontSize = 11 }
-        }
-    };
+            Text = value,
+            FontSize = 15,
+            LineHeight = 22,
+            FontWeight = FontWeight.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var labelText = new TextBlock
+        {
+            Text = label,
+            Classes = { "settings-description" },
+            FontSize = 11,
+            LineHeight = 16,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetRow(valueText, 0);
+        Grid.SetColumn(valueText, column);
+        Grid.SetRow(labelText, 1);
+        Grid.SetColumn(labelText, column);
+        grid.Children.Add(valueText);
+        grid.Children.Add(labelText);
+    }
 
     private Control BuildLeaderboardCard(
         string title,
@@ -650,8 +713,21 @@ public partial class SettingsView
     {
         var stack = new StackPanel { Spacing = 8 };
         var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(0, 0, 0, 4) };
-        head.Children.Add(new TextBlock { Text = title, FontSize = 14, FontWeight = FontWeight.SemiBold });
-        head.Children.Add(new TextBlock { Text = subtitle, Classes = { "settings-description" }, VerticalAlignment = VerticalAlignment.Center });
+        head.Children.Add(new TextBlock
+        {
+            Text = title,
+            FontSize = 14,
+            LineHeight = 20,
+            FontWeight = FontWeight.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        head.Children.Add(new TextBlock
+        {
+            Text = subtitle,
+            Classes = { "settings-description" },
+            LineHeight = 18,
+            VerticalAlignment = VerticalAlignment.Center
+        });
         stack.Children.Add(head);
 
         if (items.Length == 0)
@@ -670,22 +746,24 @@ public partial class SettingsView
                 {
                     Text = (i + 1).ToString(),
                     Classes = { "settings-description" },
+                    LineHeight = 16,
                     FontWeight = FontWeight.SemiBold,
                     VerticalAlignment = VerticalAlignment.Center,
                     HorizontalAlignment = HorizontalAlignment.Center
                 };
                 var icon = CreatePluginIconBox(item.Manifest.Icon, 32, 16, item.IconUrl);
+                icon.VerticalAlignment = VerticalAlignment.Center;
 
-                var info = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+                var info = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
                 var nameBtn = new Button
                 {
-                    Classes = { "ghost", "compact" },
-                    Padding = new Thickness(0),
-                    MinHeight = 18,
+                    Classes = { "plugin-title-link" },
                     HorizontalAlignment = HorizontalAlignment.Left,
                     Content = new TextBlock
                     {
                         Text = item.Manifest.Name,
+                        FontSize = 13,
+                        LineHeight = 18,
                         FontWeight = FontWeight.Medium,
                         TextTrimming = TextTrimming.CharacterEllipsis
                     }
@@ -693,16 +771,39 @@ public partial class SettingsView
                 nameBtn.Click += async (_, _) => await OpenPluginDetailAsync(item);
                 info.Children.Add(nameBtn);
 
-                var subText = showLikes
-                    ? $"♥ {PluginMarketClient.FormatCount(item.LikeCount)} · {PluginMarketClient.CategoryLabel(item.EffectiveCategory)}"
-                    : $"{PluginMarketClient.CategoryLabel(item.EffectiveCategory)} · {PluginMarketClient.FormatCount(item.InstallCount)} {LocalizationText.Get("人在用")}";
-                info.Children.Add(new TextBlock
+                if (showLikes)
                 {
-                    Text = subText,
-                    Classes = { "settings-description" },
-                    FontSize = 11,
-                    TextTrimming = TextTrimming.CharacterEllipsis
-                });
+                    var subRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+                    subRow.Children.Add(new PathIcon
+                    {
+                        Data = Geometry.Parse(Icons.HeartFilled),
+                        Width = 10,
+                        Height = 10,
+                        Classes = { "plugin-meta-icon" },
+                        VerticalAlignment = VerticalAlignment.Center
+                    });
+                    subRow.Children.Add(new TextBlock
+                    {
+                        Text = $"{PluginMarketClient.FormatCount(item.LikeCount)} · {PluginMarketClient.CategoryLabel(item.EffectiveCategory)}",
+                        Classes = { "settings-description" },
+                        FontSize = 11,
+                        LineHeight = 16,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        TextTrimming = TextTrimming.CharacterEllipsis
+                    });
+                    info.Children.Add(subRow);
+                }
+                else
+                {
+                    info.Children.Add(new TextBlock
+                    {
+                        Text = $"{PluginMarketClient.CategoryLabel(item.EffectiveCategory)} · {PluginMarketClient.FormatCount(item.InstallCount)} {LocalizationText.Get("人在用")}",
+                        Classes = { "settings-description" },
+                        FontSize = 11,
+                        LineHeight = 16,
+                        TextTrimming = TextTrimming.CharacterEllipsis
+                    });
+                }
 
                 var action = CreateInstallActionButton(item, existing, primary: false);
                 action.VerticalAlignment = VerticalAlignment.Center;
@@ -731,7 +832,13 @@ public partial class SettingsView
     {
         var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 12 };
 
-        var pills = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var pills = new WrapPanel
+        {
+            Orientation = Orientation.Horizontal,
+            ItemSpacing = 4,
+            LineSpacing = 4,
+            VerticalAlignment = VerticalAlignment.Center
+        };
         var categoryEntries = _marketCategories.Length > 0
             ? _marketCategories
             : [
@@ -753,8 +860,7 @@ public partial class SettingsView
             var chip = new Button
             {
                 Content = label,
-                Classes = { "plugin-category-chip" },
-                Margin = new Thickness(0, 0, 4, 4)
+                Classes = { "plugin-category-chip" }
             };
             if (string.Equals(_marketCategory, key, StringComparison.OrdinalIgnoreCase))
                 chip.Classes.Add("active");
@@ -770,7 +876,7 @@ public partial class SettingsView
         row.Children.Add(pills);
 
         var selects = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-        var sourceCombo = new AppComboBox { Width = 112, Classes = { "compact" } };
+        var sourceCombo = new AppComboBox { Width = 116, Classes = { "compact", "plugin-filter-combo" } };
         sourceCombo.Items.Add(new ComboBoxItem { Content = LocalizationText.Get("来源：全部"), Tag = "all" });
         sourceCombo.Items.Add(new ComboBoxItem { Content = LocalizationText.Get("官方社区"), Tag = "official" });
         sourceCombo.Items.Add(new ComboBoxItem { Content = LocalizationText.Get("第三方"), Tag = "community" });
@@ -784,7 +890,7 @@ public partial class SettingsView
             }
         };
 
-        var sortCombo = new AppComboBox { Width = 112, Classes = { "compact" } };
+        var sortCombo = new AppComboBox { Width = 116, Classes = { "compact", "plugin-filter-combo" } };
         sortCombo.Items.Add(new ComboBoxItem { Content = LocalizationText.Get("排序：最热"), Tag = "hot" });
         sortCombo.Items.Add(new ComboBoxItem { Content = LocalizationText.Get("最受好评"), Tag = "likes" });
         sortCombo.Items.Add(new ComboBoxItem { Content = LocalizationText.Get("最新发布"), Tag = "latest" });
@@ -816,19 +922,19 @@ public partial class SettingsView
         // Top row: icon + title/author + install button
         var top = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 10 };
         var icon = CreatePluginIconBox(m.Icon, 38, 18, item.IconUrl);
+        icon.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(icon, 0);
 
         var titleCol = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         var titleBtn = new Button
         {
-            Classes = { "ghost", "compact" },
-            Padding = new Thickness(0),
-            MinHeight = 20,
+            Classes = { "plugin-title-link" },
             HorizontalAlignment = HorizontalAlignment.Left,
             Content = new TextBlock
             {
                 Text = m.Name,
                 FontSize = 14,
+                LineHeight = 20,
                 FontWeight = FontWeight.SemiBold,
                 TextTrimming = TextTrimming.CharacterEllipsis
             }
@@ -852,9 +958,10 @@ public partial class SettingsView
         {
             Text = string.IsNullOrWhiteSpace(item.EffectiveSummary) ? LocalizationText.Get("暂无插件说明") : item.EffectiveSummary,
             Classes = { "settings-description" },
+            LineHeight = 18,
             TextWrapping = TextWrapping.Wrap,
             MaxLines = 2,
-            MinHeight = 34,
+            MinHeight = 36,
             TextTrimming = TextTrimming.CharacterEllipsis
         });
 
@@ -866,6 +973,7 @@ public partial class SettingsView
             Text = PluginMarketClient.CategoryLabel(item.EffectiveCategory),
             Classes = { "settings-description" },
             FontSize = 11,
+            LineHeight = 16,
             VerticalAlignment = VerticalAlignment.Center
         });
         metaRow.Children.Add(CreateInlineIconMetric(Icons.People, PluginMarketClient.FormatCount(item.InstallCount)));
@@ -875,15 +983,20 @@ public partial class SettingsView
             Text = $"v{m.Version}",
             Classes = { "settings-description" },
             FontSize = 11,
+            LineHeight = 16,
             VerticalAlignment = VerticalAlignment.Center
         });
 
         var detailsLink = new AppButton
         {
-            Content = LocalizationText.Get("详情"),
-            Classes = { "ghost", "compact" },
-            FontSize = 11,
-            Padding = new Thickness(6, 2)
+            Classes = { "plugin-inline-action" },
+            Content = new TextBlock
+            {
+                Text = LocalizationText.Get("详情"),
+                FontSize = 11,
+                LineHeight = 16,
+                VerticalAlignment = VerticalAlignment.Center
+            }
         };
         detailsLink.Click += async (_, _) => await OpenPluginDetailAsync(item);
 
@@ -919,11 +1032,11 @@ public partial class SettingsView
         });
 
         var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-        var docsBtn = new AppButton { Content = LocalizationText.Get("开发文档 ↗"), Classes = { "ghost", "compact" } };
+        var docsBtn = new AppButton { Content = LocalizationText.Get("开发文档 ↗"), Classes = { "ghost", "compact" }, VerticalAlignment = VerticalAlignment.Center };
         docsBtn.Click += (_, _) => OpenExternalUrl(PluginMarketClient.OpenPlatformDocsUrl);
-        var sdkBtn = new AppButton { Content = LocalizationText.Get("下载 SDK ↗"), Classes = { "ghost", "compact" } };
+        var sdkBtn = new AppButton { Content = LocalizationText.Get("下载 SDK ↗"), Classes = { "ghost", "compact" }, VerticalAlignment = VerticalAlignment.Center };
         sdkBtn.Click += (_, _) => OpenExternalUrl(PluginMarketClient.OpenPlatformSdkUrl);
-        var importBtn = new AppButton { Content = LocalizationText.Get("导入本地包"), Classes = { "primary", "compact" } };
+        var importBtn = new AppButton { Content = LocalizationText.Get("导入本地包"), Classes = { "primary", "compact" }, VerticalAlignment = VerticalAlignment.Center };
         importBtn.Click += OnImportLocalPluginClick;
 
         right.Children.Add(docsBtn);
@@ -1003,7 +1116,9 @@ public partial class SettingsView
             {
                 Text = displayName,
                 Classes = { "settings-label" },
+                LineHeight = 20,
                 FontWeight = FontWeight.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center,
                 TextWrapping = TextWrapping.Wrap
             });
             var isOfficial = plugin.IsBuiltIn || string.Equals(plugin.Manifest.Developer, PluginMarketClient.OfficialCommunityName, StringComparison.Ordinal);
@@ -1140,15 +1255,30 @@ public partial class SettingsView
         {
             Text = PluginMarketClient.FormatCount(item.LikeCount),
             FontSize = compactGhost ? 11 : 12,
+            LineHeight = 16,
             VerticalAlignment = VerticalAlignment.Center
         };
         var btn = new AppButton
         {
-            Classes = { compactGhost ? "ghost" : "secondary", "compact" },
-            Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { icon, text } }
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 4,
+                VerticalAlignment = VerticalAlignment.Center,
+                Children = { icon, text }
+            }
         };
+        if (compactGhost)
+        {
+            btn.Classes.Add("plugin-inline-action");
+            btn.Padding = new Thickness(5, 0);
+        }
+        else
+        {
+            btn.Classes.Add("secondary");
+            btn.Classes.Add("compact");
+        }
         ToolTip.SetTip(btn, LocalizationText.Get("点赞好评"));
-        if (compactGhost) btn.Padding = new Thickness(5, 2);
         if (item.Liked) btn.Classes.Add("plugin-liked");
         btn.Click += async (_, _) =>
         {
@@ -1177,6 +1307,7 @@ public partial class SettingsView
                 Text = PluginMarketClient.OfficialCommunityName,
                 Classes = { "plugin-official-text" },
                 FontSize = 11.5,
+                LineHeight = 16,
                 VerticalAlignment = VerticalAlignment.Center
             });
         }
@@ -1187,6 +1318,7 @@ public partial class SettingsView
                 Text = publisherName,
                 Classes = { "settings-description" },
                 FontSize = 11.5,
+                LineHeight = 16,
                 VerticalAlignment = VerticalAlignment.Center
             });
             if (string.Equals(reviewStatus, "pending", StringComparison.OrdinalIgnoreCase))
@@ -1196,6 +1328,7 @@ public partial class SettingsView
                     Text = "• " + LocalizationText.Get("未审核"),
                     Classes = { "plugin-pending-text" },
                     FontSize = 11,
+                    LineHeight = 16,
                     VerticalAlignment = VerticalAlignment.Center
                 });
             }
@@ -1210,8 +1343,8 @@ public partial class SettingsView
         VerticalAlignment = VerticalAlignment.Center,
         Children =
         {
-            new PathIcon { Data = Geometry.Parse(iconData), Width = 12, Height = 12, Classes = { "settings-nav-icon" }, VerticalAlignment = VerticalAlignment.Center },
-            new TextBlock { Text = text, Classes = { "settings-description" }, FontSize = 11, VerticalAlignment = VerticalAlignment.Center }
+            new PathIcon { Data = Geometry.Parse(iconData), Classes = { "plugin-meta-icon" } },
+            new TextBlock { Text = text, Classes = { "settings-description" }, FontSize = 11, LineHeight = 16, VerticalAlignment = VerticalAlignment.Center }
         }
     };
 

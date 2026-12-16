@@ -52,4 +52,52 @@ public sealed class DirectoryPreferencesPathTests
         Assert.Null(restoredLegacy!.GridLayoutStyle);
         Assert.Null(restoredLegacy.GridDensity);
     }
+
+    [Fact]
+    public void DirectoryDefaultsSettingsRoundTripsAndValidatesEnumValues()
+    {
+        var settings = new InMemorySettings();
+        Assert.Equal(DirectoryDefaultsSettings.Default, DirectoryDefaultsSettings.Read(settings));
+        Assert.True(DirectoryDefaultsSettings.IsSettingKey(DirectoryDefaultsSettings.OverrideLocalKey));
+        Assert.False(DirectoryDefaultsSettings.IsSettingKey("ViewMode"));
+
+        DirectoryDefaultsSettings.SetOverrideLocal(settings, true);
+        DirectoryDefaultsSettings.SetViewMode(settings, ViewMode.Gallery);
+        DirectoryDefaultsSettings.SetGridLayoutStyle(settings, GridLayoutStyle.Waterfall);
+        DirectoryDefaultsSettings.SetGridDensity(settings, GridDensity.Comfortable);
+        DirectoryDefaultsSettings.SetSortField(settings, SortField.Modified);
+        DirectoryDefaultsSettings.SetSortAscending(settings, false);
+        DirectoryDefaultsSettings.SetSortPriority(settings, SortPriority.Folders);
+        DirectoryDefaultsSettings.SetGroupField(settings, GroupField.Type);
+
+        var read = DirectoryDefaultsSettings.Read(settings);
+        Assert.True(read.OverrideLocal);
+        Assert.Equal(ViewMode.Gallery, read.ViewMode);
+        Assert.Equal(GridLayoutStyle.Waterfall, read.GridLayoutStyle);
+        Assert.Equal(GridDensity.Comfortable, read.GridDensity);
+        Assert.Equal(SortField.Modified, read.SortField);
+        Assert.False(read.SortAscending);
+        Assert.Equal(SortPriority.Folders, read.SortPriority);
+        Assert.Equal(GroupField.Type, read.GroupField);
+
+        settings.Set(DirectoryDefaultsSettings.ViewModeKey, "9999");
+        Assert.Equal(ViewMode.List, DirectoryDefaultsSettings.Read(settings).ViewMode);
+    }
+
+    private sealed class InMemorySettings : ISettingsService
+    {
+        private readonly Dictionary<string, string> _values = new(StringComparer.Ordinal);
+        public event Action<string>? SettingChanged;
+        public string? Get(string key) => _values.TryGetValue(key, out var v) ? v : null;
+        public T Get<T>(string key, T defaultValue)
+        {
+            if (!_values.TryGetValue(key, out var raw)) return defaultValue;
+            if (typeof(T) == typeof(bool) && bool.TryParse(raw, out var b)) return (T)(object)b;
+            if (typeof(T).IsEnum && Enum.TryParse(typeof(T), raw, true, out var e)) return (T)e;
+            return defaultValue;
+        }
+        public void Set(string key, string value) { _values[key] = value; SettingChanged?.Invoke(key); }
+        public void Set<T>(string key, T value) => Set(key, value?.ToString() ?? "");
+        public Dictionary<string, string> GetAll() => new(_values);
+    }
 }

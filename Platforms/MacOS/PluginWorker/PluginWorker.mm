@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 #include <atomic>
+#include <cerrno>
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
@@ -7,14 +8,99 @@
 #include <cstring>
 #include <deque>
 #include <fcntl.h>
+#include <libkern/OSCacheControl.h>
 #include <mutex>
 #include <string>
+#include <sys/mman.h>
 #include <thread>
 #include <unistd.h>
 #include <unordered_map>
 #include <vector>
 
 #include "wasm_export.h"
+
+// Override WAMR's POSIX memmap PAL (posix_memmap.c.o) before linking libiwasm.a.
+// Upstream WAMR 2.4.6 unconditionally sets MAP_JIT on macOS arm64 os_mmap(), which fails with
+// EINVAL under Hardened Runtime / App Sandbox when com.apple.security.cs.allow-jit is absent.
+// PluginWorker embeds WAMR in interpreter-only mode (no JIT/AOT), so linear memory never needs MAP_JIT.
+extern "C" {
+
+static constexpr int kWamrMmapProtRead  = 1;
+static constexpr int kWamrMmapProtWrite = 2;
+static constexpr int kWamrMmapProtExec  = 4;
+static constexpr int kWamrMmapMapFixed  = 2;
+
+void *os_mmap(void *hint, size_t size, int prot, int flags, int file) {
+    const size_t page_size = (size_t)getpagesize();
+    const size_t request_size = (size + page_size - 1) & ~(page_size - 1);
+    if (request_size < size) {
+        fprintf(stderr, "os_mmap failed: request size overflow due to paging\n");
+        return nullptr;
+    }
+
+    constexpr size_t kMaxMmapSize = (size_t)16 * (size_t)UINT32_MAX;
+    if (request_size > kMaxMmapSize) {
+        fprintf(stderr, "os_mmap failed: requested size exceeds 64G limit\n");
+        return nullptr;
+    }
+
+    int map_prot = PROT_NONE;
+    if (prot & kWamrMmapProtRead) map_prot |= PROT_READ;
+    if (prot & kWamrMmapProtWrite) map_prot |= PROT_WRITE;
+    if (prot & kWamrMmapProtExec) map_prot |= PROT_EXEC;
+
+    int map_flags = MAP_ANONYMOUS | MAP_PRIVATE;
+    if (flags & kWamrMmapMapFixed) {
+        map_flags |= MAP_FIXED;
+    }
+
+    int retries = 0;
+    while (true) {
+        void *addr = mmap(hint, request_size, map_prot, map_flags, file, 0);
+        if (addr != MAP_FAILED) {
+            return addr;
+        }
+        const int err = errno;
+        if (err == EINTR) {
+            continue;
+        }
+        if ((err == EAGAIN || err == ENOMEM) && retries < 4) {
+            retries++;
+            continue;
+        }
+        fprintf(stderr, "os_mmap failed with errno: %d, hint: %p, size: %zu, prot: %d, flags: %d\n",
+                err, hint, request_size, map_prot, map_flags);
+        return nullptr;
+    }
+}
+
+void os_munmap(void *addr, size_t size) {
+    if (!addr) return;
+    const size_t page_size = (size_t)getpagesize();
+    const size_t request_size = (size + page_size - 1) & ~(page_size - 1);
+    if (munmap(addr, request_size) != 0) {
+        fprintf(stderr, "os_munmap error addr:%p, size:0x%zx, errno:%d\n", addr, request_size, errno);
+    }
+}
+
+int os_mprotect(void *addr, size_t size, int prot) {
+    if (!addr) return 0;
+    const size_t page_size = (size_t)getpagesize();
+    const size_t request_size = (size + page_size - 1) & ~(page_size - 1);
+    int map_prot = PROT_NONE;
+    if (prot & kWamrMmapProtRead) map_prot |= PROT_READ;
+    if (prot & kWamrMmapProtWrite) map_prot |= PROT_WRITE;
+    if (prot & kWamrMmapProtExec) map_prot |= PROT_EXEC;
+    return mprotect(addr, request_size, map_prot);
+}
+
+void os_dcache_flush(void) {}
+
+void os_icache_flush(void *start, size_t len) {
+    sys_icache_invalidate(start, len);
+}
+
+} // extern "C"
 
 namespace {
 

@@ -227,6 +227,71 @@ public sealed class FolderTabRestoreTests : FileListViewModelTestBase
         Assert.Equal("user search", fixture.Model.FileList.SearchQuery);
     }
 
+    [AvaloniaFact(Explicit = true)]
+    public async Task SessionRestorePreservesSinglePaneAndSplitPaneSidebarStates()
+    {
+        using var root = new Directories();
+        using var theme = new FastListTestTheme();
+        var files = new FakeFileService(root.Path);
+        FolderTabSession captured;
+        await using (var first = await TabCacheFixture.CreateAsync(entries: 0,
+            configureServices: services => services.AddTransient<FileListViewModel>(_ => CreateViewModel(files))))
+        {
+            await first.Model.FileList.NavigateToAsync(root.First);
+            var secondTab = first.AddTab();
+            await secondTab.FileList.NavigateToAsync(root.Second);
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+            // Collapse sidebar in single-pane mode.
+            var singleWorkspace = first.Workspaces[first.Model.SelectedTab!];
+            Assert.True(singleWorkspace.FindControl<SplitView>("SidebarSplitView")!.IsPaneOpen);
+            singleWorkspace.ToggleSidebar();
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.False(singleWorkspace.FindControl<SplitView>("SidebarSplitView")!.IsPaneOpen);
+
+            // Switch to TwoColumns split mode, expand left pane sidebar and keep right pane collapsed.
+            first.Model.SetPaneLayout(PaneLayout.TwoColumns);
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            var leftTab = first.Model.VisiblePanes[0];
+            var rightTab = first.Model.VisiblePanes[1];
+            var leftWorkspace = first.Workspaces[leftTab];
+            var rightWorkspace = first.Workspaces[rightTab];
+            Assert.False(leftWorkspace.FindControl<SplitView>("SidebarSplitView")!.IsPaneOpen);
+            Assert.False(rightWorkspace.FindControl<SplitView>("SidebarSplitView")!.IsPaneOpen);
+
+            leftWorkspace.ToggleSidebar();
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.True(leftWorkspace.FindControl<SplitView>("SidebarSplitView")!.IsPaneOpen);
+            Assert.False(rightWorkspace.FindControl<SplitView>("SidebarSplitView")!.IsPaneOpen);
+
+            captured = first.Window.CaptureFolderTabs();
+            Assert.False(captured.SidebarOpen);
+            Assert.NotNull(captured.SplitSidebarOpen);
+            Assert.True(captured.SplitSidebarOpen![0]);
+            Assert.False(captured.SplitSidebarOpen![1]);
+        }
+
+        // Simulate app reopen with a fresh window and restore the captured session.
+        await using (var restored = await TabCacheFixture.CreateAsync(entries: 0,
+            configureServices: services => services.AddTransient<FileListViewModel>(_ => CreateViewModel(files))))
+        {
+            await restored.Window.RestoreFolderTabSessionAsync(captured);
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal(PaneLayout.TwoColumns, restored.Model.PaneLayout);
+            var leftWorkspace = restored.Workspaces[restored.Model.VisiblePanes[0]];
+            var rightWorkspace = restored.Workspaces[restored.Model.VisiblePanes[1]];
+            Assert.True(leftWorkspace.FindControl<SplitView>("SidebarSplitView")!.IsPaneOpen);
+            Assert.False(rightWorkspace.FindControl<SplitView>("SidebarSplitView")!.IsPaneOpen);
+
+            // Returning to single-pane must restore the saved collapsed single-pane sidebar state.
+            restored.Model.SetPaneLayout(PaneLayout.Single);
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            var singleWorkspace = restored.Workspaces[restored.Model.SelectedTab!];
+            Assert.False(singleWorkspace.FindControl<SplitView>("SidebarSplitView")!.IsPaneOpen);
+        }
+    }
+
     private sealed class Directories : IDisposable
     {
         public string Path { get; } = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "folder-restore-" + Guid.NewGuid().ToString("N"));

@@ -147,7 +147,7 @@ public sealed class FileDeliveryController(IServiceProvider services, FileDelive
 
     private void Show()
     {
-        _window!.Width = 560;
+        _window!.Width = FileDeliveryWindow.DefaultWidth;
         _window.Height = _window.Width / Math.Sqrt(2);
         _statusItem?.Prepare(_window);
         _window!.Show();

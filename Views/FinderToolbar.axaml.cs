@@ -93,8 +93,6 @@ public partial class FinderToolbar : UserControl
         if (TopLevel.GetTopLevel(this) is Window owner && App.Services?.GetService<IRemoteFileEditService>() is { } edits)
             await new RemoteEditDialog(edits).ShowDialog(owner);
     }
-    private async void ResetDirectoryPreferences(object? sender, RoutedEventArgs e)
-    { CloseDropdowns(); if (ViewModel != null) await ViewModel.ResetDirectoryPreferencesAsync(); }
 
     private void OnLanguageChanged()
     {

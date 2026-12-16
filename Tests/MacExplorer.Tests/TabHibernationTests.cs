@@ -782,4 +782,37 @@ public sealed class TabHibernationTests : FileListViewModelTestBase
             if (folderRoot.Exists) folderRoot.Delete(true);
         }
     }
+
+    [AvaloniaFact]
+    public async Task HibernationSnapshotPreservesSplitSidebarOpenState()
+    {
+        var tempRoot = Directory.CreateTempSubdirectory("fk-hib-sidebar-");
+        var folderRoot = Directory.CreateTempSubdirectory("fk-hib-sidebar-dir-");
+        try
+        {
+            var files = new FakeFileService(folderRoot.FullName);
+            files.Seed(new FileSystemEntry { FullPath = Path.Combine(folderRoot.FullName, "doc.txt"), Name = "doc.txt" });
+
+            using var vm = CreateViewModel(files);
+            await vm.NavigateToAsync(folderRoot.FullName);
+            using var tab = new ExplorerTabViewModel(vm) { IsSplitSidebarOpen = true };
+
+            var store = new TabHibernationStore(tempRoot.FullName);
+            using var coordinator = new TabHibernationCoordinator(store, windowSessionId: "p1-sidebar");
+
+            Assert.True(await coordinator.HibernateTabAsync(tab));
+            Assert.True(tab.IsHibernated);
+
+            // Clear the in-memory flag to verify wake restores it from the persisted snapshot.
+            tab.IsSplitSidebarOpen = false;
+            Assert.True(await coordinator.WakeTabAsync(tab));
+            Assert.False(tab.IsHibernated);
+            Assert.True(tab.IsSplitSidebarOpen);
+        }
+        finally
+        {
+            if (tempRoot.Exists) tempRoot.Delete(true);
+            if (folderRoot.Exists) folderRoot.Delete(true);
+        }
+    }
 }

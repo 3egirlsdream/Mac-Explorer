@@ -2482,6 +2482,17 @@
     "plugins.lit.ui_unsupported": "This plugin requires interactive UI which is not supported here.",
     "plugins.lit.user_cancelled": "Plugin action was cancelled.",
     "plugins.lit.updated_items": "Updated {0} item(s)",
-    "plugins.lit.any_file": "Any file"
+    "plugins.lit.any_file": "Any file",
+    "settings.directory_defaults.section": "Default View & Sorting",
+    "settings.directory_defaults.override": "Use global defaults everywhere",
+    "settings.directory_defaults.override_desc": "When on, global defaults override per-folder settings and toolbar changes update them. When off, only unconfigured folders use them.",
+    "settings.directory_defaults.view": "View",
+    "settings.directory_defaults.view_grid": "Icons",
+    "settings.directory_defaults.view_list": "List",
+    "settings.directory_defaults.view_tree": "Tree",
+    "settings.directory_defaults.view_column": "Columns",
+    "settings.directory_defaults.view_gallery": "Gallery",
+    "settings.directory_defaults.order": "Order",
+    "settings.directory_defaults.group": "Group"
   }
 }

@@ -2481,7 +2481,18 @@
     "plugins.lit.ui_unsupported": "此插件需要窗口交互，当前环境不支持。",
     "plugins.lit.user_cancelled": "用户取消了插件操作。",
     "plugins.lit.updated_items": "已更新 {0} 个项目",
-    "plugins.lit.any_file": "任意文件"
+    "plugins.lit.any_file": "任意文件",
+    "settings.directory_defaults.section": "默认视图与排序",
+    "settings.directory_defaults.override": "开启全局默认",
+    "settings.directory_defaults.override_desc": "开启后全局默认优先于单个目录设置，在工具栏修改会同步更新全局默认；关闭后仅作用于未单独配置的目录。",
+    "settings.directory_defaults.view": "视图",
+    "settings.directory_defaults.view_grid": "图标",
+    "settings.directory_defaults.view_list": "列表",
+    "settings.directory_defaults.view_tree": "树形",
+    "settings.directory_defaults.view_column": "分栏",
+    "settings.directory_defaults.view_gallery": "画廊",
+    "settings.directory_defaults.order": "顺序",
+    "settings.directory_defaults.group": "分组"
   },
   "literalKeys": [
     "tasks.literal.000",

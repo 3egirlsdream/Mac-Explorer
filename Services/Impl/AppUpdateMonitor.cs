@@ -101,13 +101,13 @@ internal sealed class AppUpdateMonitor
         }
     }
 
-    internal void ReportAvailableUpdate(VersionInfo version)
+    internal void ReportAvailableUpdate(VersionInfo version, bool notify = true)
     {
         if (string.IsNullOrWhiteSpace(version.Version))
             return;
 
         bool changed;
-        bool discovered;
+        var discovered = false;
         lock (_sync)
         {
             changed = _availableUpdate == null
@@ -116,9 +116,11 @@ internal sealed class AppUpdateMonitor
                 || !string.Equals(_availableUpdate.Path, version.Path, StringComparison.Ordinal);
             _availableUpdate = version;
 
-            discovered = IsNewerThanNotified(version.Version, _lastNotifiedVersion);
-            if (discovered)
+            if (IsNewerThanNotified(version.Version, _lastNotifiedVersion))
+            {
                 _lastNotifiedVersion = version.Version;
+                discovered = notify;
+            }
         }
 
         if (changed)

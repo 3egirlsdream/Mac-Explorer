@@ -194,7 +194,10 @@ int main() {
         CGFloat scale = bitmap.pixelsWide / shadow.surface.bounds.size.width;
         NSInteger middle = bitmap.pixelsHigh / 2;
         assert([bitmap colorAtX:bitmap.pixelsWide / 2 y:middle].alphaComponent == 0);
-        assert([bitmap colorAtX:(NSInteger)(36 * scale) y:middle].alphaComponent > 0);
+        CGFloat nearAlpha = [bitmap colorAtX:(NSInteger)(36 * scale) y:middle].alphaComponent;
+        CGFloat farAlpha = [bitmap colorAtX:(NSInteger)(22 * scale) y:middle].alphaComponent;
+        assert(nearAlpha > 0 && nearAlpha > farAlpha);
+        assert(farAlpha < 0.01);
         assert([bitmap colorAtX:0 y:middle].alphaComponent < 0.01);
 
         [owner setFrame:NSMakeRect(180, 160, 720, 500) display:YES];
@@ -229,6 +232,7 @@ int main() {
         dialog.level = NSFloatingWindowLevel;
         me_window_shadow_update((__bridge void *)dialog.contentView, 14, true);
         assert(dialogShadow.window.level == NSFloatingWindowLevel);
+        assert(dialogShadow.surface.shadowAlpha > 0.20);
         // A menu-bar panel leaves less room above it than the shadow margin.
         // The decoration must extend off-screen instead of being pushed down by AppKit.
         NSRect panelFrame = dialog.frame;

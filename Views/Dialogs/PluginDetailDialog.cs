@@ -77,6 +77,7 @@ public sealed class PluginDetailDialog : DialogWindow
         // 1. Header summary card
         var headerGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 14 };
         var iconBox = SettingsView.CreatePluginIconBox(m.Icon, 52, 24, item.IconUrl, installed?.IconPath);
+        iconBox.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(iconBox, 0);
 
         var titleStack = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
@@ -104,6 +105,7 @@ public sealed class PluginDetailDialog : DialogWindow
                 Text = PluginMarketClient.OfficialCommunityName,
                 Classes = { "plugin-official-text" },
                 FontSize = 12,
+                LineHeight = 16,
                 VerticalAlignment = VerticalAlignment.Center
             });
         }
@@ -113,6 +115,7 @@ public sealed class PluginDetailDialog : DialogWindow
             {
                 Text = item.EffectivePublisher,
                 Classes = { "settings-description" },
+                LineHeight = 16,
                 VerticalAlignment = VerticalAlignment.Center
             });
             if (string.Equals(item.ReviewStatus, "pending", StringComparison.OrdinalIgnoreCase))
@@ -122,6 +125,7 @@ public sealed class PluginDetailDialog : DialogWindow
                     Text = "· " + LocalizationText.Get("未审核"),
                     Classes = { "plugin-pending-text" },
                     FontSize = 12,
+                    LineHeight = 16,
                     VerticalAlignment = VerticalAlignment.Center
                 });
             }
@@ -145,11 +149,18 @@ public sealed class PluginDetailDialog : DialogWindow
             Height = 14,
             VerticalAlignment = VerticalAlignment.Center
         };
-        var likeCountText = new TextBlock { Text = PluginMarketClient.FormatCount(_likeCount), VerticalAlignment = VerticalAlignment.Center };
+        var likeCountText = new TextBlock { Text = PluginMarketClient.FormatCount(_likeCount), LineHeight = 16, VerticalAlignment = VerticalAlignment.Center };
         var likeBtn = new AppButton
         {
             Classes = { "secondary", "compact" },
-            Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, Children = { likeIcon, likeCountText } }
+            VerticalAlignment = VerticalAlignment.Center,
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 5,
+                VerticalAlignment = VerticalAlignment.Center,
+                Children = { likeIcon, likeCountText }
+            }
         };
         ToolTip.SetTip(likeBtn, LocalizationText.Get("点赞好评"));
         if (_liked) likeBtn.Classes.Add("plugin-liked");
@@ -252,12 +263,14 @@ public sealed class PluginDetailDialog : DialogWindow
         {
             var (label, value) = fields[i];
             var row = new Grid { ColumnDefinitions = new ColumnDefinitions("96,*"), ColumnSpacing = 12 };
-            var l = new TextBlock { Text = label, Classes = { "settings-description" }, VerticalAlignment = VerticalAlignment.Top };
+            var l = new TextBlock { Text = label, Classes = { "settings-description" }, LineHeight = 20, VerticalAlignment = VerticalAlignment.Top };
             var v = new SelectableTextBlock
             {
                 Text = value,
+                LineHeight = 20,
                 TextWrapping = TextWrapping.Wrap,
                 HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center,
                 TextAlignment = TextAlignment.Right,
                 FontSize = label == "SHA-256" ? 11 : 13
             };
@@ -338,11 +351,12 @@ public sealed class PluginDetailDialog : DialogWindow
                         var v = versions[i];
                         var stack = new StackPanel { Spacing = 3 };
                         var top = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 8 };
-                        var title = new TextBlock { Text = $"v{v.Version}", Classes = { "settings-label" }, FontWeight = FontWeight.SemiBold };
+                        var title = new TextBlock { Text = $"v{v.Version}", Classes = { "settings-label" }, LineHeight = 20, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
                         var meta = new TextBlock
                         {
                             Text = $"{(v.PublishedAt?.ToLocalTime().ToString("yyyy-MM-dd") ?? "")} · {Math.Max(1, v.Size / 1024)} KB",
                             Classes = { "settings-description" },
+                            LineHeight = 18,
                             VerticalAlignment = VerticalAlignment.Center
                         };
                         Grid.SetColumn(title, 0);
