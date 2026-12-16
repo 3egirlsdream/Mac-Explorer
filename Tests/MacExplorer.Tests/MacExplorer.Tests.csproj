@@ -35,7 +35,8 @@
     </ItemGroup>
     <PropertyGroup><_HostDirectory>@(_HostAssembly->'%(RootDir)%(Directory)')</_HostDirectory></PropertyGroup>
     <Copy SourceFiles="$(_HostDirectory)libMacExplorerNativeDrag.dylib" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
-    <Copy SourceFiles="$(_HostDirectory)MacExplorer.Thumbnail;$(_HostDirectory)MacExplorer.ImageAnalysis;$(_HostDirectory)MacExplorer.FileConversion" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" Condition="'$(SkipMacOSNativeHelpers)' != 'true'" />
+    <Copy SourceFiles="$(_HostDirectory)MacExplorer.Thumbnail;$(_HostDirectory)MacExplorer.ImageAnalysis;$(_HostDirectory)MacExplorer.FileConversion;$(_HostDirectory)MacExplorer.PluginWorker" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" Condition="'$(SkipMacOSNativeHelpers)' != 'true'" />
+    <Copy SourceFiles="$(_HostDirectory)BuiltInPlugins/com.macexplorer.file-conversion/plugin.json;$(_HostDirectory)BuiltInPlugins/com.macexplorer.file-conversion/file_conversion.wasm" DestinationFolder="$(TargetDir)BuiltInPlugins/com.macexplorer.file-conversion" SkipUnchangedFiles="true" Condition="'$(SkipMacOSNativeHelpers)' != 'true'" />
     <Copy SourceFiles="$(_HostDirectory)MacExplorer.Git" DestinationFolder="$(TargetDir)" Condition="'$(DistributionChannel)' == 'AppStore' and '$(SkipMacOSNativeHelpers)' != 'true'" />
   </Target>
 </Project>

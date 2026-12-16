@@ -68,7 +68,7 @@ def publish(repo, current, archive, commit, releases):
     if existing and not existing['draft']: raise ValueError('Published SDK releases cannot be overwritten')
     with tempfile.TemporaryDirectory(prefix='sdk-release-') as temporary:
         notes = Path(temporary) / 'notes.md'
-        notes.write_text(f'# Plugin SDK {current}\n\n完整 SDK ZIP，包含基础 SDK、窗口 SDK、源码、示例与打包工具。\n\n要求：Mac Explorer {minimum_host}+、.NET 10；窗口 SDK 使用 Avalonia 12.0.4，协议 API v1/v2。\n\n源码提交：{commit}\n\nSHA-256：`{digest}`\n\n' + (Path(__file__).parent / 'CHANGELOG.md').read_text())
+        notes.write_text(f'# Plugin SDK {current}\n\n完整 API v3 Wasm 插件 SDK ZIP，包含 Rust Guest SDK、Wasm 示例、免安装 .NET 的 macOS 全架构 NativeAOT 打包工具 `tools/mexplug-pack` 与完整开发文档。\n\n要求：Mac Explorer {minimum_host}+、Rust (`wasm32-wasip1`)，协议 API v3 (`wasm-wasip1` / `wasm32`)。\n\n源码提交：{commit}\n\nSHA-256：`{digest}`\n\n' + (Path(__file__).parent / 'CHANGELOG.md').read_text())
         if existing:
             if existing.get('target_commitish') != commit:
                 gh('release', 'edit', tag, '--repo', repo, '--target', commit)

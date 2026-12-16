@@ -1,0 +1,558 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
+using MacExplorer.PluginSdk;
+using MacExplorer.Services.Impl;
+
+namespace MacExplorer.Services.Plugins;
+
+/// <summary>
+/// Out-of-process WAMR execution session backed by the signed built-in `MacExplorer.PluginWorker` helper.
+/// Provides process isolation, WASI preopen sandboxing, APFS CoW input staging, and bidirectional Host Capability RPC.
+/// </summary>
+internal sealed class WasmPluginSession : IAsyncDisposable
+{
+    private const long MaxDirectStageCopyBytes = 64L * 1024 * 1024;
+
+    private readonly StoredPluginDescriptor _descriptor;
+    private readonly PluginFile[] _files;
+    private readonly string _workDirectory;
+    private readonly string _workerExecutable;
+    private readonly PluginStorageService _storage;
+    private readonly Action<string>? _onLog;
+    private readonly Action<PluginProgress>? _onProgress;
+    private readonly Action<ProcessStartInfo>? _configureHelper;
+    private readonly Func<CancellationToken, Task<string>>? _clipboardRead;
+    private readonly Func<string, CancellationToken, Task>? _clipboardWrite;
+
+    private readonly List<VirtualMountInfo> _mounts = [];
+    private readonly Dictionary<string, string> _virtualToRealInput = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _realToVirtualInput = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<int, TaskCompletionSource<JsonElement?>> _pendingHostRequests = new();
+    private readonly SemaphoreSlim _stdinLock = new(1, 1);
+    private readonly CancellationTokenSource _sessionCts = new();
+
+    private Process? _process;
+    private PluginHostApiDispatcher? _dispatcher;
+    private Task? _stdoutLoop;
+    private Task? _stderrLoop;
+    private int _nextReqId = 1;
+    private bool _initialized;
+    private bool _disposed;
+
+    public WasmPluginSession(
+        StoredPluginDescriptor descriptor,
+        PluginFile[] files,
+        string workDirectory,
+        PluginStorageService storage,
+        Action<PluginProgress>? onProgress = null,
+        Action<string>? onLog = null,
+        string? workerExecutable = null,
+        Action<ProcessStartInfo>? configureHelper = null,
+        Func<CancellationToken, Task<string>>? clipboardRead = null,
+        Func<string, CancellationToken, Task>? clipboardWrite = null)
+    {
+        _descriptor = descriptor;
+        _files = files;
+        _workDirectory = Path.GetFullPath(workDirectory);
+        _storage = storage;
+        _onProgress = onProgress;
+        _onLog = onLog;
+        _workerExecutable = workerExecutable ?? ResolveWorkerExecutable();
+        _configureHelper = configureHelper ?? (start => DirectoryAccess.Current.ConfigureHelper(start));
+        _clipboardRead = clipboardRead;
+        _clipboardWrite = clipboardWrite;
+    }
+
+    public static string ResolveWorkerExecutable()
+    {
+        var candidate = Path.Combine(AppContext.BaseDirectory, "MacExplorer.PluginWorker");
+        if (File.Exists(candidate)) return candidate;
+        return candidate;
+    }
+
+    public string? ResolveUiImagePath(string? virtualPath)
+    {
+        if (string.IsNullOrWhiteSpace(virtualPath) || _dispatcher == null) return null;
+        try
+        {
+            var resolved = _dispatcher.ResolveVirtualPath(virtualPath, false);
+            return File.Exists(resolved) ? resolved : null;
+        }
+        catch { return null; }
+    }
+
+    public void Cancel()
+    {
+        if (_disposed) return;
+        try { _sessionCts.Cancel(); } catch { }
+        _ = SendCancelBestEffortAsync();
+    }
+
+    public async Task<PluginAccessResult> CheckAccessAsync(PluginAccessRequest request, TimeSpan timeout, CancellationToken token)
+    {
+        await EnsureInitializedAsync(token).ConfigureAwait(false);
+        var mapped = request with { Invocation = RewriteInvocationForGuest(request.Invocation) };
+        var payload = JsonSerializer.SerializeToElement(mapped, PluginJsonContext.Default.PluginAccessRequest);
+        var resultEl = await InvokeActionAsync("check_access", payload, timeout, token).ConfigureAwait(false);
+        if (resultEl is not { ValueKind: JsonValueKind.Object })
+            return new PluginAccessResult(PluginAccessStatus.Allowed);
+        return resultEl.Value.Deserialize(PluginJsonContext.Default.PluginAccessResult)
+            ?? new PluginAccessResult(PluginAccessStatus.Allowed);
+    }
+
+    public async Task<PluginPreparation> PrepareAsync(PluginInvocation invocation, TimeSpan timeout, CancellationToken token)
+    {
+        await EnsureInitializedAsync(token).ConfigureAwait(false);
+        var payload = SerializeGuestInvocation(invocation);
+        var resultEl = await InvokeActionAsync("prepare", payload, timeout, token).ConfigureAwait(false);
+        if (resultEl is not { ValueKind: JsonValueKind.Object })
+            return new PluginPreparation();
+        return resultEl.Value.Deserialize(PluginJsonContext.Default.PluginPreparation) ?? new PluginPreparation();
+    }
+
+    public async Task<PluginPanelSchema> InvokeUiActionAsync(PluginPanelActionRequest actionRequest, TimeSpan timeout, CancellationToken token)
+    {
+        await EnsureInitializedAsync(token).ConfigureAwait(false);
+        var mapped = actionRequest with { Invocation = RewriteInvocationForGuest(actionRequest.Invocation) };
+        var payload = JsonSerializer.SerializeToElement(mapped, PluginJsonContext.Default.PluginPanelActionRequest);
+        var resultEl = await InvokeActionAsync("ui_action", payload, timeout, token).ConfigureAwait(false);
+        if (resultEl is not { ValueKind: JsonValueKind.Object })
+            throw new InvalidDataException("插件未返回有效的面板状态。");
+        var panel = resultEl.Value.Deserialize(PluginJsonContext.Default.PluginPanelSchema)
+            ?? throw new InvalidDataException("无法解析插件面板状态。");
+        if (panel.Result != null)
+            panel = panel with { Result = RewriteResultForHost(panel.Result) };
+        return panel;
+    }
+
+    public async Task<PluginResult> ExecuteAsync(PluginInvocation invocation, TimeSpan timeout, CancellationToken token)
+    {
+        await EnsureInitializedAsync(token).ConfigureAwait(false);
+        var payload = SerializeGuestInvocation(invocation);
+        var resultEl = await InvokeActionAsync("execute", payload, timeout, token).ConfigureAwait(false);
+        if (resultEl is not { ValueKind: JsonValueKind.Object })
+            return new PluginResult([], []);
+        var result = resultEl.Value.Deserialize(PluginJsonContext.Default.PluginResult) ?? new PluginResult([], []);
+        return await FinalizeResultForHostAsync(result, token).ConfigureAwait(false);
+    }
+
+    private async Task EnsureInitializedAsync(CancellationToken token)
+    {
+        if (_initialized) return;
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (string.IsNullOrEmpty(_descriptor.WasmEntryPath) || !File.Exists(_descriptor.WasmEntryPath))
+            throw new FileNotFoundException("找不到 Wasm 插件入口文件。", _descriptor.WasmEntryPath);
+        if (!File.Exists(_workerExecutable))
+            throw new FileNotFoundException("找不到内置 WAMR 插件执行器 MacExplorer.PluginWorker。", _workerExecutable);
+
+        Directory.CreateDirectory(_workDirectory);
+        Directory.CreateDirectory(_descriptor.DataDirectory);
+        StageInputs();
+
+        _dispatcher = new PluginHostApiDispatcher(
+            _descriptor.Manifest,
+            _workDirectory,
+            _descriptor.DataDirectory,
+            _mounts,
+            _storage,
+            _configureHelper,
+            _clipboardRead,
+            _clipboardWrite);
+
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = _workerExecutable,
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true,
+            StandardInputEncoding = new UTF8Encoding(false),
+            StandardOutputEncoding = new UTF8Encoding(false),
+            StandardErrorEncoding = new UTF8Encoding(false)
+        };
+        foreach (var file in _files) DirectoryAccess.Current.EnsureAccess(file.Path);
+        _configureHelper?.Invoke(startInfo);
+
+        _process = Process.Start(startInfo)
+            ?? throw new InvalidOperationException("无法启动 MacExplorer.PluginWorker。");
+
+        _stdoutLoop = Task.Run(() => ReadStdoutLoopAsync(_process.StandardOutput), CancellationToken.None);
+        _stderrLoop = Task.Run(() => ReadStderrLoopAsync(_process.StandardError), CancellationToken.None);
+
+        bool canModify = _descriptor.Manifest.Permissions.Contains(PluginPermissions.FilesModifyInPlace, StringComparer.Ordinal);
+        var wasiMounts = _mounts.Select(m => new WasmPathMount(m.VirtualPrefix, m.StagedWasiPath, m.ReadOnly)).ToArray();
+        var maxMem = Math.Clamp(_descriptor.Manifest.Limits?.MaxMemoryMb ?? 256, 16, 512);
+        var initReq = new WasmWorkerInitRequest(
+            _descriptor.Manifest.Id,
+            _descriptor.WasmEntryPath,
+            _workDirectory,
+            _descriptor.DataDirectory,
+            wasiMounts,
+            maxMem,
+            _descriptor.Manifest.Permissions);
+
+        using var initCts = CancellationTokenSource.CreateLinkedTokenSource(token, _sessionCts.Token);
+        initCts.CancelAfter(TimeSpan.FromSeconds(15));
+        await SendRequestAsync("init", JsonSerializer.SerializeToElement(initReq, PluginJsonContext.Default.WasmWorkerInitRequest), initCts.Token).ConfigureAwait(false);
+        _initialized = true;
+    }
+
+    private void StageInputs()
+    {
+        _mounts.Clear();
+        _virtualToRealInput.Clear();
+        _realToVirtualInput.Clear();
+
+        var inputsRoot = Path.Combine(_workDirectory, ".inputs");
+        bool canModify = _descriptor.Manifest.Permissions.Contains(PluginPermissions.FilesModifyInPlace, StringComparer.Ordinal);
+
+        for (int i = 0; i < _files.Length; i++)
+        {
+            var file = _files[i];
+            var realPath = Path.GetFullPath(file.Path);
+            var prefix = $"/in/{i}";
+
+            if (file.IsDirectory)
+            {
+                _mounts.Add(new VirtualMountInfo(prefix, realPath, realPath, true, !canModify, null));
+                _virtualToRealInput[prefix] = realPath;
+                _realToVirtualInput[realPath] = prefix;
+            }
+            else
+            {
+                var fileName = Path.GetFileName(realPath);
+                var stageDir = Path.Combine(inputsRoot, i.ToString());
+                Directory.CreateDirectory(stageDir);
+                var stagedFile = Path.Combine(stageDir, fileName);
+                StageSingleFile(realPath, stagedFile);
+
+                var virtualFile = $"{prefix}/{fileName}";
+                _mounts.Add(new VirtualMountInfo(prefix, realPath, stageDir, false, !canModify, fileName));
+                _virtualToRealInput[prefix] = realPath;
+                _virtualToRealInput[virtualFile] = realPath;
+                _realToVirtualInput[realPath] = virtualFile;
+            }
+        }
+    }
+
+    private static void StageSingleFile(string source, string destination)
+    {
+        if (OperatingSystem.IsMacOS())
+        {
+            // APFS zero-copy Copy-on-Write clone: instant even for multi-GB files, isolated from original.
+            if (CloneFile(source, destination, 0) == 0) return;
+        }
+        var info = new FileInfo(source);
+        if (info.Exists && info.Length <= MaxDirectStageCopyBytes)
+        {
+            File.Copy(source, destination, overwrite: true);
+        }
+    }
+
+    [DllImport("libSystem.B.dylib", EntryPoint = "clonefile", SetLastError = true)]
+    private static extern int CloneFile(string src, string dst, uint flags);
+
+    private PluginInvocation RewriteInvocationForGuest(PluginInvocation invocation)
+    {
+        var guestFiles = invocation.Files.Select(f =>
+        {
+            var real = Path.GetFullPath(f.Path);
+            var vp = _realToVirtualInput.TryGetValue(real, out var mapped) ? mapped : f.Path;
+            return new PluginFile(vp, f.Source, f.IsDirectory);
+        }).ToArray();
+        return invocation with { Files = guestFiles, WorkDirectory = "/work" };
+    }
+
+    private JsonElement SerializeGuestInvocation(PluginInvocation invocation)
+    {
+        var guest = RewriteInvocationForGuest(invocation);
+        using var ms = new MemoryStream();
+        using (var w = new Utf8JsonWriter(ms))
+        {
+            w.WriteStartObject();
+            w.WriteString("invocationId", guest.InvocationId);
+            w.WriteString("commandId", guest.CommandId);
+            w.WriteString("workDirectory", "/work");
+            w.WriteString("culture", guest.Culture);
+            w.WritePropertyName("files");
+            w.WriteStartArray();
+            for (int i = 0; i < guest.Files.Length; i++)
+            {
+                var gf = guest.Files[i];
+                var real = Path.GetFullPath(invocation.Files[i].Path);
+                w.WriteStartObject();
+                w.WriteString("path", gf.Path);
+                w.WriteString("virtualPath", gf.Path);
+                w.WriteString("fileName", Path.GetFileName(real));
+                w.WriteString("source", gf.Source);
+                w.WriteBoolean("isDirectory", gf.IsDirectory);
+                w.WriteEndObject();
+            }
+            w.WriteEndArray();
+            if (guest.Parameters != null)
+            {
+                w.WritePropertyName("parameters");
+                JsonSerializer.Serialize(w, guest.Parameters, PluginJsonContext.Default.DictionaryStringJsonElement);
+            }
+            w.WriteEndObject();
+        }
+        using var doc = JsonDocument.Parse(ms.ToArray());
+        return doc.RootElement.Clone();
+    }
+
+    private PluginResult RewriteResultForHost(PluginResult result)
+    {
+        var outputs = (result.Outputs ?? []).Select(o =>
+        {
+            var resolvedOut = o.Path.StartsWith("/work/", StringComparison.Ordinal)
+                ? PluginPackage.ContainedPath(_workDirectory, o.Path[6..])
+                : o.Path;
+            string? resolvedSource = o.SourcePath;
+            if (!string.IsNullOrEmpty(o.SourcePath) && _virtualToRealInput.TryGetValue(o.SourcePath, out var realSrc))
+                resolvedSource = realSrc;
+            return o with { Path = resolvedOut, SourcePath = resolvedSource };
+        }).ToArray();
+
+        var modified = (result.ModifiedPaths ?? []).Select(p =>
+            _virtualToRealInput.TryGetValue(p, out var real) ? real : p).ToArray();
+
+        return result with { Outputs = outputs, ModifiedPaths = modified, Warnings = result.Warnings ?? [] };
+    }
+
+    private async Task<PluginResult> FinalizeResultForHostAsync(PluginResult raw, CancellationToken token)
+    {
+        bool canModify = _descriptor.Manifest.Permissions.Contains(PluginPermissions.FilesModifyInPlace, StringComparer.Ordinal);
+        if (raw.ModifiedPaths is { Length: > 0 })
+        {
+            if (!canModify)
+                throw new UnauthorizedAccessException($"插件未声明 {PluginPermissions.FilesModifyInPlace} 权限，禁止原地修改文件。");
+            foreach (var vpath in raw.ModifiedPaths)
+            {
+                var mount = _mounts.FirstOrDefault(m => !m.IsDirectory &&
+                    (vpath == m.VirtualPrefix || vpath == $"{m.VirtualPrefix}/{m.FileName}"));
+                if (mount != null)
+                {
+                    var staged = Path.Combine(mount.StagedWasiPath, mount.FileName!);
+                    if (File.Exists(staged))
+                    {
+                        var tempTarget = mount.RealHostPath + ".mep-tmp-" + Guid.NewGuid().ToString("N");
+                        File.Copy(staged, tempTarget, overwrite: true);
+                        File.Move(tempTarget, mount.RealHostPath, overwrite: true);
+                    }
+                }
+            }
+        }
+        await Task.CompletedTask;
+        return RewriteResultForHost(raw);
+    }
+
+    private async Task<JsonElement?> InvokeActionAsync(string action, JsonElement payload, TimeSpan timeout, CancellationToken token)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(token, _sessionCts.Token);
+        cts.CancelAfter(timeout);
+        var req = new WasmInvokeRequest(action, payload);
+        var reqEl = JsonSerializer.SerializeToElement(req, PluginJsonContext.Default.WasmInvokeRequest);
+        try
+        {
+            return await SendRequestAsync("invoke", reqEl, cts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested && !token.IsCancellationRequested && !_sessionCts.IsCancellationRequested)
+        {
+            Cancel();
+            throw new TimeoutException("插件处理超时，已终止 Wasm 沙盒工作进程。");
+        }
+    }
+
+    private async Task<JsonElement?> SendRequestAsync(string method, JsonElement paramsEl, CancellationToken token)
+    {
+        var id = Interlocked.Increment(ref _nextReqId);
+        var tcs = new TaskCompletionSource<JsonElement?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _pendingHostRequests[id] = tcs;
+
+        using var reg = token.Register(() =>
+        {
+            _ = SendCancelBestEffortAsync();
+            tcs.TrySetCanceled(token);
+        });
+
+        try
+        {
+            await WriteJsonMessageAsync(new PluginRpcMessage { Id = id, Method = method, Params = paramsEl }, token).ConfigureAwait(false);
+            return await tcs.Task.ConfigureAwait(false);
+        }
+        finally
+        {
+            _pendingHostRequests.TryRemove(id, out _);
+        }
+    }
+
+    private async Task SendCancelBestEffortAsync()
+    {
+        try
+        {
+            if (_process is { HasExited: false })
+            {
+                await WriteJsonMessageAsync(new PluginRpcMessage { Method = "cancel" }, CancellationToken.None).ConfigureAwait(false);
+                _ = Task.Run(async () =>
+                {
+                    await Task.Delay(600).ConfigureAwait(false);
+                    try { if (_process is { HasExited: false }) _process.Kill(entireProcessTree: true); } catch { }
+                });
+            }
+        }
+        catch { }
+    }
+
+    private async Task WriteJsonMessageAsync(PluginRpcMessage message, CancellationToken token)
+    {
+        var proc = _process;
+        if (proc == null || proc.HasExited) throw new IOException("插件工作进程已退出。");
+        var line = JsonSerializer.Serialize(message, PluginJsonContext.Default.PluginRpcMessage);
+        await _stdinLock.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            await proc.StandardInput.WriteLineAsync(line.AsMemory(), token).ConfigureAwait(false);
+            await proc.StandardInput.FlushAsync(token).ConfigureAwait(false);
+        }
+        finally
+        {
+            _stdinLock.Release();
+        }
+    }
+
+    private async Task ReadStdoutLoopAsync(StreamReader reader)
+    {
+        try
+        {
+            while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
+            {
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                PluginRpcMessage? msg;
+                try { msg = JsonSerializer.Deserialize(line, PluginJsonContext.Default.PluginRpcMessage); }
+                catch { continue; }
+                if (msg == null) continue;
+
+                if (msg.Method == null && msg.Id is { } respId)
+                {
+                    if (_pendingHostRequests.TryRemove(respId, out var tcs))
+                    {
+                        if (msg.Error != null)
+                        {
+                            if (msg.Error.Code == -32099) tcs.TrySetCanceled();
+                            else tcs.TrySetException(new InvalidOperationException(msg.Error.Message));
+                        }
+                        else
+                        {
+                            tcs.TrySetResult(msg.Result);
+                        }
+                    }
+                }
+                else if (msg.Method == "host.call" && msg.Id is { } workerCallId && msg.Params is { } callParams)
+                {
+                    _ = HandleWorkerHostCallAsync(workerCallId, callParams);
+                }
+                else if (msg.Method == "plugin.progress" && msg.Params is { } progressEl)
+                {
+                    var progress = progressEl.Deserialize(PluginJsonContext.Default.PluginProgress);
+                    if (progress != null) _onProgress?.Invoke(progress);
+                }
+                else if (msg.Method == "plugin.log" && msg.Params is { } logEl)
+                {
+                    var text = logEl.TryGetProperty("message", out var m) && m.ValueKind == JsonValueKind.String ? m.GetString() : "";
+                    var level = logEl.TryGetProperty("level", out var lv) && lv.TryGetInt32(out var l) ? l : 0;
+                    var tag = level switch { 1 => "WARN", 2 => "ERROR", _ => "INFO" };
+                    _onLog?.Invoke($"[{DateTime.Now:HH:mm:ss}] [{tag}] {text}");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _onLog?.Invoke($"[Worker] stdout error: {ex.Message}");
+        }
+        finally
+        {
+            foreach (var kv in _pendingHostRequests)
+            {
+                if (_pendingHostRequests.TryRemove(kv.Key, out var tcs))
+                {
+                    if (_sessionCts.IsCancellationRequested) tcs.TrySetCanceled();
+                    else tcs.TrySetException(new IOException("插件工作进程意外退出。"));
+                }
+            }
+        }
+    }
+
+    private async Task HandleWorkerHostCallAsync(int workerCallId, JsonElement paramsEl)
+    {
+        HostCallResponse response;
+        try
+        {
+            var req = paramsEl.Deserialize(PluginJsonContext.Default.HostCallRequest)
+                ?? throw new InvalidDataException("无效的 host.call 请求。");
+            response = _dispatcher != null
+                ? await _dispatcher.HandleAsync(req, _sessionCts.Token).ConfigureAwait(false)
+                : new HostCallResponse(false, Error: "Host dispatcher unavailable.");
+        }
+        catch (Exception ex)
+        {
+            response = new HostCallResponse(false, Error: ex.Message);
+        }
+
+        try
+        {
+            var resEl = JsonSerializer.SerializeToElement(response, PluginJsonContext.Default.HostCallResponse);
+            await WriteJsonMessageAsync(new PluginRpcMessage { Id = workerCallId, Result = resEl }, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch { /* process already exiting */ }
+    }
+
+    private async Task ReadStderrLoopAsync(StreamReader reader)
+    {
+        try
+        {
+            while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
+            {
+                if (!string.IsNullOrWhiteSpace(line))
+                    _onLog?.Invoke($"[{DateTime.Now:HH:mm:ss}] [STDERR] {line}");
+            }
+        }
+        catch { }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        try { _sessionCts.Cancel(); } catch { }
+
+        if (_process != null)
+        {
+            try
+            {
+                if (!_process.HasExited)
+                {
+                    try { _process.StandardInput.Close(); } catch { }
+                    using var waitCts = new CancellationTokenSource(400);
+                    try { await _process.WaitForExitAsync(waitCts.Token).ConfigureAwait(false); } catch { }
+                    if (!_process.HasExited)
+                        _process.Kill(entireProcessTree: true);
+                }
+            }
+            catch { }
+            finally
+            {
+                _process.Dispose();
+                _process = null;
+            }
+        }
+
+        if (_stdoutLoop != null) { try { await _stdoutLoop.ConfigureAwait(false); } catch { } }
+        if (_stderrLoop != null) { try { await _stderrLoop.ConfigureAwait(false); } catch { } }
+        _stdinLock.Dispose();
+        _sessionCts.Dispose();
+    }
+}

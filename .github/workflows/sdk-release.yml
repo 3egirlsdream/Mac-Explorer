@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - 'Plugins/SDK/**'
+      - 'Plugins/SdkRust/**'
       - 'Plugins/UI/**'
       - 'Plugins/PackTool/**'
       - 'Plugins/Examples/**'
@@ -32,6 +33,8 @@ jobs:
         with:
           global-json-file: global.json
           architecture: arm64
+      - name: Setup Rust wasm32-wasip1 target
+        run: rustup target add wasm32-wasip1
       - name: Check version and release rules
         id: version
         run: |

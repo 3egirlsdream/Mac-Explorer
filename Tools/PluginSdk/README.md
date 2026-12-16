@@ -1,47 +1,37 @@
-# Mac Explorer Plugin SDK
+# Mac Explorer Plugin SDK {{SDK_VERSION}}（API v3 · Wasm）
 
 ## 环境
 
-- 构建插件：.NET SDK 10.0。首次还原需要联网下载 Avalonia 等依赖。
-- 安装运行：Mac Explorer {{MINIMUM_HOST_VERSION}} 或更新的兼容版本；首版示例面向 macOS Apple Silicon。
-- 本 SDK 为 {{SDK_VERSION}}，支持插件 API v1 / v2；窗口 SDK 使用 Avalonia 12.0.4。SDK 包版本不等于协议版本。
+- 构建 Wasm 插件：Rust 工具链 + `wasm32-wasip1` 目标（`rustup target add wasm32-wasip1`），或任意支持 WASI Preview 1 的语言（Go / TinyGo / C / C++）。
+- 打包与校验 `.mexplug`：**免安装 .NET**，直接使用 SDK 内置的 macOS 全架构 NativeAOT 工具 `./tools/mexplug-pack`（Apple Silicon 与 Intel Mac 通用）。
+- 安装运行：Mac Explorer {{MINIMUM_HOST_VERSION}} 或更新版本（全架构通用，免 Apple 签名公证）。
+- 本 SDK 为 {{SDK_VERSION}}，对应插件协议 **API v3（`wasm-wasip1` / `wasm32`）**。
 
 ## 五分钟开始
 
 解压整个 ZIP，在解压后的 SDK 根目录执行：
 
 ```sh
-dotnet build examples/SimplePlugin/SimplePlugin.csproj -c Release --configfile NuGet.Config
-dotnet tools/MacExplorer.PluginPack.dll examples/SimplePlugin/bin/Release/net10.0 SimplePlugin.mexplug
+cargo build --manifest-path examples/WasmSimplePlugin/Cargo.toml --target wasm32-wasip1 --release
+mkdir -p out/WasmSimplePlugin
+cp examples/WasmSimplePlugin/target/wasm32-wasip1/release/wasm_simple_plugin.wasm out/WasmSimplePlugin/
+cp examples/WasmSimplePlugin/plugin.json out/WasmSimplePlugin/
+./tools/mexplug-pack out/WasmSimplePlugin WasmSimplePlugin.mexplug
 ```
 
-在 Mac Explorer 的设置 → 插件中安装生成的包。右键本地 `.txt` 文件，选择“文本副本示例 → 生成文本副本”。
+在 Mac Explorer 的 **设置 → 插件 → 导入插件 (.mexplug)…** 中安装生成的包：
+- 右键本地 `.txt` / `.md` → **Wasm 工具示例 → 生成文本副本…**（声明式配置表单 + 输出新文件）；
+- 右键任意文件 → **Wasm 工具示例 → 计算 SHA-256 校验值**（纯动作零输出 + 自动复制 + 结果摘要弹窗）；
+- 右键任意文件夹 → **Wasm 工具示例 → 打包为 ZIP**（目录匹配 + 原生 ZIP 打包）。
 
-窗口及试用示例：
+## 目录说明
 
-```sh
-dotnet build examples/AccountPlugin/AccountPlugin.csproj -c Release --configfile NuGet.Config
-dotnet tools/MacExplorer.PluginPack.dll examples/AccountPlugin/bin/Release/net10.0 AccountPlugin.mexplug
-```
+- `sdk/rust/`：Rust Guest SDK Crate（`macexplorer_plugin_sdk`，含 `export_plugin!` 与全部 Host API 封装）。
+- `examples/WasmSimplePlugin/`：完整可运行的 Wasm 插件示例。
+- `tools/mexplug-pack`：免 .NET 依赖的 NativeAOT 原生打包校验工具（macOS Universal，校验 `.wasm` 魔数、自定义图标 `iconFile` 格式与 `< 50 KB` 限制、拒绝 Mach-O 与符号链接、输出 SHA-256）。
+- `packages/` & `src/`：宿主契约 `MacExplorer.PluginSdk` 与 `mexplug-pack` 源码（如需在 Linux/Windows 自行编译或宿主集成可使用）。
+- `API.md`：完整清单格式、权限、虚拟目录、原生工具箱 Host API、声明式 UI 与发布说明。
 
-示例仅模拟登录和购买，不产生真实交易。正式插件需接入自己的账号服务。
+## 许可
 
-## 开发自己的插件
-
-复制一个示例，修改项目名称、清单 ID、名称及入口程序集；使用自己的稳定插件 ID。保留 `EnableDynamicLoading`，通过 PackageReference 引用 packages 中的 SDK。不要引用宿主程序源码或程序集。
-
-打包工具只读取清单和程序集元数据，不执行插件；拒绝符号链接、错误入口、路径冲突和已有输出文件。再次打包请使用新输出名称。插件原生程序应预先签名并保留执行权限。
-
-- `packages/`：基础和窗口 SDK 的本地 NuGet 包，对外统一版本。
-- `src/`：SDK、窗口 SDK 和打包工具源码，可独立构建。
-- `examples/`：使用包引用的完整示例。
-- `tools/`：可通过 dotnet 执行的打包工具。
-- `API.md`：接口、生命周期、试用和发布说明。
-
-所有项目引用均位于本 ZIP 内。若只复制示例，需同时复制版本属性文件和 packages，或调整对应引用及包源路径。
-
-## 许可与兼容
-
-SDK、示例及打包工具采用 MIT。第三方依赖保留各自许可证，见 THIRD-PARTY-NOTICES.md。Mac Explorer 主程序保持其原有许可证。
-
-SDK 1.x 的程序集标识保持 1.0.0.0；公开 API 的破坏性修改必须升级 SDK 主版本并同步宿主兼容策略。宿主提供 SDK 和 Avalonia 运行时，插件不得要求宿主未支持的 API 或不兼容的 Avalonia 版本。
+SDK、示例及打包工具采用 MIT 许可；第三方依赖保留各自许可证，见 `THIRD-PARTY-NOTICES.md`。

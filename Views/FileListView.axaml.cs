@@ -1806,6 +1806,41 @@ public partial class FileListView : UserControl
         }
     }
 
+    internal bool CanBeginBackgroundFileDragAt(Control hitControl, Point localPoint)
+    {
+        if (ViewModel == null || _renameEditor != null || HasOpenHeaderPopup || _openMenu?.IsOpen == true)
+            return false;
+
+        if (ReferenceEquals(hitControl, FastList))
+        {
+            if (!FastListActive)
+                return false;
+            if (ViewModel.ViewMode == ViewMode.Tree && FastList.TreeDisclosureIndexAt(localPoint) >= 0)
+                return false;
+            return FastList.EntryAt(localPoint, contentOnly: FastList.IsGrid) is { } entry
+                && CanDragEntryLocally(entry);
+        }
+
+        if (hitControl is MacExplorer.Controls.FastColumnList columnList && IsColumnViewVisible)
+        {
+            return columnList.EntryAt(localPoint) is { } entry
+                && CanDragEntryLocally(entry);
+        }
+
+        return false;
+    }
+
+    private bool CanDragEntryLocally(FileSystemEntry entry)
+    {
+        if (ViewModel == null)
+            return false;
+        if (GetLocalDragPaths([entry]).Length > 0)
+            return true;
+        return ViewModel.SelectedEntries.Count > 1
+            && ViewModel.IsEntrySelected(entry)
+            && GetLocalDragPaths(ViewModel.SelectedEntries).Length > 0;
+    }
+
     internal static string[] GetLocalDragPaths(IEnumerable<FileSystemEntry> entries)
         => entries.Where(entry => !entry.IsVirtual && Path.IsPathFullyQualified(entry.FullPath)
                                   && !VirtualPath.IsRemotePath(entry.FullPath))

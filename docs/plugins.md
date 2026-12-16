@@ -17,7 +17,7 @@ Mac Explorer 2.0+ 主程序采用 NativeAOT 编译，插件系统全面升级为
   rustup target add wasm32-wasip1
   ```
 - **免安装 .NET**：SDK 已内置 macOS 全架构 NativeAOT 原生打包校验工具 `tools/mexplug-pack`（同时支持 Apple Silicon 与 Intel Mac），解压即用。
-- 使用 **Mac Explorer 2.0.29** 或更新版本安装与调试插件。
+- 使用 **Mac Explorer 2.0.30** 或更新版本安装与调试插件。
 
 SDK 目录结构：
 

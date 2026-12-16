@@ -154,15 +154,18 @@ public partial class ArchiveViewModel : ObservableObject
         FileSystemEntry? contextMenuEntry,
         FileTag? currentTag, ArchiveFormat defaultFormat = ArchiveFormat.Zip)
     {
-        var sources = selectedEntries.Count > 0
-            ? selectedEntries.Select(e => e.FullPath).ToList()
-            : contextMenuEntry != null ? new List<string> { contextMenuEntry.FullPath } : new List<string>();
+        var entries = selectedEntries.Count > 0
+            ? selectedEntries
+            : contextMenuEntry != null ? [contextMenuEntry] : [];
+        var sources = entries.Select(e => e.FullPath).ToList();
         if (sources.Count == 0 || sources.Any(path => !Path.IsPathFullyQualified(path))
-            || Path.GetDirectoryName(sources[0]) is not { } outputDir) return;
+            || Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(sources[0])) is not { } outputDir) return;
 
         var defaultName = sources.Count == 1
-            ? Path.GetFileNameWithoutExtension(sources[0])
-            : Path.GetFileName(outputDir) ?? "archive";
+            ? GetDefaultArchiveName(entries[0])
+            : Path.GetFileName(Path.TrimEndingDirectorySeparator(outputDir)) is { Length: > 0 } dirName
+                ? dirName
+                : "archive";
 
         PendingCompressOptions = new CompressOptions
         {
@@ -173,6 +176,20 @@ public partial class ArchiveViewModel : ObservableObject
             Tag = currentTag
         };
         IsCompressDialogVisible = true;
+    }
+
+    private static string GetDefaultArchiveName(FileSystemEntry entry)
+    {
+        var path = Path.TrimEndingDirectorySeparator(entry.FullPath);
+        var fullName = Path.GetFileName(path);
+        if (string.IsNullOrEmpty(fullName))
+            return "archive";
+
+        if (entry.IsDirectory || Directory.Exists(path))
+            return fullName;
+
+        var withoutExtension = Path.GetFileNameWithoutExtension(fullName);
+        return string.IsNullOrEmpty(withoutExtension) ? fullName : withoutExtension;
     }
 
     public void ConfirmCompress(

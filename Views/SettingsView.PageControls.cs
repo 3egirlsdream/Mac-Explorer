@@ -81,8 +81,10 @@ public partial class SettingsView
     private TextBlock LocalSendDirectoryText => GetPageControl<TextBlock>("integrations", "LocalSendDirectoryText");
     private TextBox LocalSendAliasBox => GetPageControl<TextBox>("integrations", "LocalSendAliasBox");
     private ToggleSwitch LocalSendEnabledToggle => GetPageControl<ToggleSwitch>("integrations", "LocalSendEnabledToggle");
-    private StackPanel PluginRows => GetPageControl<StackPanel>("integrations", "PluginRows");
-    private TextBlock PluginStatusText => GetPageControl<TextBlock>("integrations", "PluginStatusText");
+
+    // plugins
+    private StackPanel PluginRows => GetPageControl<StackPanel>("plugins", "PluginRows");
+    private TextBlock PluginStatusText => GetPageControl<TextBlock>("plugins", "PluginStatusText");
 
     // copilot
     private TextBox CopilotSkillContentBox => GetPageControl<TextBox>("copilot", "CopilotSkillContentBox");

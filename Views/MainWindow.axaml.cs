@@ -533,6 +533,24 @@ public partial class MainWindow : AppWindow
         ClearTextInputFocusFromPointerSource(e.Source);
     }
 
+    internal bool CanBeginBackgroundFileDragAt(Point windowPoint)
+    {
+        if (IsUpgradeOpen || IsModalInteractionBlocked || IsMarkdownEditorOpen)
+            return false;
+
+        if (this.InputHitTest(windowPoint) is not Control hit)
+            return false;
+
+        if (hit is not FastFileList && hit is not FastColumnList)
+            return false;
+
+        if (hit.FindAncestorOfType<FileListView>() is not { } fileListView)
+            return false;
+
+        return this.TranslatePoint(windowPoint, hit) is { } localPoint
+            && fileListView.CanBeginBackgroundFileDragAt(hit, localPoint);
+    }
+
     private void OnTitleBarBlankPointerPressed(object? sender, PointerPressedEventArgs e)
     {
         if (!OperatingSystem.IsMacOS() || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)

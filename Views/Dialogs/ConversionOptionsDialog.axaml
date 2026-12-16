@@ -1,0 +1,290 @@
+<controls:DialogWindow xmlns="https://github.com/avaloniaui"
+                      xmlns:loc="using:MacExplorer.Controls"
+                      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                      xmlns:controls="using:MacExplorer.Controls"
+                      xmlns:icons="clr-namespace:MacExplorer.Assets"
+                      x:Class="MacExplorer.Views.Dialogs.ConversionOptionsDialog"
+                      Width="460" MinWidth="360" MaxHeight="660" SizeToContent="Height"
+                      CanResize="False"
+                      WindowStartupLocation="CenterOwner">
+    <Window.Styles>
+        <StyleInclude Source="avares://MacExplorer/Views/Dialogs/SettingsStyles.axaml"/>
+        <Style Selector="NumericUpDown">
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="FocusAdorner" Value="{x:Null}"/>
+        </Style>
+        <Style Selector="NumericUpDown /template/ TextBox#PART_TextBox /template/ Border#PART_BorderElement">
+            <Setter Property="IsVisible" Value="False"/>
+        </Style>
+    </Window.Styles>
+
+    <controls:DialogWindow.TitleBarContent>
+        <TextBlock x:Name="TitleBarText" Classes="dialog-window-title centered" TextTrimming="CharacterEllipsis"/>
+    </controls:DialogWindow.TitleBarContent>
+
+    <Grid RowDefinitions="*,Auto,Auto" Margin="16,12,16,16">
+        <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" MaxHeight="520">
+            <StackPanel Spacing="10" Margin="0,0,0,2">
+                <!-- 目标格式分组 -->
+                <Border Classes="settings-group">
+                    <Border Classes="settings-compact-row">
+                        <Grid ColumnDefinitions="96,*" ColumnSpacing="8">
+                            <TextBlock x:Name="TargetFormatLabel" Classes="settings-label"/>
+                            <controls:AppComboBox Grid.Column="1" x:Name="FormatCombo"
+                                                  Classes="compact settings-inline-input"
+                                                  HorizontalAlignment="Stretch"
+                                                  SelectionChanged="OnFormatSelectionChanged"/>
+                        </Grid>
+                    </Border>
+                </Border>
+
+                <!-- 图片参数分组 -->
+                <Border x:Name="ImageOptionsGroup" Classes="settings-group" IsVisible="False">
+                    <StackPanel>
+                        <Border x:Name="QualityRow" Classes="settings-compact-row settings-divider" IsVisible="False">
+                            <Grid ColumnDefinitions="96,*,44" ColumnSpacing="8">
+                                <TextBlock x:Name="QualityLabel" Classes="settings-label"/>
+                                <Slider Grid.Column="1" x:Name="QualitySlider" Minimum="10" Maximum="100" Value="90"
+                                        VerticalAlignment="Center" ValueChanged="OnQualityChanged"/>
+                                <TextBlock Grid.Column="2" x:Name="QualityValueText" Classes="settings-description"
+                                           VerticalAlignment="Center" HorizontalAlignment="Right" Text="90%"/>
+                            </Grid>
+                        </Border>
+
+                        <Border x:Name="ResizeModeRow" Classes="settings-compact-row settings-divider" IsVisible="False">
+                            <Grid ColumnDefinitions="96,*" ColumnSpacing="8">
+                                <TextBlock x:Name="ResizeModeLabel" Classes="settings-label"/>
+                                <Border Grid.Column="1" Classes="segmented-control">
+                                    <Grid ColumnDefinitions="*,*,*,*">
+                                        <controls:AppButton x:Name="BtnResizeOriginal" Classes="segment-btn active" Tag="original" Click="OnResizeModeClick"/>
+                                        <controls:AppButton Grid.Column="1" x:Name="BtnResizeScale" Classes="segment-btn" Tag="scale" Click="OnResizeModeClick"/>
+                                        <controls:AppButton Grid.Column="2" x:Name="BtnResizeMaxEdge" Classes="segment-btn" Tag="max-edge" Click="OnResizeModeClick"/>
+                                        <controls:AppButton Grid.Column="3" x:Name="BtnResizeExact" Classes="segment-btn" Tag="exact" Click="OnResizeModeClick"/>
+                                    </Grid>
+                                </Border>
+                            </Grid>
+                        </Border>
+
+                        <Border x:Name="ScalePercentRow" Classes="settings-compact-row settings-divider" IsVisible="False">
+                            <Grid ColumnDefinitions="96,*,30" ColumnSpacing="8">
+                                <TextBlock x:Name="ScalePercentLabel" Classes="settings-label"/>
+                                <NumericUpDown Grid.Column="1" x:Name="ScalePercentInput" Minimum="10" Maximum="200" Increment="10" Value="50" FormatString="0"/>
+                                <TextBlock Grid.Column="2" Text="%" Classes="settings-description" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+                            </Grid>
+                        </Border>
+
+                        <Border x:Name="MaxEdgeRow" Classes="settings-compact-row settings-divider" IsVisible="False">
+                            <Grid ColumnDefinitions="96,*,30" ColumnSpacing="8">
+                                <TextBlock x:Name="MaxEdgeLabel" Classes="settings-label"/>
+                                <NumericUpDown Grid.Column="1" x:Name="MaxEdgeInput" Minimum="64" Maximum="8192" Increment="64" Value="1920" FormatString="0"/>
+                                <TextBlock Grid.Column="2" Text="px" Classes="settings-description" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+                            </Grid>
+                        </Border>
+
+                        <Border x:Name="ExactSizeRow" Classes="settings-compact-row settings-divider" IsVisible="False">
+                            <Grid ColumnDefinitions="96,*,Auto,*" ColumnSpacing="8">
+                                <TextBlock x:Name="ExactSizeLabel" Classes="settings-label"/>
+                                <NumericUpDown Grid.Column="1" x:Name="WidthInput" Minimum="1" Maximum="8192" Increment="1" FormatString="0" ValueChanged="OnWidthChanged"/>
+                                <TextBlock Grid.Column="2" Text="×" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                <NumericUpDown Grid.Column="3" x:Name="HeightInput" Minimum="1" Maximum="8192" Increment="1" FormatString="0" ValueChanged="OnHeightChanged"/>
+                            </Grid>
+                        </Border>
+
+                        <Border x:Name="StripMetadataRow" Classes="settings-compact-row">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                <TextBlock x:Name="StripMetadataLabel" Classes="settings-label"/>
+                                <ToggleSwitch Grid.Column="1" x:Name="StripMetadataToggle" Classes="settings-toggle compact"/>
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+                </Border>
+
+                <!-- PDF 参数分组 -->
+                <Border x:Name="PdfOptionsGroup" Classes="settings-group" IsVisible="False">
+                    <StackPanel>
+                        <Border x:Name="PdfLayoutRow" Classes="settings-compact-row settings-divider" IsVisible="False">
+                            <Grid ColumnDefinitions="96,*" ColumnSpacing="8">
+                                <TextBlock x:Name="PdfLayoutLabel" Classes="settings-label"/>
+                                <Border Grid.Column="1" Classes="segmented-control">
+                                    <Grid ColumnDefinitions="*,*">
+                                        <controls:AppButton x:Name="BtnPdfFitImage" Classes="segment-btn active" Tag="fit-image" Click="OnPdfLayoutClick"/>
+                                        <controls:AppButton Grid.Column="1" x:Name="BtnPdfA4" Classes="segment-btn" Tag="a4" Click="OnPdfLayoutClick"/>
+                                    </Grid>
+                                </Border>
+                            </Grid>
+                        </Border>
+
+                        <Border x:Name="PdfReorderRow" Classes="settings-compact-row settings-divider" IsVisible="False">
+                            <StackPanel Spacing="6">
+                                <TextBlock x:Name="PdfReorderLabel" Classes="settings-label"/>
+                                <ScrollViewer MaxHeight="144" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                                    <StackPanel x:Name="ReorderListPanel" Spacing="2"/>
+                                </ScrollViewer>
+                            </StackPanel>
+                        </Border>
+
+                        <Border x:Name="PdfPageRangeRow" Classes="settings-compact-row settings-divider" IsVisible="False">
+                            <Grid ColumnDefinitions="96,*" ColumnSpacing="8">
+                                <TextBlock x:Name="PdfPageRangeLabel" Classes="settings-label"/>
+                                <TextBox Grid.Column="1" x:Name="PdfPageRangeBox" Classes="settings-inline-input"/>
+                            </Grid>
+                        </Border>
+
+                        <Border x:Name="PdfDpiRow" Classes="settings-compact-row" IsVisible="False">
+                            <Grid ColumnDefinitions="96,*" ColumnSpacing="8">
+                                <TextBlock x:Name="PdfDpiLabel" Classes="settings-label"/>
+                                <Border Grid.Column="1" Classes="segmented-control">
+                                    <Grid ColumnDefinitions="*,*,*">
+                                        <controls:AppButton x:Name="BtnDpi144" Classes="segment-btn active" Tag="144" Click="OnPdfDpiClick"/>
+                                        <controls:AppButton Grid.Column="1" x:Name="BtnDpi216" Classes="segment-btn" Tag="216" Click="OnPdfDpiClick"/>
+                                        <controls:AppButton Grid.Column="2" x:Name="BtnDpi300" Classes="segment-btn" Tag="300" Click="OnPdfDpiClick"/>
+                                    </Grid>
+                                </Border>
+                            </Grid>
+                        </Border>
+
+                        <Border x:Name="PdfCompressRow" Classes="settings-compact-row" IsVisible="False">
+                            <Grid ColumnDefinitions="96,*" ColumnSpacing="8">
+                                <TextBlock x:Name="PdfCompressLabel" Classes="settings-label"/>
+                                <Border Grid.Column="1" Classes="segmented-control">
+                                    <Grid ColumnDefinitions="*,*,*">
+                                        <controls:AppButton x:Name="BtnPdfLight" Classes="segment-btn" Tag="light" Click="OnPdfCompressClick"/>
+                                        <controls:AppButton Grid.Column="1" x:Name="BtnPdfBalanced" Classes="segment-btn active" Tag="balanced" Click="OnPdfCompressClick"/>
+                                        <controls:AppButton Grid.Column="2" x:Name="BtnPdfSmall" Classes="segment-btn" Tag="small" Click="OnPdfCompressClick"/>
+                                    </Grid>
+                                </Border>
+                            </Grid>
+                        </Border>
+
+                        <Border x:Name="PdfOcrRow" Classes="settings-compact-row" IsVisible="False">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                <TextBlock x:Name="PdfOcrLabel" Classes="settings-label"/>
+                                <ToggleSwitch Grid.Column="1" x:Name="PdfOcrToggle" Classes="settings-toggle compact" IsChecked="True"/>
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+                </Border>
+
+                <!-- 办公与文本参数分组 -->
+                <Border x:Name="DocumentOptionsGroup" Classes="settings-group" IsVisible="False">
+                    <StackPanel>
+                        <Border x:Name="ExportAllSheetsRow" Classes="settings-compact-row" IsVisible="False">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                <TextBlock x:Name="ExportAllSheetsLabel" Classes="settings-label"/>
+                                <ToggleSwitch Grid.Column="1" x:Name="ExportAllSheetsToggle" Classes="settings-toggle compact"/>
+                            </Grid>
+                        </Border>
+
+                        <Border x:Name="NormalizeLineEndingsRow" Classes="settings-compact-row" IsVisible="False">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                <TextBlock x:Name="NormalizeLineEndingsLabel" Classes="settings-label"/>
+                                <ToggleSwitch Grid.Column="1" x:Name="NormalizeLineEndingsToggle" Classes="settings-toggle compact" IsChecked="True"/>
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+                </Border>
+
+                <!-- 音视频参数分组 -->
+                <Border x:Name="MediaOptionsGroup" Classes="settings-group" IsVisible="False">
+                    <StackPanel>
+                        <Border x:Name="VideoPresetRow" Classes="settings-compact-row settings-divider" IsVisible="False">
+                            <Grid ColumnDefinitions="96,*" ColumnSpacing="8">
+                                <TextBlock x:Name="VideoPresetLabel" Classes="settings-label"/>
+                                <Border Grid.Column="1" Classes="segmented-control">
+                                    <Grid ColumnDefinitions="*,*,*">
+                                        <controls:AppButton x:Name="BtnVideoHigh" Classes="segment-btn" Tag="high" Click="OnVideoPresetClick"/>
+                                        <controls:AppButton Grid.Column="1" x:Name="BtnVideoBalanced" Classes="segment-btn active" Tag="balanced" Click="OnVideoPresetClick"/>
+                                        <controls:AppButton Grid.Column="2" x:Name="BtnVideoSmall" Classes="segment-btn" Tag="small" Click="OnVideoPresetClick"/>
+                                    </Grid>
+                                </Border>
+                            </Grid>
+                        </Border>
+
+                        <Border x:Name="VideoCodecRow" Classes="settings-compact-row" IsVisible="False">
+                            <Grid ColumnDefinitions="96,*" ColumnSpacing="8">
+                                <TextBlock x:Name="VideoCodecLabel" Classes="settings-label"/>
+                                <Border Grid.Column="1" Classes="segmented-control">
+                                    <Grid ColumnDefinitions="*,*">
+                                        <controls:AppButton x:Name="BtnCodecH264" Classes="segment-btn active" Tag="h264" Click="OnVideoCodecClick" Content="H.264"/>
+                                        <controls:AppButton Grid.Column="1" x:Name="BtnCodecHevc" Classes="segment-btn" Tag="hevc" Click="OnVideoCodecClick" Content="HEVC"/>
+                                    </Grid>
+                                </Border>
+                            </Grid>
+                        </Border>
+
+                        <Border x:Name="AudioBitrateRow" Classes="settings-compact-row" IsVisible="False">
+                            <Grid ColumnDefinitions="96,*" ColumnSpacing="8">
+                                <TextBlock x:Name="AudioBitrateLabel" Classes="settings-label"/>
+                                <Border Grid.Column="1" Classes="segmented-control">
+                                    <Grid ColumnDefinitions="*,*,*,*">
+                                        <controls:AppButton x:Name="BtnBitrate128" Classes="segment-btn" Tag="128" Click="OnAudioBitrateClick" Content="128k"/>
+                                        <controls:AppButton Grid.Column="1" x:Name="BtnBitrate192" Classes="segment-btn active" Tag="192" Click="OnAudioBitrateClick" Content="192k"/>
+                                        <controls:AppButton Grid.Column="2" x:Name="BtnBitrate256" Classes="segment-btn" Tag="256" Click="OnAudioBitrateClick" Content="256k"/>
+                                        <controls:AppButton Grid.Column="3" x:Name="BtnBitrate320" Classes="segment-btn" Tag="320" Click="OnAudioBitrateClick" Content="320k"/>
+                                    </Grid>
+                                </Border>
+                            </Grid>
+                        </Border>
+
+                        <Border x:Name="GifFpsRow" Classes="settings-compact-row settings-divider" IsVisible="False">
+                            <Grid ColumnDefinitions="96,*" ColumnSpacing="8">
+                                <TextBlock x:Name="GifFpsLabel" Classes="settings-label"/>
+                                <Border Grid.Column="1" Classes="segmented-control">
+                                    <Grid ColumnDefinitions="*,*,*">
+                                        <controls:AppButton x:Name="BtnGif8" Classes="segment-btn" Tag="8" Click="OnGifFpsClick" Content="8 fps"/>
+                                        <controls:AppButton Grid.Column="1" x:Name="BtnGif10" Classes="segment-btn active" Tag="10" Click="OnGifFpsClick" Content="10 fps"/>
+                                        <controls:AppButton Grid.Column="2" x:Name="BtnGif15" Classes="segment-btn" Tag="15" Click="OnGifFpsClick" Content="15 fps"/>
+                                    </Grid>
+                                </Border>
+                            </Grid>
+                        </Border>
+
+                        <Border x:Name="GifWidthRow" Classes="settings-compact-row settings-divider" IsVisible="False">
+                            <Grid ColumnDefinitions="96,*" ColumnSpacing="8">
+                                <TextBlock x:Name="GifWidthLabel" Classes="settings-label"/>
+                                <Border Grid.Column="1" Classes="segmented-control">
+                                    <Grid ColumnDefinitions="*,*,*">
+                                        <controls:AppButton x:Name="BtnGif480" Classes="segment-btn" Tag="480" Click="OnGifWidthClick" Content="480px"/>
+                                        <controls:AppButton Grid.Column="1" x:Name="BtnGif640" Classes="segment-btn active" Tag="640" Click="OnGifWidthClick" Content="640px"/>
+                                        <controls:AppButton Grid.Column="2" x:Name="BtnGif800" Classes="segment-btn" Tag="800" Click="OnGifWidthClick" Content="800px"/>
+                                    </Grid>
+                                </Border>
+                            </Grid>
+                        </Border>
+
+                        <Border x:Name="GifSecondsRow" Classes="settings-compact-row" IsVisible="False">
+                            <Grid ColumnDefinitions="96,*,30" ColumnSpacing="8">
+                                <TextBlock x:Name="GifSecondsLabel" Classes="settings-label"/>
+                                <NumericUpDown Grid.Column="1" x:Name="GifSecondsInput" Minimum="3" Maximum="60" Increment="5" Value="30" FormatString="0"/>
+                                <TextBlock Grid.Column="2" x:Name="GifSecondsUnit" Classes="settings-description" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+                </Border>
+
+                <!-- 输出位置分组 -->
+                <Border x:Name="OutputGroup" Classes="settings-group">
+                    <Border Classes="settings-compact-row">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                            <TextBlock x:Name="SubfolderLabel" Classes="settings-label"/>
+                            <ToggleSwitch Grid.Column="1" x:Name="SubfolderToggle" Classes="settings-toggle compact"/>
+                        </Grid>
+                    </Border>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <TextBlock Grid.Row="1" x:Name="ErrorText" IsVisible="False" TextWrapping="Wrap"
+                   Margin="0,8,0,0" Foreground="{DynamicResource DangerBrush}"/>
+
+        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,12,0,0">
+            <controls:AppButton x:Name="CancelButton" Classes="secondary compact dialog-action"
+                                HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                IsCancel="True" Click="OnCancelClick"/>
+            <controls:AppButton x:Name="ConfirmButton" Classes="primary compact dialog-action"
+                                HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                IsDefault="True" Click="OnConfirmClick"/>
+        </StackPanel>
+    </Grid>
+</controls:DialogWindow>

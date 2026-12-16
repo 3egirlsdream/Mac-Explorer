@@ -254,7 +254,7 @@ public partial class ArchiveService : IArchiveService
                 }
                 else if (Directory.Exists(sourcePath))
                 {
-                    var dirName = GetUniqueRelativePath(Path.GetFileName(sourcePath), usedRelativePaths);
+                    var dirName = GetUniqueRelativePath(Path.GetFileName(Path.TrimEndingDirectorySeparator(sourcePath)), usedRelativePaths, isDirectory: true);
                     foreach (var file in Directory.EnumerateFiles(sourcePath, "*", SearchOption.AllDirectories))
                     {
                         var relative = Path.Combine(dirName, Path.GetRelativePath(sourcePath, file));
@@ -570,11 +570,16 @@ public partial class ArchiveService : IArchiveService
         return candidate;
     }
 
-    private static string GetUniqueRelativePath(string name, HashSet<string> usedPaths)
+    private static string GetUniqueRelativePath(string name, HashSet<string> usedPaths, bool isDirectory = false)
     {
         if (usedPaths.Add(name)) return name;
-        var baseName = Path.GetFileNameWithoutExtension(name);
-        var extension = Path.GetExtension(name);
+        var baseName = isDirectory ? name : Path.GetFileNameWithoutExtension(name);
+        var extension = isDirectory ? string.Empty : Path.GetExtension(name);
+        if (string.IsNullOrEmpty(baseName))
+        {
+            baseName = name;
+            extension = string.Empty;
+        }
         var counter = 2;
         string candidate;
         do { candidate = $"{baseName} {counter++}{extension}"; }

@@ -13,7 +13,140 @@ internal static class MacNativeFileDrag
 {
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate void DragCallback(IntPtr context, int phase, double x, double y, int operation);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int CanDelayDragCallback(IntPtr nsView, double x, double y);
+
+    private sealed class TrackedViewHandle(IntPtr nsView)
+    {
+        public IntPtr NsView = nsView;
+    }
+
     private static readonly DragCallback SessionCallback = OnSession;
+    private static readonly CanDelayDragCallback CanDelayBrowserDragCallback = OnCanDelayBrowserDrag;
+    private static readonly Dictionary<IntPtr, WeakReference<MainWindow>> BrowserDragWindows = [];
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<TopLevel, TrackedViewHandle> TrackedBrowserViews = new();
+    private static readonly object BrowserDragLock = new();
+
+    private static int OnCanDelayBrowserDrag(IntPtr nsView, double x, double y)
+    {
+        MainWindow? window = null;
+        lock (BrowserDragLock)
+        {
+            if (BrowserDragWindows.TryGetValue(nsView, out var reference) && !reference.TryGetTarget(out window))
+                BrowserDragWindows.Remove(nsView);
+        }
+
+        if (window == null)
+            return 0;
+
+        try
+        {
+            return window.CanBeginBackgroundFileDragAt(new Point(x, y)) ? 1 : 0;
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceError($"Background file drag hit-test failed: {ex}");
+            return 0;
+        }
+    }
+
+    internal static int TrackedBrowserDragCount
+    {
+        get
+        {
+            lock (BrowserDragLock)
+                return BrowserDragWindows.Count;
+        }
+    }
+
+    internal static void TrackBrowserWindow(MainWindow window, IntPtr nsView)
+    {
+        if (nsView == IntPtr.Zero)
+            return;
+
+        lock (BrowserDragLock)
+        {
+            if (TrackedBrowserViews.TryGetValue(window, out var tracked))
+            {
+                if (tracked.NsView != IntPtr.Zero && tracked.NsView != nsView)
+                    BrowserDragWindows.Remove(tracked.NsView);
+                tracked.NsView = nsView;
+            }
+            else
+            {
+                TrackedBrowserViews.Add(window, new TrackedViewHandle(nsView));
+            }
+
+            BrowserDragWindows[nsView] = new WeakReference<MainWindow>(window);
+        }
+    }
+
+    internal static bool TryUntrackBrowserWindow(TopLevel topLevel, IntPtr liveNsView, out IntPtr trackedNsView)
+    {
+        var nsView = liveNsView;
+        lock (BrowserDragLock)
+        {
+            if (TrackedBrowserViews.TryGetValue(topLevel, out var tracked))
+            {
+                TrackedBrowserViews.Remove(topLevel);
+                if (nsView == IntPtr.Zero)
+                    nsView = tracked.NsView;
+                else if (tracked.NsView != IntPtr.Zero && tracked.NsView != nsView)
+                    BrowserDragWindows.Remove(tracked.NsView);
+            }
+
+            if (nsView != IntPtr.Zero && BrowserDragWindows.Remove(nsView))
+            {
+                trackedNsView = nsView;
+                return true;
+            }
+        }
+
+        trackedNsView = IntPtr.Zero;
+        return false;
+    }
+
+    internal static void PrepareWindow(TopLevel topLevel, IntPtr nsView)
+    {
+        if (!OperatingSystem.IsMacOS() || nsView == IntPtr.Zero || topLevel is not MainWindow mainWindow)
+            return;
+
+        TrackBrowserWindow(mainWindow, nsView);
+        try
+        {
+            MacExplorerPrepareBrowserDrag(nsView, CanDelayBrowserDragCallback);
+        }
+        catch (DllNotFoundException)
+        {
+        }
+        catch (EntryPointNotFoundException)
+        {
+        }
+    }
+
+    internal static void DetachWindow(TopLevel topLevel)
+    {
+        if (!OperatingSystem.IsMacOS())
+            return;
+
+        var liveNsView = GetNSView(topLevel);
+        if (!TryUntrackBrowserWindow(topLevel, liveNsView, out _))
+            return;
+
+        if (liveNsView == IntPtr.Zero)
+            return;
+
+        try
+        {
+            MacExplorerDetachBrowserDrag(liveNsView);
+        }
+        catch (DllNotFoundException)
+        {
+        }
+        catch (EntryPointNotFoundException)
+        {
+        }
+    }
 
     private static void OnSession(IntPtr context, int phase, double x, double y, int operation)
     {
@@ -139,6 +272,12 @@ internal static class MacNativeFileDrag
             operations |= 16; // NSDragOperationMove
         return operations;
     }
+
+    [DllImport("MacExplorerNativeDrag", EntryPoint = "MacExplorerPrepareBrowserDrag")]
+    private static extern void MacExplorerPrepareBrowserDrag(IntPtr nsView, CanDelayDragCallback callback);
+
+    [DllImport("MacExplorerNativeDrag", EntryPoint = "MacExplorerDetachBrowserDrag")]
+    private static extern void MacExplorerDetachBrowserDrag(IntPtr nsView);
 
     [DllImport("MacExplorerNativeDrag", EntryPoint = "MacExplorerPrepareFileDragPixels")]
     private static extern void MacExplorerPrepareFileDragPixels(

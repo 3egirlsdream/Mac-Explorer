@@ -100,8 +100,8 @@ public sealed class ReviewPluginBoundaryTests : IDisposable
 
         var error = await Assert.ThrowsAsync<NotSupportedException>(() => manager.InstallAsync(package));
         Assert.Equal(Services.Impl.LocalizationText.Get("plugin.nativeOnly"), error.Message);
-        await Assert.ThrowsAsync<NotSupportedException>(() => manager.StartAsync("external", "run", []));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => manager.StartAsync("external", "run", []));
         Assert.Same(conversion, Assert.Single(manager.Plugins));
-        Assert.Single(Directory.EnumerateFileSystemEntries(_root));
+        Assert.Contains(Path.Combine(_root, "external.mexplug"), Directory.EnumerateFileSystemEntries(_root));
     }
 }

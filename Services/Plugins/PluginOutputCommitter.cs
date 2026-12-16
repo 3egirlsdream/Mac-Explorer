@@ -8,11 +8,11 @@ internal static class PluginOutputCommitter
     public static async Task<string[]> CommitAsync(PluginOutput[] outputs, IReadOnlyList<PluginFile> files,
         string workDirectory, CancellationToken token, Action<string>? outputCommitted = null)
     {
-        if (outputs is not { Length: > 0 and <= 100 }) throw new InvalidDataException("插件未返回有效输出文件。");
+        if (outputs is not { Length: > 0 and <= 500 }) throw new InvalidDataException("插件未返回有效输出文件。");
         token.ThrowIfCancellationRequested();
         var sources = files.Select(file => Path.GetFullPath(file.Path)).ToHashSet(StringComparer.Ordinal);
         var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(workDirectory));
-        var validated = new List<(string Path, string Destination)>(outputs.Length);
+        var validated = new List<(string Path, string ParentDirectory, string? Subdirectory, string SuggestedName)>(outputs.Length);
         // Validate the entire batch before exposing any output in a user directory.
         foreach (var output in outputs)
         {
@@ -24,15 +24,37 @@ internal static class PluginOutputCommitter
                 output.SuggestedName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
                 Path.GetFileName(output.SuggestedName) != output.SuggestedName || output.SuggestedName.Contains('\\'))
                 throw new InvalidDataException("插件输出文件或建议名称无效。");
+            string? subdirectory = null;
+            if (!string.IsNullOrEmpty(output.Subdirectory))
+            {
+                if (string.IsNullOrWhiteSpace(output.Subdirectory) || output.Subdirectory is "." or ".." ||
+                    output.Subdirectory.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+                    Path.GetFileName(output.Subdirectory) != output.Subdirectory ||
+                    output.Subdirectory.Contains('/') || output.Subdirectory.Contains('\\'))
+                    throw new InvalidDataException("插件输出子目录名称无效。");
+                subdirectory = output.Subdirectory;
+            }
             for (var current = path; current != root; current = Path.GetDirectoryName(current)!)
                 if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
                     throw new InvalidDataException("插件输出不允许符号链接。");
             var source = ResolveSource(output, files, sources);
-            validated.Add((path, Path.Combine(Path.GetDirectoryName(source)!, output.SuggestedName)));
+            validated.Add((path, Path.GetDirectoryName(source)!, subdirectory, output.SuggestedName));
         }
+        var allocatedSubdirectories = new Dictionary<(string Parent, string Name), string>();
         var results = new List<string>(validated.Count);
-        foreach (var (path, destination) in validated)
+        foreach (var (path, parentDirectory, subdirectory, suggestedName) in validated)
         {
+            var targetDirectory = parentDirectory;
+            if (subdirectory != null)
+            {
+                var key = (parentDirectory, subdirectory);
+                if (!allocatedSubdirectories.TryGetValue(key, out targetDirectory))
+                {
+                    targetDirectory = AllocateUniqueDirectory(parentDirectory, subdirectory);
+                    allocatedSubdirectories[key] = targetDirectory;
+                }
+            }
+            var destination = Path.Combine(targetDirectory, suggestedName);
             // Each output is atomic, not the whole batch. Keep complete outputs on
             // cancellation/failure, but never force the user to finish the remaining I/O.
             var committed = await CopyOutputAsync(path, destination, token);
@@ -40,6 +62,15 @@ internal static class PluginOutputCommitter
             outputCommitted?.Invoke(committed);
         }
         return results.ToArray();
+    }
+
+    private static string AllocateUniqueDirectory(string parentDirectory, string subdirectory)
+    {
+        var candidate = Path.Combine(parentDirectory, subdirectory);
+        for (var suffix = 2; Directory.Exists(candidate) || File.Exists(candidate); suffix++)
+            candidate = Path.Combine(parentDirectory, $"{subdirectory} {suffix}");
+        Directory.CreateDirectory(candidate);
+        return candidate;
     }
 
     private static string ResolveSource(PluginOutput output, IReadOnlyList<PluginFile> files, HashSet<string> sources)

@@ -71,8 +71,9 @@ internal static class MacWindowChrome
         if (nsView == IntPtr.Zero) return;
         try
         {
-            // Install the delivery subclass before KVO creates its own notifying subclass.
+            // Install custom view subclasses before KVO creates its own notifying subclass.
             MacFileDeliveryStatusItem.PrepareWindow(topLevel, nsView);
+            MacNativeFileDrag.PrepareWindow(topLevel, nsView);
             me_window_chrome_prepare(nsView);
             ApplyDialogBackground(topLevel, nsView);
         }
@@ -98,6 +99,7 @@ internal static class MacWindowChrome
             if (topLevel is Controls.AppWindow window)
             {
                 MacFileDeliveryStatusItem.PrepareWindow(topLevel, nsView);
+                MacNativeFileDrag.PrepareWindow(topLevel, nsView);
                 me_window_chrome_prepare(nsView);
                 // WindowServer adds a dark rim even to borderless windows with a shadow.
                 // AppWindow supplies the themed outline; retain resize and modal behavior.

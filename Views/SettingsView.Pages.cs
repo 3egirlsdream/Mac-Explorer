@@ -20,7 +20,7 @@ public partial class SettingsView
 
     internal static string NormalizePageKey(string key) => key switch
     {
-        "send" or "plugins" or "version-control" => "integrations",
+        "send" or "version-control" => "integrations",
         "locations" => "search",
         _ => key
     };
@@ -117,6 +117,8 @@ public partial class SettingsView
                     ShowSidebarGitWorkspaceToggle.IsChecked = _settingsService.Get("sidebar_show_git_workspace", true);
                     _ = CheckGitAsync();
                     break;
+                case "plugins":
+                    break;
                 case "copilot":
                     LoadCopilotSettings();
                     RefreshCopilotConsent();
@@ -138,7 +140,7 @@ public partial class SettingsView
         catch { _initializedPages.Remove(page.PageKey); throw; }
         finally { _initializing = initializing; }
 
-        if (page.PageKey is "integrations" or "openwith")
+        if (page.PageKey is "plugins" or "openwith")
             Dispatcher.UIThread.Post(() => _ = LoadPageDataAsync(page.PageKey), DispatcherPriority.Background);
     }
 
@@ -149,7 +151,7 @@ public partial class SettingsView
         {
             switch (key)
             {
-                case "integrations":
+                case "plugins":
                     await InitializePluginsAsync();
                     break;
                 case "openwith":

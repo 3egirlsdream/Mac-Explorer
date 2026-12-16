@@ -51,11 +51,18 @@ public sealed class WebpFileConversionTests : IDisposable
     public void ImageCommandsAndServiceAgreeOnSupportedSources(string name)
     {
         var path = Path.Combine(_root, name);
-        Assert.Equal(new[] { FileConversionFormat.Png, FileConversionFormat.Jpg },
-            new FileConversionService().GetAvailableFormats(path));
-        Assert.Equal(new[] { "to-png", "to-jpg" }, SourceManifest().Commands
+        var available = new FileConversionService().GetAvailableFormats(path);
+        Assert.Contains(FileConversionFormat.Png, available);
+        Assert.Contains(FileConversionFormat.Jpg, available);
+        Assert.Contains(FileConversionFormat.Webp, available);
+        Assert.Contains(FileConversionFormat.ImagesToPdf, available);
+        var matchedIds = SourceManifest().Commands
             .Where(command => command.Match.Matches([new PluginFile(path)]))
-            .Select(command => command.Id));
+            .Select(command => command.Id).ToArray();
+        Assert.Contains("to-png", matchedIds);
+        Assert.Contains("to-jpg", matchedIds);
+        Assert.Contains("images-to-pdf", matchedIds);
+        Assert.Contains("configure", matchedIds);
     }
 
     [Fact]
@@ -75,11 +82,12 @@ public sealed class WebpFileConversionTests : IDisposable
             [new PluginFile(directory, IsDirectory: true)],
             [new PluginFile("sftp://server/image.webp", "sftp")],
             [new PluginFile(path, "sftp")],
-            [new PluginFile("relative.webp")],
-            [new PluginFile(path), new PluginFile(Path.Combine(_root, "other.webp"))]
+            [new PluginFile("relative.webp")]
         ];
         foreach (var files in selections)
             Assert.DoesNotContain(SourceManifest().Commands, command => command.Match.Matches(files));
+        // Batch image conversion is now enabled for multiple local images.
+        Assert.Contains(SourceManifest().Commands, command => command.Id == "to-png" && command.Match.Matches([new PluginFile(path), new PluginFile(Path.Combine(_root, "other.webp"))]));
     }
 
     [Fact(Explicit = true)]
@@ -89,9 +97,12 @@ public sealed class WebpFileConversionTests : IDisposable
         using var env = new PluginTestEnvironment();
         var manifest = Assert.Single(env.Manager.Plugins).Manifest;
         Assert.Equal(SourceManifest().Version, manifest.Version);
-        Assert.Equal(new[] { "to-png", "to-jpg" }, manifest.Commands
+        var matched = manifest.Commands
             .Where(command => command.Match.Matches([new PluginFile(Path.Combine(_root, "image.WEBP"))]))
-            .Select(command => command.Id));
+            .Select(command => command.Id).ToArray();
+        Assert.Contains("to-png", matched);
+        Assert.Contains("to-jpg", matched);
+        Assert.Contains("configure", matched);
     }
 
     [Theory(Explicit = true)]

@@ -291,7 +291,7 @@ try {
   }
   const request = await browser.newContext({ javaScriptEnabled: false });
   const sitemap = await request.request.get(new URL("sitemap.xml", base).href);
-  const publicRoutes = ["privacy/", "developers/", "developers/sdk.html"];
+  const publicRoutes = ["privacy/", "developers/", "developers/console.html", "developers/docs.html", "developers/sdk.html"];
   const guideRoutes = guideSlugs.flatMap((slug) =>
     languageRoutes.map(([lang, prefix]) => [lang, `${prefix}guides/${slug}/`, slug]),
   );

@@ -1,5 +1,7 @@
 #import <AppKit/AppKit.h>
 #import <Foundation/Foundation.h>
+#import <objc/runtime.h>
+#include <cmath>
 
 extern "C" __attribute__((visibility("default")))
 int MacExplorerCurrentLeftMouseClickCount()
@@ -13,6 +15,161 @@ void MacExplorerDeliveryDragStarted();
 void MacExplorerDeliveryDragEnded();
 
 typedef void (*MacExplorerDragCallback)(void*, int, double, double, int);
+typedef int (*MacExplorerCanDelayDragCallback)(void*, double, double);
+
+static char MEBrowserDragStateKey;
+static const CGFloat MEBrowserDragThreshold = 5.0;
+
+@interface MEBrowserDragState : NSObject
+@property(nonatomic) MacExplorerCanDelayDragCallback canDelayCallback;
+@property(nonatomic) BOOL delayedOrderingArmed;
+@property(nonatomic) BOOL orderingPrevented;
+@property(nonatomic) NSInteger delayedEventNumber;
+@property(nonatomic) NSPoint delayedDownLocation;
+@end
+
+@implementation MEBrowserDragState
+@end
+
+static void MacExplorerBrowserPrepareDrag(NSView* view)
+{
+    MEBrowserDragState* state = objc_getAssociatedObject(view, &MEBrowserDragStateKey);
+    if (state == nil || !state.delayedOrderingArmed)
+        return;
+
+    if (!state.orderingPrevented)
+    {
+        state.orderingPrevented = YES;
+        [NSApp preventWindowOrdering];
+    }
+    state.delayedOrderingArmed = NO;
+}
+
+extern "C" __attribute__((visibility("default")))
+void MacExplorerPrepareBrowserDrag(void* nsViewHandle, MacExplorerCanDelayDragCallback canDelayCallback)
+{
+    if (nsViewHandle == NULL || !NSThread.isMainThread)
+        return;
+
+    NSView* view = (__bridge NSView*)nsViewHandle;
+    MEBrowserDragState* existing = objc_getAssociatedObject(view, &MEBrowserDragStateKey);
+    if (existing != nil)
+    {
+        existing.canDelayCallback = canDelayCallback;
+        return;
+    }
+
+    // Install before KVO creates its dynamic notifying subclass on the view.
+    if (view.observationInfo != NULL)
+        return;
+
+    static Class browserDragViewClass = Nil;
+    static IMP forwardMouseDown = NULL;
+    static IMP forwardMouseDragged = NULL;
+    static IMP forwardMouseUp = NULL;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        Class baseClass = object_getClass(view);
+        browserDragViewClass = objc_allocateClassPair(baseClass, "MacExplorerBrowserDragView", 0);
+
+        Method delayMethod = class_getInstanceMethod(NSView.class, @selector(shouldDelayWindowOrderingForEvent:));
+        class_addMethod(browserDragViewClass, @selector(shouldDelayWindowOrderingForEvent:),
+            imp_implementationWithBlock(^BOOL(NSView* self, NSEvent* event) {
+                MEBrowserDragState* state = objc_getAssociatedObject(self, &MEBrowserDragStateKey);
+                if (state == nil)
+                    return NO;
+
+                state.delayedOrderingArmed = NO;
+                state.orderingPrevented = NO;
+
+                if (state.canDelayCallback == NULL || event == nil
+                    || event.type != NSEventTypeLeftMouseDown
+                    || event.clickCount > 1)
+                    return NO;
+
+                if (NSApp.isActive && self.window.isKeyWindow)
+                    return NO;
+
+                NSPoint viewPoint = [self convertPoint:event.locationInWindow fromView:nil];
+                if (state.canDelayCallback((__bridge void*)self, viewPoint.x, viewPoint.y) == 0)
+                    return NO;
+
+                state.delayedOrderingArmed = YES;
+                state.delayedEventNumber = event.eventNumber;
+                state.delayedDownLocation = viewPoint;
+                return YES;
+            }), method_getTypeEncoding(delayMethod));
+
+        Method downMethod = class_getInstanceMethod(baseClass, @selector(mouseDown:));
+        forwardMouseDown = method_getImplementation(downMethod);
+        class_addMethod(browserDragViewClass, @selector(mouseDown:),
+            imp_implementationWithBlock(^(NSView* self, NSEvent* event) {
+                MEBrowserDragState* state = objc_getAssociatedObject(self, &MEBrowserDragStateKey);
+                if (state != nil && state.delayedOrderingArmed
+                    && (event == nil || event.eventNumber != state.delayedEventNumber))
+                {
+                    state.delayedOrderingArmed = NO;
+                    state.orderingPrevented = NO;
+                }
+                ((void (*)(id, SEL, NSEvent*))forwardMouseDown)(self, @selector(mouseDown:), event);
+            }), method_getTypeEncoding(downMethod));
+
+        Method draggedMethod = class_getInstanceMethod(baseClass, @selector(mouseDragged:));
+        forwardMouseDragged = method_getImplementation(draggedMethod);
+        class_addMethod(browserDragViewClass, @selector(mouseDragged:),
+            imp_implementationWithBlock(^(NSView* self, NSEvent* event) {
+                MEBrowserDragState* state = objc_getAssociatedObject(self, &MEBrowserDragStateKey);
+                if (state != nil && state.delayedOrderingArmed && !state.orderingPrevented && event != nil)
+                {
+                    NSPoint current = [self convertPoint:event.locationInWindow fromView:nil];
+                    CGFloat dx = fabs(current.x - state.delayedDownLocation.x);
+                    CGFloat dy = fabs(current.y - state.delayedDownLocation.y);
+                    if (dx >= MEBrowserDragThreshold || dy >= MEBrowserDragThreshold)
+                    {
+                        state.orderingPrevented = YES;
+                        [NSApp preventWindowOrdering];
+                    }
+                }
+                ((void (*)(id, SEL, NSEvent*))forwardMouseDragged)(self, @selector(mouseDragged:), event);
+            }), method_getTypeEncoding(draggedMethod));
+
+        Method upMethod = class_getInstanceMethod(baseClass, @selector(mouseUp:));
+        forwardMouseUp = method_getImplementation(upMethod);
+        class_addMethod(browserDragViewClass, @selector(mouseUp:),
+            imp_implementationWithBlock(^(NSView* self, NSEvent* event) {
+                MEBrowserDragState* state = objc_getAssociatedObject(self, &MEBrowserDragStateKey);
+                if (state != nil)
+                {
+                    state.delayedOrderingArmed = NO;
+                    state.orderingPrevented = NO;
+                }
+                ((void (*)(id, SEL, NSEvent*))forwardMouseUp)(self, @selector(mouseUp:), event);
+            }), method_getTypeEncoding(upMethod));
+
+        objc_registerClassPair(browserDragViewClass);
+    });
+
+    MEBrowserDragState* state = [MEBrowserDragState new];
+    state.canDelayCallback = canDelayCallback;
+    object_setClass(view, browserDragViewClass);
+    objc_setAssociatedObject(view, &MEBrowserDragStateKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+extern "C" __attribute__((visibility("default")))
+void MacExplorerDetachBrowserDrag(void* nsViewHandle)
+{
+    if (nsViewHandle == NULL || !NSThread.isMainThread)
+        return;
+
+    NSView* view = (__bridge NSView*)nsViewHandle;
+    MEBrowserDragState* state = objc_getAssociatedObject(view, &MEBrowserDragStateKey);
+    if (state != nil)
+    {
+        state.canDelayCallback = NULL;
+        state.delayedOrderingArmed = NO;
+        state.orderingPrevented = NO;
+    }
+}
 
 @interface MacExplorerDragSource : NSObject <NSDraggingSource>
 @property(nonatomic) NSDragOperation operationMask;
@@ -203,6 +360,7 @@ int MacExplorerBeginFileDragPixels(
         [MacExplorerActiveDragSources() addObject:source];
 
         MacExplorerDeliveryPrepareDrag(view);
+        MacExplorerBrowserPrepareDrag(view);
         [view beginDraggingSessionWithItems:draggingItems event:event source:source];
         return 1;
     }

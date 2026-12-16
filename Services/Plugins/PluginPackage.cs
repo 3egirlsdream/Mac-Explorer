@@ -7,6 +7,7 @@ namespace MacExplorer.Services.Plugins;
 internal static class PluginPackage
 {
     private static readonly Regex Identifier = new("^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$", RegexOptions.CultureInvariant);
+
     public static PluginManifest ReadManifest(string directory)
     {
         using var stream = File.OpenRead(Path.Combine(directory, "plugin.json"));
@@ -16,10 +17,33 @@ internal static class PluginPackage
         if (manifest.Id == null || !Identifier.IsMatch(manifest.Id) || string.IsNullOrWhiteSpace(manifest.Name) || manifest.Name.Length > 100 ||
             !Version.TryParse(manifest.Version, out _) || !Identifier.IsMatch(manifest.Version))
             throw new InvalidDataException("插件标识、名称或版本无效。");
-        if (manifest.ApiVersion < 1 || manifest.ApiVersion > PluginProtocol.ApiVersion) throw new InvalidDataException("插件 API 版本与当前应用不兼容。");
+        if (manifest.ApiVersion < 1 || manifest.ApiVersion > PluginProtocol.ApiVersion)
+            throw new InvalidDataException("插件 API 版本与当前应用不兼容。");
         if (manifest.TrialDays is < 0 or > 3650 || (!manifest.Paid && manifest.TrialDays != 0) ||
             (manifest.ApiVersion == 1 && (manifest.Paid || manifest.HasUserInterface)))
-            throw new InvalidDataException("授权或窗口能力需要 API v2，试用天数必须在 0–3650 之间。");
+            throw new InvalidDataException("授权或窗口能力需要 API v2 及以上，试用天数必须在 0–3650 之间。");
+        if (manifest.Summary is { Length: > 240 })
+            throw new InvalidDataException("插件简介不能超过 240 字。");
+        if (manifest.Tags is { Length: > 6 } || (manifest.Tags != null && manifest.Tags.Any(t => string.IsNullOrWhiteSpace(t) || t.Length > 24)))
+            throw new InvalidDataException("插件标签最多 6 项，每项不超过 24 字。");
+        if (manifest.Changelog is { Length: > 4000 })
+            throw new InvalidDataException("插件更新日志不能超过 4000 字。");
+        ValidateOptionalHttpsUrl(manifest.Homepage, "项目主页必须为有效的 HTTPS 链接。");
+        ValidateOptionalHttpsUrl(manifest.Repository, "源码仓库必须为有效的 HTTPS 链接。");
+        ValidateOptionalIconFile(directory, manifest.IconFile);
+        if (manifest.ApiVersion == 3)
+        {
+            if (!string.Equals(manifest.Runtime, "wasm-wasip1", StringComparison.Ordinal))
+                throw new InvalidDataException("API v3 插件必须声明 runtime 为 wasm-wasip1。");
+            if (!string.Equals(manifest.Architecture, "wasm32", StringComparison.Ordinal))
+                throw new InvalidDataException("API v3 插件必须声明 architecture 为 wasm32。");
+            if (string.IsNullOrWhiteSpace(manifest.Entry) || !manifest.Entry.EndsWith(".wasm", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("API v3 插件入口必须为 .wasm 文件。");
+            if (manifest.Permissions != null && manifest.Permissions.Any(p => !PluginPermissions.All.Contains(p)))
+                throw new InvalidDataException("插件清单包含未识别的权限声明。");
+            if (manifest.Limits is { } limits && (limits.MaxMemoryMb is < 16 or > 512 || limits.MaxDataMb is < 1 or > 2048))
+                throw new InvalidDataException("插件资源配额超出允许范围。");
+        }
         if (manifest.Commands is not { Length: > 0 and <= 100 } || manifest.Commands.Any(c => c == null) ||
             manifest.Commands.Select(c => c.Id).Distinct(StringComparer.Ordinal).Count() != manifest.Commands.Length)
             throw new InvalidDataException("插件命令为空或存在重复标识。");
@@ -27,10 +51,87 @@ internal static class PluginPackage
         {
             if (command.Id == null || !Identifier.IsMatch(command.Id) || string.IsNullOrWhiteSpace(command.Title) || command.Match == null ||
                 command.Match.MinSelection < 1 || command.Match.MaxSelection < command.Match.MinSelection || command.Match.MaxSelection > 1000 ||
-                command.Match.Extensions == null || command.Match.FileNames == null)
+                command.Match.Extensions == null || command.Match.FileNames == null ||
+                command.Match.Target is not ("files" or "directories" or "any" or ""))
                 throw new InvalidDataException("插件命令声明无效。");
         }
         return manifest;
+    }
+
+    private const int MaxIconBytes = 50 * 1024;
+
+    public static string? TryResolveIconPath(string directory, string? iconFile)
+    {
+        if (string.IsNullOrWhiteSpace(directory) || string.IsNullOrWhiteSpace(iconFile)) return null;
+        try
+        {
+            var path = ContainedPath(directory, iconFile.Trim());
+            var info = new FileInfo(path);
+            if (!info.Exists || info.Length <= 0 || info.Length >= MaxIconBytes) return null;
+            return path;
+        }
+        catch { return null; }
+    }
+
+    private static void ValidateOptionalIconFile(string directory, string? iconFile)
+    {
+        if (string.IsNullOrWhiteSpace(iconFile)) return;
+        var rel = iconFile.Trim();
+        if (rel.Length > 128 || rel.StartsWith('/') || rel.Contains('\\') || rel.Contains(':') ||
+            rel.Split('/').Any(seg => seg is "" or "." or ".."))
+            throw new InvalidDataException("插件自定义图标路径无效。");
+        var ext = Path.GetExtension(rel).ToLowerInvariant();
+        if (ext is not (".png" or ".webp" or ".jpg" or ".jpeg"))
+            throw new InvalidDataException("插件自定义图标仅支持 PNG、WebP 或 JPEG 格式。");
+        var full = ContainedPath(directory, rel);
+        var info = new FileInfo(full);
+        if (!info.Exists)
+            throw new InvalidDataException("插件清单声明的图标文件不存在。");
+        if (info.Length <= 0 || info.Length >= MaxIconBytes)
+            throw new InvalidDataException("插件图标文件必须小于 50 KB。");
+        Span<byte> header = stackalloc byte[12];
+        using var stream = File.OpenRead(full);
+        var read = stream.Read(header);
+        if (ext == ".png")
+        {
+            if (read < 8 || header[0] != 0x89 || header[1] != 0x50 || header[2] != 0x4E || header[3] != 0x47 ||
+                header[4] != 0x0D || header[5] != 0x0A || header[6] != 0x1A || header[7] != 0x0A)
+                throw new InvalidDataException("插件图标不是有效的 PNG 图片。");
+        }
+        else if (ext == ".webp")
+        {
+            if (read < 12 || header[0] != 0x52 || header[1] != 0x49 || header[2] != 0x46 || header[3] != 0x46 ||
+                header[8] != 0x57 || header[9] != 0x45 || header[10] != 0x42 || header[11] != 0x50)
+                throw new InvalidDataException("插件图标不是有效的 WebP 图片。");
+        }
+        else if (read < 3 || header[0] != 0xFF || header[1] != 0xD8 || header[2] != 0xFF)
+        {
+            throw new InvalidDataException("插件图标不是有效的 JPEG 图片。");
+        }
+    }
+
+    private static void ValidateOptionalHttpsUrl(string? url, string error)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return;
+        if (url.Length > 512 || !Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri) || uri.Scheme != "https")
+            throw new InvalidDataException(error);
+    }
+
+    public static void ValidateWasmBinary(string path)
+    {
+        Span<byte> header = stackalloc byte[8];
+        using var stream = File.OpenRead(path);
+        if (stream.Read(header) < 8 || header[0] != 0x00 || header[1] != 0x61 || header[2] != 0x73 || header[3] != 0x6D)
+            throw new InvalidDataException("入口文件不是有效的 WebAssembly 模块。");
+    }
+
+    public static bool IsMachOBinary(string path)
+    {
+        Span<byte> header = stackalloc byte[4];
+        using var stream = File.OpenRead(path);
+        if (stream.Read(header) < 4) return false;
+        uint magic = BitConverter.ToUInt32(header);
+        return magic is 0xFEEDFACE or 0xCEFAEDFE or 0xFEEDFACF or 0xCFFAEDFE or 0xCAFEBABE or 0xBEBAFECA;
     }
 
     public static string ContainedPath(string directory, string relative)
@@ -42,5 +143,4 @@ internal static class PluginPackage
         if (!path.StartsWith(root, StringComparison.Ordinal)) throw new InvalidDataException("插件路径超出允许目录。");
         return path;
     }
-
 }

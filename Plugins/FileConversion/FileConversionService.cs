@@ -1,8 +1,6 @@
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Globalization;
-using System.ComponentModel;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml;
@@ -18,22 +16,103 @@ public sealed class FileConversionService
     private readonly TimeSpan _timeout;
     private readonly Action<ProcessStartInfo>? _configureHelper;
 
-    public FileConversionService() : this(Path.Combine(AppContext.BaseDirectory, "MacExplorer.FileConversion"), TimeSpan.FromMinutes(2)) { }
+    public FileConversionService() : this(Path.Combine(AppContext.BaseDirectory, "MacExplorer.FileConversion"), TimeSpan.FromMinutes(3)) { }
     public FileConversionService(Action<ProcessStartInfo>? configureHelper) : this() { _configureHelper = configureHelper; }
     internal FileConversionService(string helperPath, TimeSpan timeout) { _helperPath = helperPath; _timeout = timeout; }
+
+    public ConversionCategory? GetCategory(string path)
+    {
+        if (!Path.IsPathFullyQualified(path) || Directory.Exists(path)) return null;
+        var ext = Path.GetExtension(path).ToLowerInvariant();
+        if (ImageConversionEngine.IsImageExtension(ext)) return ConversionCategory.Image;
+        if (ext == ".pdf") return ConversionCategory.Pdf;
+        if (MediaConversionEngine.IsVideoExtension(ext)) return ConversionCategory.Video;
+        if (MediaConversionEngine.IsAudioExtension(ext)) return ConversionCategory.Audio;
+        if (SpreadsheetConversionEngine.IsSpreadsheetExtension(ext)) return ConversionCategory.Spreadsheet;
+        if (StructuredTextConversionEngine.IsStructuredDataExtension(ext)) return ConversionCategory.StructuredText;
+        if (ext is ".doc" or ".docx" || DocumentConversionEngine.IsRichDocumentExtension(ext)) return ConversionCategory.Document;
+        if (TextFileTypes.IsText(path)) return ConversionCategory.Text;
+        return null;
+    }
 
     public IReadOnlyList<FileConversionFormat> GetAvailableFormats(string path)
     {
         if (!Path.IsPathFullyQualified(path) || Directory.Exists(path)) return [];
-        return Path.GetExtension(path).ToLowerInvariant() switch
+        var ext = Path.GetExtension(path).ToLowerInvariant();
+        if (ImageConversionEngine.IsImageExtension(ext))
         {
-            ".doc" or ".docx" => [FileConversionFormat.Pdf],
-            ".svg" or ".ico" or ".icns" or ".webp" => [FileConversionFormat.Png, FileConversionFormat.Jpg],
-            ".md" or ".markdown" => [FileConversionFormat.Docx, FileConversionFormat.Pdf],
-            _ when TextFileTypes.IsText(path) => [FileConversionFormat.Docx, FileConversionFormat.Pdf],
-            _ => []
-        };
+            return [
+                FileConversionFormat.Png, FileConversionFormat.Jpg, FileConversionFormat.Webp,
+                FileConversionFormat.Heic, FileConversionFormat.Tiff, FileConversionFormat.Ico,
+                FileConversionFormat.Icns, FileConversionFormat.ImagesToPdf
+            ];
+        }
+        if (ext == ".pdf")
+        {
+            return [
+                FileConversionFormat.PdfToPng, FileConversionFormat.PdfToJpg,
+                FileConversionFormat.PdfToTxt, FileConversionFormat.PdfToMarkdown,
+                FileConversionFormat.PdfCompress, FileConversionFormat.PdfMerge
+            ];
+        }
+        if (MediaConversionEngine.IsVideoExtension(ext))
+        {
+            return [
+                FileConversionFormat.Mp4, FileConversionFormat.M4a, FileConversionFormat.Wav,
+                FileConversionFormat.Gif, FileConversionFormat.VideoFramePng
+            ];
+        }
+        if (MediaConversionEngine.IsAudioExtension(ext))
+            return [FileConversionFormat.M4a, FileConversionFormat.Wav];
+        if (ext == ".xlsx")
+            return [FileConversionFormat.Csv, FileConversionFormat.Tsv, FileConversionFormat.Json];
+        if (ext is ".csv" or ".tsv")
+            return [FileConversionFormat.Xlsx, FileConversionFormat.Json, FileConversionFormat.Csv, FileConversionFormat.Tsv, FileConversionFormat.Docx, FileConversionFormat.Pdf, FileConversionFormat.Utf8];
+        if (ext == ".json")
+            return [FileConversionFormat.Yaml, FileConversionFormat.Xml, FileConversionFormat.Docx, FileConversionFormat.Pdf, FileConversionFormat.Utf8];
+        if (ext is ".yaml" or ".yml")
+            return [FileConversionFormat.Json, FileConversionFormat.Xml, FileConversionFormat.Docx, FileConversionFormat.Pdf, FileConversionFormat.Utf8];
+        if (ext == ".xml")
+            return [FileConversionFormat.Json, FileConversionFormat.Yaml, FileConversionFormat.Docx, FileConversionFormat.Pdf, FileConversionFormat.Utf8];
+        if (ext == ".docx")
+            return [FileConversionFormat.Pdf, FileConversionFormat.Markdown, FileConversionFormat.Txt];
+        if (ext == ".doc")
+            return [FileConversionFormat.Pdf, FileConversionFormat.Docx, FileConversionFormat.Txt];
+        if (DocumentConversionEngine.IsRichDocumentExtension(ext))
+            return [FileConversionFormat.Pdf, FileConversionFormat.Docx, FileConversionFormat.Txt];
+        if (ext is ".md" or ".markdown")
+            return [FileConversionFormat.Docx, FileConversionFormat.Pdf, FileConversionFormat.Html, FileConversionFormat.Utf8];
+        if (TextFileTypes.IsText(path))
+            return [FileConversionFormat.Docx, FileConversionFormat.Pdf, FileConversionFormat.Utf8];
+        return [];
     }
+
+    public static string OutputExtension(FileConversionFormat format) => format switch
+    {
+        FileConversionFormat.Docx => "docx",
+        FileConversionFormat.Pdf or FileConversionFormat.ImagesToPdf or FileConversionFormat.PdfMerge or FileConversionFormat.PdfCompress => "pdf",
+        FileConversionFormat.Png or FileConversionFormat.PdfToPng or FileConversionFormat.VideoFramePng => "png",
+        FileConversionFormat.Jpg or FileConversionFormat.PdfToJpg => "jpg",
+        FileConversionFormat.Webp => "webp",
+        FileConversionFormat.Heic => "heic",
+        FileConversionFormat.Tiff => "tiff",
+        FileConversionFormat.Ico => "ico",
+        FileConversionFormat.Icns => "icns",
+        FileConversionFormat.Html => "html",
+        FileConversionFormat.Markdown or FileConversionFormat.PdfToMarkdown => "md",
+        FileConversionFormat.Txt or FileConversionFormat.PdfToTxt or FileConversionFormat.Utf8 => "txt",
+        FileConversionFormat.Xlsx => "xlsx",
+        FileConversionFormat.Csv => "csv",
+        FileConversionFormat.Tsv => "tsv",
+        FileConversionFormat.Json => "json",
+        FileConversionFormat.Yaml => "yaml",
+        FileConversionFormat.Xml => "xml",
+        FileConversionFormat.Mp4 => "mp4",
+        FileConversionFormat.M4a => "m4a",
+        FileConversionFormat.Wav => "wav",
+        FileConversionFormat.Gif => "gif",
+        _ => format.ToString().ToLowerInvariant()
+    };
 
     public async Task<ConversionImageSize> GetImageSizeAsync(string path, CancellationToken cancellationToken = default)
     {
@@ -46,34 +125,71 @@ public sealed class FileConversionService
         return new(width, height);
     }
 
-    public async Task<FileConversionResult> ConvertAsync(FileConversionRequest request, string outputDirectory, CancellationToken cancellationToken = default)
+    public Task<FileConversionResult> ConvertAsync(FileConversionRequest request, string outputDirectory, CancellationToken cancellationToken = default)
+        => ConvertAsync(request, outputDirectory, null, cancellationToken);
+
+    public async Task<FileConversionResult> ConvertAsync(
+        FileConversionRequest request,
+        string outputDirectory,
+        Action<double>? onProgress,
+        CancellationToken cancellationToken = default)
     {
         if (!GetAvailableFormats(request.SourcePath).Contains(request.Format))
             throw new InvalidOperationException(ConversionLocalization.Get("此文件不支持所选转换格式。"));
-        if (!File.Exists(request.SourcePath)) throw new FileNotFoundException(ConversionLocalization.Get("源文件不存在。"), request.SourcePath);
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(_timeout);
-        var token = timeout.Token;
+        if (!File.Exists(request.SourcePath))
+            throw new FileNotFoundException(ConversionLocalization.Get("源文件不存在。"), request.SourcePath);
+
         var work = Path.Combine(outputDirectory, ".conversion-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(work);
         try
         {
-            var extension = request.Format.ToString().ToLowerInvariant();
-            var temporaryOutput = Path.Combine(work, "result." + extension);
+            var extension = OutputExtension(request.Format);
             var sourceExtension = Path.GetExtension(request.SourcePath).ToLowerInvariant();
             var warnings = new List<string>();
-            if (request.Format is FileConversionFormat.Png or FileConversionFormat.Jpg)
+
+            if (PdfConversionEngine.IsPdfTargetFormat(request.Format))
+                return await PdfConversionEngine.ConvertAsync(this, request, outputDirectory, work, warnings, onProgress, cancellationToken);
+
+            if (SpreadsheetConversionEngine.IsSpreadsheetExtension(sourceExtension) &&
+                request.Format is FileConversionFormat.Xlsx or FileConversionFormat.Csv or FileConversionFormat.Tsv or FileConversionFormat.Json)
+                return await SpreadsheetConversionEngine.ConvertAsync(this, request, outputDirectory, work, warnings, cancellationToken);
+
+            var temporaryOutput = Path.Combine(work, "result." + extension);
+
+            if (ImageConversionEngine.IsImageTargetFormat(request.Format))
             {
-                var size = request.ImageSize ?? await GetImageSizeAsync(request.SourcePath, token);
-                size.Validate();
-                if (sourceExtension == ".svg")
-                    await Task.Run(() => RenderSvg(request.SourcePath, temporaryOutput, size, request.Format == FileConversionFormat.Jpg), token);
-                else
-                {
-                    var helperOutput = await RunHelperAsync(["image", request.SourcePath, temporaryOutput, size.Width.ToString(CultureInfo.InvariantCulture), size.Height.ToString(CultureInfo.InvariantCulture)], token);
-                    if (sourceExtension == ".webp" && helperOutput.Trim() == "webp-first-frame")
-                        warnings.Add(ConversionLocalization.Get("WebP 动画仅导出第一帧，本次转换不保留动画。"));
-                }
+                await ImageConversionEngine.ConvertAsync(this, request, work, temporaryOutput, warnings, cancellationToken);
+            }
+            else if (MediaConversionEngine.IsMediaTargetFormat(request.Format))
+            {
+                await MediaConversionEngine.ConvertAsync(this, request, temporaryOutput, warnings, onProgress, cancellationToken);
+            }
+            else if (request.Format == FileConversionFormat.Utf8)
+            {
+                await StructuredTextConversionEngine.ConvertToUtf8Async(
+                    this, request.SourcePath, temporaryOutput, work, request.Options?.NormalizeLineEndings ?? true, cancellationToken);
+            }
+            else if (StructuredTextConversionEngine.IsStructuredDataExtension(sourceExtension) &&
+                     request.Format is FileConversionFormat.Json or FileConversionFormat.Yaml or FileConversionFormat.Xml)
+            {
+                await StructuredTextConversionEngine.ConvertStructuredDataAsync(
+                    this, request.SourcePath, request.Format, temporaryOutput, work, cancellationToken);
+            }
+            else if (sourceExtension == ".docx" && request.Format is FileConversionFormat.Markdown or FileConversionFormat.Txt)
+            {
+                await DocumentConversionEngine.ConvertDocxToTextOrMarkdownAsync(
+                    request.SourcePath, temporaryOutput, request.Format == FileConversionFormat.Markdown, cancellationToken);
+            }
+            else if (sourceExtension is ".md" or ".markdown" && request.Format == FileConversionFormat.Html)
+            {
+                await DocumentConversionEngine.ConvertMarkdownToStandaloneHtmlAsync(
+                    request.SourcePath, work, temporaryOutput, warnings, cancellationToken);
+            }
+            else if (DocumentConversionEngine.IsRichDocumentExtension(sourceExtension) ||
+                     (sourceExtension == ".doc" && request.Format is FileConversionFormat.Docx or FileConversionFormat.Txt))
+            {
+                await DocumentConversionEngine.ConvertRichDocumentAsync(
+                    this, request.SourcePath, request.Format, temporaryOutput, cancellationToken);
             }
             else if (sourceExtension is ".doc" or ".docx")
             {
@@ -83,11 +199,11 @@ public sealed class FileConversionService
                 {
                     input = Path.Combine(work, "input.docx");
                     File.Copy(request.SourcePath, input);
-                    try { attachments = await Task.Run(() => WordPdfPreparation.Prepare(input, work, warnings, token), token); }
+                    try { attachments = await Task.Run(() => WordPdfPreparation.Prepare(input, work, warnings, cancellationToken), cancellationToken); }
                     catch (Exception ex) when (ex is InvalidDataException or FileFormatException or DocumentFormat.OpenXml.Packaging.OpenXmlPackageException)
                     { throw new IOException(ConversionLocalization.Get("Word 文件损坏、已加密或格式无效。"), ex); }
                 }
-                await RunHelperAsync(attachments == null ? ["word-pdf", input, temporaryOutput] : ["word-pdf", input, temporaryOutput, attachments], token);
+                await RunHelperAsync(attachments == null ? ["word-pdf", input, temporaryOutput] : ["word-pdf", input, temporaryOutput, attachments], cancellationToken);
                 warnings.Add(ConversionLocalization.Get("已按基础文档转换；复杂分页、浮动对象和页眉页脚可能与 Word 不同。"));
             }
             else
@@ -96,29 +212,33 @@ public sealed class FileConversionService
                 {
                     var text = ReadText(request.SourcePath);
                     if (sourceExtension is not (".md" or ".markdown")) text = WrapLiteralText(text);
-                    var document = new MarkdownConversionDocument(text, request.SourcePath, work, warnings, token);
+                    var document = new MarkdownConversionDocument(text, request.SourcePath, work, warnings, cancellationToken);
                     if (request.Format == FileConversionFormat.Docx) document.WriteDocx(temporaryOutput);
                     else
                     {
                         var html = Path.Combine(work, "document.html");
-                        await File.WriteAllTextAsync(html, document.ToHtml(), token);
-                        await RunHelperAsync(["html-pdf", html, temporaryOutput], token);
+                        await File.WriteAllTextAsync(html, document.ToHtml(), cancellationToken);
+                        await RunHelperAsync(["html-pdf", html, temporaryOutput], cancellationToken);
                     }
-                }, token);
+                }, cancellationToken);
             }
-            token.ThrowIfCancellationRequested();
+
+            cancellationToken.ThrowIfCancellationRequested();
             if (!File.Exists(temporaryOutput) || new FileInfo(temporaryOutput).Length == 0)
                 throw new IOException(ConversionLocalization.Get("转换未生成有效文件。"));
             Directory.CreateDirectory(outputDirectory);
             var output = Path.Combine(outputDirectory, "result." + extension);
-            File.Move(temporaryOutput, output, false);
+            File.Move(temporaryOutput, output, true);
             return new(output, warnings.Distinct().ToArray());
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             throw new TimeoutException(ConversionLocalization.Get("转换超时，请尝试更小或更简单的文件。"));
         }
-        finally { Directory.Delete(work, true); }
+        finally
+        {
+            if (Directory.Exists(work)) Directory.Delete(work, true);
+        }
     }
 
     internal static void NormalizeDocxRelationships(string path)
@@ -177,7 +297,13 @@ public sealed class FileConversionService
         return fence + "\n" + text.Replace("\r\n", "\n").Replace('\r', '\n') + "\n" + fence;
     }
 
-    internal async Task<string> RunHelperAsync(IReadOnlyList<string> arguments, CancellationToken cancellationToken)
+    internal Task<string> RunHelperAsync(IReadOnlyList<string> arguments, CancellationToken cancellationToken)
+        => RunHelperAsync(arguments, cancellationToken, null);
+
+    internal async Task<string> RunHelperAsync(
+        IReadOnlyList<string> arguments,
+        CancellationToken cancellationToken,
+        Action<double>? onProgress)
     {
         if (!File.Exists(_helperPath)) throw new FileNotFoundException(ConversionLocalization.Get("缺少内置转换组件，请重新安装应用。"), _helperPath);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -188,20 +314,50 @@ public sealed class FileConversionService
         info.Environment["MACEXPLORER_CONVERSION_LANGUAGE"] = CultureInfo.CurrentUICulture.Name;
         using var process = Process.Start(info) ?? throw new IOException(ConversionLocalization.Get("无法启动转换组件。"));
         using var trackedProcess = MacExplorer.PluginSdk.PluginChildProcesses.Track(process);
-        var stdout = process.StandardOutput.ReadToEndAsync();
-        var stderr = process.StandardError.ReadToEndAsync();
-        try { await process.WaitForExitAsync(timeout.Token); }
+        var stdoutTask = process.StandardOutput.ReadToEndAsync();
+        var errors = new StringBuilder();
+        var stderrTask = Task.Run(async () =>
+        {
+            while (await process.StandardError.ReadLineAsync(timeout.Token).ConfigureAwait(false) is { } line)
+            {
+                if (line.StartsWith("PROGRESS ", StringComparison.Ordinal))
+                {
+                    var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                    if (parts.Length == 3 && double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var done) &&
+                        double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var total) && total > 0)
+                    {
+                        timeout.CancelAfter(_timeout);
+                        onProgress?.Invoke(Math.Clamp(done * 100.0 / total, 0, 100));
+                    }
+                }
+                else if (errors.Length < 8192)
+                {
+                    if (errors.Length > 0) errors.AppendLine();
+                    errors.Append(line);
+                }
+            }
+        }, CancellationToken.None);
+
+        try
+        {
+            await process.WaitForExitAsync(timeout.Token);
+            await Task.WhenAll(stdoutTask, stderrTask);
+        }
         catch (OperationCanceledException)
         {
-            if (!process.HasExited) process.Kill(entireProcessTree: true);
+            if (!process.HasExited)
+            {
+                try { process.Kill(entireProcessTree: true); }
+                catch (InvalidOperationException) { }
+            }
             await process.WaitForExitAsync(CancellationToken.None);
-            await Task.WhenAll(stdout, stderr);
+            try { await Task.WhenAll(stdoutTask, stderrTask); } catch { }
             if (!cancellationToken.IsCancellationRequested) throw new TimeoutException(ConversionLocalization.Get("转换组件运行超时。"));
             throw;
         }
-        var error = await stderr;
+        var error = errors.ToString();
         if (process.ExitCode != 0) throw new IOException(string.IsNullOrWhiteSpace(error) ? ConversionLocalization.Get("转换组件执行失败。") : error.Trim());
-        return await stdout;
+        return await stdoutTask;
     }
 
     internal static (string Xml, ConversionImageSize Size) ReadSvg(string path)
@@ -248,7 +404,7 @@ public sealed class FileConversionService
         return length > 0 ? length : null;
     }
 
-    internal static void RenderSvg(string input, string output, ConversionImageSize size, bool jpeg = false)
+    internal static void RenderSvg(string input, string output, ConversionImageSize size, bool jpeg = false, int quality = 90)
     {
         size.Validate();
         using var svg = new SKSvg();
@@ -263,7 +419,7 @@ public sealed class FileConversionService
         surface.Canvas.Translate(-bounds.Left, -bounds.Top);
         surface.Canvas.DrawPicture(picture);
         using var image = surface.Snapshot();
-        using var data = image.Encode(jpeg ? SKEncodedImageFormat.Jpeg : SKEncodedImageFormat.Png, jpeg ? 90 : 100);
+        using var data = image.Encode(jpeg ? SKEncodedImageFormat.Jpeg : SKEncodedImageFormat.Png, jpeg ? Math.Clamp(quality, 10, 100) : 100);
         using var file = File.Create(output);
         data.SaveTo(file);
     }

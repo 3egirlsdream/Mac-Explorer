@@ -11,7 +11,7 @@
     <AppStoreBundleId Condition="'$(AppStoreBundleId)' == ''">com.thankful.top.macexplorer.store</AppStoreBundleId>
     <AppStoreSubscriptionProductId Condition="'$(DistributionChannel)' == 'AppStore' and '$(AppStoreSubscriptionProductId)' == ''">001</AppStoreSubscriptionProductId>
     <ApplicationId Condition="'$(DistributionChannel)' == 'AppStore'">$(AppStoreBundleId)</ApplicationId>
-    <Version>2.0.29</Version>
+    <Version>2.0.30</Version>
     <MacOSBuildNumber Condition="'$(MacOSBuildNumber)' == ''">$(Version)</MacOSBuildNumber>
     <Nullable>enable</Nullable>
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">osx-arm64</RuntimeIdentifier>
@@ -66,6 +66,8 @@
     <None Include="ThirdParty/LibRaw/$(RuntimeIdentifier)/libraw.dylib" TargetPath="libraw.dylib" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="ThirdParty/LibZip/$(RuntimeIdentifier)/libzip.dylib" TargetPath="libzip.dylib" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="$([MSBuild]::IsOSPlatform('osx'))" />
     <None Update="Plugins/FileConversion/plugin.json" TargetPath="BuiltInConversion/plugin.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="Plugins/FileConversionWasm/dist/plugin.json" TargetPath="BuiltInPlugins/com.macexplorer.file-conversion/plugin.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="Plugins/FileConversionWasm/dist/file_conversion.wasm" TargetPath="BuiltInPlugins/com.macexplorer.file-conversion/file_conversion.wasm" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Update="Copilot/Skills/**/SKILL.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
@@ -168,6 +170,14 @@
     <Exec Command="bash Tools/Distribution/build-helper.sh 'Platforms/MacOS/ThumbnailHelper.swift' '$(OutputPath)MacExplorer.Thumbnail' '$(_NativeArchitecture)-apple-macosx$(MacOSMinimumVersion)' -framework QuickLookThumbnailing -framework ImageIO -framework UniformTypeIdentifiers -framework AVFoundation" />
   </Target>
 
+  <Target Name="BuildBuiltInFileConversionWasm" BeforeTargets="AssignTargetPaths;BuildMacOSPluginWorker" Condition="$([MSBuild]::IsOSPlatform('osx')) and '$(SkipMacOSNativeHelpers)' != 'true'" Inputs="Plugins/FileConversionWasm/Cargo.toml;Plugins/FileConversionWasm/plugin.json;Plugins/FileConversionWasm/src/lib.rs;Plugins/SdkRust/src/lib.rs" Outputs="Plugins/FileConversionWasm/dist/file_conversion.wasm;Plugins/FileConversionWasm/dist/plugin.json">
+    <Exec Command="bash Plugins/FileConversionWasm/build.sh" />
+  </Target>
+
+  <Target Name="BuildMacOSPluginWorker" DependsOnTargets="PrepareMacOSNativeOptions" AfterTargets="Build" BeforeTargets="CreateMacOSBundle" Condition="$([MSBuild]::IsOSPlatform('osx')) and '$(SkipMacOSNativeHelpers)' != 'true'" Inputs="Platforms/MacOS/PluginWorker/PluginWorker.mm;ThirdParty/WAMR/$(RuntimeIdentifier)/libiwasm.a;ThirdParty/WAMR/include/wasm_export.h;Tools/Distribution/build-plugin-worker.sh;MacExplorer.csproj;Directory.Build.props;$(IntermediateOutputPath)macos-native-options.txt" Outputs="$(OutputPath)MacExplorer.PluginWorker">
+    <Exec Command="bash Tools/Distribution/build-plugin-worker.sh '$(_NativeArchitecture)' '$(MacOSMinimumVersion)' '$(OutputPath)MacExplorer.PluginWorker'" />
+  </Target>
+
   <Target Name="BuildMacOSGitHelper" DependsOnTargets="PrepareMacOSNativeOptions" AfterTargets="Build" BeforeTargets="CreateMacOSBundle" Condition="$([MSBuild]::IsOSPlatform('osx')) and '$(DistributionChannel)' == 'AppStore' and '$(SkipMacOSNativeHelpers)' != 'true'" Inputs="Platforms/MacOS/GitHelper.swift;Platforms/MacOS/HelperFileAccess.swift;Tools/Distribution/build-helper.sh;MacExplorer.csproj;Directory.Build.props;$(IntermediateOutputPath)macos-native-options.txt" Outputs="$(OutputPath)MacExplorer.Git">
     <Exec Command="bash Tools/Distribution/build-helper.sh 'Platforms/MacOS/GitHelper.swift' '$(OutputPath)MacExplorer.Git' '$(_NativeArchitecture)-apple-macosx$(MacOSMinimumVersion)'" />
   </Target>
@@ -223,12 +233,13 @@
     <Copy SourceFiles="ThirdParty/LibRaw/COPYRIGHT;ThirdParty/LibRaw/LICENSE.LGPL;ThirdParty/LibRaw/LICENSE.CDDL;ThirdParty/LibRaw/SOURCE.md" DestinationFolder="$(_ResourcesDir)/LibRaw" />
 
     <Copy SourceFiles="ThirdParty/LibZip/LICENSE;ThirdParty/LibZip/SOURCE.md" DestinationFolder="$(_ResourcesDir)/LibZip" />
+    <Copy SourceFiles="ThirdParty/WAMR/LICENSE;ThirdParty/WAMR/SOURCE.md" DestinationFolder="$(_ResourcesDir)/WAMR" />
 
     <ItemGroup>
       <_NativeLibs Include="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.Extension)' == '.dylib'" />
       <_NativeLibs Include="$(OutputPath)libMacExplorerNativeDrag.dylib" />
       <_NativeLibs Include="$(OutputPath)libMacExplorerStoreKit.dylib" Condition="'$(DistributionChannel)' == 'AppStore'" />
-      <_NativeHelpers Include="$(OutputPath)MacExplorer.ImageAnalysis;$(OutputPath)MacExplorer.Thumbnail;$(OutputPath)MacExplorer.FileConversion" />
+      <_NativeHelpers Include="$(OutputPath)MacExplorer.ImageAnalysis;$(OutputPath)MacExplorer.Thumbnail;$(OutputPath)MacExplorer.FileConversion;$(OutputPath)MacExplorer.PluginWorker" />
       <_NativeHelpers Include="$(OutputPath)MacExplorer.Git" Condition="'$(DistributionChannel)' == 'AppStore'" />
       <_I18nFiles Include="$(PublishDir)I18n/**/*.json" />
       <_SkillFiles Include="$(PublishDir)Copilot/Skills/**/SKILL.md" />
@@ -239,6 +250,7 @@
     <Copy SourceFiles="@(_I18nFiles)" DestinationFiles="@(_I18nFiles->'$(_ResourcesDir)/I18n/%(RecursiveDir)%(Filename)%(Extension)')" />
     <Copy SourceFiles="@(_SkillFiles)" DestinationFiles="@(_SkillFiles->'$(_ResourcesDir)/Copilot/Skills/%(RecursiveDir)%(Filename)%(Extension)')" />
     <Copy SourceFiles="$(PublishDir)BuiltInConversion/plugin.json" DestinationFolder="$(_ResourcesDir)/BuiltInConversion" />
+    <Copy SourceFiles="$(PublishDir)BuiltInPlugins/com.macexplorer.file-conversion/plugin.json;$(PublishDir)BuiltInPlugins/com.macexplorer.file-conversion/file_conversion.wasm" DestinationFolder="$(_ResourcesDir)/BuiltInPlugins/com.macexplorer.file-conversion" />
     <Exec Command="python3 Tools/Distribution/verify-notices.py '$(_AppBundleDir)' '$(ProjectAssetsFile)'" />
     <Copy SourceFiles="$(AppStoreProvisioningProfile)" DestinationFiles="$(_AppBundleDir)/Contents/embedded.provisionprofile" Condition="'$(DistributionChannel)' == 'AppStore' and '$(AppStoreProvisioningProfile)' != ''" />
     <Exec Command="xattr -r -d com.apple.quarantine '$(_AppBundleDir)'" Condition="'$(DistributionChannel)' == 'AppStore'" />

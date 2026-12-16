@@ -21,21 +21,35 @@ internal sealed class PluginManifestPayload
     public string Version { get; set; } = "";
     public int ApiVersion { get; set; }
     public string Entry { get; set; } = "";
+    public string Runtime { get; set; } = "";
     public string Icon { get; set; } = "convert";
+    public string IconFile { get; set; } = "";
     public string Description { get; set; } = "";
+    public string Summary { get; set; } = "";
+    public string Category { get; set; } = "";
+    public string[]? Tags { get; set; } = [];
+    public string Homepage { get; set; } = "";
+    public string Repository { get; set; } = "";
+    public string Changelog { get; set; } = "";
     public string Developer { get; set; } = "";
     public string Platform { get; set; } = "osx";
     public string Architecture { get; set; } = "arm64";
     public bool Paid { get; set; }
     public int TrialDays { get; set; }
     public bool HasUserInterface { get; set; }
+    public string[] Permissions { get; set; } = [];
+    public PluginLimits? Limits { get; set; }
+    public PluginFormSchema? SettingsSchema { get; set; }
     public PluginCommandPayload[]? Commands { get; set; } = [];
 
     internal PluginManifest ToManifest() => new()
     {
-        Id = Id, Name = Name, Version = Version, ApiVersion = ApiVersion, Entry = Entry,
-        Icon = Icon, Description = Description, Developer = Developer, Platform = Platform, Architecture = Architecture,
+        Id = Id, Name = Name, Version = Version, ApiVersion = ApiVersion, Entry = Entry, Runtime = Runtime,
+        Icon = Icon, IconFile = IconFile ?? "", Description = Description, Summary = Summary ?? "", Category = Category ?? "",
+        Tags = Tags ?? [], Homepage = Homepage ?? "", Repository = Repository ?? "", Changelog = Changelog ?? "",
+        Developer = Developer, Platform = Platform, Architecture = Architecture,
         Paid = Paid, TrialDays = TrialDays, HasUserInterface = HasUserInterface,
+        Permissions = Permissions ?? [], Limits = Limits, SettingsSchema = SettingsSchema,
         Commands = Commands?.Select(command => command?.ToCommand()!).ToArray()!
     };
 }
@@ -52,6 +66,8 @@ internal sealed class PluginCommandPayload
 
 internal sealed class PluginMatchPayload
 {
+    public string Target { get; set; } = "files";
+    public bool AnyFile { get; set; }
     public string[] Extensions { get; set; } = [];
     public string[] FileNames { get; set; } = [];
     public bool TextFiles { get; set; }
@@ -60,7 +76,7 @@ internal sealed class PluginMatchPayload
 
     internal PluginMatch ToMatch() => new()
     {
-        Extensions = Extensions, FileNames = FileNames,
+        Target = Target, AnyFile = AnyFile, Extensions = Extensions, FileNames = FileNames,
         TextFiles = TextFiles, MinSelection = MinSelection, MaxSelection = MaxSelection
     };
 }

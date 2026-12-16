@@ -52,7 +52,7 @@ required_libraries = {'libAvaloniaNative.dylib', 'libHarfBuzzSharp.dylib', 'libS
 for library in sorted(required_libraries):
     if not (frameworks / library).is_file():
         errors.append('Missing required library: ' + library)
-for directory in ('BuiltInConversion/plugin.json', 'Copilot/Skills', 'I18n'):
+for directory in ('BuiltInConversion/plugin.json', 'BuiltInPlugins/com.macexplorer.file-conversion/file_conversion.wasm', 'BuiltInPlugins/com.macexplorer.file-conversion/plugin.json', 'Copilot/Skills', 'I18n'):
     if not (contents / 'Resources' / directory).exists():
         errors.append('Missing resource: ' + directory)
 if (contents / 'Resources/Managed').exists():
@@ -65,7 +65,7 @@ for path in (app / 'Contents').rglob('*'):
         continue
     if not path.is_file():
         continue
-    if (path.suffix in {'.dll', '.mexplug'} or path.name == 'MacExplorer.PluginWorker'
+    if (path.suffix in {'.dll', '.mexplug'}
             or path.name.endswith(('.deps.json', '.runtimeconfig.json'))
             or path.name.startswith(('libclr', 'libcoreclr', 'libhostfxr', 'libhostpolicy', 'libmscord'))):
         errors.append('Managed runtime artifact found: ' + str(path.relative_to(app)))

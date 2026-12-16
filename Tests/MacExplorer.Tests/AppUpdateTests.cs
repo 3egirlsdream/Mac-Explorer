@@ -316,8 +316,9 @@ public sealed class AppUpdateTests
         Avalonia.Application.Current!.Styles.Insert(0, theme);
         var tabs = dialog.FindControl<TabControl>("SettingsTabs")!;
         var pages = tabs.Items.OfType<LazyTabItem>().ToArray();
-        Assert.Equal(11, pages.Length);
+        Assert.Equal(12, pages.Length);
         Assert.Equal("about", pages[^1].PageKey);
+        Assert.Contains(pages, p => p.PageKey == "plugins");
         Assert.All(pages, page => Assert.False(page.IsContentLoaded));
         Assert.Null(dialog.FindControl<ContentControl>("ShortcutSettingsHost"));
         dialog.Show();

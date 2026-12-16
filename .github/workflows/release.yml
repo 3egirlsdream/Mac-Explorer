@@ -17,6 +17,7 @@ name: Mac Explorer build and release
       - 'Tools/Distribution/**'
       - 'Tools/Testing/**'
       - 'Tools/Website/**'
+      - 'Plugins/**'
       - 'docs/**'
       - '.github/workflows/release.yml'
   pull_request:
@@ -33,6 +34,7 @@ name: Mac Explorer build and release
       - 'Tools/Distribution/**'
       - 'Tools/Testing/**'
       - 'Tools/Website/**'
+      - 'Plugins/**'
       - 'docs/**'
       - '.github/workflows/release.yml'
   workflow_dispatch:
@@ -158,6 +160,9 @@ jobs:
         with:
           global-json-file: global.json
           architecture: arm64
+
+      - name: Setup Rust wasm32-wasip1 target
+        run: rustup target add wasm32-wasip1
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -445,6 +450,9 @@ jobs:
         with:
           global-json-file: global.json
           architecture: ${{ matrix.dotnet_arch }}
+
+      - name: Setup Rust wasm32-wasip1 target
+        run: rustup target add wasm32-wasip1
 
       - name: Publish ${{ matrix.rid }}
         shell: bash

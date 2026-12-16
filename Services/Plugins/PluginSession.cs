@@ -5,7 +5,8 @@ namespace MacExplorer.Services.Plugins;
 
 public sealed class PluginSession : IAsyncDisposable
 {
-    private readonly ConversionPlugin _builtIn = new(start => DirectoryAccess.Current.ConfigureHelper(start));
+    private readonly ConversionPlugin? _builtInFallback;
+    private readonly WasmPluginSession? _wasm;
     private readonly Func<Task> _onDisposed;
     private readonly CancellationTokenSource _cancel = new();
     private readonly object _lifetimeGate = new();
@@ -16,30 +17,100 @@ public sealed class PluginSession : IAsyncDisposable
 
     public PluginManifest Manifest { get; }
     public string WorkDirectory { get; }
+    public string DataDirectory { get; }
+    public bool IsWasm => _wasm != null;
     public event Action<PluginProgress>? Progress;
 
-    internal PluginSession(PluginManifest manifest, string workDirectory, Func<Task> onDisposed)
+    internal PluginSession(
+        StoredPluginDescriptor descriptor,
+        PluginFile[] files,
+        string workDirectory,
+        PluginStorageService storage,
+        Func<Task> onDisposed,
+        Action<string>? onLog = null,
+        string? workerExecutable = null,
+        Func<CancellationToken, Task<string>>? clipboardRead = null,
+        Func<string, CancellationToken, Task>? clipboardWrite = null)
     {
-        Manifest = manifest;
+        Manifest = descriptor.Manifest;
         WorkDirectory = workDirectory;
+        DataDirectory = descriptor.DataDirectory;
         _onDisposed = onDisposed;
         Directory.CreateDirectory(workDirectory);
+
+        if (descriptor.WasmEntryPath != null)
+        {
+            _wasm = new WasmPluginSession(
+                descriptor, files, workDirectory, storage,
+                p => Progress?.Invoke(p),
+                onLog,
+                workerExecutable,
+                clipboardRead: clipboardRead,
+                clipboardWrite: clipboardWrite);
+        }
+        else
+        {
+            _builtInFallback = new ConversionPlugin(start => DirectoryAccess.Current.ConfigureHelper(start));
+        }
     }
+
+    public string? ResolveUiImagePath(string? virtualPath) => _wasm?.ResolveUiImagePath(virtualPath);
 
     public void Cancel()
     {
         lock (_lifetimeGate)
             if (!_disposed) _cancel.Cancel();
+        _wasm?.Cancel();
     }
 
-    public Task<PluginPreparation> PrepareAsync(PluginInvocation invocation, TimeSpan timeout, CancellationToken token) =>
-        RunAsync(invocation, timeout, token, _builtIn.PrepareAsync);
+    public Task<PluginAccessResult> CheckAccessAsync(PluginAccessRequest request, TimeSpan timeout, CancellationToken token)
+    {
+        if (_wasm != null)
+            return RunWasmAsync(timeout, token, ct => _wasm.CheckAccessAsync(request, timeout, ct));
+        return Task.FromResult(new PluginAccessResult(PluginAccessStatus.Allowed));
+    }
 
-    public Task<PluginResult> ExecuteAsync(PluginInvocation invocation, TimeSpan timeout, CancellationToken token) =>
-        RunAsync(invocation, timeout, token, (request, ct) =>
-            _builtIn.ExecuteAsync(request, new BuiltInProgress(p => Progress?.Invoke(p)), ct));
+    public Task<PluginPreparation> PrepareAsync(PluginInvocation invocation, TimeSpan timeout, CancellationToken token)
+    {
+        if (_wasm != null)
+            return RunWasmAsync(timeout, token, ct => _wasm.PrepareAsync(invocation, timeout, ct));
+        return RunBuiltInAsync(invocation, timeout, token, _builtInFallback!.PrepareAsync);
+    }
 
-    private async Task<T> RunAsync<T>(PluginInvocation invocation, TimeSpan timeout, CancellationToken token,
+    public Task<PluginPanelSchema> InvokeUiActionAsync(PluginPanelActionRequest request, TimeSpan timeout, CancellationToken token)
+    {
+        if (_wasm == null) throw new NotSupportedException("当前插件不支持交互式声明式面板。");
+        return RunWasmAsync(timeout, token, ct => _wasm.InvokeUiActionAsync(request, timeout, ct));
+    }
+
+    public Task<PluginResult> ExecuteAsync(PluginInvocation invocation, TimeSpan timeout, CancellationToken token)
+    {
+        if (_wasm != null)
+            return RunWasmAsync(timeout, token, ct => _wasm.ExecuteAsync(invocation, timeout, ct));
+        return RunBuiltInAsync(invocation, timeout, token, (request, ct) =>
+            _builtInFallback!.ExecuteAsync(request, new BuiltInProgress(p => Progress?.Invoke(p)), ct));
+    }
+
+    private async Task<T> RunWasmAsync<T>(TimeSpan timeout, CancellationToken token, Func<CancellationToken, Task<T>> operation)
+    {
+        lock (_lifetimeGate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            _activeCalls++;
+        }
+        try
+        {
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _cancel.Token);
+            return await operation(linked.Token).ConfigureAwait(false);
+        }
+        finally
+        {
+            lock (_lifetimeGate)
+                if (--_activeCalls == 0 && _disposed) _callsDrained.TrySetResult();
+        }
+    }
+
+    private async Task<T> RunBuiltInAsync<T>(PluginInvocation invocation, TimeSpan timeout, CancellationToken token,
         Func<PluginInvocation, CancellationToken, Task<T>> operation)
     {
         lock (_lifetimeGate)
@@ -88,8 +159,10 @@ public sealed class PluginSession : IAsyncDisposable
         try
         {
             _cancel.Cancel();
+            _wasm?.Cancel();
             await _callsDrained.Task.ConfigureAwait(false);
-            Directory.Delete(WorkDirectory, true);
+            if (_wasm != null) await _wasm.DisposeAsync().ConfigureAwait(false);
+            try { if (Directory.Exists(WorkDirectory)) Directory.Delete(WorkDirectory, true); } catch { }
         }
         finally
         {

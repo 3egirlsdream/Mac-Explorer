@@ -34,6 +34,51 @@ public sealed class ArchiveWorkflowTests : IDisposable
         vm.CancelCompressDialog();
         vm.ShowCompressDialog([], second, currentTag: null);
         Assert.Equal(InRoot("documents"), vm.PendingCompressOptions!.OutputDirectory);
+        Assert.Equal("notes", vm.PendingCompressOptions.ArchiveName);
+    }
+
+    [Theory]
+    [InlineData("项目建设_12.16", true, "项目建设_12.16")]
+    [InlineData("release.2026.12.16", true, "release.2026.12.16")]
+    [InlineData(".config", true, ".config")]
+    [InlineData("report.12.16.pdf", false, "report.12.16")]
+    [InlineData(".env", false, ".env")]
+    public void CompressionDefaultNamePreservesDotsInDirectoryNames(string name, bool isDirectory, string expectedArchiveName)
+    {
+        var entry = new FileSystemEntry
+        {
+            FullPath = InRoot(name),
+            Name = name,
+            IsDirectory = isDirectory
+        };
+        var vm = new ArchiveViewModel();
+
+        vm.ShowCompressDialog([entry], null, currentTag: null);
+
+        var options = Assert.IsType<CompressOptions>(vm.PendingCompressOptions);
+        Assert.Equal(expectedArchiveName, options.ArchiveName);
+        Assert.Equal(expectedArchiveName + ".zip", options.OutputFileName);
+    }
+
+    [Fact]
+    public async Task CompressingDuplicateDottedDirectoryNamesAppendsCounterToFullDirectoryName()
+    {
+        var first = Directory.CreateDirectory(InRoot("first/项目建设_12.16")).FullName;
+        var second = Directory.CreateDirectory(InRoot("second/项目建设_12.16")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(first, "a.txt"), "first");
+        await File.WriteAllTextAsync(Path.Combine(second, "b.txt"), "second");
+
+        var service = new ArchiveService();
+        var archive = await service.CompressAsync(new CompressOptions
+        {
+            ArchiveName = "合并",
+            OutputDirectory = _root.FullName,
+            SourcePaths = [first, second]
+        });
+
+        using var zip = ZipFile.OpenRead(archive);
+        var entryNames = zip.Entries.Select(e => e.FullName).OrderBy(n => n).ToArray();
+        Assert.Equal(new[] { "项目建设_12.16 2/b.txt", "项目建设_12.16/a.txt" }, entryNames);
     }
 
     [Fact]

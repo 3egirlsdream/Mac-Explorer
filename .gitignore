@@ -43,6 +43,11 @@ playwright-report/
 # Local publishing output
 /outputs/
 
+# Rust build caches and generated Wasm plugin artifacts
+Plugins/**/target/
+Plugins/FileConversionWasm/dist/
+*.mexplug
+
 # LibRaw is consumed as prebuilt libraries; source downloads stay local
 /ThirdParty/LibRaw/LibRaw-*.tar.gz
 

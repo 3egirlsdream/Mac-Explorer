@@ -304,8 +304,9 @@ public partial class SettingsView : UserControl, IDisposable
             {
                 RefreshGitStatus();
                 UpdateLocalSendStatus();
-                if (_plugins != null) RenderPlugins();
             }
+            if (IsPageLoaded("plugins") && _plugins != null)
+                RenderPlugins();
             if (IsPageLoaded("appearance"))
                 InteractionSelectedTokenText.Text = LocalizationText.Get("正在设置：{0}（{1}）", GetInteractionTokenName(_selectedInteractionToken), GetInteractionThemeName(_editingInteractionTheme));
             if (IsPageLoaded("openwith"))

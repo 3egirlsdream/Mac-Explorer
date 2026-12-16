@@ -1,13 +1,178 @@
 {
   "id": "com.macexplorer.file-conversion",
   "name": "文件转换",
-  "version": "1.0.2",
-  "apiVersion": 1,
+  "version": "2.0.0",
+  "apiVersion": 2,
   "icon": "convert",
   "commands": [
-    { "id": "to-docx", "title": "转为 Word（.docx）", "icon": "document", "match": { "textFiles": true, "maxSelection": 100 } },
-    { "id": "to-pdf", "title": "转为 PDF", "icon": "document", "match": { "extensions": [".doc", ".docx"], "textFiles": true, "maxSelection": 100 } },
-    { "id": "to-png", "title": "转为 PNG", "icon": "image", "match": { "extensions": [".svg", ".ico", ".icns", ".webp"] } },
-    { "id": "to-jpg", "title": "转为 JPG", "icon": "image", "match": { "extensions": [".svg", ".ico", ".icns", ".webp"] } }
+    {
+      "id": "to-docx",
+      "title": "转为 Word（.docx）",
+      "icon": "document",
+      "match": {
+        "extensions": [".doc", ".rtf", ".odt", ".html", ".htm", ".webarchive"],
+        "textFiles": true,
+        "maxSelection": 100
+      }
+    },
+    {
+      "id": "to-pdf",
+      "title": "转为 PDF",
+      "icon": "pdf",
+      "match": {
+        "extensions": [".doc", ".docx", ".rtf", ".odt", ".html", ".htm", ".webarchive"],
+        "textFiles": true,
+        "maxSelection": 100
+      }
+    },
+    {
+      "id": "to-md",
+      "title": "转为 Markdown（.md）",
+      "icon": "document",
+      "match": { "extensions": [".docx"], "maxSelection": 100 }
+    },
+    {
+      "id": "to-html",
+      "title": "转为网页（.html）",
+      "icon": "code",
+      "match": { "extensions": [".md", ".markdown"], "maxSelection": 100 }
+    },
+    {
+      "id": "to-png",
+      "title": "转为 PNG",
+      "icon": "image",
+      "match": {
+        "extensions": [".png", ".jpg", ".jpeg", ".heic", ".heif", ".webp", ".tif", ".tiff", ".bmp", ".gif", ".svg", ".ico", ".icns", ".dng", ".cr2", ".cr3", ".nef", ".arw", ".raf", ".orf", ".rw2", ".pef", ".srw", ".rwl"],
+        "maxSelection": 100
+      }
+    },
+    {
+      "id": "to-jpg",
+      "title": "转为 JPG",
+      "icon": "image",
+      "match": {
+        "extensions": [".png", ".jpg", ".jpeg", ".heic", ".heif", ".webp", ".tif", ".tiff", ".bmp", ".gif", ".svg", ".ico", ".icns", ".dng", ".cr2", ".cr3", ".nef", ".arw", ".raf", ".orf", ".rw2", ".pef", ".srw", ".rwl"],
+        "maxSelection": 100
+      }
+    },
+    {
+      "id": "to-webp",
+      "title": "转为 WebP",
+      "icon": "image",
+      "match": {
+        "extensions": [".png", ".jpg", ".jpeg", ".heic", ".heif", ".webp", ".tif", ".tiff", ".bmp", ".gif", ".svg", ".ico", ".icns", ".dng", ".cr2", ".cr3", ".nef", ".arw", ".raf", ".orf", ".rw2", ".pef", ".srw", ".rwl"],
+        "maxSelection": 100
+      }
+    },
+    {
+      "id": "images-to-pdf",
+      "title": "合并为 PDF",
+      "icon": "pdf",
+      "match": {
+        "extensions": [".png", ".jpg", ".jpeg", ".heic", ".heif", ".webp", ".tif", ".tiff", ".bmp", ".gif", ".svg", ".ico", ".icns", ".dng", ".cr2", ".cr3", ".nef", ".arw", ".raf", ".orf", ".rw2", ".pef", ".srw", ".rwl"],
+        "minSelection": 1,
+        "maxSelection": 100
+      }
+    },
+    {
+      "id": "merge-pdf",
+      "title": "合并为单个 PDF",
+      "icon": "pdf",
+      "match": { "extensions": [".pdf"], "minSelection": 2, "maxSelection": 100 }
+    },
+    {
+      "id": "pdf-to-png",
+      "title": "导出为图片（PNG）",
+      "icon": "image",
+      "match": { "extensions": [".pdf"], "maxSelection": 20 }
+    },
+    {
+      "id": "pdf-to-txt",
+      "title": "提取文字（.txt）",
+      "icon": "document",
+      "match": { "extensions": [".pdf"], "maxSelection": 50 }
+    },
+    {
+      "id": "compress-pdf",
+      "title": "压缩 PDF",
+      "icon": "compress",
+      "match": { "extensions": [".pdf"], "maxSelection": 50 }
+    },
+    {
+      "id": "to-csv",
+      "title": "转为 CSV（.csv）",
+      "icon": "table",
+      "match": { "extensions": [".xlsx", ".tsv"], "maxSelection": 100 }
+    },
+    {
+      "id": "to-xlsx",
+      "title": "转为 Excel（.xlsx）",
+      "icon": "table",
+      "match": { "extensions": [".csv", ".tsv"], "maxSelection": 100 }
+    },
+    {
+      "id": "to-json",
+      "title": "转为 JSON（.json）",
+      "icon": "code",
+      "match": { "extensions": [".xlsx", ".csv", ".tsv", ".yaml", ".yml", ".xml"], "maxSelection": 100 }
+    },
+    {
+      "id": "to-yaml",
+      "title": "转为 YAML（.yaml）",
+      "icon": "code",
+      "match": { "extensions": [".json", ".xml"], "maxSelection": 100 }
+    },
+    {
+      "id": "to-xml",
+      "title": "转为 XML（.xml）",
+      "icon": "code",
+      "match": { "extensions": [".json", ".yaml", ".yml"], "maxSelection": 100 }
+    },
+    {
+      "id": "to-mp4",
+      "title": "转为 MP4",
+      "icon": "video",
+      "match": { "extensions": [".mov", ".mp4", ".m4v"], "maxSelection": 50 }
+    },
+    {
+      "id": "extract-audio",
+      "title": "提取音频（M4A）",
+      "icon": "audio",
+      "match": { "extensions": [".mov", ".mp4", ".m4v"], "maxSelection": 50 }
+    },
+    {
+      "id": "to-gif",
+      "title": "转为 GIF",
+      "icon": "video",
+      "match": { "extensions": [".mov", ".mp4", ".m4v"], "maxSelection": 20 }
+    },
+    {
+      "id": "to-m4a",
+      "title": "转为 M4A",
+      "icon": "audio",
+      "match": { "extensions": [".wav", ".aiff", ".aif", ".caf", ".flac", ".mp3", ".m4a", ".aac"], "maxSelection": 50 }
+    },
+    {
+      "id": "to-wav",
+      "title": "转为 WAV",
+      "icon": "audio",
+      "match": { "extensions": [".wav", ".aiff", ".aif", ".caf", ".flac", ".mp3", ".m4a", ".aac"], "maxSelection": 50 }
+    },
+    {
+      "id": "configure",
+      "title": "转换格式与设置…",
+      "icon": "options",
+      "match": {
+        "extensions": [
+          ".png", ".jpg", ".jpeg", ".heic", ".heif", ".webp", ".tif", ".tiff", ".bmp", ".gif", ".svg", ".ico", ".icns",
+          ".dng", ".cr2", ".cr3", ".nef", ".arw", ".raf", ".orf", ".rw2", ".pef", ".srw", ".rwl",
+          ".pdf", ".doc", ".docx", ".rtf", ".odt", ".html", ".htm", ".webarchive",
+          ".xlsx", ".csv", ".tsv", ".json", ".yaml", ".yml", ".xml",
+          ".mov", ".mp4", ".m4v", ".wav", ".aiff", ".aif", ".caf", ".flac", ".mp3", ".m4a", ".aac"
+        ],
+        "textFiles": true,
+        "maxSelection": 100
+      }
+    }
   ]
 }

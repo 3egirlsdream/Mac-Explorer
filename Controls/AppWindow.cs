@@ -149,6 +149,7 @@ public class AppWindow : Window
             RenderDiagnostics?.Dispose();
             RenderDiagnostics = null;
             MacNativeFileDrop.Disable(this);
+            MacNativeFileDrag.DetachWindow(this);
             DetachSubscriptionChanged();
             _shortcutHints?.Dispose(); _shortcutHints = null; MacWindowChrome.RemoveVibrancy(this);
             MacAutomationLifetime.Release(this);

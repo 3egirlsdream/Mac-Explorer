@@ -84,3 +84,62 @@ for (const [name, commands] of [
 ]) test(`reject ${name} before preview enables publication`, async () => {
   await assert.rejects(read(zip({ ...valid, commands }).bytes), /插件命令/);
 });
+
+function zipEntries(entries) {
+  const locals = [], centrals = [];
+  let offset = 0;
+  for (const [entryName, data] of Object.entries(entries)) {
+    const name = Buffer.from(entryName);
+    const plain = Buffer.isBuffer(data) ? data : Buffer.from(data);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4);
+    local.writeUInt32LE(crc32(plain), 14);
+    local.writeUInt32LE(plain.length, 18); local.writeUInt32LE(plain.length, 22); local.writeUInt16LE(name.length, 26);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(20, 4); central.writeUInt16LE(20, 6);
+    central.writeUInt32LE(crc32(plain), 16);
+    central.writeUInt32LE(plain.length, 20); central.writeUInt32LE(plain.length, 24); central.writeUInt16LE(name.length, 28);
+    central.writeUInt32LE(offset, 42);
+    locals.push(local, name, plain);
+    centrals.push(central, name);
+    offset += local.length + name.length + plain.length;
+  }
+  const cd = Buffer.concat(centrals);
+  const count = Object.keys(entries).length;
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(count, 8); end.writeUInt16LE(count, 10);
+  end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, cd, end]);
+}
+
+test('accept custom PNG iconFile smaller than 50 KB and reject >= 50 KB or invalid image', async () => {
+  const validPng = Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D]);
+  const ok = await read(zipEntries({
+    'plugin.json': JSON.stringify({ ...valid, iconFile: 'icon.png' }),
+    'icon.png': validPng
+  }));
+  assert.equal(ok.iconFile, 'icon.png');
+
+  const exact50kb = Buffer.alloc(50 * 1024);
+  validPng.copy(exact50kb);
+  await assert.rejects(
+    read(zipEntries({
+      'plugin.json': JSON.stringify({ ...valid, iconFile: 'icon.png' }),
+      'icon.png': exact50kb
+    })),
+    /50 KB/);
+
+  await assert.rejects(
+    read(zipEntries({
+      'plugin.json': JSON.stringify({ ...valid, iconFile: 'icon.png' }),
+      'icon.png': Buffer.from('<svg></svg>')
+    })),
+    /PNG/);
+
+  await assert.rejects(
+    read(zipEntries({
+      'plugin.json': JSON.stringify({ ...valid, iconFile: 'icon.svg' }),
+      'icon.svg': Buffer.from('<svg></svg>')
+    })),
+    /PNG/);
+});

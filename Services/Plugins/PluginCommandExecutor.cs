@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Avalonia.Controls;
+using Avalonia.Input.Platform;
 using Avalonia.Threading;
 using MacExplorer.Models;
 using MacExplorer.PluginSdk;
@@ -17,12 +18,12 @@ public sealed record PluginExecutionHost(
     Action<IReadOnlyList<string>> SelectOutputs, Action<string> SetStatus,
     CancellationToken Lifetime);
 
-/// <summary>The one authorization, configuration, execution and output-commit path for plugin commands.</summary>
+/// <summary>The one authorization, configuration, interactive-panel, execution and output-commit path for plugin commands.</summary>
 public sealed class PluginCommandExecutor(
     PluginManager manager, IBackgroundTaskManager? tasks,
     IDirectoryChangeNotifier? changes)
 {
-    private static TimeSpan ExecuteTimeout(int count) => TimeSpan.FromSeconds(120 + 30 * (count - 1));
+    private static TimeSpan ExecuteTimeout(int count) => TimeSpan.FromSeconds(120 + 30 * Math.Max(0, count - 1));
 
     public async Task<PluginCommandExecutionResult> ExecuteAsync(
         string pluginId, PluginCommand command, PluginFile[] files, PluginExecutionHost host)
@@ -38,33 +39,32 @@ public sealed class PluginCommandExecutor(
             var language = (App.Services?.GetService(typeof(ILocalizationService)) as ILocalizationService)?.Culture.Name
                 ?? MacExplorer.Services.Impl.LocalizationService.Current?.Culture.Name ?? "zh-CN";
             var request = new PluginInvocation(Guid.NewGuid().ToString("N"), command.Id, files, session.WorkDirectory) { Culture = language };
-            var preparation = await session.PrepareAsync(request,
-                TimeSpan.FromSeconds(30), run.Token);
-            if (preparation.Configuration is { } configuration)
+
+            // Check access for paid plugins (API v2/v3)
+            if (session.Manifest.Paid)
             {
-                if (host.Owner == null)
-                    throw new InvalidOperationException(MacExplorer.Services.Impl.LocalizationText.Get("此插件请求的配置窗口与当前应用不兼容。"));
-                if (configuration.Kind != "image-size" || configuration.Width <= 0 || configuration.Height <= 0
-                    || !Enum.TryParse<FileConversionFormat>(configuration.Format, out var format)
-                    || format is not (FileConversionFormat.Png or FileConversionFormat.Jpg))
-                    throw new InvalidOperationException(MacExplorer.Services.Impl.LocalizationText.Get("此插件请求的配置窗口与当前应用不兼容。"));
-                var dialog = new ImageConversionDialog(new(configuration.Width, configuration.Height), format);
-                using var modalBlock = host.Owner is Views.MainWindow window ? window.BlockModalParentInteraction() : null;
-                using var cancelDialog = run.Token.Register(() => Dispatcher.UIThread.Post(() => dialog.Close(null)));
-                var size = await dialog.ShowDialog<ConversionImageSize?>(host.Owner);
-                if (size == null) return new(false, MacExplorer.Services.Impl.LocalizationText.Get("用户取消了插件配置。"), [], []);
-                request = request with { Parameters = new()
+                var trial = manager.Storage.GetTrial(pluginId);
+                var access = await session.CheckAccessAsync(new PluginAccessRequest(request, trial), TimeSpan.FromSeconds(20), run.Token);
+                if (access.Status == PluginAccessStatus.TrialAvailable && session.Manifest.TrialDays > 0)
                 {
-                    ["width"] = JsonSerializer.SerializeToElement(size.Width, PluginJsonContext.Default.Int32),
-                    ["height"] = JsonSerializer.SerializeToElement(size.Height, PluginJsonContext.Default.Int32)
-                } };
+                    manager.Storage.StartTrialIfAbsent(pluginId, session.Manifest.TrialDays);
+                }
+                else if (access.Status is PluginAccessStatus.TrialExpired or PluginAccessStatus.Failed)
+                {
+                    var msg = string.IsNullOrWhiteSpace(access.Message)
+                        ? MacExplorer.Services.Impl.LocalizationText.Get("当前插件授权不可用。")
+                        : access.Message;
+                    if (!host.IsDisposed()) host.SetStatus(msg);
+                    return new(false, msg, [], []);
+                }
             }
 
-            var commandTitle = pluginId == "com.macexplorer.file-conversion"
+            var commandTitle = pluginId == PluginManager.BuiltInId
                 ? MacExplorer.Services.Impl.LocalizationText.Get(command.Title) : command.Title;
             var title = files.Length == 1
                 ? commandTitle + ": " + Path.GetFileName(files[0].Path)
                 : MacExplorer.Services.Impl.LocalizationText.Get("{0}：{1} 个文件", commandTitle, files.Length);
+
             var pump = new PluginProgressPump(
                 callback => Dispatcher.UIThread.Post(callback, DispatcherPriority.Background), progress =>
             {
@@ -80,13 +80,79 @@ public sealed class PluginCommandExecutor(
                 host.SetStatus(progress.Message);
             });
             session.Progress += pump.Report;
+
             PluginResult result;
             try
             {
-                host.SetStatus(files.Length == 1 ? MacExplorer.Services.Impl.LocalizationText.Get("正在处理 {0}…", Path.GetFileName(files[0].Path))
-                    : MacExplorer.Services.Impl.LocalizationText.Get("正在处理 {0} 个文件…", files.Length));
-                result = await session.ExecuteAsync(request,
-                    ExecuteTimeout(files.Length), run.Token);
+                var preparation = await session.PrepareAsync(request, TimeSpan.FromSeconds(30), run.Token);
+                PluginResult? panelResult = null;
+
+                if (preparation.Panel is { } panelSchema)
+                {
+                    if (host.Owner == null)
+                        throw new InvalidOperationException(MacExplorer.Services.Impl.LocalizationText.Get("此插件需要窗口交互，当前环境不支持。"));
+                    var panelDialog = new PluginPanelDialog(session, request, panelSchema, run.Token);
+                    using var modalBlock = host.Owner is Views.MainWindow window ? window.BlockModalParentInteraction() : null;
+                    using var cancelDialog = run.Token.Register(() => Dispatcher.UIThread.Post(() => panelDialog.Close(null)));
+                    panelResult = await panelDialog.ShowDialog<PluginResult?>(host.Owner);
+                    if (panelResult == null)
+                        return new(false, MacExplorer.Services.Impl.LocalizationText.Get("用户取消了插件操作。"), [], []);
+                }
+                else if (preparation.Form is { } formSchema)
+                {
+                    if (host.Owner == null)
+                        throw new InvalidOperationException(MacExplorer.Services.Impl.LocalizationText.Get("此插件请求的配置窗口与当前应用不兼容。"));
+                    var dialog = new PluginFormDialog(formSchema);
+                    using var modalBlock = host.Owner is Views.MainWindow window ? window.BlockModalParentInteraction() : null;
+                    using var cancelDialog = run.Token.Register(() => Dispatcher.UIThread.Post(() => dialog.Close(null)));
+                    var parameters = await dialog.ShowDialog<Dictionary<string, JsonElement>?>(host.Owner);
+                    if (parameters == null) return new(false, MacExplorer.Services.Impl.LocalizationText.Get("用户取消了插件配置。"), [], []);
+                    request = request with { Parameters = parameters };
+                }
+                else if (preparation.Configuration is { } configuration)
+                {
+                    if (host.Owner == null)
+                        throw new InvalidOperationException(MacExplorer.Services.Impl.LocalizationText.Get("此插件请求的配置窗口与当前应用不兼容。"));
+                    if (configuration.Kind == "conversion-options" && configuration.Options is { } optionsElement)
+                    {
+                        var payload = optionsElement.Deserialize(PluginJsonContext.Default.ConversionDialogPayload)
+                            ?? throw new InvalidOperationException(MacExplorer.Services.Impl.LocalizationText.Get("此插件请求的配置窗口与当前应用不兼容。"));
+                        var dialog = new ConversionOptionsDialog(payload);
+                        using var modalBlock = host.Owner is Views.MainWindow window ? window.BlockModalParentInteraction() : null;
+                        using var cancelDialog = run.Token.Register(() => Dispatcher.UIThread.Post(() => dialog.Close(null)));
+                        var parameters = await dialog.ShowDialog<Dictionary<string, JsonElement>?>(host.Owner);
+                        if (parameters == null) return new(false, MacExplorer.Services.Impl.LocalizationText.Get("用户取消了插件配置。"), [], []);
+                        request = request with { Parameters = parameters };
+                    }
+                    else
+                    {
+                        if (configuration.Kind != "image-size" || configuration.Width <= 0 || configuration.Height <= 0
+                            || !Enum.TryParse<FileConversionFormat>(configuration.Format, out var format)
+                            || format is not (FileConversionFormat.Png or FileConversionFormat.Jpg))
+                            throw new InvalidOperationException(MacExplorer.Services.Impl.LocalizationText.Get("此插件请求的配置窗口与当前应用不兼容。"));
+                        var dialog = new ImageConversionDialog(new(configuration.Width, configuration.Height), format);
+                        using var modalBlock = host.Owner is Views.MainWindow window ? window.BlockModalParentInteraction() : null;
+                        using var cancelDialog = run.Token.Register(() => Dispatcher.UIThread.Post(() => dialog.Close(null)));
+                        var size = await dialog.ShowDialog<ConversionImageSize?>(host.Owner);
+                        if (size == null) return new(false, MacExplorer.Services.Impl.LocalizationText.Get("用户取消了插件配置。"), [], []);
+                        request = request with { Parameters = new()
+                        {
+                            ["width"] = JsonSerializer.SerializeToElement(size.Width, PluginJsonContext.Default.Int32),
+                            ["height"] = JsonSerializer.SerializeToElement(size.Height, PluginJsonContext.Default.Int32)
+                        } };
+                    }
+                }
+
+                if (panelResult != null)
+                {
+                    result = panelResult;
+                }
+                else
+                {
+                    host.SetStatus(files.Length == 1 ? MacExplorer.Services.Impl.LocalizationText.Get("正在处理 {0}…", Path.GetFileName(files[0].Path))
+                        : MacExplorer.Services.Impl.LocalizationText.Get("正在处理 {0} 个文件…", files.Length));
+                    result = await session.ExecuteAsync(request, ExecuteTimeout(files.Length), run.Token);
+                }
                 pump.Complete();
             }
             finally
@@ -95,28 +161,74 @@ public sealed class PluginCommandExecutor(
                 pump.Dispose();
             }
 
-            var outputs = await PluginOutputCommitter.CommitAsync(result.Outputs, files,
-                session.WorkDirectory, run.Token, committedOutputs.Add);
-            if (task != null) { task.CanCancel = false; tasks!.CompleteTask(task.Id); }
-            var directories = files.Select(file => Path.GetDirectoryName(file.Path)!)
-                .Distinct(StringComparer.Ordinal).ToArray();
-            var isCurrentDirectory = directories.Contains(host.CurrentPath(), StringComparer.Ordinal);
-            changes?.NotifyChanged(directories, isCurrentDirectory ? host.View : null);
-            outputsNotified = !isCurrentDirectory;
-            if (isCurrentDirectory && !host.IsDisposed())
+            string[] outputs = [];
+            if (result.Outputs is { Length: > 0 })
             {
-                var refreshPath = host.CurrentPath();
-                await host.Refresh();
-                outputsNotified = true;
-                if (!host.IsDisposed() && host.CurrentPath() == refreshPath)
-                    host.SelectOutputs(outputs);
+                outputs = await PluginOutputCommitter.CommitAsync(result.Outputs, files,
+                    session.WorkDirectory, run.Token, committedOutputs.Add);
             }
-            var message = (files.Length == 1
+
+            if (!string.IsNullOrEmpty(result.ClipboardText) &&
+                session.Manifest.Permissions.Contains(PluginPermissions.Clipboard, StringComparer.Ordinal) &&
+                host.Owner?.Clipboard != null)
+            {
+                await host.Owner.Clipboard.SetTextAsync(result.ClipboardText);
+            }
+
+            if (task != null) { task.CanCancel = false; tasks!.CompleteTask(task.Id); }
+
+            var touchedDirs = new HashSet<string>(StringComparer.Ordinal);
+            if (outputs.Length > 0)
+            {
+                foreach (var f in files)
+                    if (Path.GetDirectoryName(f.Path) is { } d) touchedDirs.Add(d);
+            }
+            if (result.ModifiedPaths is { Length: > 0 })
+            {
+                foreach (var p in result.ModifiedPaths)
+                    if (Path.GetDirectoryName(p) is { } d) touchedDirs.Add(d);
+            }
+
+            if (touchedDirs.Count > 0)
+            {
+                var directories = touchedDirs.ToArray();
+                var isCurrentDirectory = directories.Contains(host.CurrentPath(), StringComparer.Ordinal);
+                changes?.NotifyChanged(directories, isCurrentDirectory ? host.View : null);
+                outputsNotified = !isCurrentDirectory;
+                if (isCurrentDirectory && !host.IsDisposed())
+                {
+                    var refreshPath = host.CurrentPath();
+                    await host.Refresh();
+                    outputsNotified = true;
+                    if (outputs.Length > 0 && !host.IsDisposed() && host.CurrentPath() == refreshPath)
+                        host.SelectOutputs(outputs);
+                }
+            }
+
+            string baseMessage;
+            if (!string.IsNullOrWhiteSpace(result.Notification))
+                baseMessage = result.Notification;
+            else if (outputs.Length > 0)
+                baseMessage = files.Length == 1
                     ? MacExplorer.Services.Impl.LocalizationText.Get("已生成 {0}", string.Join(", ", outputs.Select(Path.GetFileName)))
-                    : MacExplorer.Services.Impl.LocalizationText.Get("已生成 {0} 个文件", outputs.Length)) +
-                (result.Warnings.Length == 0 ? "" : "。" + string.Join("；", result.Warnings));
+                    : MacExplorer.Services.Impl.LocalizationText.Get("已生成 {0} 个文件", outputs.Length);
+            else if (result.ModifiedPaths is { Length: > 0 })
+                baseMessage = MacExplorer.Services.Impl.LocalizationText.Get("已更新 {0} 个项目", result.ModifiedPaths.Length);
+            else
+                baseMessage = MacExplorer.Services.Impl.LocalizationText.Get("已完成");
+
+            var warnings = result.Warnings ?? [];
+            var message = baseMessage + (warnings.Length == 0 ? "" : "。" + string.Join("；", warnings));
             if (!host.IsDisposed()) host.SetStatus(message);
-            return new(true, message, outputs, result.Warnings);
+
+            if (result.ResultView is { } resultView && host.Owner != null && !host.IsDisposed())
+            {
+                var resultDialog = new PluginResultDialog(resultView);
+                using var modalBlock = host.Owner is Views.MainWindow window ? window.BlockModalParentInteraction() : null;
+                await resultDialog.ShowDialog(host.Owner);
+            }
+
+            return new(true, message, outputs, warnings);
         }
         catch (OperationCanceledException)
         {

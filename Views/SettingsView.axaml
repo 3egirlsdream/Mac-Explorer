@@ -945,20 +945,48 @@
                                 </Border>
                             </StackPanel>
 
-                            <StackPanel Spacing="6">
-                                <TextBlock Classes="settings-section-title" Text="{loc:Loc ui.183}"/>
-                                <TextBlock Classes="settings-description" Text="{loc:Loc plugin.nativeOnly}" TextWrapping="Wrap" Margin="2,0,0,2"/>
-                                <TextBlock x:Name="PluginStatusText" Classes="settings-description" TextWrapping="Wrap" Margin="2,0,0,2"
-                                           IsVisible="{Binding Text, RelativeSource={RelativeSource Self}, Converter={x:Static avconv:StringConverters.IsNotNullOrEmpty}}"/>
-                                <StackPanel x:Name="PluginRows" Spacing="8"/>
-                            </StackPanel>
                         </StackPanel>
                     </ScrollViewer>
                 </ControlTemplate>
             </controls:LazyTabItem.PageTemplate>
         </controls:LazyTabItem>
 
-        <!-- 9. Copilot -->
+        <!-- 9. 插件（独立设置页） -->
+        <controls:LazyTabItem x:Name="PluginsTab" AutomationProperties.Name="{loc:Loc ui.183}" PageKey="plugins">
+            <TabItem.Header>
+                <StackPanel Orientation="Horizontal" Spacing="10">
+                    <PathIcon Classes="settings-nav-icon" Data="{x:Static icons:Icons.PuzzlePiece}"/>
+                    <TextBlock Text="{loc:Loc ui.183}" VerticalAlignment="Center"/>
+                </StackPanel>
+            </TabItem.Header>
+            <controls:LazyTabItem.PageTemplate>
+                <ControlTemplate>
+                    <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Classes="settings-page plugins-page">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                <StackPanel Classes="settings-header">
+                                    <TextBlock Classes="settings-title" Text="{loc:Loc ui.183}"/>
+                                    <TextBlock Classes="settings-description" Text="{loc:Loc settings.plugins.description}"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                    <controls:AppButton x:Name="OpenPlatformButton" Classes="ghost compact"
+                                                        Content="{loc:Loc plugins.open_platform}"
+                                                        Click="OnOpenPlatformClick"/>
+                                    <controls:AppButton x:Name="ImportLocalPluginTopButton" Classes="secondary compact"
+                                                        Content="{loc:Loc plugins.import_local}"
+                                                        Click="OnImportLocalPluginClick"/>
+                                </StackPanel>
+                            </Grid>
+                            <TextBlock x:Name="PluginStatusText" Classes="settings-description" TextWrapping="Wrap" Margin="2,0,0,0"
+                                       IsVisible="{Binding Text, RelativeSource={RelativeSource Self}, Converter={x:Static avconv:StringConverters.IsNotNullOrEmpty}}"/>
+                            <StackPanel x:Name="PluginRows" Spacing="14"/>
+                        </StackPanel>
+                    </ScrollViewer>
+                </ControlTemplate>
+            </controls:LazyTabItem.PageTemplate>
+        </controls:LazyTabItem>
+
+        <!-- 10. Copilot -->
         <controls:LazyTabItem AutomationProperties.Name="Copilot" PageKey="copilot">
             <TabItem.Header>
                 <StackPanel Orientation="Horizontal" Spacing="10">

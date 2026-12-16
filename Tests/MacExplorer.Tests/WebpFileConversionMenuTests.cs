@@ -30,7 +30,7 @@ public sealed class WebpFileConversionMenuViewModelTests : FileListViewModelTest
             await vm.ShowFileContextMenuAsync(entry, 0, 0);
             var fast = Assert.Single(vm.ContextMenuActions, item => item.Label == "文件转换");
             var complete = Assert.Single(await vm.LoadCompleteFileContextMenuAsync(entry), item => item.Label == "文件转换");
-            Assert.Equal(new[] { "转为 PNG", "转为 JPG" }, fast.SubItems!.Select(item => item.Label));
+            Assert.Equal(new[] { "转为 PNG", "转为 JPG", "合并为 PDF", "转换格式与设置…" }, fast.SubItems!.Select(item => item.Label));
             Assert.Equal(fast.SubItems!.Select(item => item.Label), complete.SubItems!.Select(item => item.Label));
         }
         finally { Directory.Delete(root, true); }

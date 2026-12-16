@@ -67,7 +67,7 @@ public sealed class SettingsTabTests : FileListViewModelTestBase
             // About & Updates must be the very last tab.
             Assert.Equal("about", pages[^1].PageKey);
             Assert.Equal(
-                ["general", "appearance", "display", "sidebar", "files", "search", "openwith", "integrations", "copilot", "shortcuts", "about"],
+                ["general", "appearance", "display", "sidebar", "files", "search", "openwith", "integrations", "plugins", "copilot", "shortcuts", "about"],
                 pages.Select(p => p.PageKey).ToArray());
 
             dialog.ShowAbout();

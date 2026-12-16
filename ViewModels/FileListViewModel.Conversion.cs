@@ -20,12 +20,16 @@ public partial class FileListViewModel
     private IReadOnlyList<ContextMenuAction> BuildPluginContextMenus(FileSystemEntry entry)
     {
         var entries = GetContextEntries(entry);
-        if (_pluginManager == null || IsTrashActive || IsArchiveView || entry.IsDirectory ||
-            entries.Any(e => !IsUsableLocalEntry(e) || e.IsDirectory || e.FullPath.StartsWith(TrashPath.TrimEnd('/') + "/", StringComparison.Ordinal))) return [];
-        var files = entries.Select(e => new PluginFile(e.FullPath)).ToArray();
+        if (_pluginManager == null || IsTrashActive || IsArchiveView ||
+            entries.Any(e => !IsUsableLocalEntry(e) || e.FullPath.StartsWith(TrashPath.TrimEnd('/') + "/", StringComparison.Ordinal))) return [];
+        var files = entries.Select(e => new PluginFile(e.FullPath, "local", e.IsDirectory)).ToArray();
         return _pluginManager.Plugins.Where(p => p.Enabled).Select(plugin =>
         {
-            var commands = plugin.Manifest.Commands.Where(command => command.Match.Matches(files)).Select(command => new ContextMenuAction
+            var commands = plugin.Manifest.Commands
+                .Where(command => command.Match.Matches(files)
+                    && !IsRedundantSameFormatCommand(plugin.Manifest.Id, command.Id, files)
+                    && IsApplicableConversionCommand(plugin.Manifest.Id, command.Id, files))
+                .Select(command => new ContextMenuAction
             {
                 Label = plugin.Manifest.Id == "com.macexplorer.file-conversion"
                     ? MacExplorer.Services.Impl.LocalizationText.Get(command.Title) : command.Title, IconSvg = PluginIcon(command.Icon), IsEnabled = !plugin.Running,
@@ -45,10 +49,61 @@ public partial class FileListViewModel
         }).Where(action => action.SubItems!.Count > 0).ToArray();
     }
 
+    private static bool IsRedundantSameFormatCommand(string pluginId, string commandId, PluginFile[] files)
+    {
+        if (pluginId != PluginManager.BuiltInId || files.Length == 0) return false;
+        return commandId switch
+        {
+            "to-png" => files.All(f => HasExt(f.Path, ".png")),
+            "to-jpg" => files.All(f => HasExt(f.Path, ".jpg") || HasExt(f.Path, ".jpeg")),
+            "to-webp" => files.All(f => HasExt(f.Path, ".webp")),
+            "to-heic" => files.All(f => HasExt(f.Path, ".heic") || HasExt(f.Path, ".heif")),
+            "to-docx" => files.All(f => HasExt(f.Path, ".docx")),
+            "to-pdf" => files.All(f => HasExt(f.Path, ".pdf")),
+            "to-md" => files.All(f => HasExt(f.Path, ".md") || HasExt(f.Path, ".markdown")),
+            "to-html" => files.All(f => HasExt(f.Path, ".html") || HasExt(f.Path, ".htm")),
+            "to-xlsx" => files.All(f => HasExt(f.Path, ".xlsx")),
+            "to-csv" => files.All(f => HasExt(f.Path, ".csv")),
+            "to-json" => files.All(f => HasExt(f.Path, ".json")),
+            "to-yaml" => files.All(f => HasExt(f.Path, ".yaml") || HasExt(f.Path, ".yml")),
+            "to-xml" => files.All(f => HasExt(f.Path, ".xml")),
+            "to-mp4" => files.All(f => HasExt(f.Path, ".mp4")),
+            "to-m4a" => files.All(f => HasExt(f.Path, ".m4a")),
+            "to-wav" => files.All(f => HasExt(f.Path, ".wav")),
+            _ => false
+        };
+    }
+
+    private static bool HasExt(string path, string ext)
+        => Path.GetExtension(path).Equals(ext, StringComparison.OrdinalIgnoreCase);
+
+    private static readonly MacExplorer.Services.Impl.FileConversionService ConversionFormatProbe = new();
+
+    private static bool IsApplicableConversionCommand(string pluginId, string commandId, PluginFile[] files)
+    {
+        if (pluginId != PluginManager.BuiltInId || commandId != "configure" || files.Length == 0) return true;
+        var common = ConversionFormatProbe.GetAvailableFormats(files[0].Path).ToHashSet();
+        if (common.Count == 0) return false;
+        for (var i = 1; i < files.Length; i++)
+        {
+            common.IntersectWith(ConversionFormatProbe.GetAvailableFormats(files[i].Path));
+            if (common.Count == 0) return false;
+        }
+        if (files.Length < 2) common.Remove(FileConversionFormat.PdfMerge);
+        return common.Count > 0;
+    }
+
     private static string PluginIcon(string name) => name switch
     {
         "image" => AppIcons.Image,
         "document" => Icons.NewFile,
+        "pdf" => AppIcons.FilePdf,
+        "table" => AppIcons.Table,
+        "code" => AppIcons.Code,
+        "video" => AppIcons.VideoClip,
+        "audio" => AppIcons.Music,
+        "compress" => AppIcons.Compress,
+        "options" => AppIcons.Options,
         "apps" => AppIcons.Apps,
         _ => AppIcons.Convert
     };

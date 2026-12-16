@@ -48,10 +48,8 @@ public sealed class FileConversionMenuViewModelTests : FileListViewModelTestBase
             conversion.IsSubMenuOpen = true;
             Dispatcher.UIThread.RunJobs();
             Assert.True(conversion.IsSubMenuOpen);
-            Assert.Equal(new[] { "转为 Word（.docx）", "转为 PDF" }, conversion.Items.OfType<MenuItem>().Select(item => item.Header?.ToString()));
-            Assert.Collection(conversion.Items.OfType<MenuItem>(),
-                item => Assert.NotNull(item.Icon),
-                item => Assert.NotNull(item.Icon));
+            Assert.Equal(new[] { "转为 Word（.docx）", "转为 PDF", "转为网页（.html）", "转换格式与设置…" }, conversion.Items.OfType<MenuItem>().Select(item => item.Header?.ToString()));
+            Assert.All(conversion.Items.OfType<MenuItem>(), item => Assert.NotNull(item.Icon));
             menu.Close();
         }
         finally { window.Close(); Dispatcher.UIThread.RunJobs(); }
@@ -75,11 +73,11 @@ public sealed class FileConversionMenuViewModelTests : FileListViewModelTestBase
             await vm.ShowFileContextMenuAsync(first, 0, 0);
             var fast = Assert.Single(vm.ContextMenuActions, item => item.Label == "文件转换");
             var complete = Assert.Single(await vm.LoadCompleteFileContextMenuAsync(first), item => item.Label == "文件转换");
-            Assert.Equal(new[] { "转为 Word（.docx）", "转为 PDF" }, fast.SubItems!.Select(item => item.Label));
+            Assert.Equal(new[] { "转为 Word（.docx）", "转为 PDF", "转为网页（.html）", "转换格式与设置…" }, fast.SubItems!.Select(item => item.Label));
             Assert.Equal(fast.SubItems.Select(item => item.Label), complete.SubItems!.Select(item => item.Label));
             vm.SetSelection([first, second]);
             var batch = Assert.Single(await vm.LoadCompleteFileContextMenuAsync(first), item => item.Label == "文件转换");
-            Assert.Equal(new[] { "转为 Word（.docx）", "转为 PDF" }, batch.SubItems!.Select(item => item.Label));
+            Assert.Equal(new[] { "转为 Word（.docx）", "转为 PDF", "转为网页（.html）", "转换格式与设置…" }, batch.SubItems!.Select(item => item.Label));
             vm.SetSelection([first, new FileSystemEntry { FullPath = Path.Combine(root, "photo.png"), Name = "photo.png" }]);
             Assert.DoesNotContain(await vm.LoadCompleteFileContextMenuAsync(first), item => item.Label == "文件转换");
             vm.ClearSelection();
@@ -89,7 +87,7 @@ public sealed class FileConversionMenuViewModelTests : FileListViewModelTestBase
                 new FileSystemEntry { FullPath = "sftp://server/file.md", Name = "file.md" },
                 new FileSystemEntry { FullPath = Path.Combine(root, "file.md"), Name = "file.md", IsVirtual = true },
                 new FileSystemEntry { FullPath = Path.Combine(vm.TrashPath, "file.md"), Name = "file.md" },
-                new FileSystemEntry { FullPath = Path.Combine(root, "file.png"), Name = "file.png" }
+                new FileSystemEntry { FullPath = Path.Combine(root, "archive.dmg"), Name = "archive.dmg" }
             })
                 Assert.DoesNotContain(await vm.LoadCompleteFileContextMenuAsync(entry), item => item.Label == "文件转换");
         }
