@@ -11,12 +11,12 @@ Mac Explorer 2.0+ 主程序采用 NativeAOT 编译，插件系统全面升级为
 
 ## 1. 准备环境
 
-- [下载完整 SDK](developers/sdk.html)（`MacExplorer-PluginSDK-2.0.0.zip`），解压后保留整个目录。
+- [下载完整 SDK](developers/sdk.html)（最新 `MacExplorer-PluginSDK-2.x.zip`），解压后保留整个目录。
 - 安装 **Rust 工具链** 并添加 WASI 目标（也可使用 Go / TinyGo / C / C++ 等任意支持 `wasm32-wasip1` 的语言）：
   ```sh
   rustup target add wasm32-wasip1
   ```
-- 安装 **.NET 10 SDK**（用于运行 `tools/MacExplorer.PluginPack.dll` 打包与校验工具）。
+- **免安装 .NET**：SDK 已内置 macOS 全架构 NativeAOT 原生打包校验工具 `tools/mexplug-pack`（同时支持 Apple Silicon 与 Intel Mac），解压即用。
 - 使用 **Mac Explorer 2.0.29** 或更新版本安装与调试插件。
 
 SDK 目录结构：
@@ -25,8 +25,8 @@ SDK 目录结构：
 | :--- | :--- |
 | `sdk/rust/` | Rust Guest SDK Crate（`macexplorer_plugin_sdk`，含 `export_plugin!` 与全部 Host API 封装） |
 | `examples/WasmSimplePlugin/` | 最小 Wasm 示例（声明式表单副本、纯动作 SHA-256 摘要、文件夹打包） |
-| `tools/MacExplorer.PluginPack.dll` | API v3 `.mexplug` 打包与安全校验工具 |
-| `src/SDK/`、`src/PackTool/` | 宿主契约与打包工具源码 |
+| `tools/mexplug-pack` | 免 .NET 依赖的 NativeAOT 原生打包校验工具（macOS Universal） |
+| `src/SDK/`、`src/PackTool/` | 宿主契约与打包工具源码（供宿主集成或跨平台自行编译） |
 | `API.md`、`README.md`、`CHANGELOG.md` | 完整协议说明与版本记录 |
 
 ---
@@ -40,7 +40,7 @@ cargo build --manifest-path examples/WasmSimplePlugin/Cargo.toml --target wasm32
 mkdir -p out/WasmSimplePlugin
 cp examples/WasmSimplePlugin/target/wasm32-wasip1/release/wasm_simple_plugin.wasm out/WasmSimplePlugin/
 cp examples/WasmSimplePlugin/plugin.json out/WasmSimplePlugin/
-dotnet tools/MacExplorer.PluginPack.dll out/WasmSimplePlugin WasmSimplePlugin.mexplug
+./tools/mexplug-pack out/WasmSimplePlugin WasmSimplePlugin.mexplug
 ```
 
 打开 Mac Explorer **「设置 → 插件 → 导入插件 (.mexplug)…」**，选择 `WasmSimplePlugin.mexplug` 确认权限后安装：
@@ -208,8 +208,10 @@ fn handle(action: &str, req_bytes: &[u8]) -> Result<Vec<u8>, String> {
 ## 8. 打包、验证与发布
 
 ```sh
-dotnet tools/MacExplorer.PluginPack.dll <构建输出目录> <插件名.mexplug>
+./tools/mexplug-pack <构建输出目录> <插件名.mexplug>
 ```
+
+> 若通过浏览器下载 SDK ZIP 后首次运行被 macOS 拦截，执行 `xattr -dr com.apple.quarantine tools/mexplug-pack` 即可放行。
 
 打包工具会自动执行以下安全拦截：
 - 拒绝路径越界、符号链接、重复文件与覆盖已有输出；

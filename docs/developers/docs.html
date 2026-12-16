@@ -47,9 +47,9 @@
       <section id="quickstart">
         <h2>1. 环境与五分钟上手</h2>
         <ul>
-          <li><a href="sdk.html" style="color:var(--accent)">下载完整 SDK ZIP</a>（<code>MacExplorer-PluginSDK-2.0.0.zip</code>），解压后保留整个目录。</li>
+          <li><a href="sdk.html" style="color:var(--accent)">下载完整 SDK ZIP</a>，解压后保留整个目录。</li>
           <li>安装 Rust 并添加 WASI 目标（也可用 Go / TinyGo / C / C++ 等任意支持 <code>wasm32-wasip1</code> 的语言）：<code>rustup target add wasm32-wasip1</code>。</li>
-          <li>安装 .NET 10 SDK，用于运行打包工具 <code>tools/MacExplorer.PluginPack.dll</code>。</li>
+          <li><strong>免安装 .NET</strong>：SDK 已内置 macOS 全架构 NativeAOT 原生打包工具 <code>tools/mexplug-pack</code>，开箱即用。</li>
           <li>使用 Mac Explorer 2.0.29 或更新版本导入与调试插件。</li>
         </ul>
         <div class="docs-pre">
@@ -58,7 +58,7 @@
 mkdir -p out/WasmSimplePlugin
 cp examples/WasmSimplePlugin/target/wasm32-wasip1/release/wasm_simple_plugin.wasm out/WasmSimplePlugin/
 cp examples/WasmSimplePlugin/plugin.json out/WasmSimplePlugin/
-dotnet tools/MacExplorer.PluginPack.dll out/WasmSimplePlugin WasmSimplePlugin.mexplug</code></pre>
+./tools/mexplug-pack out/WasmSimplePlugin WasmSimplePlugin.mexplug</code></pre>
         </div>
         <p>打开 Mac Explorer <strong>设置 → 插件 → 导入插件 (.mexplug)…</strong> 安装即可右键测试文本副本表单、纯动作 SHA-256 校验与文件夹 ZIP 打包。</p>
       </section>
@@ -210,10 +210,10 @@ fn handle(action: &amp;str, req_bytes: &amp;[u8]) -&gt; Result&lt;Vec&lt;u8&gt;,
         <h2>8. 打包、验证与发布</h2>
         <div class="docs-pre">
           <button class="docs-copy" type="button" data-copy>复制</button>
-          <pre><code>dotnet tools/MacExplorer.PluginPack.dll &lt;构建输出目录&gt; &lt;插件名.mexplug&gt;</code></pre>
+          <pre><code>./tools/mexplug-pack &lt;构建输出目录&gt; &lt;插件名.mexplug&gt;</code></pre>
         </div>
         <ol>
-          <li>打包工具自动校验 <code>plugin.json</code>、<code>.wasm</code> 魔数（<code>\0asm</code>），拒绝符号链接、路径越界与任何原生 Mach-O 二进制，并打印 SHA-256。</li>
+          <li><code>tools/mexplug-pack</code> 为 NativeAOT 原生通用二进制（Apple Silicon / Intel 通用，免装 .NET），自动校验 <code>plugin.json</code>、<code>.wasm</code> 魔数（<code>\0asm</code>），拒绝符号链接、路径越界与任何原生 Mach-O 二进制，并打印 SHA-256。若浏览器下载解压后首次运行被系统拦截，执行 <code>xattr -dr com.apple.quarantine tools/mexplug-pack</code> 即可。</li>
           <li>先在 Mac Explorer 设置页导入本地 <code>.mexplug</code> 实测功能、取消、多选与错误提示。</li>
           <li>前往<a href="index.html" style="color:var(--accent)">开发者中心</a>登录并上传 <code>.mexplug</code>，校验通过后官网版用户即可在「设置 → 插件 → 插件市场」搜索并一键安装。</li>
         </ol>
