@@ -96,6 +96,7 @@ cp examples/WasmSimplePlugin/plugin.json out/WasmSimplePlugin/
   "entry": "my_plugin.wasm",
   "architecture": "wasm32",
   "icon": "document",
+  "iconFile": "icon.png",
   "category": "files",
   "summary": "卡片列表展示的一句话核心亮点（最多 240 字）",
   "tags": ["转换", "批处理"],
@@ -148,6 +149,7 @@ cp examples/WasmSimplePlugin/plugin.json out/WasmSimplePlugin/
           <li><code>apiVersion</code> 固定为 <code>3</code>，<code>runtime</code> 为 <code>"wasm-wasip1"</code>，<code>architecture</code> 为 <code>"wasm32"</code>，<code>entry</code> 必须是有效 <code>.wasm</code> 文件。</li>
           <li><code>developer</code> 仅作本地展示参考；上传到开放平台后，服务端将强制绑定登录账号身份（官方账号统一显示为带绿盾认证的 <strong>MacExplorer社区</strong>）。</li>
           <li><code>tags</code> 最多 6 项（每项 ≤ 24 字）；<code>homepage</code> / <code>repository</code> 须为有效 <code>https://</code> 链接；<code>changelog</code> 在详情页历史版本中展示。</li>
+          <li><code>iconFile</code>（可选）：打包在 <code>.mexplug</code> 内的自定义彩色 Logo（如 <code>"icon.png"</code> 或 <code>"assets/icon.webp"</code>）。支持 <strong>PNG / WebP / JPEG</strong>，严格限制文件大小 <strong>低于 50 KB</strong>（推荐 <code>128×128</code> 或 <code>256×256</code> 正方形）；上传发布时服务端会自动提取并托管到 CDN，客户端与网页市场优先展示该图标，未提供时自动回退内置 <code>icon</code> 矢量图标。</li>
           <li><code>icon</code> 支持 <code>convert</code>、<code>document</code>、<code>image</code>、<code>pdf</code>、<code>table</code>、<code>code</code>、<code>video</code>、<code>audio</code>、<code>compress</code>、<code>options</code>、<code>apps</code>。</li>
         </ul>
       </section>
@@ -255,7 +257,7 @@ fn handle(action: &amp;str, req_bytes: &amp;[u8]) -&gt; Result&lt;Vec&lt;u8&gt;,
         </div>
         <p class="muted" style="font-size:13px">提示：若通过浏览器下载 SDK ZIP 后首次运行被 macOS 拦截，执行 <code>xattr -dr com.apple.quarantine tools/mexplug-pack</code> 即可放行。</p>
         <ol>
-          <li>打包工具自动校验 <code>plugin.json</code>、<code>.wasm</code> 魔数（<code>\0asm</code>），拒绝符号链接、路径越界与任何原生 Mach-O 二进制，并打印 SHA-256。</li>
+          <li>打包工具自动校验 <code>plugin.json</code>、<code>.wasm</code> 魔数（<code>\0asm</code>）以及可选自定义图标 <code>iconFile</code>（PNG/WebP/JPEG 魔数且严格 <strong>小于 50 KB</strong>），拒绝符号链接、路径越界与任何原生 Mach-O 二进制，并打印 SHA-256。</li>
           <li>先在 Mac Explorer <strong>设置 → 插件 → 导入 (.mexplug)…</strong> 实测功能、取消、多选与错误提示。</li>
           <li>前往 <a href="console.html" style="color:var(--accent);font-weight:600">开发者中心</a> 登录并上传 <code>.mexplug</code>，校验通过后即可同步展示在客户端「设置 → 插件 → 发现」以及网页版 <a href="./" style="color:var(--accent);font-weight:600">插件市场</a>（支持网页直接下载 <code>.mexplug</code> 到本地）。</li>
         </ol>

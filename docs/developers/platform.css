@@ -415,6 +415,19 @@ select {
   display: grid;
   place-items: center;
   flex: none;
+  overflow: hidden;
+}
+
+.plugin-glyph.has-img {
+  background: transparent;
+}
+
+.plugin-glyph-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+  display: block;
 }
 
 .plugin-glyph.lg {

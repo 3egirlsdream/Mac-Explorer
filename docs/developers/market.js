@@ -122,10 +122,27 @@ function buildPublisherBadge(item) {
   return wrap;
 }
 
-function buildGlyph(icon, sizeClass = '') {
+function buildGlyph(icon, sizeClass = '', iconUrl = '') {
   const box = document.createElement('span');
   box.className = `plugin-glyph${sizeClass ? ' ' + sizeClass : ''}`;
-  box.append(createSvg(icon || 'convert', sizeClass === 'lg' ? 26 : sizeClass === 'sm' ? 17 : 22));
+  const svgSize = sizeClass === 'lg' ? 26 : sizeClass === 'sm' ? 17 : 22;
+  const url = typeof iconUrl === 'string' ? iconUrl.trim() : '';
+  if (/^https:\/\//i.test(url)) {
+    box.classList.add('has-img');
+    const img = document.createElement('img');
+    img.className = 'plugin-glyph-img';
+    img.src = url;
+    img.alt = '';
+    img.loading = 'lazy';
+    img.decoding = 'async';
+    img.onerror = () => {
+      box.classList.remove('has-img');
+      box.replaceChildren(createSvg(icon || 'convert', svgSize));
+    };
+    box.append(img);
+    return box;
+  }
+  box.append(createSvg(icon || 'convert', svgSize));
   return box;
 }
 
@@ -190,7 +207,7 @@ function renderFeatured() {
   h2.className = 'hero-title';
   h2.textContent = m.name || m.id;
   titleWrap.append(h2, buildPublisherBadge(item));
-  head.append(buildGlyph(m.icon, 'lg'), titleWrap);
+  head.append(buildGlyph(m.icon, 'lg', item.iconUrl), titleWrap);
 
   const desc = document.createElement('p');
   desc.className = 'hero-desc';
@@ -292,7 +309,7 @@ function fillBoard(container, items, isLikes) {
     dl.append(createSvg('download', 13), document.createTextNode('下载'));
     dl.onclick = () => triggerLocalDownload(item);
 
-    row.append(rank, buildGlyph(m.icon, 'sm'), info, dl);
+    row.append(rank, buildGlyph(m.icon, 'sm', item.iconUrl), info, dl);
     container.append(row);
   });
 }
@@ -385,7 +402,7 @@ function renderGrid() {
     dlBtn.append(createSvg('download', 13), document.createTextNode('下载'));
     dlBtn.onclick = () => triggerLocalDownload(item);
 
-    head.append(buildGlyph(m.icon), titleCol, dlBtn);
+    head.append(buildGlyph(m.icon, '', item.iconUrl), titleCol, dlBtn);
 
     const desc = document.createElement('p');
     desc.className = 'plugin-card-desc';
@@ -499,7 +516,7 @@ function renderDetailModal(item, versions) {
   h2.className = 'hero-title';
   h2.textContent = m.name || m.id;
   titleWrap.append(h2, buildPublisherBadge(item));
-  left.append(buildGlyph(m.icon, 'lg'), titleWrap);
+  left.append(buildGlyph(m.icon, 'lg', item.iconUrl), titleWrap);
 
   const closeBtn = document.createElement('button');
   closeBtn.type = 'button';

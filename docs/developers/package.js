@@ -13,7 +13,7 @@ export async function readManifest(file) {
   if (length > 16 * 1024 * 1024 || offset + length > tailStart + end) throw new Error('插件目录过大或无效。');
   const bytes = new Uint8Array(await file.slice(offset, offset + length).arrayBuffer());
   const view = new DataView(bytes.buffer); let manifest = null, seen = 0;
-  const entryNames = new Set();
+  const entryMap = new Map();
   for (let at = 0; at < bytes.length;) {
     if (at + 46 > bytes.length || view.getUint32(at, true) !== 0x02014b50) throw new Error('插件目录损坏。');
     const nameLength = view.getUint16(at + 28, true), extraLength = view.getUint16(at + 30, true), commentLength = view.getUint16(at + 32, true);
@@ -21,11 +21,18 @@ export async function readManifest(file) {
     if (next > bytes.length) throw new Error('插件目录损坏。');
     seen++;
     const name = new TextDecoder().decode(bytes.slice(at + 46, at + 46 + nameLength));
-    entryNames.add(name);
+    const entryInfo = {
+      encrypted: Boolean(view.getUint16(at + 8, true) & 1),
+      method: view.getUint16(at + 10, true),
+      size: view.getUint32(at + 20, true),
+      unpacked: view.getUint32(at + 24, true),
+      local: view.getUint32(at + 42, true)
+    };
+    entryMap.set(name, entryInfo);
     if (name === 'plugin.json') {
       if (manifest) throw new Error('插件清单重复。');
-      if (view.getUint16(at + 8, true) & 1) throw new Error('不支持加密清单。');
-      manifest = { method: view.getUint16(at + 10, true), size: view.getUint32(at + 20, true), unpacked: view.getUint32(at + 24, true), local: view.getUint32(at + 42, true) };
+      if (entryInfo.encrypted) throw new Error('不支持加密清单。');
+      manifest = entryInfo;
     }
     at = next;
   }
@@ -64,8 +71,27 @@ export async function readManifest(file) {
   if (result.apiVersion === 3) {
     if (result.runtime !== 'wasm-wasip1' || result.architecture !== 'wasm32')
       throw new Error('API v3 插件必须声明 runtime=wasm-wasip1 与 architecture=wasm32。');
-    if (typeof result.entry !== 'string' || !result.entry.toLowerCase().endsWith('.wasm') || !entryNames.has(result.entry))
+    if (typeof result.entry !== 'string' || !result.entry.toLowerCase().endsWith('.wasm') || !entryMap.has(result.entry))
       throw new Error('API v3 插件缺少声明的 .wasm 入口文件。');
+  }
+  if (result.iconFile != null && result.iconFile !== '') {
+    if (typeof result.iconFile !== 'string') throw new Error('插件图标路径格式无效。');
+    const iconPath = result.iconFile.trim();
+    const parts = iconPath.split('/');
+    if (iconPath.length > 128 || iconPath.startsWith('/') || iconPath.includes('\\') || iconPath.includes(':') || parts.some(p => !p || p === '.' || p === '..'))
+      throw new Error('插件图标路径无效。');
+    const dot = iconPath.lastIndexOf('.');
+    const ext = dot >= 0 ? iconPath.slice(dot).toLowerCase() : '';
+    if (!['.png', '.webp', '.jpg', '.jpeg'].includes(ext))
+      throw new Error('插件自定义图标仅支持 PNG、WebP 或 JPEG 格式。');
+    const iconEntry = entryMap.get(iconPath);
+    if (!iconEntry) throw new Error('清单声明的插件图标文件不存在。');
+    if (iconEntry.encrypted) throw new Error('不支持加密图标文件。');
+    const MAX_ICON_BYTES = 50 * 1024;
+    if (iconEntry.unpacked <= 0 || iconEntry.unpacked >= MAX_ICON_BYTES)
+      throw new Error('插件图标文件必须小于 50 KB。');
+    const iconBytes = await extractZipEntry(file, iconEntry, iconPath, offset, MAX_ICON_BYTES - 1);
+    validateIconMagic(iconBytes, ext);
   }
   if (result.summary != null && (typeof result.summary !== 'string' || result.summary.length > 240))
     throw new Error('插件简介格式无效或超过 240 字。');
@@ -83,4 +109,47 @@ export async function readManifest(file) {
     }
   }
   return result;
+}
+
+async function extractZipEntry(file, entry, expectedName, cdOffset, maxBytes) {
+  if (entry.local + 30 > cdOffset) throw new Error('插件图标数据越界。');
+  const local = new DataView(await file.slice(entry.local, entry.local + 30).arrayBuffer());
+  if (local.byteLength !== 30 || local.getUint32(0, true) !== 0x04034b50) throw new Error('插件图标数据损坏。');
+  const start = entry.local + 30 + local.getUint16(26, true) + local.getUint16(28, true);
+  if (start + entry.size > cdOffset || local.getUint16(8, true) !== entry.method || (local.getUint16(6, true) & 1))
+    throw new Error('插件图标数据越界或格式不一致。');
+  const localName = await file.slice(entry.local + 30, entry.local + 30 + local.getUint16(26, true)).text();
+  if (localName !== expectedName) throw new Error('插件图标名称不一致。');
+  let stream = file.slice(start, start + entry.size).stream();
+  if (entry.method === 8) stream = stream.pipeThrough(new DecompressionStream('deflate-raw'));
+  else if (entry.method !== 0) throw new Error('不支持此 ZIP 压缩方式。');
+  const reader = stream.getReader(), chunks = []; let total = 0;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      total += value.length;
+      if (total > maxBytes) throw new Error('插件图标文件必须小于 50 KB。');
+      chunks.push(value);
+    }
+  } finally { await reader.cancel(); }
+  if (total !== entry.unpacked) throw new Error('插件图标解压长度不匹配。');
+  const out = new Uint8Array(total);
+  let cursor = 0;
+  for (const chunk of chunks) { out.set(chunk, cursor); cursor += chunk.length; }
+  return out;
+}
+
+function validateIconMagic(data, ext) {
+  if (ext === '.png') {
+    if (data.length < 8 || data[0] !== 0x89 || data[1] !== 0x50 || data[2] !== 0x4E || data[3] !== 0x47 ||
+        data[4] !== 0x0D || data[5] !== 0x0A || data[6] !== 0x1A || data[7] !== 0x0A)
+      throw new Error('插件图标不是有效的 PNG 图片。');
+  } else if (ext === '.webp') {
+    if (data.length < 12 || data[0] !== 0x52 || data[1] !== 0x49 || data[2] !== 0x46 || data[3] !== 0x46 ||
+        data[8] !== 0x57 || data[9] !== 0x45 || data[10] !== 0x42 || data[11] !== 0x50)
+      throw new Error('插件图标不是有效的 WebP 图片。');
+  } else if (data.length < 3 || data[0] !== 0xFF || data[1] !== 0xD8 || data[2] !== 0xFF) {
+    throw new Error('插件图标不是有效的 JPEG 图片。');
+  }
 }

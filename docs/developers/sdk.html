@@ -186,6 +186,7 @@ fn execute_sha256(inv: &amp;PluginInvocation) -&gt; Result&lt;PluginResult, Stri
   "entry": "wasm_simple_plugin.wasm",
   "architecture": "wasm32",
   "icon": "document",
+  "iconFile": "icon.png",
   "category": "dev",
   "summary": "官方 Wasm API v3 示例：表单文本副本、SHA-256 摘要与文件夹打包",
   "tags": ["示例", "Wasm", "SHA-256", "ZIP"],
@@ -251,6 +252,7 @@ cargo build --manifest-path examples/WasmSimplePlugin/Cargo.toml --target wasm32
 mkdir -p out/WasmSimplePlugin
 cp examples/WasmSimplePlugin/target/wasm32-wasip1/release/wasm_simple_plugin.wasm out/WasmSimplePlugin/
 cp examples/WasmSimplePlugin/plugin.json out/WasmSimplePlugin/
+# 可选：放入自定义图标（PNG / WebP / JPEG，必须小于 50 KB）并在 plugin.json 声明 "iconFile": "icon.png"
 ./tools/mexplug-pack out/WasmSimplePlugin WasmSimplePlugin.mexplug
 
 # 若浏览器下载后首次运行被 macOS 拦截，可先执行：

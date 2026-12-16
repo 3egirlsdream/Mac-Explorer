@@ -117,6 +117,7 @@ async function selectPackage(file) {
     const fields = [
       ['插件 ID', manifest.id],
       ['版本', manifest.version],
+      ...(manifest.iconFile ? [['自定义图标', manifest.iconFile]] : []),
       ['分类', CATEGORY_NAMES[(manifest.category || '').toLowerCase()] || '自动识别'],
       ...(Array.isArray(manifest.tags) && manifest.tags.length > 0 ? [['标签', manifest.tags.join('、')]] : []),
       ['运行时', isWasm ? 'WAMR Wasm (wasm-wasip1 · 全架构通用)' : `${manifest.platform || 'osx'} / ${manifest.architecture || 'arm64'}`],

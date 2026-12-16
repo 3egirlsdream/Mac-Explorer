@@ -62,6 +62,7 @@ cp examples/WasmSimplePlugin/plugin.json out/WasmSimplePlugin/
   "entry": "my_plugin.wasm",
   "architecture": "wasm32",
   "icon": "document",
+  "iconFile": "icon.png",
   "category": "files",
   "summary": "卡片列表展示的一句话核心亮点（最多 240 字）",
   "tags": ["转换", "批处理"],
@@ -109,6 +110,7 @@ cp examples/WasmSimplePlugin/plugin.json out/WasmSimplePlugin/
 - `category`：开放平台分类标识，支持 `files`（文件处理）、`media`（图片与音视频）、`document`（文档与 PDF）、`dev`（开发与工具）、`ai`（AI 与自动化）、`network`（网络与同步）、`other`（其他）；缺省时由服务端根据权限自动归类。
 - `summary` / `tags` / `homepage` / `repository` / `changelog`：均为可选市场元数据字段；`summary` ≤ 240 字，`tags` 最多 6 项（每项 ≤ 24 字），`homepage` / `repository` 须为有效 `https://` 链接，`changelog` ≤ 4000 字。
 - `developer`：仅作本地导入展示参考；上传到 **MacExplorer开放平台** 后由服务端强制绑定账号身份（官方账号统一展示为带认证盾牌的 `MacExplorer社区`）。
+- `iconFile`：可选自定义插件图标文件路径（相对路径，如 `"icon.png"`），支持 **PNG / WebP / JPEG** 且文件大小严格 **低于 50 KB**（推荐 `128×128` 或 `256×256` 正方形）。发布到开放平台时会自动提取并托管到 CDN，客户端与网页市场优先展示，未设置时回退内置 `icon` 矢量图标。
 - `icon`：内置 Fluent 图标键名，支持 `convert`、`document`、`image`、`pdf`、`table`、`code`、`video`、`audio`、`compress`、`options`、`apps`。
 - `match.target`：
   - `"files"`（默认）：匹配本地普通文件；支持 `extensions`、`fileNames`、`textFiles` 或 `"anyFile": true`；
@@ -224,7 +226,7 @@ fn handle(action: &str, req_bytes: &[u8]) -> Result<Vec<u8>, String> {
 
 打包工具会自动执行以下安全拦截：
 - 拒绝路径越界、符号链接、重复文件与覆盖已有输出；
-- 校验 `plugin.json` 与 `.wasm` 魔数（`\0asm`）；
+- 校验 `plugin.json`、`.wasm` 魔数（`\0asm`）以及可选自定义图标 `iconFile`（PNG/WebP/JPEG 魔数且严格小于 50 KB）；
 - **强制拒绝包含任何原生 Mach-O 二进制**；
 - 打包成功后打印完整 SHA-256 校验值。
 
