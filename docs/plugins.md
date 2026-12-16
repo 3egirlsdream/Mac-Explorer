@@ -62,7 +62,13 @@ cp examples/WasmSimplePlugin/plugin.json out/WasmSimplePlugin/
   "entry": "my_plugin.wasm",
   "architecture": "wasm32",
   "icon": "document",
-  "description": "一句话说明插件功能",
+  "category": "files",
+  "summary": "卡片列表展示的一句话核心亮点（最多 240 字）",
+  "tags": ["转换", "批处理"],
+  "description": "插件详情页展示的完整功能说明",
+  "homepage": "https://macexplorer.top/developers/",
+  "repository": "https://github.com/yourname/my-plugin",
+  "changelog": "1.0.0 首次发布。",
   "developer": "Your Studio",
   "paid": false,
   "trialDays": 0,
@@ -100,6 +106,9 @@ cp examples/WasmSimplePlugin/plugin.json out/WasmSimplePlugin/
 
 ### 关键字段说明
 - `apiVersion`：固定为 `3`；`runtime` 固定为 `"wasm-wasip1"`；`architecture` 固定为 `"wasm32"`；`entry` 必须是以 `.wasm` 结尾的有效 WebAssembly 模块。
+- `category`：开放平台分类标识，支持 `files`（文件处理）、`media`（图片与音视频）、`document`（文档与 PDF）、`dev`（开发与工具）、`ai`（AI 与自动化）、`network`（网络与同步）、`other`（其他）；缺省时由服务端根据权限自动归类。
+- `summary` / `tags` / `homepage` / `repository` / `changelog`：均为可选市场元数据字段；`summary` ≤ 240 字，`tags` 最多 6 项（每项 ≤ 24 字），`homepage` / `repository` 须为有效 `https://` 链接，`changelog` ≤ 4000 字。
+- `developer`：仅作本地导入展示参考；上传到 **MacExplorer开放平台** 后由服务端强制绑定账号身份（官方账号统一展示为带认证盾牌的 `MacExplorer社区`）。
 - `icon`：内置 Fluent 图标键名，支持 `convert`、`document`、`image`、`pdf`、`table`、`code`、`video`、`audio`、`compress`、`options`、`apps`。
 - `match.target`：
   - `"files"`（默认）：匹配本地普通文件；支持 `extensions`、`fileNames`、`textFiles` 或 `"anyFile": true`；
@@ -220,9 +229,9 @@ fn handle(action: &str, req_bytes: &[u8]) -> Result<Vec<u8>, String> {
 - 打包成功后打印完整 SHA-256 校验值。
 
 发布流程：
-1. 打开[开发者中心](developers/index.html)登录账号；
-2. 拖入 `.mexplug`，核对清单预览（ID、版本、运行时、权限与命令）；
-3. 上传并等待后端校验通过后自动上架，官网版用户即可在「设置 → 插件 → 插件市场」搜索并一键安装。
+1. 打开 [MacExplorer开放平台 · 开发者中心](developers/console.html) 登录账号；
+2. 拖入 `.mexplug`，核对清单预览（ID、版本、分类、运行时、权限与命令）；
+3. 上传并等待后端校验通过后自动上架，官网版用户可在客户端「设置 → 插件 → 发现」一键安装，所有用户也可在 [MacExplorer开放平台 · 插件市场](developers/index.html) 直接下载 `.mexplug` 到本地导入。
 
 ## 许可
 

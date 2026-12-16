@@ -335,7 +335,7 @@ def render(lang, t):
         + f'<div class="features wrap" id="features">{feature_sections(lang, t, icon)}</div>'
         + f'<section class="faq wrap" aria-labelledby="faq-title"><h2 id="faq-title">{text("faqTitle")}</h2><div>' + ''.join(f'<details><summary>{escape(q)}{icon("add")}</summary><p>{escape(a)}</p></details>' for q, a in t['faqs']) + '</div></section>'
         + guide_index(lang, icon)
-        + f'<section class="community-section" id="community" aria-labelledby="community-title"><div class="wrap community-content"><h2 id="community-title">{text("endTitle")}</h2><p>{text("endText")}</p><div class="community-links"><a class="button primary" href="{REPO}">{icon("code")}{text("communitySource")}</a><a class="button secondary" href="{asset}developers/sdk.html">{icon("document")}{text("pluginSdk")}</a><a class="button secondary" href="{asset}developers/">{icon("apps")}{text("publishPlugin")}</a><a class="button secondary" href="{REPO}/issues">{icon("info")}{text("feedback")}</a></div></div></section></main>'
+        + f'<section class="community-section" id="community" aria-labelledby="community-title"><div class="wrap community-content"><h2 id="community-title">{text("endTitle")}</h2><p>{text("endText")}</p><div class="community-links"><a class="button primary" href="{REPO}">{icon("code")}{text("communitySource")}</a><a class="button secondary" href="{asset}developers/sdk.html">{icon("document")}{text("pluginSdk")}</a><a class="button secondary" href="{asset}developers/console.html">{icon("apps")}{text("publishPlugin")}</a><a class="button secondary" href="{REPO}/issues">{icon("info")}{text("feedback")}</a></div></div></section></main>'
         + site_footer(t, asset or './', asset)
     )
     html = f'''<!doctype html>
@@ -367,7 +367,7 @@ def main():
             generated[DOCS / route / 'index.html'] = render_guide(lang, slug)
     for theme in SHOWCASE_THEMES:
         generated[DOCS / 'Assets' / 'showcase' / 'themes' / (theme + '.svg')] = (ROOT / 'Assets' / 'BackgroundThemes' / (theme + '.svg')).read_text()
-    urls = [BASE + r for r in ROUTES.values()] + [BASE + 'privacy/', BASE + 'developers/', BASE + 'developers/sdk.html']
+    urls = [BASE + r for r in ROUTES.values()] + [BASE + 'privacy/', BASE + 'developers/', BASE + 'developers/console.html', BASE + 'developers/docs.html', BASE + 'developers/sdk.html']
     urls += [BASE + route for slug in GUIDE_IMAGES for route in guide_routes(slug).values()]
     generated[DOCS / 'sitemap.xml'] = ('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + ''.join(f'  <url><loc>{u}</loc></url>\n' for u in urls) + '</urlset>\n')
     generated[DOCS / 'robots.txt'] = f'User-agent: *\nAllow: /\nSitemap: {BASE}sitemap.xml\n'

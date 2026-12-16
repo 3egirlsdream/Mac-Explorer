@@ -1,44 +1,142 @@
 <!doctype html>
 <html lang="zh-CN">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>插件开发者中心 · Mac Explorer</title><link rel="canonical" href="https://macexplorer.top/developers/"><link rel="preload" href="../Assets/fonts/montserrat-latin.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="../Assets/fonts/montserrat.css"><link rel="stylesheet" href="developer.css?v=6"><script type="module" src="developer.js?v=4"></script></head>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>MacExplorer开放平台 · 插件市场</title>
+  <meta name="description" content="MacExplorer开放平台提供官方与社区 Wasm 插件发现、免费下载到本地安装，以及完整的插件发布、API v3 开发文档与 SDK 示例。">
+  <link rel="canonical" href="https://macexplorer.top/developers/">
+  <link rel="preload" href="../Assets/fonts/montserrat-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="../Assets/fonts/montserrat.css">
+  <link rel="stylesheet" href="platform.css?v=1">
+  <script type="module" src="market.js?v=1"></script>
+</head>
 <body>
-<header><a href="../" class="brand">Mac Explorer <span>开发者中心</span></a><nav class="developer-links" aria-label="开发资源"><a href="docs.html">开发文档</a><a href="sdk.html">下载 SDK</a></nav></header>
-<main>
-<section class="intro"><h1>插件管理</h1></section>
-<div class="workspace">
-<aside class="account-panel">
-<div class="section-title"><h2>账号</h2></div>
-<div id="signed-out">
-<div class="tabs" role="tablist" aria-label="账号操作"><button type="button" data-mode="login" role="tab" aria-selected="true">登录</button><button type="button" data-mode="register" role="tab" aria-selected="false">注册</button></div>
-<form id="account-form">
-<label><span id="account-label">用户名或邮箱</span><input id="email" type="text" autocomplete="username" required maxlength="254"></label>
-<label id="name-field" hidden>展示名称<input id="display-name" autocomplete="nickname" maxlength="100"></label>
-<label>密码<input id="password" type="password" autocomplete="current-password" required minlength="1" maxlength="128"></label>
-<label id="confirm-field" hidden>确认密码<input id="confirm-password" type="password" autocomplete="new-password"></label>
-<label id="code-field" hidden>邮箱验证码<div class="code-row"><input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="12"><button type="button" id="send-code">发送验证码</button></div></label>
-<button class="primary full" id="submit-account" type="submit">登录</button>
-<button id="recover" class="text-button" type="button">忘记密码？</button>
-</form></div>
-<div id="signed-in" hidden><p id="identity" class="identity"></p><button id="logout" class="text-button">退出登录</button></div>
-<p id="account-message" role="status" aria-live="polite"></p>
+<header class="op-header">
+  <div class="op-header-inner">
+    <div class="op-brand-group">
+      <a href="./" class="op-brand">
+        <span class="op-brand-mark" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12.5 2C13.7975 2 14.8726 2.9522 15.0619 4.19725L15.0833 4.41667V5.25H17.25C18.4926 5.25 19.5 6.25736 19.5 7.5V10.0833H20.3333C21.6512 10.0833 22.7254 11.119 22.7902 12.4202L22.7933 12.5833C22.7933 13.964 21.674 15.0833 20.2933 15.0833H19.5V17.75C19.5 18.9926 18.4926 20 17.25 20H14.1667V19.1667C14.1667 18.2462 13.4205 17.5 12.5 17.5C11.5795 17.5 10.8333 18.2462 10.8333 19.1667V20H7.25C6.00736 20 5 18.9926 5 17.75V14.8333H5.83333C6.75381 14.8333 7.5 14.0871 7.5 13.1667C7.5 12.2462 6.75381 11.5 5.83333 11.5H5V7.5C5 6.25736 6.00736 5.25 7.25 5.25H9.91667V4.41667C9.91667 3.08198 11.002 2 12.3367 2H12.5Z"/></svg>
+        </span>
+        <span>MacExplorer开放平台</span>
+        <span class="op-brand-badge">Wasm API v3</span>
+      </a>
+      <nav class="op-nav" aria-label="开放平台导航">
+        <a href="./" aria-current="page">插件市场</a>
+        <a href="console.html">开发者中心</a>
+        <a href="docs.html">开发文档</a>
+        <a href="sdk.html">SDK 与示例</a>
+      </nav>
+    </div>
+    <div class="op-header-actions">
+      <form class="op-search-box" id="search-form" role="search">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M10 2.75a7.25 7.25 0 0 1 5.63 11.819l4.9 4.9a.75.75 0 0 1-.976 1.134l-.084-.073-4.901-4.9A7.25 7.25 0 1 1 10 2.75Zm0 1.5a5.75 5.75 0 1 0 0 11.5 5.75 5.75 0 0 0 0-11.5Z"/></svg>
+        <input id="search-input" type="search" placeholder="搜索插件名称、功能或作者…" aria-label="搜索插件">
+      </form>
+      <a class="btn btn-primary" href="console.html">发布插件</a>
+    </div>
+  </div>
+</header>
 
-</aside>
-<section class="publish-panel">
-<div class="section-title"><h2>发布插件</h2><span class="badge">.mexplug</span></div>
-<label class="file-drop" id="file-drop" for="package">
-<input id="package" type="file" accept=".mexplug" aria-label="选择插件包" aria-describedby="file-hint">
-<span class="upload-icon"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-<path d="M18.2498 3.50962C18.664 3.50974 19 3.17405 19 2.75984C19 2.34563 18.6644 2.00974 18.2502 2.00962L5.25022 2.00586C4.836 2.00574 4.5 2.34143 4.5 2.75564C4.5 3.16986 4.83557 3.50574 5.24978 3.50586L18.2498 3.50962ZM11.6482 21.9978L11.75 22.0047C12.1297 22.0047 12.4435 21.7225 12.4932 21.3564L12.5 21.2547L12.499 7.56968L16.2208 11.29C16.4871 11.5562 16.9038 11.5804 17.1974 11.3625L17.2815 11.2899C17.5477 11.0236 17.5719 10.6069 17.354 10.3133L17.2814 10.2292L12.2837 5.23262C12.0176 4.96653 11.6012 4.94223 11.3076 5.15979L11.2235 5.23232L6.22003 10.2289C5.92694 10.5216 5.92661 10.9965 6.21931 11.2896C6.48539 11.556 6.90204 11.5805 7.1958 11.3629L7.27997 11.2903L10.999 7.57668L11 21.2547C11 21.6344 11.2822 21.9482 11.6482 21.9978Z" fill="currentColor"/>
-</svg>
-</span>
-<strong id="file-title">拖入插件包</strong><span id="file-hint">.mexplug · Wasm 插件包 · 最大 128 MB</span>
-<span class="file-picker" id="file-picker">选择文件</span>
-</label>
-<div id="preview" hidden><h3 id="plugin-name"></h3><p id="plugin-description"></p><dl id="plugin-meta"></dl></div>
-<div class="publish-footer"><p class="muted"></p><button class="primary" id="publish" disabled>上传并发布</button></div>
-<progress id="upload-progress" max="100" value="0" hidden aria-label="上传进度"></progress><p id="upload-message" role="status" aria-live="polite"></p>
-</section>
+<main class="op-main">
+  <section class="op-page-head">
+    <div>
+      <h1>发现插件<span class="op-date" id="week-date"></span></h1>
+      <p class="op-subtitle">所有插件均基于 WAMR WebAssembly 沙盒运行，全架构通用、权限透明。支持在客户端一键安装，或直接下载 <code>.mexplug</code> 到本地导入。</p>
+    </div>
+    <a class="btn btn-ghost" href="../">返回 Mac Explorer 官网 ↗</a>
+  </section>
+
+  <div id="market-status" role="status" aria-live="polite"></div>
+
+  <!-- Featured Hero Card -->
+  <section id="featured-host" hidden></section>
+
+  <!-- Dual Leaderboards -->
+  <section class="boards-grid" id="boards-host" hidden>
+    <div class="op-card board-card">
+      <div class="board-head">
+        <h2>用的人最多</h2>
+        <span>MacExplorer 热门</span>
+      </div>
+      <div class="board-list" id="board-used"></div>
+    </div>
+    <div class="op-card board-card">
+      <div class="board-head">
+        <h2>最受好评</h2>
+        <span>社区用户点赞</span>
+      </div>
+      <div class="board-list" id="board-liked"></div>
+    </div>
+  </section>
+
+  <!-- Filter & Sort Bar -->
+  <section class="filter-bar" aria-label="插件筛选与排序">
+    <div class="category-pills" id="category-pills" role="tablist" aria-label="插件分类"></div>
+    <div class="filter-selects">
+      <label aria-label="按来源筛选">
+        <select id="source-select">
+          <option value="all">来源：全部</option>
+          <option value="official">官方（MacExplorer社区）</option>
+          <option value="community">社区开发者</option>
+        </select>
+      </label>
+      <label aria-label="排序方式">
+        <select id="sort-select">
+          <option value="hot">排序：最热</option>
+          <option value="likes">排序：最受好评</option>
+          <option value="latest">排序：最新发布</option>
+        </select>
+      </label>
+    </div>
+  </section>
+
+  <!-- Section Title & Plugin Grid -->
+  <div class="section-bar">
+    <h2 id="list-heading">全部插件</h2>
+    <span id="list-count"></span>
+  </div>
+  <section class="plugin-grid" id="plugin-grid" aria-live="polite"></section>
+  <div class="load-more-wrap" id="load-more-wrap" hidden>
+    <button class="btn" type="button" id="load-more-btn">加载更多插件</button>
+  </div>
+
+  <!-- Developer CTA Footer Strip -->
+  <section class="op-card dev-strip">
+    <div>
+      <strong>想为 Mac Explorer 打造自己的插件？</strong>
+      <p>使用 Rust / Go / C 编译标准 <code>wasm32-wasip1</code> 模块，免 Apple 签名公证，五分钟打包上架开放平台。</p>
+    </div>
+    <div class="dev-strip-actions">
+      <a class="btn" href="docs.html">阅读开发文档</a>
+      <a class="btn" href="sdk.html">下载 SDK 与示例</a>
+      <a class="btn btn-primary" href="console.html">前往开发者中心</a>
+    </div>
+  </section>
+</main>
+
+<!-- Plugin Detail Modal -->
+<div class="op-modal-backdrop" id="detail-backdrop" hidden>
+  <div class="op-modal" role="dialog" aria-modal="true" aria-labelledby="detail-title" id="detail-dialog">
+    <div id="detail-content"></div>
+  </div>
 </div>
-<section class="mine"><div class="section-title"><h2>我的插件</h2><button id="refresh-mine" class="text-button">刷新</button></div><div id="my-plugins"><p class="muted">登录后查看</p></div></section>
-</main><footer>Mac Explorer</footer>
-</body></html>
+
+<div class="op-toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+<footer class="op-footer">
+  <div class="op-footer-inner">
+    <span>MacExplorer开放平台 · Mac Explorer 官方插件生态</span>
+    <div class="op-footer-links">
+      <a href="./">插件市场</a>
+      <a href="console.html">开发者中心</a>
+      <a href="docs.html">开发文档</a>
+      <a href="sdk.html">SDK 与示例</a>
+      <a href="../">Mac Explorer 官网</a>
+      <a href="https://github.com/3egirlsdream/Mac-Explorer">GitHub</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

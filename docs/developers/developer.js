@@ -1,6 +1,11 @@
 import { API_BASE } from './config.js';
 import { readManifest } from './package.js';
 const $ = id => document.getElementById(id);
+const CATEGORY_NAMES = {
+  files: '文件处理', media: '图片与音视频', document: '文档与 PDF',
+  dev: '开发与工具', ai: 'AI 与自动化', network: '网络与同步', other: '其他'
+};
+const REVIEW_NAMES = { official: '官方认证', approved: '已审核', pending: '未审核' };
 let mode = 'login', session = null, selected = null, busy = false, countdown = 0, mineRequest = 0;
 function validSession(value) {
   return value && typeof value.token === 'string' && value.token.length > 0 && typeof value.expiresAt === 'string' &&
@@ -46,7 +51,9 @@ function setMode(value) {
 }
 function renderAccount() {
   $('signed-out').hidden = !!session; $('signed-in').hidden = !session;
-  $('identity').textContent = session?.displayName || '';
+  $('identity').textContent = session?.publisherName || session?.displayName || '';
+  const officialBadge = $('official-badge');
+  if (officialBadge) officialBadge.hidden = !(session?.isOfficial === true);
   $('publish').disabled = busy || !selected || !session;
   $('logout').disabled = busy;
   $('submit-account').disabled = busy;
@@ -92,14 +99,14 @@ async function selectPackage(file) {
   if (busy) return;
   const selection = ++selectionId;
   $('file-drop').classList.remove('has-file');
-  $('file-title').textContent = file?.name || '拖入插件包';
-  $('file-hint').textContent = file ? `${(file.size / 1024 / 1024).toFixed(1)} MB` : '.mexplug · 最大 512 MB';
+  $('file-title').textContent = file?.name || '拖入 .mexplug 插件包';
+  $('file-hint').textContent = file ? `${(file.size / 1024 / 1024).toFixed(2)} MB` : '支持 API v3 Wasm 插件包 · 最大 128 MB';
   $('file-picker').textContent = file ? '重新选择' : '选择文件';
   selected = null; $('preview').hidden = true; renderAccount(); message('upload-message', '正在读取插件清单…');
   if (!file) { message('upload-message', ''); return; }
   try {
     const manifest = await readManifest(file); if (selection !== selectionId) return;
-    $('plugin-name').textContent = manifest.name; $('plugin-description').textContent = manifest.description || ''; $('plugin-meta').replaceChildren();
+    $('plugin-name').textContent = manifest.name; $('plugin-description').textContent = manifest.summary || manifest.description || ''; $('plugin-meta').replaceChildren();
     const permLabels = {
       'files:read': '读取所选文件', 'files:write-output': '生成新文件', 'files:modify-in-place': '原地修改文件',
       'storage': '插件配置存储', 'secrets': '加密凭证存储', 'clipboard': '读写剪贴板', 'network': '访问网络',
@@ -110,11 +117,16 @@ async function selectPackage(file) {
     const fields = [
       ['插件 ID', manifest.id],
       ['版本', manifest.version],
+      ['分类', CATEGORY_NAMES[(manifest.category || '').toLowerCase()] || '自动识别'],
+      ...(Array.isArray(manifest.tags) && manifest.tags.length > 0 ? [['标签', manifest.tags.join('、')]] : []),
       ['运行时', isWasm ? 'WAMR Wasm (wasm-wasip1 · 全架构通用)' : `${manifest.platform || 'osx'} / ${manifest.architecture || 'arm64'}`],
       ...(Array.isArray(manifest.permissions) && manifest.permissions.length > 0
         ? [['所需权限', manifest.permissions.map(p => permLabels[p] || p).join('、')]] : []),
       ['使用方式', manifest.paid ? `付费${manifest.trialDays ? ` · 试用 ${manifest.trialDays} 天` : ''}` : '免费'],
-      ['功能', manifest.commands.map(c => c.title).join('、')]
+      ['功能', manifest.commands.map(c => c.title).join('、')],
+      ...(manifest.changelog ? [['更新日志', manifest.changelog]] : []),
+      ...(manifest.homepage ? [['项目主页', manifest.homepage]] : []),
+      ...(manifest.repository ? [['源码仓库', manifest.repository]] : [])
     ];
     for (const [label,value] of fields) { const dt = document.createElement('dt'), dd = document.createElement('dd'); dt.textContent = label; dd.textContent = value; $('plugin-meta').append(dt,dd); }
     selected = { file, manifest };
@@ -170,9 +182,26 @@ async function loadMine() {
     if (!items.length) $('my-plugins').textContent = '暂无插件';
     for (const item of items) {
       const row = document.createElement('div'); row.className = 'plugin-row'; const info = document.createElement('div'), title = document.createElement('strong'), meta = document.createElement('p');
-      title.textContent = item.name; meta.textContent = `${item.id} · ${item.blocked ? '已停用' : item.listed ? '已上架' : '未上架'}`; info.append(title,meta); row.append(info);
+      title.textContent = item.latestVersion ? `${item.name}  v${item.latestVersion}` : item.name;
+      const parts = [
+        item.id,
+        item.blocked ? '已停用' : item.listed ? '已上架' : '未上架'
+      ];
+      if (item.category && CATEGORY_NAMES[item.category]) parts.push(CATEGORY_NAMES[item.category]);
+      if (item.reviewStatus && REVIEW_NAMES[item.reviewStatus]) parts.push(REVIEW_NAMES[item.reviewStatus]);
+      if (typeof item.installCount === 'number') parts.push(`${item.installCount} 在用`);
+      if (typeof item.likeCount === 'number') parts.push(`${item.likeCount} 好评`);
+      meta.textContent = parts.join(' · ');
+      info.append(title, meta); row.append(info);
+      const actions = document.createElement('div'); actions.className = 'plugin-row-actions';
       if (item.listed && !item.blocked) {
-        const button = document.createElement('button'); button.textContent = '下架';
+        const viewLink = document.createElement('a');
+        viewLink.className = 'btn btn-sm btn-ghost';
+        viewLink.href = `./?plugin=${encodeURIComponent(item.id)}`;
+        viewLink.textContent = '市场页';
+        const button = document.createElement('button');
+        button.className = 'btn btn-sm';
+        button.textContent = '下架';
         button.onclick = async () => {
           if (session !== owner || !confirm(`下架 ${item.name}？已安装的用户仍可使用。`)) return;
           button.disabled = true;
@@ -184,8 +213,9 @@ async function loadMine() {
             button.disabled = false;
           }
         };
-        row.append(button);
+        actions.append(viewLink, button);
       }
+      if (actions.children.length > 0) row.append(actions);
       $('my-plugins').append(row);
     }
   } catch (error) {

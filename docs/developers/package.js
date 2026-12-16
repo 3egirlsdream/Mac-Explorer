@@ -67,5 +67,20 @@ export async function readManifest(file) {
     if (typeof result.entry !== 'string' || !result.entry.toLowerCase().endsWith('.wasm') || !entryNames.has(result.entry))
       throw new Error('API v3 插件缺少声明的 .wasm 入口文件。');
   }
+  if (result.summary != null && (typeof result.summary !== 'string' || result.summary.length > 240))
+    throw new Error('插件简介格式无效或超过 240 字。');
+  if (result.tags != null) {
+    if (!Array.isArray(result.tags) || result.tags.length > 6 || result.tags.some(t => typeof t !== 'string' || !t.trim() || t.length > 24))
+      throw new Error('插件标签最多 6 项，每项不超过 24 字。');
+  }
+  if (result.changelog != null && (typeof result.changelog !== 'string' || result.changelog.length > 4000))
+    throw new Error('更新日志格式无效或超过 4000 字。');
+  for (const field of ['homepage', 'repository']) {
+    const val = result[field];
+    if (val != null && val !== '') {
+      if (typeof val !== 'string' || val.length > 512 || !/^https:\/\//i.test(val.trim()))
+        throw new Error(`${field} 必须为有效的 HTTPS 地址。`);
+    }
+  }
   return result;
 }
