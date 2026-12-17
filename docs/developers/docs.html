@@ -58,6 +58,8 @@
       <a href="#permissions">3. 权限与安全沙盒</a>
       <a href="#abi">4. 虚拟目录与 Wasm ABI</a>
       <a href="#host-api">5. 原生工具箱 Host API</a>
+      <a href="#canvas-protocol">5.1 2D 画布合成协议</a>
+      <a href="#conversion-protocol">5.2 转换与媒体参数</a>
       <a href="#ui">6. 宿主声明式 UI</a>
       <a href="#access">7. 账号、付费与试用</a>
       <a href="#publish">8. 打包、验证与发布</a>
@@ -219,20 +221,62 @@ fn handle(action: &amp;str, req_bytes: &amp;[u8]) -&gt; Result&lt;Vec&lt;u8&gt;,
           <table class="docs-table">
             <thead><tr><th>操作名 (op)</th><th>主要参数</th><th>说明</th></tr></thead>
             <tbody>
-              <tr><td><code>hash.file</code> / <code>hash.bytes</code></td><td><code>algorithm</code>, <code>path</code> 或 <code>text</code></td><td>原生流式计算 md5 / sha1 / sha256 / sha512</td></tr>
-              <tr><td><code>zip.list</code> / <code>zip.extract</code> / <code>zip.create</code></td><td><code>archive</code>, <code>destination</code> 或 <code>sources[]</code>, <code>output</code></td><td>防路径穿越 ZIP 解压与打包</td></tr>
-              <tr><td><code>image.info</code> / <code>image.convert</code></td><td><code>path</code> / <code>input</code>, <code>format</code>, <code>width</code>, <code>height</code>, <code>options</code></td><td>查询图像尺寸与多格式转码</td></tr>
-              <tr><td><code>exif.read</code></td><td><code>path</code></td><td>读取宽高、方向、相机机型、镜头、焦距、光圈、快门、ISO、拍摄时间</td></tr>
-              <tr><td><code>canvas.render</code> / <code>canvas.measureText</code></td><td><code>width</code>, <code>height</code>, <code>backgroundColor</code>, <code>format</code>, <code>quality</code>, <code>output</code>, <code>layers[]</code></td><td>宿主 Skia 2D 合成（支持 <code>rect</code> / <code>gradient</code> / <code>image</code> / <code>svg</code> / <code>text</code> / <code>line</code> 与自定义字体）</td></tr>
-              <tr><td><code>pdf.*</code> / <code>document.convert</code> / <code>media.convert</code></td><td><code>input</code> 或 <code>inputs[]</code>, <code>format</code>, <code>options</code></td><td>原生 PDF、文档、表格与音视频转换</td></tr>
+              <tr><td><code>hash.file</code> / <code>hash.bytes</code></td><td><code>algorithm</code>, <code>path</code> 或 <code>text</code> / <code>base64</code></td><td>原生流式计算 md5 / sha1 / sha256 / sha512，返回 <code>{ algorithm, hex }</code></td></tr>
+              <tr><td><code>zip.list</code> / <code>zip.extract</code> / <code>zip.create</code></td><td><code>archive</code>, <code>destination</code> 或 <code>sources[]</code>, <code>output</code></td><td>列出条目（<code>entries[]</code>）、防路径穿越解压与打包</td></tr>
+              <tr><td><code>image.info</code> / <code>image.convert</code></td><td><code>path</code> / <code>input</code>, <code>format</code>, <code>width</code>, <code>height</code>, <code>options</code></td><td>查询图像尺寸与多格式转码（详见 5.2）</td></tr>
+              <tr><td><code>exif.read</code></td><td><code>path</code></td><td>读取宽高、方向、相机、镜头（<code>lensMake</code>/<code>lensModel</code>）、焦距（<code>focalLength</code>/<code>focalLength35mm</code>）、光圈、快门、曝光补偿、ISO、时间、版权与描述</td></tr>
+              <tr><td><code>canvas.render</code> / <code>canvas.measureText</code></td><td><code>width</code>, <code>height</code>, <code>backgroundColor</code>, <code>format</code>, <code>quality</code>, <code>output</code>, <code>crop</code>, <code>layers[]</code></td><td>宿主 Skia 2D 合成与文字测量（详见 5.1）</td></tr>
+              <tr><td><code>pdf.*</code> / <code>document.convert</code> / <code>media.convert</code></td><td><code>input</code> 或 <code>inputs[]</code>, <code>format</code>, <code>options</code></td><td>原生 PDF、文档表格与音视频转换（详见 5.2）</td></tr>
               <tr><td><code>clipboard.readText</code> / <code>writeText</code></td><td><code>text</code></td><td>读写系统文本剪贴板</td></tr>
-              <tr><td><code>http.request</code> / <code>download</code> / <code>uploadFile</code></td><td><code>url</code>, <code>method</code>, <code>headers</code>, <code>body</code>, <code>output</code>, <code>timeoutSeconds</code></td><td>发起 HTTP/HTTPS 请求、流式下载落盘与文件上传</td></tr>
-              <tr><td><code>storage.get</code> / <code>set</code> / <code>delete</code> / <code>listKeys</code></td><td><code>key</code>, <code>value</code>, <code>prefix</code></td><td>读写插件独立 KV 存储</td></tr>
-              <tr><td><code>secrets.get</code> / <code>set</code> / <code>delete</code></td><td><code>key</code>, <code>value</code></td><td>读写插件独立凭证存储</td></tr>
-              <tr><td><code>fs.stat</code> / <code>fs.list</code></td><td><code>path</code></td><td>检查虚拟路径元信息与列目录</td></tr>
+              <tr><td><code>http.request</code></td><td><code>url</code>, <code>method</code>, <code>headers</code>, <code>body</code> / <code>bodyBase64</code>, <code>contentType</code>, <code>responseBase64</code>, <code>timeoutSeconds</code></td><td>发起 HTTP/HTTPS 请求（1–180s，响应上限 20 MB），返回 <code>{ status, ok, headers, body|bodyBase64 }</code></td></tr>
+              <tr><td><code>http.download</code> / <code>http.uploadFile</code></td><td><code>url</code>, <code>output</code> 或 <code>path</code>, <code>fieldName</code>, <code>fields</code>, <code>headers</code>, <code>method</code>, <code>timeoutSeconds</code></td><td>大文件流式下载落盘或 multipart 表单文件上传（1–300s）</td></tr>
+              <tr><td><code>storage.get</code> / <code>set</code> / <code>delete</code> / <code>listKeys</code></td><td><code>key</code>, <code>value</code>, <code>prefix</code></td><td>读写与枚举插件独立 KV 存储（<code>settingsSchema</code> 普通字段存为 <code>settings:&lt;id&gt;</code>）</td></tr>
+              <tr><td><code>secrets.get</code> / <code>set</code> / <code>delete</code></td><td><code>key</code>, <code>value</code></td><td>读写插件独立加密凭证存储</td></tr>
+              <tr><td><code>fs.stat</code> / <code>fs.list</code></td><td><code>path</code></td><td>检查虚拟路径元信息（<code>exists</code>/<code>isDirectory</code>/<code>size</code>）与列目录（<code>entries[]</code>）</td></tr>
             </tbody>
           </table>
         </div>
+
+        <h3 id="canvas-protocol">5.1 2D 画布合成协议（<code>canvas.render</code> &amp; <code>canvas.measureText</code>）</h3>
+        <ul>
+          <li><strong>颜色格式</strong>：支持 <code>#RGB</code>、<code>#RRGGBB</code>、<code>#AARRGGBB</code>（如 <code>#80000000</code> 为 50% 黑）。</li>
+          <li><strong>通用阴影</strong>：<code>shadow: { "dx": 0, "dy": 8, "blur": 16, "color": "#50000000", "only": false }</code>。</li>
+          <li><strong>画布根参数</strong>：<code>width</code>/<code>height</code>（1–16384）、<code>backgroundColor</code>、<code>format</code>（<code>"jpg"</code>/<code>"png"</code>/<code>"webp"</code>）、<code>quality</code>（1–100，默认 95）、<code>output</code>（虚拟路径）、可选 <code>crop: { x, y, width, height }</code> 与 <code>layers[]</code>（任意图层可附带 <code>clipRect</code>）。</li>
+        </ul>
+        <div class="docs-table-wrap">
+          <table class="docs-table">
+            <thead><tr><th>图层 <code>type</code></th><th>支持的字段</th></tr></thead>
+            <tbody>
+              <tr><td><code>rect</code></td><td><code>x</code>, <code>y</code>, <code>width</code>, <code>height</code>, <code>cornerRadius</code>, <code>opacity</code>, <code>color</code>（填充）, <code>strokeColor</code>, <code>strokeWidth</code>, <code>shadow</code></td></tr>
+              <tr><td><code>gradient</code></td><td><code>x</code>, <code>y</code>, <code>width</code>, <code>height</code>, <code>startColor</code>, <code>endColor</code>, <code>direction</code>（<code>"vertical"</code> | <code>"horizontal"</code>）, <code>cornerRadius</code></td></tr>
+              <tr><td><code>image</code></td><td><code>path</code>（自动校正 EXIF 方向）, <code>x</code>, <code>y</code>, <code>width</code>, <code>height</code>, <code>fit</code>（<code>"contain"</code> | <code>"cover"</code> | <code>"fill"</code>）, <code>cornerRadius</code>, <code>blurRadius</code>, <code>opacity</code>, <code>whiteToTransparent</code>, <code>shadow</code></td></tr>
+              <tr><td><code>svg</code></td><td><code>path</code> 或 <code>svgText</code>（内联 SVG）, <code>x</code>, <code>y</code>, <code>width</code>, <code>height</code>, <code>tintColor</code></td></tr>
+              <tr><td><code>text</code></td><td>单段：<code>text</code>, <code>x</code>, <code>y</code>, <code>align</code>（<code>"left"</code>|<code>"center"</code>|<code>"right"</code>）, <code>fontSize</code>, <code>fontFamily</code>, <code>fontPath</code>, <code>fontWeight</code>（<code>regular</code>|<code>light</code>|<code>medium</code>|<code>semibold</code>|<code>bold</code>）, <code>italic</code>, <code>color</code>, <code>opacity</code>, <code>letterSpacing</code>, <code>maxWidth</code>, <code>baseline</code>, <code>shadow</code>；<br>富文本折行：使用 <code>spans: [{ text, fontSize?, fontFamily?, fontPath?, fontWeight?, italic?, color? }]</code> + <code>wrapWidth</code>（支持 <code>\n</code>）。</td></tr>
+              <tr><td><code>line</code></td><td><code>x1</code>, <code>y1</code>, <code>x2</code>, <code>y2</code>, <code>strokeWidth</code>, <code>color</code></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p><code>canvas.measureText</code> 接受与 <code>text</code> 图层相同的字体、<code>text</code> 或 <code>spans</code> + <code>wrapWidth</code> 参数，返回 <code>{ "width": 120.5, "height": 28.0 }</code>。</p>
+
+        <h3 id="conversion-protocol">5.2 文件转换与媒体参数</h3>
+        <p>单输入传入 <code>{ "input": "/in/0/a.png", "format": "Webp", "width": 1280, "height": 720, "workSubdir": "out", "options": { ... } }</code>；多输入（<code>pdf.fromImages</code> / <code>pdf.merge</code>）传入 <code>inputs[]</code>。返回 <code>{ outputPath, outputSubdirectory, outputFiles: [{ path, suggestedName, subdirectory }], warnings }</code>。</p>
+        <div class="docs-table-wrap">
+          <table class="docs-table">
+            <thead><tr><th>类别</th><th><code>op</code></th><th>合法 <code>format</code> 枚举（忽略大小写）</th><th>常用 <code>options</code> 字段</th></tr></thead>
+            <tbody>
+              <tr><td>图片</td><td><code>image.convert</code></td><td><code>Png</code>, <code>Jpg</code>, <code>Webp</code>, <code>Heic</code>, <code>Tiff</code>, <code>Ico</code>, <code>Icns</code></td><td><code>quality</code>(1–100), <code>resizeMode</code>(<code>original</code>|<code>scale</code>|<code>max-edge</code>), <code>scalePercent</code>(10–200), <code>maxEdge</code>(64–8192), <code>stripMetadata</code></td></tr>
+              <tr><td>PDF</td><td><code>pdf.fromImages</code> / <code>pdf.merge</code> / <code>pdf.toImages</code> / <code>pdf.toText</code> / <code>pdf.compress</code></td><td><code>ImagesToPdf</code>, <code>PdfMerge</code>, <code>PdfCompress</code>, <code>PdfToPng</code>, <code>PdfToJpg</code>, <code>PdfToTxt</code>, <code>PdfToMarkdown</code></td><td><code>pdfPageLayout</code>(<code>fit-image</code>|<code>a4</code>), <code>pdfCompressionLevel</code>(<code>light</code>|<code>balanced</code>|<code>small</code>), <code>pageRange</code>, <code>pdfDpi</code>, <code>enableOcr</code>, <code>orderedSourcePaths</code></td></tr>
+              <tr><td>文档表格</td><td><code>document.convert</code></td><td><code>Docx</code>, <code>Pdf</code>, <code>Html</code>, <code>Markdown</code>, <code>Txt</code>, <code>Xlsx</code>, <code>Csv</code>, <code>Tsv</code>, <code>Json</code>, <code>Yaml</code>, <code>Xml</code>, <code>Utf8</code></td><td><code>exportAllSheets</code>, <code>normalizeLineEndings</code></td></tr>
+              <tr><td>音视频</td><td><code>media.convert</code></td><td><code>Mp4</code>, <code>M4a</code>, <code>Wav</code>, <code>Gif</code>, <code>VideoFramePng</code></td><td><code>videoPreset</code>(<code>high</code>|<code>balanced</code>|<code>small</code>), <code>videoCodec</code>(<code>h264</code>|<code>hevc</code>), <code>gifFps</code>, <code>gifMaxWidth</code>, <code>gifMaxSeconds</code>, <code>audioBitrateKbps</code></td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>5.3 Rust SDK（<code>macexplorer_plugin_sdk</code> 3.1+）便捷封装</h3>
+        <ul>
+          <li><code>host::*</code> 已完整覆盖全部 Host API：<code>hash_file</code> / <code>hash_bytes</code> / <code>hash_bytes_base64</code>、<code>zip_list</code> / <code>zip_extract</code> / <code>zip_create</code>、<code>image_info</code> / <code>image_info_typed</code> / <code>image_convert</code>、<code>exif_read</code> / <code>exif_read_typed</code>、<code>canvas_render</code> / <code>canvas_measure_text</code>、<code>pdf_op</code> / <code>document_op</code> / <code>media_convert</code>、<code>clipboard_read_text</code> / <code>clipboard_write_text</code>、<code>http_request</code> / <code>http_download</code> / <code>http_upload_file</code>、<code>storage_get</code> / <code>storage_set</code> / <code>storage_delete</code> / <code>storage_list_keys</code> / <code>setting_get</code>、<code>secret_get</code> / <code>secret_set</code> / <code>secret_delete</code>、<code>fs_stat</code> / <code>fs_list</code>。</li>
+          <li>提供 <code>file.display_name()</code>、<code>file.effective_path()</code>、<code>inv.param_str/bool/i64/f64(key)</code>、<code>req.payload_str/i64(key)</code>、<code>req.form_str/bool(key)</code>，并在非 <code>wasm32</code> 目标内置安全空桩，支持在本机直接执行 <code>cargo test</code>。</li>
+        </ul>
       </section>
 
       <section id="ui">

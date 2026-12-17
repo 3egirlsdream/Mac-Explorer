@@ -1,5 +1,11 @@
 # 版本记录
 
+## 2.0.3
+
+- Rust Guest SDK（`macexplorer_plugin_sdk` `3.1.0`）补齐缺失的原生 Host API 封装：`host::hash_bytes`、`host::hash_bytes_base64`、`host::zip_list`、`host::http_upload_file`、`host::storage_list_keys`、`host::setting_get`、`host::fs_stat`、`host::fs_list`，以及强类型结构体（`ZipEntry`、`FsStat`、`FsEntry`、`ImageInfo`、`ExifInfo`、`CanvasRenderResult`、`TextMetrics`、`ConversionResult`）。
+- 新增 `PluginFile::display_name()` / `effective_path()`、`PluginInvocation::param_str/bool/i64/f64()`、`PluginPanelActionRequest::payload_*/form_*()` 辅助方法，并为非 `wasm32` 目标提供安全空桩，支持插件直接在本机运行 `cargo test` 单元测试。
+- 全面补齐开发文档（`API.md` 与官网 `docs.html`）：完整记录 `canvas.render` / `canvas.measureText` 六类图层协议、全部 31 个文件转换 `format` 枚举与 `options` 参数、`exif.read` 全字段、`http.*` 高级参数及声明式 UI JSON 示例；修正离线 `API.md` 相对链接与版本要求一致性。
+
 ## 2.0.2
 
 - `plugin.json` 新增可选自定义插件图标字段 `iconFile`（如 `"iconFile": "icon.png"`），支持 PNG / WebP / JPEG 格式，严格限制文件大小 **低于 50 KB**；客户端与开放平台优先展示自定义图标，未提供时自动回退内置 `icon` 矢量图标。

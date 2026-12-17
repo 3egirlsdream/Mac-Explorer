@@ -184,18 +184,61 @@ fn handle(action: &str, req_bytes: &[u8]) -> Result<Vec<u8>, String> {
 
 | 操作名 (`op`) | 核心参数 | 返回示例 |
 | :--- | :--- | :--- |
-| `hash.file` / `hash.bytes` | `algorithm` (`md5`/`sha1`/`sha256`/`sha512`), `path` 或 `text`/`base64` | `{ "algorithm": "sha256", "hex": "..." }` |
-| `zip.list` / `zip.extract` / `zip.create` | `archive`, `destination` 或 `sources[]`, `output` | `{ "count": 5, "files": [...] }` |
-| `image.info` / `image.convert` | `path` 或 `input`, `format`, `width`, `height`, `options` | `{ "width": 1920, "height": 1080 }` / `{ "outputPath": "/work/..." }` |
-| `exif.read` | `path` | `{ "width", "height", "orientation", "make", "model", "lensModel", "focalLength", "fNumber", "exposureTime", "iso", "dateTimeOriginal" }` |
-| `canvas.render` / `canvas.measureText` | `width`, `height`, `backgroundColor` (`#AARRGGBB`), `format`, `quality`, `output`, `layers[]`（支持 `rect`/`gradient`/`image`/`svg`/`text`/`line`） | `{ "width", "height", "bytes" }` |
-| `pdf.fromImages` / `pdf.merge` / `pdf.toImages` / `pdf.toText` / `pdf.compress` | `inputs[]` 或 `input`, `format`, `options` | `{ "outputPath", "outputFiles", "warnings" }` |
-| `document.convert` / `media.convert` | `input`, `format`, `options` | `{ "outputPath", "outputFiles", "warnings" }` |
-| `clipboard.readText` / `clipboard.writeText` | `text` | `{ "text": "..." }` |
-| `http.request` / `http.download` / `http.uploadFile` | `url`, `method`, `headers`, `body`, `output`（下载落盘）, `timeoutSeconds` | `{ "status": 200, "ok": true, "body": "..." }` |
-| `storage.get` / `set` / `delete` / `listKeys` | `key`, `value`, `prefix` | `{ "value": "..." }` |
+| `hash.file` / `hash.bytes` | `algorithm` (`md5`/`sha1`/`sha256`/`sha512`), `path` 或 `text` / `base64` | `{ "algorithm": "sha256", "hex": "..." }` |
+| `zip.list` / `zip.extract` / `zip.create` | `archive` / `destination` / `sources[]`, `output` | `{ "entries": [{ "name", "length", "compressedLength" }] }` / `{ "count": 5, "files": [...] }` / `{ "entries": 5, "bytes": 12345 }` |
+| `image.info` / `image.convert` | `path` 或 `input`, `format`, `width`, `height`, `options` | `{ "width": 1920, "height": 1080 }` / `{ "outputPath": "/work/...", "outputFiles": [...], "warnings": [] }` |
+| `exif.read` | `path` | `{ "width", "height", "orientation", "make", "model", "lensMake", "lensModel", "focalLength", "focalLength35mm", "fNumber", "exposureTime", "shutterSpeedValue", "exposureBiasValue", "iso", "dateTimeOriginal", "dateTime", "software", "artist", "copyright", "imageDescription" }` |
+| `canvas.render` / `canvas.measureText` | `width`, `height`, `backgroundColor`, `format`, `quality`, `output`, `crop`, `layers[]` | `{ "width", "height", "bytes" }` / `{ "width", "height" }` |
+| `pdf.fromImages` / `pdf.merge` / `pdf.toImages` / `pdf.toText` / `pdf.compress` | `inputs[]` 或 `input`, `format`, `options` | `{ "outputPath", "outputSubdirectory", "outputFiles", "warnings" }` |
+| `document.convert` / `media.convert` | `input`, `format`, `options` | `{ "outputPath", "outputSubdirectory", "outputFiles", "warnings" }` |
+| `clipboard.readText` / `clipboard.writeText` | `text` | `{ "text": "..." }` / `{ "ok": true }` |
+| `http.request` | `url`, `method`, `headers`, `body` / `bodyBase64`, `contentType`, `responseBase64`, `timeoutSeconds`（1–180，响应上限 20 MB） | `{ "status": 200, "ok": true, "headers": {...}, "body": "..." }`（或 `bodyBase64`） |
+| `http.download` | `url`, `output`（虚拟路径）, `headers`, `timeoutSeconds`（1–300） | `{ "status": 200, "bytes": 102400 }` |
+| `http.uploadFile` | `url`, `path`（虚拟路径）, `fieldName`（默认 `"file"`）, `method`（默认 `"POST"`）, `fields`（额外表单文本键值）, `headers`, `timeoutSeconds`（1–300） | `{ "status": 200, "ok": true, "body": "..." }` |
+| `storage.get` / `set` / `delete` / `listKeys` | `key`, `value`, `prefix` | `{ "value": "..." }` / `{ "keys": [...] }` |
 | `secrets.get` / `set` / `delete` | `key`, `value` | `{ "value": "..." }` |
-| `fs.stat` / `fs.list` | `path` | `{ "exists": true, "isDirectory": false, "size": 1024 }` |
+| `fs.stat` / `fs.list` | `path` | `{ "exists": true, "isDirectory": false, "size": 1024 }` / `{ "entries": [{ "name", "isDirectory", "size" }] }` |
+
+### 5.1 2D 画布合成协议（`canvas.render` & `canvas.measureText`）
+
+- 颜色字符串支持 `#RGB`、`#RRGGBB` 或 `#AARRGGBB`（例如 `#80000000` 表示 50% 透明黑色）。
+- 阴影对象 `shadow` 通用格式：`{ "dx": 0, "dy": 8, "blur": 16, "color": "#50000000", "only": false }`。
+- 画布根字段：
+  - `width` / `height`：整数像素，范围 `1–16384`；
+  - `backgroundColor`：底色（默认 `#FFFFFFFF`）；
+  - `format`：`"jpg"`（默认）、`"png"` 或 `"webp"`；`quality`：`1–100`（默认 `95`）；
+  - `output`：输出虚拟路径（如 `"/work/out.png"`）；
+  - `crop`（可选）：渲染后裁切区域 `{ "x": 0, "y": 0, "width": 500, "height": 500 }`；
+  - `layers[]`：按从底到顶顺序绘制，任意图层均支持可选 `clipRect: { "x", "y", "width", "height" }`。
+- 六种图层类型字段：
+  1. **`rect`**：`x`, `y`, `width`, `height`, `cornerRadius`, `opacity`（0–1）, `color`（填充色）, `strokeColor`, `strokeWidth`, `shadow`。
+  2. **`gradient`**：`x`, `y`, `width`, `height`, `startColor`, `endColor`, `direction`（`"vertical"` 默认 | `"horizontal"`）, `cornerRadius`。
+  3. **`image`**：`path`（虚拟路径，自动校正 EXIF 旋转方向）, `x`, `y`, `width`, `height`, `fit`（`"contain"` 默认 | `"cover"` | `"fill"`）, `cornerRadius`, `blurRadius`, `opacity`, `whiteToTransparent`（布尔，纯白像素转透明）, `shadow`。
+  4. **`svg`**：`path`（虚拟路径）或 `svgText`（内联 SVG 字符串）, `x`, `y`, `width`, `height`, `tintColor`（可选统一着色）。
+  5. **`text`**：
+     - 单段模式：`text`, `x`, `y`, `align`（`"left"` 默认 | `"center"` | `"right"`）, `fontSize`（默认 `24`）, `fontFamily`（默认回退 `PingFang SC` / `Helvetica Neue`）, `fontPath`（自定义字体虚拟路径，如 `"/data/font.ttf"`）, `fontWeight`（`"regular"` | `"light"` | `"medium"` | `"semibold"` | `"bold"`）, `italic`, `color`, `opacity`, `letterSpacing`, `maxWidth`（超宽自动缩小字号）, `baseline`（默认 `false`，`y` 为顶部坐标）, `shadow`。
+     - 富文本换行模式：使用 `spans: [{ "text", "fontSize?", "fontFamily?", "fontPath?", "fontWeight?", "italic?", "color?" }]`，配合 `wrapWidth` 自动折行（支持 `\n` 换行）。
+  6. **`line`**：`x1`, `y1`, `x2`, `y2`, `strokeWidth`, `color`。
+- **`canvas.measureText`**：传入与 `text` 图层一致的字体/字号/`text`（或 `spans` + `wrapWidth`）参数，返回 `{ "width": 120.5, "height": 28.0 }`。
+
+### 5.2 文件转换与媒体参数（`image.convert` / `pdf.*` / `document.convert` / `media.convert`）
+
+单输入操作传入 `{ "input": "/in/0/a.png", "format": "Webp", "width": 1280, "height": 720, "workSubdir": "step1", "options": { ... } }`；多输入操作（`pdf.fromImages` / `pdf.merge`）传入 `{ "inputs": ["/in/0/1.png", "/in/1/2.png"], "options": { ... } }`。
+
+| 类别 | 对应 `op` | 合法 `format` 枚举字符串（忽略大小写） | 常用 `options` 字段 |
+| :--- | :--- | :--- | :--- |
+| 图片 | `image.convert` | `Png`, `Jpg`, `Webp`, `Heic`, `Tiff`, `Ico`, `Icns` | `quality`（1–100）, `resizeMode`（`"original"` \| `"scale"` \| `"max-edge"`）, `scalePercent`（10–200）, `maxEdge`（64–8192）, `stripMetadata`（布尔） |
+| PDF | `pdf.fromImages` / `pdf.merge` / `pdf.toImages` / `pdf.toText` / `pdf.compress` | `ImagesToPdf`, `PdfMerge`, `PdfCompress`, `PdfToPng`, `PdfToJpg`, `PdfToTxt`, `PdfToMarkdown` | `pdfPageLayout`（`"fit-image"` \| `"a4"`）, `pdfCompressionLevel`（`"light"` \| `"balanced"` \| `"small"`）, `pageRange`（如 `"1-3,5"`）, `pdfDpi`, `enableOcr`（布尔）, `orderedSourcePaths` |
+| 文档与表格 | `document.convert` | `Docx`, `Pdf`, `Html`, `Markdown`, `Txt`, `Xlsx`, `Csv`, `Tsv`, `Json`, `Yaml`, `Xml`, `Utf8` | `exportAllSheets`（布尔）, `normalizeLineEndings`（布尔） |
+| 音视频 | `media.convert` | `Mp4`, `M4a`, `Wav`, `Gif`, `VideoFramePng` | `videoPreset`（`"high"` \| `"balanced"` \| `"small"`）, `videoCodec`（`"h264"` \| `"hevc"`）, `gifFps`, `gifMaxWidth`, `gifMaxSeconds`, `audioBitrateKbps` |
+
+> 返回对象包含 `outputPath`（主输出虚拟路径）、`outputFiles[]`（多文件输出时包含 `{ path, suggestedName, subdirectory }`）与 `warnings[]`。
+
+### 5.3 Rust SDK（`macexplorer_plugin_sdk` 3.1+）便捷封装
+
+- `host::*` 完整覆盖全部 Host API：`hash_file` / `hash_bytes` / `hash_bytes_base64`、`zip_list` / `zip_extract` / `zip_create`、`image_info` / `image_info_typed` / `image_convert`、`exif_read` / `exif_read_typed`、`canvas_render` / `canvas_measure_text`、`pdf_op` / `document_op` / `media_convert`、`clipboard_read_text` / `clipboard_write_text`、`http_request` / `http_download` / `http_upload_file`、`storage_get` / `storage_set` / `storage_delete` / `storage_list_keys` / `setting_get`、`secret_get` / `secret_set` / `secret_delete`、`fs_stat` / `fs_list`。
+- 常用辅助方法：`file.display_name()`、`file.effective_path()`、`inv.param_str/bool/i64/f64(key)`、`req.payload_str/i64(key)`、`req.form_str/bool(key)`。
+- 在非 `wasm32` 目标上内置安全空桩，可直接在 macOS 本机执行 `cargo test` 测试纯业务与序列化逻辑。
 
 ---
 

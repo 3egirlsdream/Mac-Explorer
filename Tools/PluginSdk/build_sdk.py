@@ -74,7 +74,10 @@ def build(output):
             text = (ROOT / 'Tools/PluginSdk' / name).read_text()
             (root / name).write_text(text.replace('{{SDK_VERSION}}', ver).replace('{{MINIMUM_HOST_VERSION}}', minimum_host))
         shutil.copy2(ROOT / 'Plugins/SDK/LICENSE', root / 'LICENSE')
-        (root / 'API.md').write_text((ROOT / 'docs/plugins.md').read_text().replace('(developers/sdk.html)', '(https://macexplorer.top/developers/sdk.html)'))
+        api_doc = (ROOT / 'docs/plugins.md').read_text()
+        for rel in ['developers/sdk.html', 'developers/console.html', 'developers/index.html']:
+            api_doc = api_doc.replace(f'({rel})', f'(https://macexplorer.top/{rel})')
+        (root / 'API.md').write_text(api_doc)
         (root / 'sdk.json').write_text(json.dumps({
             'version': ver,
             'apiVersion': 3,

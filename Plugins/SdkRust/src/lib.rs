@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
+#[cfg(target_arch = "wasm32")]
 #[link(wasm_import_module = "macexplorer")]
 extern "C" {
     fn host_call(op_ptr: i32, op_len: i32, req_ptr: i32, req_len: i32) -> i32;
@@ -9,6 +10,23 @@ extern "C" {
     fn host_progress(json_ptr: i32, json_len: i32);
     fn host_log(level: i32, msg_ptr: i32, msg_len: i32);
 }
+
+// Native-target stubs so plugin crates can run `cargo test` on host machines without Wasm linker errors.
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn host_call(_op_ptr: i32, _op_len: i32, _req_ptr: i32, _req_len: i32) -> i32 {
+    -1
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn host_read_response(_dst_ptr: i32, _dst_len: i32) -> i32 {
+    -1
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn host_progress(_json_ptr: i32, _json_len: i32) {}
+
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn host_log(_level: i32, _msg_ptr: i32, _msg_len: i32) {}
 
 pub const LOG_INFO: i32 = 0;
 pub const LOG_WARN: i32 = 1;
@@ -28,6 +46,31 @@ pub struct PluginFile {
     pub file_name: Option<String>,
 }
 
+impl PluginFile {
+    /// Returns the human-readable file or folder name, falling back to the last path segment.
+    pub fn display_name(&self) -> String {
+        self.file_name
+            .clone()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| {
+                self.path
+                    .trim_end_matches('/')
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(&self.path)
+                    .to_string()
+            })
+    }
+
+    /// Returns the sandbox virtual path if populated, otherwise `path`.
+    pub fn effective_path(&self) -> &str {
+        self.virtual_path
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(self.path.as_str())
+    }
+}
+
 fn default_source() -> String {
     "local".to_string()
 }
@@ -43,6 +86,29 @@ pub struct PluginInvocation {
     pub parameters: Option<BTreeMap<String, Value>>,
     #[serde(default = "default_culture")]
     pub culture: String,
+}
+
+impl PluginInvocation {
+    pub fn param(&self, key: &str) -> Option<&Value> {
+        self.parameters.as_ref().and_then(|map| map.get(key))
+    }
+
+    pub fn param_str(&self, key: &str) -> Option<&str> {
+        self.param(key).and_then(|v| v.as_str())
+    }
+
+    pub fn param_bool(&self, key: &str) -> Option<bool> {
+        self.param(key).and_then(|v| v.as_bool())
+    }
+
+    pub fn param_i64(&self, key: &str) -> Option<i64> {
+        self.param(key)
+            .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)))
+    }
+
+    pub fn param_f64(&self, key: &str) -> Option<f64> {
+        self.param(key).and_then(|v| v.as_f64())
+    }
 }
 
 fn default_culture() -> String {
@@ -239,6 +305,27 @@ pub struct PluginPanelActionRequest {
     pub form_values: Option<BTreeMap<String, Value>>,
 }
 
+impl PluginPanelActionRequest {
+    pub fn payload_str(&self, key: &str) -> Option<&str> {
+        self.payload.as_ref().and_then(|m| m.get(key)).and_then(|v| v.as_str())
+    }
+
+    pub fn payload_i64(&self, key: &str) -> Option<i64> {
+        self.payload
+            .as_ref()
+            .and_then(|m| m.get(key))
+            .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)))
+    }
+
+    pub fn form_str(&self, key: &str) -> Option<&str> {
+        self.form_values.as_ref().and_then(|m| m.get(key)).and_then(|v| v.as_str())
+    }
+
+    pub fn form_bool(&self, key: &str) -> Option<bool> {
+        self.form_values.as_ref().and_then(|m| m.get(key)).and_then(|v| v.as_bool())
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginPreparation {
@@ -409,6 +496,115 @@ pub fn log_error(message: &str) {
     log_msg(LOG_ERROR, message);
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ZipEntry {
+    pub name: String,
+    #[serde(default)]
+    pub length: u64,
+    #[serde(default)]
+    pub compressed_length: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FsStat {
+    #[serde(default)]
+    pub exists: bool,
+    #[serde(default)]
+    pub is_directory: bool,
+    #[serde(default)]
+    pub size: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FsEntry {
+    pub name: String,
+    #[serde(default)]
+    pub is_directory: bool,
+    #[serde(default)]
+    pub size: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageInfo {
+    #[serde(default)]
+    pub width: i32,
+    #[serde(default)]
+    pub height: i32,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExifInfo {
+    #[serde(default)]
+    pub width: i32,
+    #[serde(default)]
+    pub height: i32,
+    #[serde(default)]
+    pub orientation: i32,
+    pub make: Option<String>,
+    pub model: Option<String>,
+    pub lens_make: Option<String>,
+    pub lens_model: Option<String>,
+    pub focal_length: Option<String>,
+    #[serde(rename = "focalLength35mm")]
+    pub focal_length_35mm: Option<String>,
+    pub f_number: Option<String>,
+    pub exposure_time: Option<String>,
+    pub shutter_speed_value: Option<String>,
+    pub exposure_bias_value: Option<String>,
+    pub iso: Option<String>,
+    pub date_time_original: Option<String>,
+    pub date_time: Option<String>,
+    pub software: Option<String>,
+    pub artist: Option<String>,
+    pub copyright: Option<String>,
+    pub image_description: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CanvasRenderResult {
+    #[serde(default)]
+    pub width: i32,
+    #[serde(default)]
+    pub height: i32,
+    #[serde(default)]
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TextMetrics {
+    #[serde(default)]
+    pub width: f64,
+    #[serde(default)]
+    pub height: f64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversionOutputFile {
+    pub path: String,
+    pub suggested_name: String,
+    pub subdirectory: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversionResult {
+    #[serde(default)]
+    pub output_path: String,
+    pub output_subdirectory: Option<String>,
+    #[serde(default)]
+    pub output_files: Vec<ConversionOutputFile>,
+    #[serde(default)]
+    pub warnings: Vec<String>,
+}
+
 pub mod host {
     use super::*;
 
@@ -418,6 +614,28 @@ pub mod host {
             .and_then(|v| v.as_str())
             .map(|s| s.to_string())
             .ok_or_else(|| "Missing hash hex".to_string())
+    }
+
+    pub fn hash_bytes(algorithm: &str, text: &str) -> Result<String, String> {
+        let res = call_host("hash.bytes", &json!({ "algorithm": algorithm, "text": text }))?;
+        res.get("hex")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .ok_or_else(|| "Missing hash hex".to_string())
+    }
+
+    pub fn hash_bytes_base64(algorithm: &str, base64: &str) -> Result<String, String> {
+        let res = call_host("hash.bytes", &json!({ "algorithm": algorithm, "base64": base64 }))?;
+        res.get("hex")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .ok_or_else(|| "Missing hash hex".to_string())
+    }
+
+    pub fn zip_list(archive_path: &str) -> Result<Vec<ZipEntry>, String> {
+        let res = call_host("zip.list", &json!({ "archive": archive_path }))?;
+        let entries = res.get("entries").cloned().unwrap_or(Value::Array(Vec::new()));
+        serde_json::from_value(entries).map_err(|e| format!("Invalid zip.list response: {e}"))
     }
 
     pub fn zip_extract(archive_path: &str, dest_dir: &str) -> Result<Value, String> {
@@ -430,6 +648,11 @@ pub mod host {
 
     pub fn image_info(virtual_path: &str) -> Result<Value, String> {
         call_host("image.info", &json!({ "path": virtual_path }))
+    }
+
+    pub fn image_info_typed(virtual_path: &str) -> Result<ImageInfo, String> {
+        let res = image_info(virtual_path)?;
+        serde_json::from_value(res).map_err(|e| format!("Invalid image.info response: {e}"))
     }
 
     pub fn image_convert(payload: &Value) -> Result<Value, String> {
@@ -450,6 +673,11 @@ pub mod host {
 
     pub fn exif_read(virtual_path: &str) -> Result<Value, String> {
         call_host("exif.read", &json!({ "path": virtual_path }))
+    }
+
+    pub fn exif_read_typed(virtual_path: &str) -> Result<ExifInfo, String> {
+        let res = exif_read(virtual_path)?;
+        serde_json::from_value(res).map_err(|e| format!("Invalid exif.read response: {e}"))
     }
 
     pub fn canvas_render(payload: &Value) -> Result<Value, String> {
@@ -482,6 +710,10 @@ pub mod host {
         call_host("http.download", &obj)
     }
 
+    pub fn http_upload_file(payload: &Value) -> Result<Value, String> {
+        call_host("http.uploadFile", payload)
+    }
+
     pub fn storage_get(key: &str) -> Result<Option<String>, String> {
         let res = call_host("storage.get", &json!({ "key": key }))?;
         Ok(res.get("value").and_then(|v| v.as_str()).map(|s| s.to_string()))
@@ -497,6 +729,21 @@ pub mod host {
         Ok(())
     }
 
+    pub fn storage_list_keys(prefix: Option<&str>) -> Result<Vec<String>, String> {
+        let payload = match prefix {
+            Some(p) => json!({ "prefix": p }),
+            None => json!({}),
+        };
+        let res = call_host("storage.listKeys", &payload)?;
+        let keys = res.get("keys").cloned().unwrap_or(Value::Array(Vec::new()));
+        serde_json::from_value(keys).map_err(|e| format!("Invalid storage.listKeys response: {e}"))
+    }
+
+    /// Reads a non-secret `settingsSchema` field saved by the host (`settings:<field_id>`).
+    pub fn setting_get(field_id: &str) -> Result<Option<String>, String> {
+        storage_get(&format!("settings:{field_id}"))
+    }
+
     pub fn secret_get(key: &str) -> Result<Option<String>, String> {
         let res = call_host("secrets.get", &json!({ "key": key }))?;
         Ok(res.get("value").and_then(|v| v.as_str()).map(|s| s.to_string()))
@@ -510,6 +757,17 @@ pub mod host {
     pub fn secret_delete(key: &str) -> Result<(), String> {
         call_host("secrets.delete", &json!({ "key": key }))?;
         Ok(())
+    }
+
+    pub fn fs_stat(virtual_path: &str) -> Result<FsStat, String> {
+        let res = call_host("fs.stat", &json!({ "path": virtual_path }))?;
+        serde_json::from_value(res).map_err(|e| format!("Invalid fs.stat response: {e}"))
+    }
+
+    pub fn fs_list(virtual_path: &str) -> Result<Vec<FsEntry>, String> {
+        let res = call_host("fs.list", &json!({ "path": virtual_path }))?;
+        let entries = res.get("entries").cloned().unwrap_or(Value::Array(Vec::new()));
+        serde_json::from_value(entries).map_err(|e| format!("Invalid fs.list response: {e}"))
     }
 }
 
@@ -593,4 +851,71 @@ macro_rules! export_plugin {
             $crate::abi::dispatch(action_ptr, action_len, req_ptr, req_len, $handler)
         }
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invocation_param_helpers_parse_types() {
+        let mut params = BTreeMap::new();
+        params.insert("name".into(), json!("demo"));
+        params.insert("enabled".into(), json!(true));
+        params.insert("count".into(), json!(42));
+        params.insert("ratio".into(), json!(1.5));
+
+        let inv = PluginInvocation {
+            invocation_id: "id".into(),
+            command_id: "cmd".into(),
+            files: vec![PluginFile {
+                path: "/in/0/photo.jpg".into(),
+                source: "local".into(),
+                is_directory: false,
+                virtual_path: Some("/in/0/photo.jpg".into()),
+                file_name: None,
+            }],
+            work_directory: "/work".into(),
+            parameters: Some(params),
+            culture: "zh-CN".into(),
+        };
+
+        assert_eq!(inv.param_str("name"), Some("demo"));
+        assert_eq!(inv.param_bool("enabled"), Some(true));
+        assert_eq!(inv.param_i64("count"), Some(42));
+        assert_eq!(inv.param_f64("ratio"), Some(1.5));
+        assert_eq!(inv.files[0].display_name(), "photo.jpg");
+        assert_eq!(inv.files[0].effective_path(), "/in/0/photo.jpg");
+    }
+
+    #[test]
+    fn host_response_types_deserialize_camel_case() {
+        let stat: FsStat = serde_json::from_value(json!({
+            "exists": true,
+            "isDirectory": false,
+            "size": 2048
+        }))
+        .unwrap();
+        assert!(stat.exists && !stat.is_directory && stat.size == 2048);
+
+        let entry: ZipEntry = serde_json::from_value(json!({
+            "name": "dir/file.txt",
+            "length": 100,
+            "compressedLength": 55
+        }))
+        .unwrap();
+        assert_eq!(entry.name, "dir/file.txt");
+        assert_eq!(entry.compressed_length, 55);
+
+        let exif: ExifInfo = serde_json::from_value(json!({
+            "width": 4000,
+            "height": 3000,
+            "orientation": 1,
+            "make": "Sony",
+            "focalLength35mm": "50"
+        }))
+        .unwrap();
+        assert_eq!(exif.make.as_deref(), Some("Sony"));
+        assert_eq!(exif.focal_length_35mm.as_deref(), Some("50"));
+    }
 }
