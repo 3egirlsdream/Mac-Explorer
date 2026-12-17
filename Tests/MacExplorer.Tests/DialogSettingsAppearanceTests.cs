@@ -349,6 +349,69 @@ public sealed class DialogSettingsAppearanceTests
         public event EventHandler<string>? ReconnectFailed { add { } remove { } }
     }
 
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PluginFormNumericUpDownPreservesAllRoundedCorners(bool dark)
+    {
+        var theme = new FluentTheme();
+        var comp = (IStyle)Avalonia.Markup.Xaml.AvaloniaXamlLoader.Load(new Uri("avares://MacExplorer/Assets/ComponentStyles.axaml"));
+        Application.Current!.Styles.Insert(0, theme);
+        Application.Current!.Styles.Add(comp);
+        try
+        {
+            var schema = new MacExplorer.PluginSdk.PluginFormSchema
+            {
+                Title = "导出设置",
+                Fields =
+                [
+                    new MacExplorer.PluginSdk.PluginFormField
+                    {
+                        Id = "quality",
+                        Type = "number",
+                        Label = "导出 JPEG 质量",
+                        Min = 1,
+                        Max = 100,
+                        Step = 1,
+                        Suffix = "%"
+                    }
+                ]
+            };
+            var dialog = new PluginFormDialog(schema)
+            {
+                RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light
+            };
+            dialog.Show();
+            try
+            {
+                dialog.UpdateLayout();
+                var num = dialog.GetVisualDescendants().OfType<NumericUpDown>().Single();
+                var spinner = num.GetVisualDescendants().OfType<ButtonSpinner>().Single();
+                var borders = spinner.GetVisualDescendants().OfType<Border>().ToList();
+                var decrease = spinner.GetVisualDescendants().OfType<RepeatButton>().Single(b => b.Name == "PART_DecreaseButton");
+                var presenter = decrease.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>().Single(p => p.Name == "PART_ContentPresenter");
+                var textBox = num.GetVisualDescendants().OfType<TextBox>().Single(t => t.Name == "PART_TextBox");
+                var innerBorder = textBox.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "PART_BorderElement");
+                var diag = $"num.CR={num.CornerRadius} spinner.CR={spinner.CornerRadius} " +
+                    $"borders=[{string.Join(", ", borders.Select(b => $"{b.Name}:{b.CornerRadius}:clip={b.ClipToBounds}:bg={b.Background}"))}] " +
+                    $"dec.CR={decrease.CornerRadius} dec.Bg={decrease.Background} pres.CR={presenter.CornerRadius} pres.Bg={presenter.Background} " +
+                    $"tb.Bg={textBox.Background} tbBorder.Vis={innerBorder.IsVisible}";
+                Assert.True(borders.First().CornerRadius == new CornerRadius(8), diag);
+                Assert.True(borders.First().ClipToBounds, diag);
+                Assert.True(decrease.CornerRadius == new CornerRadius(0, 8, 8, 0), diag);
+                Assert.True(presenter.CornerRadius == new CornerRadius(0, 8, 8, 0), diag);
+                Assert.True(presenter.Background is ISolidColorBrush sb && sb.Color == Colors.Transparent, diag);
+                Assert.False(innerBorder.IsVisible, diag);
+            }
+            finally { dialog.Close(); }
+        }
+        finally
+        {
+            Application.Current!.Styles.Remove(comp);
+            Application.Current!.Styles.Remove(theme);
+        }
+    }
+
     private static void AssertResourceColor(Window window, string resourceKey, IBrush? actual)
     {
         Assert.True(window.TryFindResource(resourceKey, window.ActualThemeVariant, out var expected));

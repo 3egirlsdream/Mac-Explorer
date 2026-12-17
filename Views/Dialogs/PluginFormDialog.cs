@@ -235,7 +235,7 @@ public sealed class PluginFormDialog : DialogWindow
                 double initVal = ExtractDouble(initial) ?? field.Min ?? 0;
                 var num = new NumericUpDown
                 {
-                    Width = 120,
+                    Width = 128,
                     Height = 30,
                     Minimum = (decimal)(field.Min ?? -1_000_000),
                     Maximum = (decimal)(field.Max ?? 1_000_000),

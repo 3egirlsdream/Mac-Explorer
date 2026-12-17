@@ -442,7 +442,8 @@
                 <ControlTemplate>
                     <DataValidationErrors>
                         <Border Name="NumericSurface" Background="{TemplateBinding Background}"
-                            BorderThickness="1" BorderBrush="{DynamicResource BorderBrush}" CornerRadius="{TemplateBinding CornerRadius}">
+                            BorderThickness="1" BorderBrush="{DynamicResource BorderBrush}" CornerRadius="{TemplateBinding CornerRadius}"
+                            ClipToBounds="True">
                             <ButtonSpinner Name="PART_Spinner" Theme="{StaticResource CompactSpinnerTheme}"
                                 AllowSpin="{TemplateBinding AllowSpin}" ShowButtonSpinner="{TemplateBinding ShowButtonSpinner}"
                                 IsTabStop="False">
@@ -732,6 +733,42 @@
     <Style Selector="NumericUpDown:not(.compact) /template/ TextBox#PART_TextBox">
         <Setter Property="VerticalContentAlignment" Value="Center"/>
         <Setter Property="Padding" Value="10,0"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="FocusAdorner" Value="{x:Null}"/>
+    </Style>
+    <Style Selector="NumericUpDown:not(.compact) /template/ TextBox#PART_TextBox /template/ Border#PART_BorderElement">
+        <Setter Property="IsVisible" Value="False"/>
+    </Style>
+    <Style Selector="NumericUpDown:not(.compact) /template/ ButtonSpinner">
+        <Setter Property="CornerRadius" Value="{DynamicResource InteractionCornerRadius}"/>
+        <Setter Property="FocusAdorner" Value="{x:Null}"/>
+    </Style>
+    <Style Selector="NumericUpDown:not(.compact) /template/ ButtonSpinner /template/ Border">
+        <Setter Property="CornerRadius" Value="{DynamicResource InteractionCornerRadius}"/>
+        <Setter Property="ClipToBounds" Value="True"/>
+    </Style>
+    <Style Selector="NumericUpDown:not(.compact) /template/ ButtonSpinner /template/ RepeatButton">
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="CornerRadius" Value="0"/>
+        <Setter Property="FocusAdorner" Value="{x:Null}"/>
+    </Style>
+    <Style Selector="NumericUpDown:not(.compact) /template/ ButtonSpinner /template/ RepeatButton /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="Transparent"/>
+    </Style>
+    <Style Selector="NumericUpDown:not(.compact) /template/ ButtonSpinner /template/ RepeatButton:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource RepeatButtonBackgroundPointerOver}"/>
+    </Style>
+    <Style Selector="NumericUpDown:not(.compact) /template/ ButtonSpinner /template/ RepeatButton:pressed /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource RepeatButtonBackgroundPressed}"/>
+    </Style>
+    <Style Selector="NumericUpDown:not(.compact) /template/ ButtonSpinner /template/ RepeatButton#PART_IncreaseButton /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="CornerRadius" Value="0"/>
+    </Style>
+    <Style Selector="NumericUpDown:not(.compact) /template/ ButtonSpinner /template/ RepeatButton#PART_DecreaseButton">
+        <Setter Property="CornerRadius" Value="0,8,8,0"/>
+    </Style>
+    <Style Selector="NumericUpDown:not(.compact) /template/ ButtonSpinner /template/ RepeatButton#PART_DecreaseButton /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="CornerRadius" Value="0,8,8,0"/>
     </Style>
     <Style Selector="TextBox">
         <Setter Property="SelectionBrush" Value="{DynamicResource InteractionTextHighlightBrush}"/>

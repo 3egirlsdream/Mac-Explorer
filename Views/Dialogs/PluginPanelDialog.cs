@@ -27,7 +27,7 @@ public sealed class PluginPanelDialog : DialogWindow
     private readonly CancellationTokenSource _lifetime;
 
     private readonly TextBlock _titleText = new() { FontSize = 14, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock _subtitleText = new() { Classes = { "settings-description" }, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _subtitleText = new() { Classes = { "settings-description" }, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly StackPanel _headerActions = new() { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
     private readonly Grid _panesHost = new() { ColumnSpacing = 14 };
     private readonly ProgressBar _progressBar = new() { Minimum = 0, Maximum = 100, Height = 3, IsIndeterminate = true, IsVisible = false };
@@ -43,6 +43,8 @@ public sealed class PluginPanelDialog : DialogWindow
     private PluginPanelSchema _current;
     private bool _busy;
     private bool _autoLoadTriggered;
+    private bool _autoLoadBlockedAtBottom;
+    private bool _restoringScroll;
 
     public PluginPanelDialog(PluginSession session, PluginInvocation invocation, PluginPanelSchema initial, CancellationToken token)
     {
@@ -64,21 +66,25 @@ public sealed class PluginPanelDialog : DialogWindow
         // Place title, subtitle and header action buttons right inside the native macOS TitleBar row.
         var titleBarGrid = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
+            ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+            ColumnSpacing = 12,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 8, 0)
         };
-        var titleStack = new StackPanel
+        var titleStack = new Grid
         {
-            Orientation = Orientation.Horizontal,
-            Spacing = 8,
+            ColumnDefinitions = new ColumnDefinitions("Auto,*"),
+            ColumnSpacing = 8,
             VerticalAlignment = VerticalAlignment.Center,
-            IsHitTestVisible = false,
-            Children = { _titleText, _subtitleText }
+            IsHitTestVisible = false
         };
+        Grid.SetColumn(_titleText, 0);
+        Grid.SetColumn(_subtitleText, 1);
+        titleStack.Children.Add(_titleText);
+        titleStack.Children.Add(_subtitleText);
         WindowDecorationProperties.SetElementRole(_headerActions, WindowDecorationsElementRole.User);
         Grid.SetColumn(titleStack, 0);
-        Grid.SetColumn(_headerActions, 2);
+        Grid.SetColumn(_headerActions, 1);
         titleBarGrid.Children.Add(titleStack);
         titleBarGrid.Children.Add(_headerActions);
         TitleBarContent = titleBarGrid;
@@ -110,7 +116,7 @@ public sealed class PluginPanelDialog : DialogWindow
         ApplySchema(initial, preserveScroll: false);
     }
 
-    private void ApplySchema(PluginPanelSchema schema, bool preserveScroll)
+    private void ApplySchema(PluginPanelSchema schema, bool preserveScroll, bool blockAutoLoadAtBottom = false)
     {
         if (preserveScroll)
         {
@@ -125,6 +131,7 @@ public sealed class PluginPanelDialog : DialogWindow
 
         _current = schema;
         _autoLoadTriggered = false;
+        _autoLoadBlockedAtBottom = preserveScroll && blockAutoLoadAtBottom;
 
         Title = string.IsNullOrWhiteSpace(schema.Title) ? _session.Manifest.Name : schema.Title;
         _titleText.Text = Title;
@@ -153,8 +160,8 @@ public sealed class PluginPanelDialog : DialogWindow
 
         if (schema.LeftPane != null && schema.RightPane != null)
         {
-            _panesHost.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(330)));
-            _panesHost.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
+            _panesHost.ColumnDefinitions.Add(new ColumnDefinition(1.25, GridUnitType.Star) { MinWidth = 340 });
+            _panesHost.ColumnDefinitions.Add(new ColumnDefinition(1.0, GridUnitType.Star) { MinWidth = 260 });
             var (left, leftScroll) = BuildPane(schema.LeftPane);
             var (right, rightScroll) = BuildPane(schema.RightPane);
             _leftScroll = leftScroll;
@@ -178,10 +185,24 @@ public sealed class PluginPanelDialog : DialogWindow
             var restoreRight = _savedRightScrollY;
             Dispatcher.UIThread.Post(() =>
             {
-                if (_leftScroll != null && restoreLeft > 0)
-                    _leftScroll.Offset = new Vector(_leftScroll.Offset.X, restoreLeft);
-                if (_rightScroll != null && restoreRight > 0)
-                    _rightScroll.Offset = new Vector(_rightScroll.Offset.X, restoreRight);
+                _restoringScroll = true;
+                try
+                {
+                    if (_leftScroll != null && restoreLeft > 0)
+                    {
+                        var maxLeft = Math.Max(0, _leftScroll.Extent.Height - _leftScroll.Viewport.Height);
+                        _leftScroll.Offset = new Vector(_leftScroll.Offset.X, Math.Min(restoreLeft, maxLeft));
+                    }
+                    if (_rightScroll != null && restoreRight > 0)
+                    {
+                        var maxRight = Math.Max(0, _rightScroll.Extent.Height - _rightScroll.Viewport.Height);
+                        _rightScroll.Offset = new Vector(_rightScroll.Offset.X, Math.Min(restoreRight, maxRight));
+                    }
+                }
+                finally
+                {
+                    _restoringScroll = false;
+                }
             }, DispatcherPriority.Loaded);
         }
 
@@ -256,16 +277,19 @@ public sealed class PluginPanelDialog : DialogWindow
 
         if (pane.FooterAction != null)
         {
-            var autoHint = new TextBlock
+            var footerBtn = new AppButton
             {
-                Text = LocalizationText.Get("继续滚动自动加载更多…"),
-                Classes = { "settings-description" },
-                FontSize = 11,
-                Opacity = 0.65,
+                Content = _autoLoadBlockedAtBottom
+                    ? (string.IsNullOrWhiteSpace(pane.FooterAction.Label) ? LocalizationText.Get("重试") : pane.FooterAction.Label)
+                    : LocalizationText.Get("继续滚动自动加载更多…"),
+                Classes = { "ghost", "compact" },
                 HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(0, 6, 0, 4)
+                Margin = new Thickness(0, 4, 0, 2),
+                IsEnabled = pane.FooterAction.Enabled && !_busy
             };
-            itemsStack.Children.Add(autoHint);
+            var fa = pane.FooterAction;
+            footerBtn.Click += (_, _) => _ = DispatchActionAsync(fa.Id, fa.Payload, null, null, preserveScroll: true, isAutoLoad: true);
+            itemsStack.Children.Add(footerBtn);
         }
 
         var scroll = new ScrollViewer
@@ -277,15 +301,23 @@ public sealed class PluginPanelDialog : DialogWindow
 
         if (pane.FooterAction is { } footerAction)
         {
-            scroll.ScrollChanged += (_, _) =>
+            scroll.ScrollChanged += (_, e) =>
             {
-                if (_busy || _autoLoadTriggered || _lifetime.IsCancellationRequested) return;
+                if (_restoringScroll || _busy || _lifetime.IsCancellationRequested) return;
                 if (scroll.Extent.Height <= scroll.Viewport.Height + 1) return;
                 double remaining = scroll.Extent.Height - (scroll.Offset.Y + scroll.Viewport.Height);
+                if (remaining > 140)
+                {
+                    _autoLoadTriggered = false;
+                    _autoLoadBlockedAtBottom = false;
+                    return;
+                }
+                if (_autoLoadTriggered || _autoLoadBlockedAtBottom) return;
+                if (e.OffsetDelta.Y <= 0) return;
                 if (remaining <= 96)
                 {
                     _autoLoadTriggered = true;
-                    _ = DispatchActionAsync(footerAction.Id, footerAction.Payload, null, null, preserveScroll: true);
+                    _ = DispatchActionAsync(footerAction.Id, footerAction.Payload, null, null, preserveScroll: true, isAutoLoad: true);
                 }
             };
         }
@@ -314,13 +346,16 @@ public sealed class PluginPanelDialog : DialogWindow
                 {
                     var bmp = new Bitmap(resolved);
                     _loadedBitmaps.Add(bmp);
+                    double ratio = bmp.PixelSize.Height > 0 ? (double)bmp.PixelSize.Width / bmp.PixelSize.Height : 1.0;
+                    bool isSquare = ratio >= 0.85 && ratio <= 1.15;
                     var thumb = new Border
                     {
-                        Width = 64,
-                        Height = 48,
-                        CornerRadius = new CornerRadius(6),
+                        Width = isSquare ? 44 : 64,
+                        Height = isSquare ? 44 : 48,
+                        CornerRadius = new CornerRadius(8),
                         ClipToBounds = true,
-                        Child = new Image { Source = bmp, Stretch = Stretch.UniformToFill }
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Child = new Image { Source = bmp, Stretch = isSquare ? Stretch.Uniform : Stretch.UniformToFill }
                     };
                     Grid.SetColumn(thumb, 0);
                     row.Children.Add(thumb);
@@ -329,24 +364,32 @@ public sealed class PluginPanelDialog : DialogWindow
             }
         }
 
-        var textStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-        var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        titleRow.Children.Add(new TextBlock
+        var textStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center, ClipToBounds = true };
+        var titleRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 6 };
+        var titleBlock = new TextBlock
         {
             Text = card.Title,
             Classes = { "settings-label" },
             FontWeight = FontWeight.Medium,
+            TextWrapping = TextWrapping.NoWrap,
             TextTrimming = TextTrimming.CharacterEllipsis
-        });
+        };
+        Grid.SetColumn(titleBlock, 0);
+        titleRow.Children.Add(titleBlock);
         if (!string.IsNullOrWhiteSpace(card.Badge))
         {
-            titleRow.Children.Add(new TextBlock
+            var badgeBlock = new TextBlock
             {
                 Text = card.Badge,
                 Classes = { "settings-description" },
                 FontSize = 11,
+                MaxWidth = 88,
+                TextWrapping = TextWrapping.NoWrap,
+                TextTrimming = TextTrimming.CharacterEllipsis,
                 VerticalAlignment = VerticalAlignment.Center
-            });
+            };
+            Grid.SetColumn(badgeBlock, 1);
+            titleRow.Children.Add(badgeBlock);
         }
         textStack.Children.Add(titleRow);
         if (!string.IsNullOrWhiteSpace(card.Subtitle))
@@ -411,9 +454,11 @@ public sealed class PluginPanelDialog : DialogWindow
         Dictionary<string, JsonElement>? payload,
         string? searchQuery,
         Dictionary<string, JsonElement>? formValues,
-        bool preserveScroll)
+        bool preserveScroll,
+        bool isAutoLoad = false)
     {
         if (_busy || _lifetime.IsCancellationRequested) return;
+        int prevLeftCount = _current.LeftPane?.Items?.Length ?? 0;
         SetBusy(true, LocalizationText.Get("正在加载…"));
         try
         {
@@ -427,19 +472,29 @@ public sealed class PluginPanelDialog : DialogWindow
             };
             var timeout = TimeSpan.FromSeconds(120 + 30 * Math.Max(0, _invocation.Files.Length - 1));
             var next = await _session.InvokeUiActionAsync(req, timeout, _lifetime.Token);
+            int newLeftCount = next.LeftPane?.Items?.Length ?? 0;
+            bool blockAtBottom = isAutoLoad && newLeftCount <= prevLeftCount;
             Dispatcher.UIThread.Post(() =>
             {
                 SetBusy(false, null);
-                ApplySchema(next, preserveScroll);
+                ApplySchema(next, preserveScroll, blockAutoLoadAtBottom: blockAtBottom);
             });
         }
         catch (OperationCanceledException)
         {
-            Dispatcher.UIThread.Post(() => SetBusy(false, LocalizationText.Get("已取消")));
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (isAutoLoad) _autoLoadBlockedAtBottom = true;
+                SetBusy(false, LocalizationText.Get("已取消"));
+            });
         }
         catch (Exception ex)
         {
-            Dispatcher.UIThread.Post(() => SetBusy(false, ex.Message));
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (isAutoLoad) _autoLoadBlockedAtBottom = true;
+                SetBusy(false, ex.Message);
+            });
         }
     }
 
