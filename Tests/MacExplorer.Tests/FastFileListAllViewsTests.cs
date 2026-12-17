@@ -128,7 +128,7 @@ public sealed class FastFileListAllViewsViewModelTests : FileListViewModelTestBa
                 Assert.Equal(list.RowBounds(index).Width, editor.Width);
                 var origin = list.TranslatePoint(default, overlay)!.Value;
                 Assert.Equal(origin.X + list.RowBounds(index).X, Canvas.GetLeft(editor));
-                Assert.True(Canvas.GetTop(editor) + editor.Height <= list.RowBounds(index).Bottom);
+                Assert.True(Canvas.GetTop(editor) + editor.Height <= origin.Y + list.Bounds.Height);
             }
             else Assert.InRange(editor.Width, 60, list.Bounds.Width);
             Assert.True(Canvas.GetTop(editor) >= list.RowBounds(index).Y);

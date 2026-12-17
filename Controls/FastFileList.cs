@@ -787,6 +787,9 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
         return new Rect(NameX(index), row.Y + Math.Round((RowHeight - height) / 2), width, height);
     }
 
+    internal double NameEditorColumnWidth(int index)
+        => IsGrid ? RowBounds(index).Width : Math.Max(1, NameColumnWidth - 16 - TreeIndent(index));
+
     internal Rect GridIconTargetBounds(int index)
     {
         var row = RowBounds(index);

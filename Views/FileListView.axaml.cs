@@ -8,6 +8,7 @@ using System.IO;
 using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Templates;
 using Avalonia.Input;
@@ -121,6 +122,7 @@ public partial class FileListView : UserControl
     private readonly Dictionary<MenuItem, CancellationTokenSource> _menuLoads = new();
     private readonly HashSet<MenuItem> _asyncSubmenus = [];
     private TextBox? _renameEditor;
+    private TextPresenter? _renameTextPresenter;
     private bool _finishingRename;
     private string? _activeRenamePath;
     private string? _suppressSlowRenamePath;
@@ -939,6 +941,7 @@ public partial class FileListView : UserControl
     {
         var editor = _renameEditor;
         _renameEditor = null;
+        _renameTextPresenter = null;
         _activeRenamePath = null;
         if (_columnRenameHost != null)
         {

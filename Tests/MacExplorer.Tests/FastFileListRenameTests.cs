@@ -70,6 +70,96 @@ public sealed class FastFileListRenameViewModelTests : FileListViewModelTestBase
         finally { window.Close(); }
     }
 
+    [AvaloniaFact(Explicit = true)]
+    public void ListRenameEditorExpandsAndShrinksLiveWithTypedNameWithinViewport()
+    {
+        using var theme = new FastListTestTheme();
+        using var vm = CreateViewModel(new FakeFileService("/tmp/FastListTests"),
+            sortFilter: new SortFilterViewModel { ViewMode = ViewMode.List });
+        var entry = new FileSystemEntry
+        {
+            FullPath = "/tmp/FastListTests/a.txt",
+            Name = "a.txt",
+            Extension = ".txt"
+        };
+        vm.Entries.Add(entry);
+        var view = new FileListView { DataContext = vm };
+        var list = view.FindControl<FastFileList>("FastList")!;
+        var window = new Window { Width = 900, Height = 600, Content = view };
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            vm.SelectEntry(entry);
+            vm.RequestRename(entry);
+            Dispatcher.UIThread.RunJobs();
+
+            var overlay = view.FindControl<Canvas>("FastRenameOverlay")!;
+            var editor = Assert.IsType<TextBox>(Assert.Single(overlay.Children));
+            var initialWidth = editor.Width;
+            Assert.False(editor.Classes.Contains("bordered"));
+
+            editor.Text = "medium_length_filename_preview.txt";
+            Dispatcher.UIThread.RunJobs();
+            var mediumWidth = editor.Width;
+            Assert.True(mediumWidth > initialWidth + 60);
+
+            editor.Text = new string('W', 120) + ".txt";
+            Dispatcher.UIThread.RunJobs();
+            var expandedWidth = editor.Width;
+            Assert.True(expandedWidth > mediumWidth);
+            Assert.True(expandedWidth > list.NameEditorColumnWidth(0));
+            Assert.True(editor.Classes.Contains("bordered"));
+            Assert.True(Canvas.GetLeft(editor) + expandedWidth <= list.Bounds.Width);
+
+            editor.Text = "a.txt";
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(initialWidth, editor.Width);
+            Assert.False(editor.Classes.Contains("bordered"));
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact(Explicit = true)]
+    public void GridRenameEditorWrapsAndGrowsVerticallyForLongNames()
+    {
+        using var theme = new FastListTestTheme();
+        using var vm = CreateViewModel(new FakeFileService("/tmp/FastListTests"),
+            sortFilter: new SortFilterViewModel { ViewMode = ViewMode.Grid });
+        var entry = new FileSystemEntry
+        {
+            FullPath = "/tmp/FastListTests/a.txt",
+            Name = "a.txt",
+            Extension = ".txt"
+        };
+        vm.Entries.Add(entry);
+        var view = new FileListView { DataContext = vm };
+        var list = view.FindControl<FastFileList>("FastList")!;
+        var window = new Window { Width = 900, Height = 600, Content = view };
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            vm.SelectEntry(entry);
+            vm.RequestRename(entry);
+            Dispatcher.UIThread.RunJobs();
+
+            var overlay = view.FindControl<Canvas>("FastRenameOverlay")!;
+            var editor = Assert.IsType<TextBox>(Assert.Single(overlay.Children));
+            var initialHeight = editor.Height;
+            Assert.Equal(TextWrapping.Wrap, editor.TextWrapping);
+            Assert.Equal(TextAlignment.Center, editor.TextAlignment);
+            Assert.Equal(list.RowBounds(0).Width, editor.Width);
+
+            editor.Text = "这是一个非常非常长用于验证网格视图自动换行与高度增长的测试文件名.txt";
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(list.RowBounds(0).Width, editor.Width);
+            Assert.True(editor.Height > initialHeight + 10);
+            Assert.True(Canvas.GetTop(editor) + editor.Height <= list.Bounds.Height);
+        }
+        finally { window.Close(); }
+    }
+
 }
 
 [Trait("Kind", "UI")]
