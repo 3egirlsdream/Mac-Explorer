@@ -515,6 +515,68 @@ public sealed class WasmPluginSystemTests : IDisposable
         Assert.InRange(pxOpacity.Blue, 198, 216);
     }
 
+    [Fact]
+    [Trait("Kind", "Unit")]
+    public void PluginInstallDownsamplesOversizedIconToUnderTenKilobytes()
+    {
+        // Build a noisy 256x256 PNG that is guaranteed > 25 KB
+        byte[] oversizedPng;
+        using (var bmp = new SkiaSharp.SKBitmap(256, 256, SkiaSharp.SKColorType.Rgba8888, SkiaSharp.SKAlphaType.Premul))
+        {
+            var rng = new Random(42);
+            for (int y = 0; y < 256; y++)
+            for (int x = 0; x < 256; x++)
+                bmp.SetPixel(x, y, new SkiaSharp.SKColor((byte)rng.Next(256), (byte)rng.Next(256), (byte)rng.Next(256), 255));
+            using var img = SkiaSharp.SKImage.FromBitmap(bmp);
+            using var data = img.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+            oversizedPng = data.ToArray();
+        }
+        Assert.True(oversizedPng.Length > 25 * 1024, $"Expected oversized PNG > 25 KB, got {oversizedPng.Length}");
+
+        // Direct optimizer test
+        Assert.True(PluginIconOptimizer.TryDownsampleToLimit(oversizedPng, PluginIconOptimizer.MaxMenuIconBytes, out var compact, ".png"));
+        Assert.InRange(compact.Length, 1, PluginIconOptimizer.MaxMenuIconBytes);
+        using (var decoded = SkiaSharp.SKBitmap.Decode(compact))
+            Assert.NotNull(decoded);
+
+        // Full PluginStore.InstallPackage test
+        var pkg = Path.Combine(_root, "big-icon.mexplug");
+        using (var archive = ZipFile.Open(pkg, ZipArchiveMode.Create))
+        {
+            using (var m = archive.CreateEntry("plugin.json").Open())
+            {
+                var manifest = new PluginManifest
+                {
+                    Id = "test.bigicon",
+                    Name = "BigIcon",
+                    Version = "1.0.0",
+                    ApiVersion = 3,
+                    Runtime = "wasm-wasip1",
+                    Architecture = "wasm32",
+                    Entry = "plugin.wasm",
+                    IconFile = "icon.png",
+                    Commands = [new() { Id = "run", Title = "Run", Match = new() { AnyFile = true } }]
+                };
+                JsonSerializer.Serialize(m, manifest, PluginJsonContext.Default.PluginManifest);
+            }
+            using (var w = archive.CreateEntry("plugin.wasm").Open())
+                w.Write([0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00]);
+            using (var ic = archive.CreateEntry("icon.png").Open())
+                ic.Write(oversizedPng);
+        }
+
+        var store = new PluginStore(
+            installedRoot: Path.Combine(_root, "installed"),
+            dataRoot: Path.Combine(_root, "data"),
+            storage: new PluginStorageService(Path.Combine(_root, "store.db")));
+
+        var installed = store.InstallPackage(pkg, "market");
+        var installedIcon = Path.Combine(installed.Directory, "icon.png");
+        Assert.True(File.Exists(installedIcon));
+        var finalLen = new FileInfo(installedIcon).Length;
+        Assert.InRange(finalLen, 1, PluginIconOptimizer.MaxMenuIconBytes);
+    }
+
     private sealed class StubHttpHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)

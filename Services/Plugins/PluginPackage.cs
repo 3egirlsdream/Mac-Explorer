@@ -58,7 +58,7 @@ internal static class PluginPackage
         return manifest;
     }
 
-    private const int MaxIconBytes = 50 * 1024;
+    private const int MaxIconBytes = 512 * 1024;
 
     public static string? TryResolveIconPath(string directory, string? iconFile)
     {
@@ -88,7 +88,7 @@ internal static class PluginPackage
         if (!info.Exists)
             throw new InvalidDataException("插件清单声明的图标文件不存在。");
         if (info.Length <= 0 || info.Length >= MaxIconBytes)
-            throw new InvalidDataException("插件图标文件必须小于 50 KB。");
+            throw new InvalidDataException("插件图标文件必须小于 512 KB。");
         Span<byte> header = stackalloc byte[12];
         using var stream = File.OpenRead(full);
         var read = stream.Read(header);

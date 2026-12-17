@@ -137,6 +137,8 @@ public sealed class PluginStore
             if (manifest.Id == PluginManager.BuiltInId)
                 throw new InvalidDataException("不能使用外部包覆盖内置插件标识。");
 
+            PluginIconOptimizer.NormalizeInstalledIcon(stageDir, manifest.IconFile);
+
             var targetDir = Path.Combine(_installedRoot, manifest.Id);
             var backupDir = targetDir + ".bak-" + Guid.NewGuid().ToString("N");
             if (Directory.Exists(targetDir))
@@ -191,6 +193,9 @@ public sealed class PluginStore
                 throw new InvalidDataException($"缺少 Wasm 入口文件：{manifest.Entry}");
             PluginPackage.ValidateWasmBinary(wasmPath);
         }
+
+        if (!isBuiltIn)
+            PluginIconOptimizer.NormalizeInstalledIcon(directory, manifest.IconFile);
 
         var state = _storage.GetState(manifest.Id);
         bool enabled = state?.Enabled ?? true;

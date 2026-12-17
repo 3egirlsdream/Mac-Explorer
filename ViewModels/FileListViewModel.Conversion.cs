@@ -44,8 +44,15 @@ public partial class FileListViewModel
                             System.Text.Json.JsonSerializer.Serialize(new ConversionPaths(files.Select(file => file.Path).ToArray()), AppJsonContext.Default.ConversionPaths), this);
                 }
             }).ToArray();
-            return new ContextMenuAction { Label = plugin.Manifest.Id == "com.macexplorer.file-conversion"
-                ? MacExplorer.Services.Impl.LocalizationText.Get(plugin.Manifest.Name) : plugin.Manifest.Name, IconSvg = PluginIcon(plugin.Manifest.Icon), SubItems = commands };
+            var menuIcon = PluginIconOptimizer.TryLoadMenuIcon(plugin.IconPath);
+            return new ContextMenuAction
+            {
+                Label = plugin.Manifest.Id == "com.macexplorer.file-conversion"
+                    ? MacExplorer.Services.Impl.LocalizationText.Get(plugin.Manifest.Name) : plugin.Manifest.Name,
+                IconImage = menuIcon,
+                IconSvg = menuIcon == null ? PluginIcon(plugin.Manifest.Icon) : string.Empty,
+                SubItems = commands
+            };
         }).Where(action => action.SubItems!.Count > 0).ToArray();
     }
 
