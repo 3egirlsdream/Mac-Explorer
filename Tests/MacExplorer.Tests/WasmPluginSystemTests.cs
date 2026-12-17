@@ -463,6 +463,58 @@ public sealed class WasmPluginSystemTests : IDisposable
         Assert.Equal(169, liked.LikeCount);
     }
 
+    [Fact]
+    [Trait("Kind", "Unit")]
+    public void CanvasRendererSvgLayerAppliesOpacityAndArgbTint()
+    {
+        var svg = "<svg xmlns='http://www.w3.org/2000/svg' width='200' height='100' viewBox='0 0 200 100'><rect x='0' y='0' width='200' height='100' fill='#DC2626'/></svg>";
+        var outTint = Path.Combine(_root, "svg_tint.png");
+        var outOpacity = Path.Combine(_root, "svg_opacity.png");
+
+        string Resolve(string vpath, bool _) => vpath == "/work/tint.png" ? outTint : outOpacity;
+
+        var payloadTint = JsonDocument.Parse(JsonSerializer.Serialize(new
+        {
+            width = 200,
+            height = 100,
+            backgroundColor = "#FFFFFFFF",
+            format = "png",
+            output = "/work/tint.png",
+            layers = new object[]
+            {
+                new { type = "svg", svgText = svg, x = 0, y = 0, width = 200, height = 100, tintColor = "#38DC2626" }
+            }
+        })).RootElement;
+        MacExplorer.Services.Plugins.Capabilities.PluginCanvasRenderer.Render(payloadTint, Resolve);
+
+        var payloadOpacity = JsonDocument.Parse(JsonSerializer.Serialize(new
+        {
+            width = 200,
+            height = 100,
+            backgroundColor = "#FFFFFFFF",
+            format = "png",
+            output = "/work/opacity.png",
+            layers = new object[]
+            {
+                new { type = "svg", svgText = svg, x = 0, y = 0, width = 200, height = 100, opacity = 0.22 }
+            }
+        })).RootElement;
+        MacExplorer.Services.Plugins.Capabilities.PluginCanvasRenderer.Render(payloadOpacity, Resolve);
+
+        using var bmpTint = SkiaSharp.SKBitmap.Decode(outTint);
+        var pxTint = bmpTint.GetPixel(100, 50);
+        // 22% (#38 = 56/255) of #DC2626 over white -> ~(247, 207, 207), definitely NOT solid red (220, 38, 38)
+        Assert.InRange(pxTint.Red, 240, 252);
+        Assert.InRange(pxTint.Green, 198, 216);
+        Assert.InRange(pxTint.Blue, 198, 216);
+
+        using var bmpOpacity = SkiaSharp.SKBitmap.Decode(outOpacity);
+        var pxOpacity = bmpOpacity.GetPixel(100, 50);
+        Assert.InRange(pxOpacity.Red, 240, 252);
+        Assert.InRange(pxOpacity.Green, 198, 216);
+        Assert.InRange(pxOpacity.Blue, 198, 216);
+    }
+
     private sealed class StubHttpHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)

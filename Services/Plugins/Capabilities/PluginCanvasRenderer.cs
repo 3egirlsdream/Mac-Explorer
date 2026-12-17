@@ -290,13 +290,20 @@ internal static class PluginCanvasRenderer
         float ox = dest.Left + (dest.Width - drawW) / 2f;
         float oy = dest.Top + (dest.Height - drawH) / 2f;
 
+        float opacity = Math.Clamp(GetFloat(layer, "opacity", 1f), 0f, 1f);
         canvas.Save();
         canvas.Translate(ox, oy);
         canvas.Scale(scale);
-        using var paint = new SKPaint { IsAntialias = true };
+        using var paint = new SKPaint
+        {
+            IsAntialias = true,
+            Color = new SKColor(255, 255, 255, (byte)Math.Round(opacity * 255f))
+        };
         if (GetString(layer, "tintColor") is { Length: > 0 } tintStr)
         {
-            paint.ColorFilter = SKColorFilter.CreateBlendMode(ParseColor(tintStr, SKColors.Black), SKBlendMode.SrcIn);
+            var tint = WithOpacity(ParseColor(tintStr, SKColors.Black), opacity);
+            paint.Color = SKColors.White;
+            paint.ColorFilter = SKColorFilter.CreateBlendMode(tint, SKBlendMode.SrcIn);
         }
         canvas.DrawPicture(picture, paint);
         canvas.Restore();
