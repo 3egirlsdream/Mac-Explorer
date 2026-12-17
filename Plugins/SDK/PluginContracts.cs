@@ -34,8 +34,10 @@ public sealed record PluginManifest
     public int TrialDays { get; init; }
     public bool HasUserInterface { get; init; }
     public string[] Permissions { get; init; } = [];
+    public string[] AllowedCommands { get; init; } = [];
     public PluginLimits? Limits { get; init; }
     public PluginFormSchema? SettingsSchema { get; init; }
+    public PluginContributions? Contributions { get; init; }
     public PluginCommand[] Commands { get; init; } = [];
 }
 
@@ -115,6 +117,7 @@ public sealed record PluginPreparation(PluginConfiguration? Configuration = null
 {
     public PluginFormSchema? Form { get; init; }
     public PluginPanelSchema? Panel { get; init; }
+    public PluginSurfaceSchema? Surface { get; init; }
 }
 public sealed record PluginOutput(string Path, string SuggestedName)
 {

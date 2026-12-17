@@ -65,6 +65,9 @@ public static class VirtualPath
     /// <summary>Prefix for remote server paths: __remote:serverId:/path/to/file</summary>
     public const string RemotePrefix = "__remote:";
 
+    /// <summary>Prefix for declarative plugin surface tabs: __plugin:pluginId:surfaceId</summary>
+    public const string PluginPrefix = "__plugin:";
+
     public static bool IsHomePath(string? path) =>
         string.Equals(path, Home, StringComparison.Ordinal);
 
@@ -83,5 +86,29 @@ public static class VirtualPath
         var normalized = remotePath.Replace('\\', '/');
         if (!normalized.StartsWith('/')) normalized = "/" + normalized;
         return $"{RemotePrefix}{serverId}:{normalized}";
+    }
+
+    public static bool IsPluginPath(string? path)
+        => path != null && path.StartsWith(PluginPrefix, StringComparison.Ordinal);
+
+    public static string BuildPluginPath(string pluginId, string surfaceId = "main")
+        => $"{PluginPrefix}{pluginId}:{(string.IsNullOrWhiteSpace(surfaceId) ? "main" : surfaceId)}";
+
+    public static bool TryParsePluginPath(string? path, out string pluginId, out string surfaceId)
+    {
+        pluginId = "";
+        surfaceId = "main";
+        if (!IsPluginPath(path)) return false;
+        var rest = path![PluginPrefix.Length..];
+        var colon = rest.IndexOf(':');
+        if (colon <= 0)
+        {
+            if (string.IsNullOrWhiteSpace(rest)) return false;
+            pluginId = rest;
+            return true;
+        }
+        pluginId = rest[..colon];
+        surfaceId = string.IsNullOrWhiteSpace(rest[(colon + 1)..]) ? "main" : rest[(colon + 1)..];
+        return !string.IsNullOrWhiteSpace(pluginId);
     }
 }

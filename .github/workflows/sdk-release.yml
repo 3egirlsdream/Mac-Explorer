@@ -7,7 +7,6 @@ on:
       - 'Plugins/SdkRust/**'
       - 'Plugins/UI/**'
       - 'Plugins/PackTool/**'
-      - 'Plugins/Examples/**'
       - 'Tools/PluginSdk/**'
       - 'docs/plugins.md'
       - 'docs/developers/sdk*'
@@ -24,7 +23,7 @@ jobs:
     outputs:
       mode: ${{ steps.version.outputs.mode }}
     runs-on: macos-15
-    timeout-minutes: 25
+    timeout-minutes: 50
     env:
       GH_TOKEN: ${{ github.token }}
     steps:

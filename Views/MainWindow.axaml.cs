@@ -1785,7 +1785,7 @@ public partial class MainWindow : AppWindow
         try
         {
             var fileList = scope.ServiceProvider.GetRequiredService<FileListViewModel>();
-            if (navigate && loadDirectory && sourcePath is VirtualPath.Disks or VirtualPath.Settings)
+            if (navigate && loadDirectory && (sourcePath is VirtualPath.Disks or VirtualPath.Settings || VirtualPath.IsPluginPath(sourcePath)))
             {
                 fileList.PrepareInitialDirectoryView();
                 await fileList.NavigateToAsync(sourcePath);
@@ -1800,7 +1800,7 @@ public partial class MainWindow : AppWindow
             // Finder opens a new tab at the current ordinary folder. Special
             // views start at Home because their virtual state cannot be safely
             // reconstructed from a filesystem path alone.
-            if (navigate && loadDirectory && sourcePath is not VirtualPath.Disks and not VirtualPath.Settings)
+            if (navigate && loadDirectory && sourcePath is not VirtualPath.Disks and not VirtualPath.Settings && !VirtualPath.IsPluginPath(sourcePath))
                 await fileList.NavigateToAsync(sourcePath);
             return tab;
         }
@@ -2994,5 +2994,33 @@ public partial class MainWindow : AppWindow
 
         if (settingsTab != null && (targetPage != null || availableVersion != null))
             settingsTab.FileList.RequestSettingsTarget(targetPage, availableVersion);
+    }
+
+    internal async Task OpenPluginSurfaceTabAsync(
+        string pluginId,
+        string surfaceId = "main",
+        PendingPluginSurfaceLaunch? launch = null)
+    {
+        if (_vm == null) return;
+        var route = VirtualPath.BuildPluginPath(pluginId, surfaceId);
+        var group = _vm.SelectedTab?.Group;
+        var existing = _vm.Tabs.FirstOrDefault(tab => tab.Group == group && string.Equals(tab.FileList.CurrentPath, route, StringComparison.Ordinal))
+            ?? _vm.Tabs.FirstOrDefault(tab => string.Equals(tab.FileList.CurrentPath, route, StringComparison.Ordinal));
+        ExplorerTabViewModel? targetTab;
+        if (existing != null)
+        {
+            if (existing.Group is { IsCollapsed: true } existingGroup)
+                existingGroup.IsCollapsed = false;
+            if (!ReferenceEquals(_vm.SelectedTab, existing))
+                _vm.SelectedTab = existing;
+            targetTab = existing;
+        }
+        else
+        {
+            targetTab = await AddTabAsync(directoryPath: route, group: group);
+        }
+
+        if (targetTab != null && launch != null)
+            targetTab.FileList.ApplyPendingPluginSurfaceLaunch(launch);
     }
 }

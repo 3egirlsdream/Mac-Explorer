@@ -44,6 +44,12 @@ public sealed class PluginStorageService
                 started_at TEXT NOT NULL,
                 expires_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS plugin_authorized_dirs_v1 (
+                plugin_id TEXT NOT NULL,
+                directory_path TEXT NOT NULL,
+                granted_at INTEGER NOT NULL,
+                PRIMARY KEY (plugin_id, directory_path)
+            );
             CREATE TABLE IF NOT EXISTS app_credentials (
                 service TEXT NOT NULL, account TEXT NOT NULL, secret TEXT NOT NULL,
                 PRIMARY KEY (service, account)
@@ -178,6 +184,12 @@ public sealed class PluginStorageService
             }
             using (var cmd = conn.CreateCommand())
             {
+                cmd.CommandText = "DELETE FROM plugin_authorized_dirs_v1 WHERE plugin_id = $id";
+                cmd.Parameters.AddWithValue("$id", pluginId);
+                cmd.ExecuteNonQuery();
+            }
+            using (var cmd = conn.CreateCommand())
+            {
                 cmd.CommandText = "DELETE FROM app_credentials WHERE service = $svc";
                 cmd.Parameters.AddWithValue("$svc", "plugin:" + pluginId);
                 cmd.ExecuteNonQuery();
@@ -269,6 +281,71 @@ public sealed class PluginStorageService
         }
         return GetTrial(pluginId);
     }
+
+    public string[] ListAuthorizedDirectories(string pluginId)
+    {
+        lock (_gate)
+        {
+            using var conn = _database.GetConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT directory_path FROM plugin_authorized_dirs_v1 WHERE plugin_id = $id ORDER BY granted_at DESC";
+            cmd.Parameters.AddWithValue("$id", pluginId);
+            var list = new List<string>();
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read()) list.Add(reader.GetString(0));
+            return list.ToArray();
+        }
+    }
+
+    public void AddAuthorizedDirectory(string pluginId, string directoryPath)
+    {
+        var full = NormalizeDirectory(directoryPath);
+        lock (_gate)
+        {
+            using var conn = _database.GetConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO plugin_authorized_dirs_v1(plugin_id, directory_path, granted_at)
+                VALUES ($id, $dir, $now)
+                ON CONFLICT(plugin_id, directory_path) DO UPDATE SET granted_at = excluded.granted_at;
+                """;
+            cmd.Parameters.AddWithValue("$id", pluginId);
+            cmd.Parameters.AddWithValue("$dir", full);
+            cmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    public void RemoveAuthorizedDirectory(string pluginId, string directoryPath)
+    {
+        var full = NormalizeDirectory(directoryPath);
+        lock (_gate)
+        {
+            using var conn = _database.GetConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "DELETE FROM plugin_authorized_dirs_v1 WHERE plugin_id = $id AND directory_path = $dir";
+            cmd.Parameters.AddWithValue("$id", pluginId);
+            cmd.Parameters.AddWithValue("$dir", full);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    public bool IsPathWithinAuthorizedDirectories(string pluginId, string candidatePath)
+    {
+        if (string.IsNullOrWhiteSpace(candidatePath) || !Path.IsPathFullyQualified(candidatePath)) return false;
+        var full = NormalizeDirectory(candidatePath);
+        var roots = ListAuthorizedDirectories(pluginId);
+        foreach (var root in roots)
+        {
+            if (string.Equals(full, root, StringComparison.Ordinal) ||
+                full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+                return true;
+        }
+        return false;
+    }
+
+    private static string NormalizeDirectory(string path)
+        => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
 
     private static void ValidateKey(string key)
     {

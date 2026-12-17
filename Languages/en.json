@@ -2493,6 +2493,12 @@
     "settings.directory_defaults.view_column": "Columns",
     "settings.directory_defaults.view_gallery": "Gallery",
     "settings.directory_defaults.order": "Order",
-    "settings.directory_defaults.group": "Group"
+    "settings.directory_defaults.group": "Group",
+    "plugins.surface.confirm_action": "Confirm Action",
+    "plugins.perm_process_exec": "Run local command-line tools",
+    "plugins.perm_workspace_pick": "Select and access authorized folders",
+    "plugins.perm_host_navigation": "Open folders and Terminal",
+    "plugins.menu.no_actions": "No actions available",
+    "plugins.page.title": "Plugin Page"
   }
 }

@@ -6,6 +6,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using MacExplorer.Models;
 using MacExplorer.Services.Impl;
+using MacExplorer.Services.Plugins;
 
 namespace MacExplorer.Views;
 
@@ -19,9 +20,42 @@ public partial class FinderSidebarView
     private PinDrop? _preview;
     private DispatcherTimer? _pinScrollTimer;
 
+    private IPointer? _pluginItemPointer;
+    private PluginSidebarItemModel? _pressedPluginItem;
+    private Point _pluginItemPressPosition;
+    private Point _pluginItemPosition;
+    private bool _draggingPluginItem;
+    private PluginItemDrop? _pluginItemPreview;
+
+    private readonly record struct PluginItemDrop(string AnchorRoute, bool After, Control Guide);
+
+    private void OnPluginSidebarItemPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (sender is not Border { DataContext: PluginSidebarItemModel item } row
+            || _pinPointer != null
+            || _pluginItemPointer != null
+            || _groupPointer != null
+            || e.GetCurrentPoint(this).Properties.PointerUpdateKind != PointerUpdateKind.LeftButtonPressed)
+            return;
+
+        if (IsRailMode)
+        {
+            _ = NavigateSidebarItemAsync(row);
+            e.Handled = true;
+            return;
+        }
+
+        row.Focus();
+        _pressedPluginItem = item;
+        _pluginItemPointer = e.Pointer;
+        _pluginItemPosition = _pluginItemPressPosition = e.GetPosition(this);
+        e.Pointer.Capture(this);
+        e.Handled = true;
+    }
+
     private void OnPinnedFolderPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (sender is not Border { DataContext: PinnedFolder pin } row || IsRailMode || _pinPointer != null
+        if (sender is not Border { DataContext: PinnedFolder pin } row || IsRailMode || _pinPointer != null || _pluginItemPointer != null
             || e.GetCurrentPoint(this).Properties.PointerUpdateKind != PointerUpdateKind.LeftButtonPressed)
             return;
 
@@ -38,6 +72,11 @@ public partial class FinderSidebarView
         base.OnPointerMoved(e);
         if (_pinPointer != e.Pointer)
         {
+            if (_pluginItemPointer == e.Pointer)
+            {
+                TryHandlePluginItemDragMoved(e);
+                return;
+            }
             TryHandleGroupDragMoved(e);
             return;
         }
@@ -135,6 +174,11 @@ public partial class FinderSidebarView
         if (_pinPointer != e.Pointer || _pressedPin is not { } pin ||
             e.InitialPressMouseButton != MouseButton.Left)
         {
+            if (_pluginItemPointer == e.Pointer)
+            {
+                await TryHandlePluginItemDragReleasedAsync(e);
+                return;
+            }
             await TryHandleGroupDragReleasedAsync(e);
             return;
         }
@@ -167,7 +211,98 @@ public partial class FinderSidebarView
     {
         base.OnPointerCaptureLost(e);
         if (_pinPointer == e.Pointer && e.Pointer.Captured != this) CancelPinDrag();
+        if (_pluginItemPointer == e.Pointer && e.Pointer.Captured != this) CancelPluginItemDrag();
         TryHandleGroupDragCaptureLost(e);
+    }
+
+    private void TryHandlePluginItemDragMoved(PointerEventArgs e)
+    {
+        _pluginItemPosition = e.GetPosition(this);
+        if (!_draggingPluginItem)
+        {
+            var threshold = Application.Current?.TryGetFeature<IPlatformSettings>()?.GetTapSize(e.Pointer.Type) ?? new Size(4, 4);
+            var delta = _pluginItemPosition - _pluginItemPressPosition;
+            if (Math.Abs(delta.X) <= threshold.Width && Math.Abs(delta.Y) <= threshold.Height) return;
+            _draggingPluginItem = true;
+            Focus(NavigationMethod.Pointer);
+        }
+        UpdatePluginItemDropLine();
+        e.Handled = true;
+    }
+
+    private PluginItemDrop? FindPluginItemDrop(Point position)
+    {
+        if (_pressedPluginItem is not { } source || !SidebarScroll.Bounds.Contains(position)
+            || this.InputHitTest(position) is not Visual hit) return null;
+
+        for (Visual? current = hit; current != null && current != this; current = current.GetVisualParent())
+        {
+            if (current is Border { DataContext: PluginSidebarItemModel target } row && row.Classes.Contains("sidebar-plugin-item"))
+            {
+                if (string.Equals(target.VirtualRoute, source.VirtualRoute, StringComparison.Ordinal)) return null;
+                var local = this.TranslatePoint(position, row);
+                return new PluginItemDrop(target.VirtualRoute, local?.Y >= row.Bounds.Height / 2, row);
+            }
+        }
+        return null;
+    }
+
+    private void UpdatePluginItemDropLine()
+    {
+        _pluginItemPreview = FindPluginItemDrop(_pluginItemPosition);
+        PinDropLine.IsVisible = _pluginItemPreview.HasValue;
+        if (_pluginItemPreview is not { } target) return;
+        var guide = target.Guide;
+        var edge = guide.TranslatePoint(new Point(0, target.After ? guide.Bounds.Height : 0), PinDropOverlay);
+        if (edge == null) { PinDropLine.IsVisible = false; return; }
+        Canvas.SetLeft(PinDropLine, edge.Value.X);
+        Canvas.SetTop(PinDropLine, edge.Value.Y - 1);
+        PinDropLine.Width = Math.Max(0, guide.Bounds.Width);
+    }
+
+    private async Task TryHandlePluginItemDragReleasedAsync(PointerReleasedEventArgs e)
+    {
+        if (_pluginItemPointer != e.Pointer || _pressedPluginItem is not { } item
+            || e.InitialPressMouseButton != MouseButton.Left)
+            return;
+
+        var position = e.GetPosition(this);
+        PluginItemDrop? drop = null;
+        if (_draggingPluginItem)
+            drop = position == _pluginItemPosition ? _pluginItemPreview : FindPluginItemDrop(position);
+
+        Border? clickedRow = null;
+        if (!_draggingPluginItem && this.InputHitTest(position) is Visual hit)
+        {
+            clickedRow = hit.GetSelfAndVisualAncestors().OfType<Border>()
+                .FirstOrDefault(r => r.DataContext is PluginSidebarItemModel m && string.Equals(m.VirtualRoute, item.VirtualRoute, StringComparison.Ordinal));
+        }
+
+        var vm = ViewModel;
+        CancelPluginItemDrag();
+        e.Handled = true;
+        if (vm == null) return;
+
+        if (drop is { } target)
+        {
+            vm.MovePluginSidebarItem(item.VirtualRoute, target.AnchorRoute, target.After);
+        }
+        else if (clickedRow != null)
+        {
+            await NavigateSidebarItemAsync(clickedRow);
+        }
+    }
+
+    internal bool CancelPluginItemDrag()
+    {
+        if (_pluginItemPointer is not { } pointer) return false;
+        _pluginItemPointer = null;
+        _pressedPluginItem = null;
+        _pluginItemPreview = null;
+        _draggingPluginItem = false;
+        PinDropLine.IsVisible = false;
+        if (pointer.Captured == this) pointer.Capture(null);
+        return true;
     }
 
     internal bool CancelPinDrag()

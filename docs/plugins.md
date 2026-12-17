@@ -11,42 +11,43 @@ Mac Explorer 2.0+ 主程序采用 NativeAOT 编译，插件系统全面升级为
 
 ## 1. 准备环境
 
-- [下载完整 SDK](developers/sdk.html)（最新 `MacExplorer-PluginSDK-2.x.zip`），解压后保留整个目录。
+- [下载完整 SDK](developers/sdk.html)（最新 `MacExplorer-PluginSDK-2.1.0.zip`），解压后保留整个目录。
+- **官方示例仓库**：所有示例插件已统一维护在 [github.com/3egirlsdream/Mac-Explorer-Plugins](https://github.com/3egirlsdream/Mac-Explorer-Plugins)（不再打包进 SDK 压缩包）。
 - 安装 **Rust 工具链** 并添加 WASI 目标（也可使用 Go / TinyGo / C / C++ 等任意支持 `wasm32-wasip1` 的语言）：
   ```sh
   rustup target add wasm32-wasip1
   ```
 - **免安装 .NET**：SDK 已内置 macOS 全架构 NativeAOT 原生打包校验工具 `tools/mexplug-pack`（同时支持 Apple Silicon 与 Intel Mac），解压即用。
-- 使用 **Mac Explorer 2.0.30** 或更新版本安装与调试插件。
+- 使用 **Mac Explorer 2.0.33** 或更新版本安装与调试插件。
 
 SDK 目录结构：
 
 | 目录或文件 | 用途 |
 | :--- | :--- |
-| `sdk/rust/` | Rust Guest SDK Crate（`macexplorer_plugin_sdk`，含 `export_plugin!` 与全部 Host API 封装） |
-| `examples/WasmSimplePlugin/` | 最小 Wasm 示例（声明式表单副本、纯动作 SHA-256 摘要、文件夹打包） |
+| `sdk/rust/` | Rust Guest SDK Crate（`macexplorer_plugin_sdk` v3.3.0，含 `export_plugin!`、`host::*`、`ui::*`、`SurfacePatch` 与 `mock_host`） |
 | `tools/mexplug-pack` | 免 .NET 依赖的 NativeAOT 原生打包校验工具（macOS Universal） |
 | `src/SDK/`、`src/PackTool/` | 宿主契约与打包工具源码（供宿主集成或跨平台自行编译） |
 | `API.md`、`README.md`、`CHANGELOG.md` | 完整协议说明与版本记录 |
+| `sdk.json` | SDK 版本元信息与官方示例仓库链接 |
 
 ---
 
-## 2. 五分钟跑通第一个 Wasm 插件
+## 2. 五分钟跑通官方示例插件
 
-在 SDK 解压目录执行：
+克隆官方示例仓库并运行一键脚本：
 
 ```sh
-cargo build --manifest-path examples/WasmSimplePlugin/Cargo.toml --target wasm32-wasip1 --release
-mkdir -p out/WasmSimplePlugin
-cp examples/WasmSimplePlugin/target/wasm32-wasip1/release/wasm_simple_plugin.wasm out/WasmSimplePlugin/
-cp examples/WasmSimplePlugin/plugin.json out/WasmSimplePlugin/
-./tools/mexplug-pack out/WasmSimplePlugin WasmSimplePlugin.mexplug
+git clone https://github.com/3egirlsdream/Mac-Explorer-Plugins.git
+cd Mac-Explorer-Plugins
+./scripts/setup-sdk.sh
+cargo test --workspace
+./scripts/build-plugin.sh wasm-simple-plugin image-compare svn-workspace
 ```
 
-打开 Mac Explorer **「设置 → 插件 → 导入插件 (.mexplug)…」**，选择 `WasmSimplePlugin.mexplug` 确认权限后安装：
-- 右键 `.txt` / `.md` → **Wasm 工具示例 → 生成文本副本…**（体验声明式配置表单与文件输出）；
-- 右键任意文件 → **Wasm 工具示例 → 计算 SHA-256 校验值**（体验纯动作零输出、自动复制剪贴板与摘要弹窗）；
-- 右键任意文件夹 → **Wasm 工具示例 → 打包为 ZIP**（体验文件夹匹配与原生 ZIP 打包）。
+产物位于 `artifacts/<slug>/<slug>-<version>.mexplug`。打开 Mac Explorer **「设置 → 插件 → 导入插件 (.mexplug)…」** 确认权限后安装：
+- `wasm-simple-plugin`：体验声明式配置表单、SHA-256 校验与文件夹 ZIP 打包；
+- `image-compare`：选中任意两张图片体验 A2UI 独立弹窗与零延迟拉帘/叠图对比；
+- `svn-workspace`：体验侧栏「插件」分组、文件状态徽标、动态右键菜单、三栏工作区与受控 `svn` 命令行。
 
 ---
 
@@ -111,7 +112,9 @@ cp examples/WasmSimplePlugin/plugin.json out/WasmSimplePlugin/
 - `summary` / `tags` / `homepage` / `repository` / `changelog`：均为可选市场元数据字段；`summary` ≤ 240 字，`tags` 最多 6 项（每项 ≤ 24 字），`homepage` / `repository` 须为有效 `https://` 链接，`changelog` ≤ 4000 字。
 - `developer`：仅作本地导入展示参考；上传到 **MacExplorer开放平台** 后由服务端强制绑定账号身份（官方账号统一展示为带认证盾牌的 `MacExplorer社区`）。
 - `iconFile`：可选自定义插件图标文件路径（相对路径，如 `"icon.png"`），支持 **PNG / WebP / JPEG** 且文件大小严格 **低于 50 KB**（推荐 `128×128` 或 `256×256` 正方形）。发布到开放平台时会自动提取并托管到 CDN，客户端与网页市场优先展示，未设置时回退内置 `icon` 矢量图标。
-- `icon`：内置 Fluent 图标键名，支持 `convert`、`document`、`image`、`pdf`、`table`、`code`、`video`、`audio`、`compress`、`options`、`apps`。
+- `icon`：内置 Fluent 图标键名，支持 `convert`、`document`、`image`、`pdf`、`table`、`code`、`video`、`audio`、`compress`、`options`、`apps`、`compare`、`svn`。
+- `allowedCommands`：声明 `process:exec` 权限时必填，仅允许列出纯命令名白名单（如 `["svn"]`），禁止包含路径分隔符或通用 Shell / 提权解释器（`sh`、`bash`、`zsh`、`osascript`、`python`、`sudo` 等）。
+- `contributions`：可选宿主扩展点声明（`sidebarItems`、`fileDecorations`、`contextMenus`）；当声明了扩展点入口时允许 `"commands": []`。
 - `match.target`：
   - `"files"`（默认）：匹配本地普通文件；支持 `extensions`、`fileNames`、`textFiles` 或 `"anyFile": true`；
   - `"directories"`：匹配本地文件夹；
@@ -138,6 +141,9 @@ cp examples/WasmSimplePlugin/plugin.json out/WasmSimplePlugin/
 | `tools:document` | 原生文档与表格/结构化文本转换 |
 | `tools:media` | 原生音视频转码、提音频、GIF 与抽帧 |
 | `tools:canvas` | 原生 Skia 2D 声明式画布合成与文字测量 |
+| `process:exec` | 受控调用 `allowedCommands` 白名单内的本机命令行工具（无 Shell，参数数组直调，禁止通用 Shell/提权解释器） |
+| `workspace:pick` | 调起宿主文件夹选择器并持久化授权目录访问权 |
+| `host:navigation` | 请求主程序打开已授权目录（新页签）或在终端中打开 |
 
 ---
 
@@ -234,19 +240,32 @@ fn handle(action: &str, req_bytes: &[u8]) -> Result<Vec<u8>, String> {
 
 > 返回对象包含 `outputPath`（主输出虚拟路径）、`outputFiles[]`（多文件输出时包含 `{ path, suggestedName, subdirectory }`）与 `warnings[]`。
 
-### 5.3 Rust SDK（`macexplorer_plugin_sdk` 3.1+）便捷封装
+### 5.3 Rust SDK（`macexplorer_plugin_sdk` 3.3+）便捷封装
 
-- `host::*` 完整覆盖全部 Host API：`hash_file` / `hash_bytes` / `hash_bytes_base64`、`zip_list` / `zip_extract` / `zip_create`、`image_info` / `image_info_typed` / `image_convert`、`exif_read` / `exif_read_typed`、`canvas_render` / `canvas_measure_text`、`pdf_op` / `document_op` / `media_convert`、`clipboard_read_text` / `clipboard_write_text`、`http_request` / `http_download` / `http_upload_file`、`storage_get` / `storage_set` / `storage_delete` / `storage_list_keys` / `setting_get`、`secret_get` / `secret_set` / `secret_delete`、`fs_stat` / `fs_list`。
-- 常用辅助方法：`file.display_name()`、`file.effective_path()`、`inv.param_str/bool/i64/f64(key)`、`req.payload_str/i64(key)`、`req.form_str/bool(key)`。
-- 在非 `wasm32` 目标上内置安全空桩，可直接在 macOS 本机执行 `cargo test` 测试纯业务与序列化逻辑。
+- `host::*` 完整覆盖全部 Host API：`hash_file` / `hash_bytes` / `hash_bytes_base64`、`zip_list` / `zip_extract` / `zip_create`、`image_info` / `image_info_typed` / `image_convert`、`exif_read` / `exif_read_typed`、`canvas_render` / `canvas_measure_text`、`pdf_op` / `document_op` / `media_convert`、`clipboard_read_text` / `clipboard_write_text`、`http_request` / `http_download` / `http_upload_file`、`storage_get` / `storage_set` / `storage_delete` / `storage_list_keys` / `setting_get`、`secret_get` / `secret_set` / `secret_delete`、`fs_stat` / `fs_list`、`process_exec`、`pick_directory` / `list_authorized_directories` / `revoke_authorized_directory`、`open_folder` / `open_terminal`。
+- `ui::*` 强类型 A2UI 组件构造器（`ui::row` / `column` / `grid` / `split_pane` / `overlay` / `card` / `image` / `zoom_viewport` / `compare_slider` / `diff_viewer` / `list` / `slider` / `segmented` / `toggle` / `text_input` / `banner` 等）与 `SurfacePatch` 增量更新构包器，配合 `PluginPreparation::with_surface(...)` 与 `PluginHostAction::open_plugin_settings()` 消除手写弱类型键名错误。
+- `mock_host::with_mock(|op, req| ..., || ...)`：在非 `wasm32` 目标上提供线程局部 Mock 拦截器，可直接用 `cargo test` 零依赖完成含 `process_exec` / `image_info` / `storage_get` 的全链路事件流单测。
 
 ---
 
-## 6. 宿主声明式 UI
+## 6. 宿主声明式 UI 与扩展点（v3.2 · A2UI）
 
 1. **紧凑配置表单（`PluginPreparation.form`）**：支持 `text`、`password`、`multiline`、`number`（支持 `aspectRatioGroup` 联动宽高）、`toggle`、`select`、`segmented`、`checkbox`、`note`，可通过 `sections` 分组，用户提交后值自动写入 `invocation.parameters`。
-2. **交互式双栏面板（`PluginPreparation.panel`）**：适合模板库、在线素材市场、分步预览等复杂交互场景；支持 `headerActions`（融入窗口标题栏）、`leftPane`/`rightPane` 卡片列表与封面缩略图、搜索框、**滚动到底部自动触发 `footerAction` 加载下一页**、以及 `formModal` 嵌套登录表单；完成时返回 `completed: true` 与 `result`。
-3. **纯动作与结果摘要（`PluginResult`）**：`outputs` 允许为空数组 `[]`；可单独返回 `clipboardText`、`notification`、`modifiedPaths` 或 `resultView`（展示可复制的键值摘要弹窗）。
+2. **交互式双栏面板（`PluginPreparation.panel`）**：适合模板库、在线素材市场、分步预览等场景；支持 `headerActions`、`leftPane`/`rightPane` 卡片列表与封面缩略图、搜索框、滚动自动加载下一页以及 `formModal`。
+3. **A2UI 积木式声明界面（`PluginPreparation.surface` / `open_surface` + `surface_event`）**：
+   - 支持以独立弹窗（`presentation: "dialog"`）或**主窗口新页签**（`presentation: "tab"`，路由 `__plugin:<pluginId>:<surfaceId>`）呈现。
+   - **响应式 DataModel 本地绑定**：界面树与数据模型分离，滑块、拉帘分割线、分段切换、缩放平移等高频交互直接在宿主 UI 线程 60/120fps 实时刷新，零 Wasm 往返延迟；交互事件返回 `PluginSurfaceUpdate`（支持 `patchData` 局部更新、`replaceRoot`、`confirmModal`、`formModal`、`childSurface` 与 `hostActions`）。
+   - **内置通用积木目录（18+）**：
+     - 布局：`row`、`column`、`grid`、`split_pane`（支持 `GridSplitter` 多栏可调宽）、`overlay`（层叠）、`card`、`scroll`、`divider`、`spacer`、`empty_state`
+     - 视觉与预览：`image`（支持透明度/裁切/棋盘底纹/像素差值高亮/快速闪烁）、`zoom_viewport`（滚轮缩放与拖拽平移）、`compare_slider`（交互式拉帘分割线）、`diff_viewer`（直接复用内置双栏/统一 Diff 预览器）
+     - 展示与输入：`text`、`badge`、`banner`、`list`（支持勾选框、行内快捷操作、右键菜单与触底加载）、`button`、`segmented`、`slider`、`toggle`、`text_input`（自动 220ms 搜索防抖）、`select`
+4. **四大宿主扩展点（`plugin.json` `contributions`）**：
+   - `sidebarItems`：向侧栏独立「插件」分组注入工作区入口与数字角标（通过 `badgeAction` 刷新，支持折叠、整组与组内拖拽排序），点击直达主窗口新页签。
+   - `fileDecorations`：声明 `markerDirectories` / `markerFiles`（如 `[".svn"]`），仅在命中目录自动异步调用 `decorate_directory` 渲染文件列表/网格/分栏彩色状态角标（未命中目录零开销）。
+   - `contextMenus`：声明文件选区与空白处动态右键菜单（支持 `requiresMarkers` 剪枝、`load_menu` 懒加载与 `invoke_menu` 执行）。
+5. **纯动作与结果摘要（`PluginResult`）**：`outputs` 允许为空数组 `[]`；可单独返回 `clipboardText`、`notification`、`modifiedPaths` 或 `resultView`。
+
+> 完整示例已全部维护在 [Mac-Explorer-Plugins](https://github.com/3egirlsdream/Mac-Explorer-Plugins)（含 `plugins/image-compare`、`plugins/svn-workspace`、`plugins/wasm-simple-plugin` 及 16 款实战插件），实战开发反馈与改进路线详见 [sdk-v32-findings.md](sdk-v32-findings.md)。
 
 ---
 

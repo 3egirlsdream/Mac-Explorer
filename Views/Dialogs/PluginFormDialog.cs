@@ -9,6 +9,7 @@ using Avalonia.Media;
 using MacExplorer.Controls;
 using MacExplorer.PluginSdk;
 using MacExplorer.Services.Impl;
+using MacExplorer.Services.Plugins;
 
 namespace MacExplorer.Views.Dialogs;
 
@@ -18,6 +19,40 @@ namespace MacExplorer.Views.Dialogs;
 /// </summary>
 public sealed class PluginFormDialog : DialogWindow
 {
+    public static async Task<bool> ShowPluginSettingsAsync(
+        Window owner,
+        PluginStorageService storage,
+        string pluginId,
+        PluginFormSchema schema)
+    {
+        var initial = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        var fields = schema.Sections is { Length: > 0 }
+            ? schema.Sections.SelectMany(s => s.Fields ?? [])
+            : (schema.Fields ?? []);
+        foreach (var field in fields)
+        {
+            if (string.IsNullOrEmpty(field.Id)) continue;
+            var raw = field.Secret
+                ? storage.GetSecret(pluginId, field.Id)
+                : storage.GetKv(pluginId, "settings:" + field.Id);
+            if (raw != null)
+                initial[field.Id] = JsonSerializer.SerializeToElement(raw, PluginJsonContext.Default.String);
+        }
+
+        var dialog = new PluginFormDialog(schema with { InitialValues = initial, SubmitLabel = LocalizationText.Get("保存") });
+        var result = await dialog.ShowDialog<Dictionary<string, JsonElement>?>(owner);
+        if (result == null) return false;
+
+        foreach (var field in fields)
+        {
+            if (string.IsNullOrEmpty(field.Id) || !result.TryGetValue(field.Id, out var val)) continue;
+            var str = val.ValueKind == JsonValueKind.String ? val.GetString() ?? "" : val.ToString();
+            if (field.Secret) storage.SetSecret(pluginId, field.Id, str);
+            else storage.SetKv(pluginId, "settings:" + field.Id, str);
+        }
+        return true;
+    }
+
     private readonly PluginFormSchema _schema;
     private readonly Dictionary<string, Func<JsonElement?>> _getters = new(StringComparer.Ordinal);
     private readonly Dictionary<string, PluginFormField> _fieldMeta = new(StringComparer.Ordinal);

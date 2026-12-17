@@ -26,12 +26,14 @@ internal sealed class WasmPluginSession : IAsyncDisposable
     private readonly Action<ProcessStartInfo>? _configureHelper;
     private readonly Func<CancellationToken, Task<string>>? _clipboardRead;
     private readonly Func<string, CancellationToken, Task>? _clipboardWrite;
+    private readonly PluginHostUiBridge? _uiBridge;
 
     private readonly List<VirtualMountInfo> _mounts = [];
     private readonly Dictionary<string, string> _virtualToRealInput = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _realToVirtualInput = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<int, TaskCompletionSource<JsonElement?>> _pendingHostRequests = new();
     private readonly SemaphoreSlim _stdinLock = new(1, 1);
+    private readonly SemaphoreSlim _invokeLock = new(1, 1);
     private readonly CancellationTokenSource _sessionCts = new();
 
     private Process? _process;
@@ -52,7 +54,8 @@ internal sealed class WasmPluginSession : IAsyncDisposable
         string? workerExecutable = null,
         Action<ProcessStartInfo>? configureHelper = null,
         Func<CancellationToken, Task<string>>? clipboardRead = null,
-        Func<string, CancellationToken, Task>? clipboardWrite = null)
+        Func<string, CancellationToken, Task>? clipboardWrite = null,
+        PluginHostUiBridge? uiBridge = null)
     {
         _descriptor = descriptor;
         _files = files;
@@ -64,6 +67,7 @@ internal sealed class WasmPluginSession : IAsyncDisposable
         _configureHelper = configureHelper ?? (start => DirectoryAccess.Current.ConfigureHelper(start));
         _clipboardRead = clipboardRead;
         _clipboardWrite = clipboardWrite;
+        _uiBridge = uiBridge;
     }
 
     public static string ResolveWorkerExecutable()
@@ -115,17 +119,186 @@ internal sealed class WasmPluginSession : IAsyncDisposable
 
     public async Task<PluginPanelSchema> InvokeUiActionAsync(PluginPanelActionRequest actionRequest, TimeSpan timeout, CancellationToken token)
     {
-        await EnsureInitializedAsync(token).ConfigureAwait(false);
-        var mapped = actionRequest with { Invocation = RewriteInvocationForGuest(actionRequest.Invocation) };
-        var payload = JsonSerializer.SerializeToElement(mapped, PluginJsonContext.Default.PluginPanelActionRequest);
-        var resultEl = await InvokeActionAsync("ui_action", payload, timeout, token).ConfigureAwait(false);
-        if (resultEl is not { ValueKind: JsonValueKind.Object })
-            throw new InvalidDataException("插件未返回有效的面板状态。");
-        var panel = resultEl.Value.Deserialize(PluginJsonContext.Default.PluginPanelSchema)
-            ?? throw new InvalidDataException("无法解析插件面板状态。");
-        if (panel.Result != null)
-            panel = panel with { Result = RewriteResultForHost(panel.Result) };
-        return panel;
+        await _invokeLock.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            await EnsureInitializedAsync(token).ConfigureAwait(false);
+            var mapped = actionRequest with { Invocation = RewriteInvocationForGuest(actionRequest.Invocation) };
+            var payload = JsonSerializer.SerializeToElement(mapped, PluginJsonContext.Default.PluginPanelActionRequest);
+            var resultEl = await InvokeActionAsync("ui_action", payload, timeout, token).ConfigureAwait(false);
+            if (resultEl is not { ValueKind: JsonValueKind.Object })
+                throw new InvalidDataException("插件未返回有效的面板状态。");
+            var panel = resultEl.Value.Deserialize(PluginJsonContext.Default.PluginPanelSchema)
+                ?? throw new InvalidDataException("无法解析插件面板状态。");
+            if (panel.Result != null)
+                panel = panel with { Result = RewriteResultForHost(panel.Result) };
+            return panel;
+        }
+        finally { _invokeLock.Release(); }
+    }
+
+    public async Task<PluginSurfaceSchema> InvokeOpenSurfaceAsync(
+        string surfaceId,
+        PluginInvocation invocation,
+        Dictionary<string, JsonElement>? initialPayload,
+        string[]? transientAuthorizedRoots,
+        TimeSpan timeout,
+        CancellationToken token)
+    {
+        await _invokeLock.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            await EnsureInitializedAsync(token).ConfigureAwait(false);
+            _dispatcher?.SetTransientAuthorizedRoots(transientAuthorizedRoots);
+            try
+            {
+                var req = new PluginSurfaceEventRequest
+                {
+                    Invocation = RewriteInvocationForGuest(invocation),
+                    SurfaceId = surfaceId,
+                    ActionId = "open_surface",
+                    EventType = "open",
+                    Payload = initialPayload
+                };
+                var payload = JsonSerializer.SerializeToElement(req, PluginJsonContext.Default.PluginSurfaceEventRequest);
+                var resultEl = await InvokeActionAsync("open_surface", payload, timeout, token).ConfigureAwait(false);
+                if (resultEl is not { ValueKind: JsonValueKind.Object })
+                    throw new InvalidDataException("插件未返回有效的声明式界面。");
+                return resultEl.Value.Deserialize(PluginJsonContext.Default.PluginSurfaceSchema)
+                    ?? throw new InvalidDataException("无法解析插件声明式界面。");
+            }
+            finally { _dispatcher?.SetTransientAuthorizedRoots(null); }
+        }
+        finally { _invokeLock.Release(); }
+    }
+
+    public async Task<PluginSurfaceUpdate> InvokeSurfaceEventAsync(
+        PluginSurfaceEventRequest eventRequest,
+        string[]? transientAuthorizedRoots,
+        TimeSpan timeout,
+        CancellationToken token)
+    {
+        await _invokeLock.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            await EnsureInitializedAsync(token).ConfigureAwait(false);
+            _dispatcher?.SetTransientAuthorizedRoots(transientAuthorizedRoots);
+            try
+            {
+                var mapped = eventRequest with { Invocation = RewriteInvocationForGuest(eventRequest.Invocation) };
+                var payload = JsonSerializer.SerializeToElement(mapped, PluginJsonContext.Default.PluginSurfaceEventRequest);
+                var resultEl = await InvokeActionAsync("surface_event", payload, timeout, token).ConfigureAwait(false);
+                if (resultEl is not { ValueKind: JsonValueKind.Object })
+                    return new PluginSurfaceUpdate();
+                var update = resultEl.Value.Deserialize(PluginJsonContext.Default.PluginSurfaceUpdate)
+                    ?? new PluginSurfaceUpdate();
+                if (update.Result != null)
+                    update = update with { Result = await FinalizeResultForHostAsync(update.Result, token).ConfigureAwait(false) };
+                return update;
+            }
+            finally { _dispatcher?.SetTransientAuthorizedRoots(null); }
+        }
+        finally { _invokeLock.Release(); }
+    }
+
+    public async Task<PluginDecorateDirectoryResult> InvokeDecorateDirectoryAsync(
+        string actionName,
+        PluginDecorateDirectoryRequest request,
+        TimeSpan timeout,
+        CancellationToken token)
+    {
+        await _invokeLock.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            await EnsureInitializedAsync(token).ConfigureAwait(false);
+            _dispatcher?.SetTransientAuthorizedRoots([request.MarkerRoot, request.DirectoryPath]);
+            try
+            {
+                var payload = JsonSerializer.SerializeToElement(request, PluginJsonContext.Default.PluginDecorateDirectoryRequest);
+                var resultEl = await InvokeActionAsync(string.IsNullOrWhiteSpace(actionName) ? "decorate_directory" : actionName, payload, timeout, token).ConfigureAwait(false);
+                if (resultEl is not { ValueKind: JsonValueKind.Object })
+                    return new PluginDecorateDirectoryResult();
+                return resultEl.Value.Deserialize(PluginJsonContext.Default.PluginDecorateDirectoryResult)
+                    ?? new PluginDecorateDirectoryResult();
+            }
+            finally { _dispatcher?.SetTransientAuthorizedRoots(null); }
+        }
+        finally { _invokeLock.Release(); }
+    }
+
+    public async Task<PluginSidebarBadgeResult> InvokeSidebarBadgeAsync(
+        string actionName,
+        PluginSidebarBadgeRequest request,
+        TimeSpan timeout,
+        CancellationToken token)
+    {
+        await _invokeLock.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            await EnsureInitializedAsync(token).ConfigureAwait(false);
+            var payload = JsonSerializer.SerializeToElement(request, PluginJsonContext.Default.PluginSidebarBadgeRequest);
+            var resultEl = await InvokeActionAsync(actionName, payload, timeout, token).ConfigureAwait(false);
+            if (resultEl is not { ValueKind: JsonValueKind.Object })
+                return new PluginSidebarBadgeResult(0);
+            return resultEl.Value.Deserialize(PluginJsonContext.Default.PluginSidebarBadgeResult)
+                ?? new PluginSidebarBadgeResult(0);
+        }
+        finally { _invokeLock.Release(); }
+    }
+
+    public async Task<PluginDynamicMenuResult> InvokeDynamicMenuAsync(
+        string actionName,
+        PluginDynamicMenuRequest request,
+        TimeSpan timeout,
+        CancellationToken token)
+    {
+        await _invokeLock.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            await EnsureInitializedAsync(token).ConfigureAwait(false);
+            var roots = string.IsNullOrWhiteSpace(request.MarkerRoot)
+                ? new[] { request.DirectoryPath }
+                : new[] { request.MarkerRoot, request.DirectoryPath };
+            _dispatcher?.SetTransientAuthorizedRoots(roots);
+            try
+            {
+                var payload = JsonSerializer.SerializeToElement(request, PluginJsonContext.Default.PluginDynamicMenuRequest);
+                var resultEl = await InvokeActionAsync(string.IsNullOrWhiteSpace(actionName) ? "load_menu" : actionName, payload, timeout, token).ConfigureAwait(false);
+                if (resultEl is not { ValueKind: JsonValueKind.Object })
+                    return new PluginDynamicMenuResult();
+                return resultEl.Value.Deserialize(PluginJsonContext.Default.PluginDynamicMenuResult)
+                    ?? new PluginDynamicMenuResult();
+            }
+            finally { _dispatcher?.SetTransientAuthorizedRoots(null); }
+        }
+        finally { _invokeLock.Release(); }
+    }
+
+    public async Task<PluginMenuInvokeResult> InvokeMenuActionAsync(
+        PluginMenuInvokeRequest request,
+        TimeSpan timeout,
+        CancellationToken token)
+    {
+        await _invokeLock.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            await EnsureInitializedAsync(token).ConfigureAwait(false);
+            var roots = string.IsNullOrWhiteSpace(request.MarkerRoot)
+                ? new[] { request.DirectoryPath }
+                : new[] { request.MarkerRoot, request.DirectoryPath };
+            _dispatcher?.SetTransientAuthorizedRoots(roots);
+            try
+            {
+                var payload = JsonSerializer.SerializeToElement(request, PluginJsonContext.Default.PluginMenuInvokeRequest);
+                var resultEl = await InvokeActionAsync("invoke_menu", payload, timeout, token).ConfigureAwait(false);
+                if (resultEl is not { ValueKind: JsonValueKind.Object })
+                    return new PluginMenuInvokeResult();
+                return resultEl.Value.Deserialize(PluginJsonContext.Default.PluginMenuInvokeResult)
+                    ?? new PluginMenuInvokeResult();
+            }
+            finally { _dispatcher?.SetTransientAuthorizedRoots(null); }
+        }
+        finally { _invokeLock.Release(); }
     }
 
     public async Task<PluginResult> ExecuteAsync(PluginInvocation invocation, TimeSpan timeout, CancellationToken token)
@@ -160,7 +333,8 @@ internal sealed class WasmPluginSession : IAsyncDisposable
             _storage,
             _configureHelper,
             _clipboardRead,
-            _clipboardWrite);
+            _clipboardWrite,
+            _uiBridge);
 
         var startInfo = new ProcessStartInfo
         {
@@ -553,6 +727,7 @@ internal sealed class WasmPluginSession : IAsyncDisposable
         if (_stdoutLoop != null) { try { await _stdoutLoop.ConfigureAwait(false); } catch { } }
         if (_stderrLoop != null) { try { await _stderrLoop.ConfigureAwait(false); } catch { } }
         _stdinLock.Dispose();
+        _invokeLock.Dispose();
         _sessionCts.Dispose();
     }
 }

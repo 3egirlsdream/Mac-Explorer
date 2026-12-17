@@ -34,6 +34,7 @@ public partial class FinderSidebarView
         if (sender is not Grid { DataContext: PinnedFolderGroup group } header
             || IsRailMode
             || _pinPointer != null
+            || _pluginItemPointer != null
             || _groupPointer != null
             || e.GetCurrentPoint(this).Properties.PointerUpdateKind != PointerUpdateKind.LeftButtonPressed)
             return;
@@ -54,6 +55,7 @@ public partial class FinderSidebarView
         if (sender is not Grid { Tag: string sectionKey } header
             || IsRailMode
             || _pinPointer != null
+            || _pluginItemPointer != null
             || _groupPointer != null
             || e.GetCurrentPoint(this).Properties.PointerUpdateKind != PointerUpdateKind.LeftButtonPressed)
             return;
@@ -269,6 +271,8 @@ public partial class FinderSidebarView
                     vm.ToggleLocationsCollapsedCommand.Execute(null);
                 else if (sectionKey == "mounts")
                     vm.ToggleMountsCollapsedCommand.Execute(null);
+                else if (sectionKey == "plugins")
+                    vm.TogglePluginsCollapsedCommand.Execute(null);
                 else if (sectionKey == "ai")
                     vm.ToggleAiCollapsedCommand.Execute(null);
             }

@@ -5,6 +5,7 @@
              xmlns:vm="using:MacExplorer.ViewModels"
              xmlns:models="using:MacExplorer.Models"
              xmlns:views="using:MacExplorer.Views"
+             xmlns:plugins="using:MacExplorer.Services.Plugins"
              xmlns:icons="using:MacExplorer.Assets"
              xmlns:glass="clr-namespace:LiquidGlassAvaloniaUI;assembly=LiquidGlassAvaloniaUI"
              x:Class="MacExplorer.Views.FinderSidebarView"
@@ -580,6 +581,56 @@
                                                           Width="12" Height="12"
                                                           Foreground="{DynamicResource TextMutedBrush}"/>
                                             </controls:AppButton>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </StackPanel>
+
+                <!-- ═══ 插件 Plugins ═══ -->
+                <StackPanel x:Name="PluginsSection" Tag="plugins" Classes="rail-secondary"
+                            IsVisible="{Binding ShowSidebarPluginsSection}" Background="Transparent">
+                    <Grid Classes="sidebar-section-header sidebar-category-header sidebar-draggable-section-header rail-secondary"
+                          x:Name="PluginsSectionHeader"
+                          Tag="plugins"
+                          Focusable="True" FocusAdorner="{StaticResource SidebarGlassFocusAdorner}"
+                          AutomationProperties.Name="{loc:Loc ui.183}"
+                          PointerPressed="OnSectionHeaderPressed">
+                        <Border Classes="sidebar-section-header-bg">
+                            <Grid ColumnDefinitions="*,Auto,Auto" Background="Transparent">
+                                <TextBlock Grid.Column="0" Text="{loc:Loc ui.183}"
+                                           Classes="sidebar-section-title"/>
+                                <Border Grid.Column="1" Classes="sidebar-count-pill"
+                                        IsVisible="{Binding IsPluginsSectionCollapsed}">
+                                    <TextBlock Text="{Binding VisibleSidebarPluginsCount}"/>
+                                </Border>
+                                <PathIcon Grid.Column="2" Data="{x:Static icons:Icons.ChevronRight}"
+                                          Classes="sidebar-header-reveal sidebar-collapse-icon"
+                                          Classes.expanded="{Binding !IsPluginsSectionCollapsed}"
+                                          x:Name="PluginsChevron"/>
+                            </Grid>
+                        </Border>
+                    </Grid>
+
+                    <StackPanel x:Name="PluginsContent" Classes="rail-secondary" IsVisible="{Binding !IsPluginsSectionCollapsed}">
+                        <ItemsControl x:Name="PluginSidebarItemsList" Classes="sidebar-items rail-secondary"
+                                      ItemsSource="{Binding PluginSidebarItems}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="plugins:PluginSidebarItemModel">
+                                    <Border Classes="sidebar-item sidebar-plugin-item" Tag="{Binding VirtualRoute}"
+                                            ToolTip.Tip="{Binding Title}" AutomationProperties.Name="{Binding Title}"
+                                            Loaded="OnPinnedFolderLoaded"
+                                            PointerPressed="OnPluginSidebarItemPressed">
+                                        <Grid ColumnDefinitions="Auto,*,Auto" Background="Transparent">
+                                            <PathIcon Data="{Binding IconData}" Classes="sidebar-icon sidebar-icon-git"/>
+                                            <TextBlock Grid.Column="1" Text="{Binding Title}" Margin="8,0,0,0" VerticalAlignment="Center"
+                                                       TextTrimming="CharacterEllipsis"/>
+                                            <Border Classes="sidebar-badge" IsVisible="{Binding HasBadge}"
+                                                    ToolTip.Tip="{Binding BadgeTooltip}">
+                                                <TextBlock Text="{Binding BadgeCount}"/>
+                                            </Border>
                                         </Grid>
                                     </Border>
                                 </DataTemplate>

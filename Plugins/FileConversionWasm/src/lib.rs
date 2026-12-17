@@ -485,6 +485,7 @@ fn prepare(invocation: &PluginInvocation) -> Result<PluginPreparation, String> {
             }),
             form: None,
             panel: None,
+            surface: None,
         });
     }
 
@@ -510,6 +511,7 @@ fn prepare(invocation: &PluginInvocation) -> Result<PluginPreparation, String> {
                 }),
                 form: None,
                 panel: None,
+                surface: None,
             });
         }
     }

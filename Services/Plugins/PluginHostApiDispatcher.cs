@@ -32,8 +32,11 @@ internal sealed class PluginHostApiDispatcher
     private readonly IReadOnlyList<VirtualMountInfo> _inputMounts;
     private readonly PluginStorageService _storage;
     private readonly PluginConversionCapabilities _conversion;
+    private readonly PluginProcessCapability _process;
+    private readonly PluginHostUiBridge _uiBridge;
     private readonly Func<CancellationToken, Task<string>>? _clipboardReadOverride;
     private readonly Func<string, CancellationToken, Task>? _clipboardWriteOverride;
+    private volatile string[] _transientAuthorizedRoots = [];
 
     public PluginHostApiDispatcher(
         PluginManifest manifest,
@@ -43,7 +46,8 @@ internal sealed class PluginHostApiDispatcher
         PluginStorageService storage,
         Action<System.Diagnostics.ProcessStartInfo>? configureHelper = null,
         Func<CancellationToken, Task<string>>? clipboardReadOverride = null,
-        Func<string, CancellationToken, Task>? clipboardWriteOverride = null)
+        Func<string, CancellationToken, Task>? clipboardWriteOverride = null,
+        PluginHostUiBridge? uiBridge = null)
     {
         _manifest = manifest;
         _permissions = new HashSet<string>(manifest.Permissions ?? [], StringComparer.Ordinal);
@@ -51,9 +55,25 @@ internal sealed class PluginHostApiDispatcher
         _dataDirectory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(dataDirectory));
         _inputMounts = inputMounts;
         _storage = storage;
+        _uiBridge = uiBridge ?? new PluginHostUiBridge();
         _conversion = new PluginConversionCapabilities(configureHelper);
+        _process = new PluginProcessCapability(
+            manifest,
+            storage,
+            ResolveAuthorizedDirectory,
+            _uiBridge.ExecutableResolverOverride);
         _clipboardReadOverride = clipboardReadOverride;
         _clipboardWriteOverride = clipboardWriteOverride;
+    }
+
+    public void SetTransientAuthorizedRoots(string[]? roots)
+    {
+        _transientAuthorizedRoots = roots == null
+            ? []
+            : roots.Where(r => !string.IsNullOrWhiteSpace(r) && Path.IsPathFullyQualified(r))
+                .Select(r => Path.TrimEndingDirectorySeparator(Path.GetFullPath(r)))
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
     }
 
     public async Task<HostCallResponse> HandleAsync(HostCallRequest request, CancellationToken token)
@@ -173,6 +193,26 @@ internal sealed class PluginHostApiDispatcher
                 RequirePermission(PluginPermissions.FilesRead);
                 return FsList(payload);
 
+            case "process.exec":
+                RequirePermission(PluginPermissions.ProcessExec);
+                return await _process.ExecuteAsync(payload, token).ConfigureAwait(false);
+
+            case "host.pickDirectory":
+                RequirePermission(PluginPermissions.WorkspacePick);
+                return await HostPickDirectoryAsync(payload, token).ConfigureAwait(false);
+            case "host.listAuthorizedDirectories":
+                RequirePermission(PluginPermissions.WorkspacePick);
+                return HostListAuthorizedDirectories();
+            case "host.revokeAuthorizedDirectory":
+                RequirePermission(PluginPermissions.WorkspacePick);
+                return HostRevokeAuthorizedDirectory(payload);
+            case "host.openFolder":
+                RequirePermission(PluginPermissions.HostNavigation);
+                return await HostOpenFolderAsync(payload, token).ConfigureAwait(false);
+            case "host.openTerminal":
+                RequirePermission(PluginPermissions.HostNavigation);
+                return await HostOpenTerminalAsync(payload, token).ConfigureAwait(false);
+
             default:
                 throw new InvalidOperationException($"不支持的宿主能力调用：{op}");
         }
@@ -241,7 +281,52 @@ internal sealed class PluginHostApiDispatcher
             return ContainUnder(mount.RealHostPath, subRel);
         }
 
+        // Allow read-only access to explicitly authorized host directories (e.g. picked SVN workspaces or transient decoration roots).
+        if (!forWrite && Path.IsPathFullyQualified(virtualPath) && IsHostPathAuthorized(virtualPath))
+            return Path.GetFullPath(virtualPath);
+
         throw new UnauthorizedAccessException($"拒绝访问沙盒外路径：{virtualPath}");
+    }
+
+    public string? ResolveAuthorizedDirectory(string candidate)
+    {
+        if (string.IsNullOrWhiteSpace(candidate)) return null;
+        if (candidate == "/work" || candidate.StartsWith("/work/", StringComparison.Ordinal) ||
+            candidate == "/data" || candidate.StartsWith("/data/", StringComparison.Ordinal) ||
+            candidate.StartsWith("/in/", StringComparison.Ordinal))
+        {
+            var resolved = ResolveVirtualPath(candidate, false);
+            return Directory.Exists(resolved) ? resolved : Path.GetDirectoryName(resolved);
+        }
+        if (Path.IsPathFullyQualified(candidate) && IsHostPathAuthorized(candidate))
+            return Path.TrimEndingDirectorySeparator(Path.GetFullPath(candidate));
+        return null;
+    }
+
+    private bool IsHostPathAuthorized(string hostPath)
+    {
+        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(hostPath));
+        foreach (var mount in _inputMounts)
+        {
+            if (mount.IsDirectory)
+            {
+                var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(mount.RealHostPath));
+                if (string.Equals(full, root, StringComparison.Ordinal) ||
+                    full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+                    return true;
+            }
+            else if (string.Equals(full, Path.GetFullPath(mount.RealHostPath), StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+        foreach (var root in _transientAuthorizedRoots)
+        {
+            if (string.Equals(full, root, StringComparison.Ordinal) ||
+                full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+                return true;
+        }
+        return _storage.IsPathWithinAuthorizedDirectories(_manifest.Id, full);
     }
 
     public string ToWorkVirtualPath(string hostPath)
@@ -753,6 +838,71 @@ internal sealed class PluginHostApiDispatcher
             w.WriteEndArray();
             w.WriteEndObject();
         });
+    }
+
+    private async Task<JsonElement> HostPickDirectoryAsync(JsonElement payload, CancellationToken token)
+    {
+        var title = GetString(payload, "title");
+        var selected = await _uiBridge.PickDirectoryAsync(title, token).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(selected) || !Directory.Exists(selected))
+        {
+            return MakeJson(w =>
+            {
+                w.WriteStartObject();
+                w.WriteBoolean("cancelled", true);
+                w.WriteNull("path");
+                w.WriteEndObject();
+            });
+        }
+        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(selected));
+        DirectoryAccess.Current.EnsureAccess(full);
+        _storage.AddAuthorizedDirectory(_manifest.Id, full);
+        return MakeJson(w =>
+        {
+            w.WriteStartObject();
+            w.WriteBoolean("cancelled", false);
+            w.WriteString("path", full);
+            w.WriteEndObject();
+        });
+    }
+
+    private JsonElement HostListAuthorizedDirectories()
+    {
+        var dirs = _storage.ListAuthorizedDirectories(_manifest.Id);
+        return MakeJson(w =>
+        {
+            w.WriteStartObject();
+            w.WritePropertyName("directories");
+            w.WriteStartArray();
+            foreach (var d in dirs) w.WriteStringValue(d);
+            w.WriteEndArray();
+            w.WriteEndObject();
+        });
+    }
+
+    private JsonElement HostRevokeAuthorizedDirectory(JsonElement payload)
+    {
+        var path = RequireString(payload, "path");
+        _storage.RemoveAuthorizedDirectory(_manifest.Id, path);
+        return MakeJson(w => { w.WriteStartObject(); w.WriteBoolean("ok", true); w.WriteEndObject(); });
+    }
+
+    private async Task<JsonElement> HostOpenFolderAsync(JsonElement payload, CancellationToken token)
+    {
+        var path = ResolveAuthorizedDirectory(RequireString(payload, "path"))
+            ?? throw new UnauthorizedAccessException("拒绝打开未授权目录。");
+        if (!Directory.Exists(path)) throw new DirectoryNotFoundException($"目录不存在：{path}");
+        await _uiBridge.OpenFolderAsync(path, token).ConfigureAwait(false);
+        return MakeJson(w => { w.WriteStartObject(); w.WriteBoolean("ok", true); w.WriteEndObject(); });
+    }
+
+    private async Task<JsonElement> HostOpenTerminalAsync(JsonElement payload, CancellationToken token)
+    {
+        var path = ResolveAuthorizedDirectory(RequireString(payload, "path"))
+            ?? throw new UnauthorizedAccessException("拒绝在未授权目录打开终端。");
+        if (!Directory.Exists(path)) throw new DirectoryNotFoundException($"目录不存在：{path}");
+        await _uiBridge.OpenTerminalAsync(path, token).ConfigureAwait(false);
+        return MakeJson(w => { w.WriteStartObject(); w.WriteBoolean("ok", true); w.WriteEndObject(); });
     }
 
     private static HttpClient CreateHttpClient()

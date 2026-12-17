@@ -1,5 +1,5 @@
 import { API_BASE } from './config.js';
-import { readManifest } from './package.js';
+import { readManifest } from './package.js?v=2';
 const $ = id => document.getElementById(id);
 const CATEGORY_NAMES = {
   files: '文件处理', media: '图片与音视频', document: '文档与 PDF',
@@ -111,9 +111,16 @@ async function selectPackage(file) {
       'files:read': '读取所选文件', 'files:write-output': '生成新文件', 'files:modify-in-place': '原地修改文件',
       'storage': '插件配置存储', 'secrets': '加密凭证存储', 'clipboard': '读写剪贴板', 'network': '访问网络',
       'tools:hash': '哈希计算', 'tools:zip': '压缩与解压', 'tools:image': '图像处理与 EXIF',
-      'tools:pdf': 'PDF 工具', 'tools:document': '文档转换', 'tools:media': '音视频转换', 'tools:canvas': '2D 画布渲染'
+      'tools:pdf': 'PDF 工具', 'tools:document': '文档转换', 'tools:media': '音视频转换', 'tools:canvas': '2D 画布渲染',
+      'process:exec': '受控本机命令行', 'workspace:pick': '用户授权目录访问', 'host:navigation': '打开文件夹/终端/页签'
     };
     const isWasm = manifest.apiVersion === 3 || manifest.runtime === 'wasm-wasip1';
+    const featureTitles = [
+      ...(Array.isArray(manifest.commands) ? manifest.commands.map(c => c.title) : []),
+      ...(Array.isArray(manifest.contributions?.sidebarItems) ? manifest.contributions.sidebarItems.map(s => `侧栏：${s.title}`) : []),
+      ...(Array.isArray(manifest.contributions?.contextMenus) ? manifest.contributions.contextMenus.map(m => `菜单：${m.title}`) : []),
+      ...(manifest.contributions?.fileDecorations ? ['文件列表状态角标'] : [])
+    ];
     const fields = [
       ['插件 ID', manifest.id],
       ['版本', manifest.version],
@@ -123,8 +130,10 @@ async function selectPackage(file) {
       ['运行时', isWasm ? 'WAMR Wasm (wasm-wasip1 · 全架构通用)' : `${manifest.platform || 'osx'} / ${manifest.architecture || 'arm64'}`],
       ...(Array.isArray(manifest.permissions) && manifest.permissions.length > 0
         ? [['所需权限', manifest.permissions.map(p => permLabels[p] || p).join('、')]] : []),
+      ...(Array.isArray(manifest.allowedCommands) && manifest.allowedCommands.length > 0
+        ? [['命令行白名单', manifest.allowedCommands.join('、')]] : []),
       ['使用方式', manifest.paid ? `付费${manifest.trialDays ? ` · 试用 ${manifest.trialDays} 天` : ''}` : '免费'],
-      ['功能', manifest.commands.map(c => c.title).join('、')],
+      ['功能', featureTitles.length > 0 ? featureTitles.join('、') : '-'],
       ...(manifest.changelog ? [['更新日志', manifest.changelog]] : []),
       ...(manifest.homepage ? [['项目主页', manifest.homepage]] : []),
       ...(manifest.repository ? [['源码仓库', manifest.repository]] : [])

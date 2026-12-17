@@ -45,9 +45,12 @@ public sealed class PluginManager : IAsyncDisposable
     private readonly string? _workerExecutableOverride;
     private readonly Func<CancellationToken, Task<string>>? _clipboardReadOverride;
     private readonly Func<string, CancellationToken, Task>? _clipboardWriteOverride;
+    private readonly PluginHostUiBridge? _uiBridge;
 
     private readonly Dictionary<string, StoredPluginDescriptor> _descriptors = new(StringComparer.Ordinal);
     private readonly Dictionary<string, PluginSession> _activeSessions = new(StringComparer.Ordinal);
+    private readonly Dictionary<Guid, (string PluginId, PluginSession Session)> _surfaceSessions = new();
+    private readonly Dictionary<string, (PluginSession Session, DateTime LastUsedUtc)> _serviceSessions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string?> _lastErrors = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, ConcurrentQueue<string>> _logs = new(StringComparer.Ordinal);
 
@@ -69,13 +72,15 @@ public sealed class PluginManager : IAsyncDisposable
         PluginStore store,
         string? workerExecutableOverride = null,
         Func<CancellationToken, Task<string>>? clipboardReadOverride = null,
-        Func<string, CancellationToken, Task>? clipboardWriteOverride = null)
+        Func<string, CancellationToken, Task>? clipboardWriteOverride = null,
+        PluginHostUiBridge? uiBridge = null)
     {
         _workRoot = workRoot;
         _store = store;
         _workerExecutableOverride = workerExecutableOverride;
         _clipboardReadOverride = clipboardReadOverride;
         _clipboardWriteOverride = clipboardWriteOverride;
+        _uiBridge = uiBridge;
     }
 
     public IReadOnlyList<InstalledPlugin> Plugins => Volatile.Read(ref _plugins);
@@ -128,13 +133,15 @@ public sealed class PluginManager : IAsyncDisposable
     public async Task UninstallAsync(string id, bool clearData = false, CancellationToken token = default)
     {
         await InitializeAsync(token).ConfigureAwait(false);
+        PluginSession? serviceToDispose = null;
         await _gate.WaitAsync(token).ConfigureAwait(false);
         try
         {
             if (!_descriptors.TryGetValue(id, out var desc)) return;
             if (desc.IsBuiltIn) throw new InvalidOperationException("内置插件不可卸载。");
-            if (_activeSessions.ContainsKey(id))
-                throw new InvalidOperationException("插件正在运行，请先取消任务再卸载。");
+            if (_activeSessions.ContainsKey(id) || _surfaceSessions.Values.Any(s => s.PluginId == id))
+                throw new InvalidOperationException("插件正在运行，请先关闭相关页面或取消任务再卸载。");
+            if (_serviceSessions.Remove(id, out var svc)) serviceToDispose = svc.Session;
             _store.Uninstall(id, clearData);
             _descriptors.Remove(id);
             _lastErrors.Remove(id);
@@ -142,21 +149,28 @@ public sealed class PluginManager : IAsyncDisposable
             PublishLocked();
         }
         finally { _gate.Release(); }
+        if (serviceToDispose != null)
+            try { await serviceToDispose.DisposeAsync().ConfigureAwait(false); } catch { }
         Changed?.Invoke();
     }
 
     public async Task SetEnabledAsync(string id, bool enabled, CancellationToken token = default)
     {
         await InitializeAsync(token).ConfigureAwait(false);
+        PluginSession? serviceToDispose = null;
         await _gate.WaitAsync(token).ConfigureAwait(false);
         try
         {
             if (!_descriptors.TryGetValue(id, out var desc)) return;
+            if (!enabled && _serviceSessions.Remove(id, out var svc))
+                serviceToDispose = svc.Session;
             _store.SetEnabled(id, enabled, desc.Source, desc.Sha256);
             _descriptors[id] = desc with { Enabled = enabled };
             PublishLocked();
         }
         finally { _gate.Release(); }
+        if (serviceToDispose != null)
+            try { await serviceToDispose.DisposeAsync().ConfigureAwait(false); } catch { }
         Changed?.Invoke();
     }
 
@@ -187,7 +201,8 @@ public sealed class PluginManager : IAsyncDisposable
                 msg => AppendLog(id, msg),
                 _workerExecutableOverride,
                 _clipboardReadOverride,
-                _clipboardWriteOverride);
+                _clipboardWriteOverride,
+                _uiBridge);
             _activeSessions[id] = session;
             _lastErrors[id] = null;
             PublishLocked();
@@ -195,6 +210,117 @@ public sealed class PluginManager : IAsyncDisposable
         finally { _gate.Release(); }
         Changed?.Invoke();
         return session;
+    }
+
+    public async Task PromoteToSurfaceSessionAsync(string id, PluginSession session)
+    {
+        var key = Guid.NewGuid();
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (_activeSessions.TryGetValue(id, out var existing) && ReferenceEquals(existing, session))
+                _activeSessions.Remove(id);
+            _surfaceSessions[key] = (id, session);
+            PublishLocked();
+        }
+        finally { _gate.Release(); }
+        Changed?.Invoke();
+    }
+
+    /// <summary>
+    /// Opens an independent long-lived session for a declarative Surface (tab or dialog),
+    /// allowing multiple surfaces and background service calls to coexist safely.
+    /// </summary>
+    public async Task<PluginSession> OpenSurfaceSessionAsync(string id, PluginFile[] files, CancellationToken token = default)
+    {
+        await InitializeAsync(token).ConfigureAwait(false);
+        var sessionKey = Guid.NewGuid();
+        PluginSession session;
+        await _gate.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            ObjectDisposedException.ThrowIf(_stopping, this);
+            if (!_descriptors.TryGetValue(id, out var desc) || !desc.Enabled)
+                throw new InvalidOperationException($"插件不可用：{id}");
+            var work = Path.Combine(_workRoot, "surface-" + sessionKey.ToString("N"));
+            session = new PluginSession(
+                desc, files, work, _store.Storage,
+                () => ReleaseSurfaceAsync(sessionKey),
+                msg => AppendLog(id, msg),
+                _workerExecutableOverride,
+                _clipboardReadOverride,
+                _clipboardWriteOverride,
+                _uiBridge);
+            _surfaceSessions[sessionKey] = (id, session);
+            PublishLocked();
+        }
+        finally { _gate.Release(); }
+        Changed?.Invoke();
+        return session;
+    }
+
+    /// <summary>
+    /// Runs a lightweight background service action (file decoration, sidebar badge, dynamic menu)
+    /// on a reusable per-plugin Wasm worker without colliding with open tabs or running tasks.
+    /// </summary>
+    public async Task<T> InvokeServiceAsync<T>(string id, Func<PluginSession, CancellationToken, Task<T>> operation, CancellationToken token = default)
+    {
+        await InitializeAsync(token).ConfigureAwait(false);
+        PluginSession session;
+        await _gate.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            ObjectDisposedException.ThrowIf(_stopping, this);
+            if (!_descriptors.TryGetValue(id, out var desc) || !desc.Enabled)
+                throw new InvalidOperationException($"插件不可用：{id}");
+            if (_serviceSessions.TryGetValue(id, out var existing))
+            {
+                session = existing.Session;
+                _serviceSessions[id] = (session, DateTime.UtcNow);
+            }
+            else
+            {
+                var work = Path.Combine(_workRoot, "svc-" + Guid.NewGuid().ToString("N"));
+                session = new PluginSession(
+                    desc, [], work, _store.Storage,
+                    () => ReleaseServiceAsync(id),
+                    msg => AppendLog(id, msg),
+                    _workerExecutableOverride,
+                    _clipboardReadOverride,
+                    _clipboardWriteOverride,
+                    _uiBridge);
+                _serviceSessions[id] = (session, DateTime.UtcNow);
+            }
+        }
+        finally { _gate.Release(); }
+
+        try
+        {
+            return await operation(session, token).ConfigureAwait(false);
+        }
+        catch (IOException)
+        {
+            // Worker exited unexpectedly; evict stale service session so next call respawns cleanly.
+            await EvictServiceSessionAsync(id, session).ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    private async Task EvictServiceSessionAsync(string id, PluginSession stale)
+    {
+        bool removed = false;
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (_serviceSessions.TryGetValue(id, out var current) && ReferenceEquals(current.Session, stale))
+            {
+                _serviceSessions.Remove(id);
+                removed = true;
+            }
+        }
+        finally { _gate.Release(); }
+        if (removed)
+            try { await stale.DisposeAsync().ConfigureAwait(false); } catch { }
     }
 
     public async Task CancelAsync(string id)
@@ -254,10 +380,31 @@ public sealed class PluginManager : IAsyncDisposable
         try
         {
             _activeSessions.Remove(id);
+            foreach (var staleKey in _surfaceSessions.Where(kv => kv.Value.PluginId == id && kv.Value.Session.IsDisposed).Select(kv => kv.Key).ToArray())
+                _surfaceSessions.Remove(staleKey);
             PublishLocked();
         }
         finally { _gate.Release(); }
         Changed?.Invoke();
+    }
+
+    private async Task ReleaseSurfaceAsync(Guid key)
+    {
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            _surfaceSessions.Remove(key);
+            PublishLocked();
+        }
+        finally { _gate.Release(); }
+        Changed?.Invoke();
+    }
+
+    private async Task ReleaseServiceAsync(string id)
+    {
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try { _serviceSessions.Remove(id); }
+        finally { _gate.Release(); }
     }
 
     private void PublishLocked()
@@ -285,7 +432,13 @@ public sealed class PluginManager : IAsyncDisposable
         try
         {
             _stopping = true;
-            sessions = _activeSessions.Values.ToArray();
+            sessions = _activeSessions.Values
+                .Concat(_surfaceSessions.Values.Select(v => v.Session))
+                .Concat(_serviceSessions.Values.Select(v => v.Session))
+                .Distinct()
+                .ToArray();
+            _serviceSessions.Clear();
+            _surfaceSessions.Clear();
         }
         finally { _gate.Release(); }
 

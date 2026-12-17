@@ -75,6 +75,7 @@ public partial class FinderSidebarView : UserControl
         if (railMode)
         {
             CancelPinDrag();
+            CancelPluginItemDrag();
             CancelGroupDrag();
         }
         _isRailMode = railMode;
@@ -173,6 +174,7 @@ public partial class FinderSidebarView : UserControl
     protected override void OnDataContextChanged(EventArgs e)
     {
         CancelPinDrag();
+        CancelPluginItemDrag();
         CancelGroupDrag();
         ClearFolderDropTarget();
         if (_subscribedViewModel != null)
@@ -215,7 +217,9 @@ public partial class FinderSidebarView : UserControl
         {
             UpdateActiveStates();
         }
-        else if (e.PropertyName is nameof(FileListViewModel.PinnedFolders) or nameof(FileListViewModel.CustomGroups))
+        else if (e.PropertyName is nameof(FileListViewModel.PinnedFolders)
+                 or nameof(FileListViewModel.CustomGroups)
+                 or nameof(FileListViewModel.ShowSidebarPluginsSection))
         {
             Dispatcher.UIThread.Post(() =>
             {
@@ -262,6 +266,7 @@ public partial class FinderSidebarView : UserControl
                 ["favorites"] = FavoritesSection,
                 ["locations"] = LocationsSection,
                 ["mounts"] = MountsSection,
+                ["plugins"] = PluginsSection,
                 ["ai"] = AiSection,
                 ["custom_groups"] = CustomGroupsSection
             };
@@ -310,6 +315,7 @@ public partial class FinderSidebarView : UserControl
         PinnedFoldersHeaderRow.Classes.Set("sidebar-section-header-first", firstVisibleKey == "favorites");
         LocationsSectionHeader.Classes.Set("sidebar-section-header-first", firstVisibleKey == "locations");
         MountedLocationsHeader.Classes.Set("sidebar-section-header-first", firstVisibleKey == "mounts");
+        PluginsSectionHeader.Classes.Set("sidebar-section-header-first", firstVisibleKey == "plugins");
         AiSectionHeader.Classes.Set("sidebar-section-header-first", firstVisibleKey == "ai");
 
         var customHeaders = CustomGroupsControl.GetVisualDescendants()
@@ -325,6 +331,7 @@ public partial class FinderSidebarView : UserControl
         "favorites" => FavoritesSection.IsVisible,
         "locations" => LocationsSection.IsVisible,
         "mounts" => MountedLocationsHeader.IsVisible,
+        "plugins" => PluginsSection.IsVisible,
         "ai" => AiSection.IsVisible,
         "custom_groups" => (ViewModel?.CustomGroups.Count ?? 0) > 0,
         _ => false
@@ -433,7 +440,7 @@ public partial class FinderSidebarView : UserControl
 
     private async void OnSidebarKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Escape && (CancelPinDrag() || CancelGroupDrag()))
+        if (e.Key == Key.Escape && (CancelPinDrag() || CancelPluginItemDrag() || CancelGroupDrag()))
         {
             e.Handled = true;
             return;
@@ -449,6 +456,7 @@ public partial class FinderSidebarView : UserControl
             if (header == PinnedFoldersHeaderRow) ViewModel.ToggleFavoritesCollapsedCommand.Execute(null);
             else if (header == LocationsSectionHeader) ViewModel.ToggleLocationsCollapsedCommand.Execute(null);
             else if (header == MountedLocationsHeader) ViewModel.ToggleMountsCollapsedCommand.Execute(null);
+            else if (header == PluginsSectionHeader) ViewModel.TogglePluginsCollapsedCommand.Execute(null);
             else if (header == AiSectionHeader) ViewModel.ToggleAiCollapsedCommand.Execute(null);
             else if (header.Classes.Contains("custom-group-header") && header.DataContext is PinnedFolderGroup group)
                 ViewModel.ToggleCustomGroupCollapsed(group.Id);
@@ -491,7 +499,17 @@ public partial class FinderSidebarView : UserControl
         else if (border == AiTextSearchItem) aiMode = AiViewMode.TextSearch;
 
         if (path != null)
-            await ViewModel.NavigateToCommand.ExecuteAsync(path);
+        {
+            if (VirtualPath.TryParsePluginPath(path, out var pluginId, out var surfaceId) &&
+                TopLevel.GetTopLevel(this) is MainWindow pluginHostWindow)
+            {
+                await pluginHostWindow.OpenPluginSurfaceTabAsync(pluginId, surfaceId);
+            }
+            else
+            {
+                await ViewModel.NavigateToCommand.ExecuteAsync(path);
+            }
+        }
         else if (aiMode.HasValue)
             await ViewModel.NavigateToAiViewAsync(aiMode.Value);
         else if (border.Tag is FileTag tag)
@@ -716,6 +734,7 @@ public partial class FinderSidebarView : UserControl
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         CancelPinDrag();
+        CancelPluginItemDrag();
         CancelGroupDrag();
         ClearFolderDropTarget();
         if (FeatureAccess.Current is { } access) access.Changed -= OnAccessChanged;

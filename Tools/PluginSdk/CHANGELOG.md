@@ -1,5 +1,13 @@
 # 版本记录
 
+## 2.1.0
+
+- **A2UI 可组合声明式 UI（`PluginSurfaceSchema`）**：支持独立弹窗（`dialog`）与主窗口新页签（`tab`）双宿主承载，内置本地响应式 `DataModel`、复合条件绑定（`all`）以及 18+ 原生组件目录（`pane` / `pane_header` / `pane_footer`、`split_pane`、`zoom_viewport`、`compare_slider`、`diff_viewer`、增强版 `list` / `segmented` / `text_input` / `badge` / `empty_state` 等），支持 `hideHeader`、底部工作区状态栏、`ChildSurface` 子弹窗、`HostActions`（含 `open_plugin_settings`）与跨页签刷新广播（`notifySurfaceIds`）。
+- **受控命令行（`process:exec`）与持久化目录授权（`workspace:pick` / `host:navigation`）**：清单新增 `allowedCommands` 白名单，宿主与打包器双层拦截 `sh`/`bash`/`zsh`/`osascript`/`sudo` 等通用 Shell 与提权器，无 Shell 直调参数数组。
+- **四大宿主扩展点（`contributions`）**：支持在侧边栏独立「插件」分组注册入口与实时角标（`sidebarItems`）、按目录标记（如 `.svn`）渲染文件列表状态徽标（`fileDecorations`）、选中与空白处懒加载动态右键菜单（`contextMenus`）以及主窗口插件页签。
+- **Rust Guest SDK v3.3.0（`macexplorer_plugin_sdk`）**：新增 `ui::*` 强类型组件构建器、`SurfacePatch` 增量补丁、`PluginPreparation::with_surface/with_form/with_panel`、全部新 Host API 与可在宿主机直接运行 `cargo test` 的安全 `mock_host` 测试框架。
+- **精简 SDK 压缩包结构**：不再在 ZIP 内打包旧示例，全部官方示例插件统一迁移并持续维护在独立仓库 `https://github.com/3egirlsdream/Mac-Explorer-Plugins`（含 `wasm-simple-plugin`、`image-compare`、`svn-workspace` 及 16 款实用插件）。
+
 ## 2.0.3
 
 - Rust Guest SDK（`macexplorer_plugin_sdk` `3.1.0`）补齐缺失的原生 Host API 封装：`host::hash_bytes`、`host::hash_bytes_base64`、`host::zip_list`、`host::http_upload_file`、`host::storage_list_keys`、`host::setting_get`、`host::fs_stat`、`host::fs_list`，以及强类型结构体（`ZipEntry`、`FsStat`、`FsEntry`、`ImageInfo`、`ExifInfo`、`CanvasRenderResult`、`TextMetrics`、`ConversionResult`）。

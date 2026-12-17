@@ -188,7 +188,7 @@ public sealed partial class FastFileList
                     var badgeText = ResolveCardFormatBadge(entry);
                     if (badgeText.Length > 0)
                     {
-                        var maxBadgeWidth = Math.Max(0, card.Width - (entry.HasGitBadge ? 34 : 14));
+                        var maxBadgeWidth = Math.Max(0, card.Width - (entry.HasStatusBadge ? 34 : 14));
                         if (maxBadgeWidth >= 24)
                         {
                             var badgeLayout = FormatCardText(badgeText, 64, 10, whiteInk: true, FontWeight.SemiBold, quantizeWidth: false);
@@ -224,18 +224,23 @@ public sealed partial class FastFileList
                     }
                 }
 
-                // Top-right Git status badge inside card.
-                if (!NameOnly && entry.HasGitBadge && card.Width >= 40 && card.Height >= 40)
+                // Top-right status badge (Git or plugin decoration) inside card.
+                if (!NameOnly && entry.HasStatusBadge && card.Width >= 40 && card.Height >= 40)
                 {
                     const double badgeSize = 16;
                     var badgeRect = new Rect(card.Right - badgeSize - 6, card.Y + 6, badgeSize, badgeSize);
-                    if (!GitBadgeBrushes.TryGetValue(entry.GitBadgeColor, out var badgeBrush))
-                        GitBadgeBrushes[entry.GitBadgeColor] = badgeBrush = Brush.Parse(entry.GitBadgeColor);
+                    var colorKey = entry.StatusBadgeColor;
+                    if (!GitBadgeBrushes.TryGetValue(colorKey, out var badgeBrush))
+                    {
+                        try { badgeBrush = Brush.Parse(colorKey); } catch { badgeBrush = Brush.Parse("#E2B714"); }
+                        GitBadgeBrushes[colorKey] = badgeBrush;
+                    }
                     context.DrawRectangle(badgeBrush, GitBadgePenGrid,
                         badgeRect.Deflate(0.75), (badgeSize - 1.5) / 2, (badgeSize - 1.5) / 2);
-                    var badgeKey = (true, entry.GitBadgeText);
+                    var badgeText = entry.StatusBadgeText;
+                    var badgeKey = (true, badgeText);
                     if (!_badges.TryGetValue(badgeKey, out var glyph))
-                        _badges[badgeKey] = glyph = Format(entry.GitBadgeText, 9, Brushes.White, double.PositiveInfinity, weight: FontWeight.Bold);
+                        _badges[badgeKey] = glyph = Format(badgeText, 9, Brushes.White, double.PositiveInfinity, weight: FontWeight.Bold);
                     glyph.Draw(context, new Point(
                         Math.Round(badgeRect.Center.X - Math.Ceiling(glyph.Width) / 2),
                         Math.Round(badgeRect.Center.Y - Math.Ceiling(glyph.Height) / 2)));

@@ -68,12 +68,14 @@ public sealed class SidebarRedesignFeatureTests : FileListViewModelTestBase, IDi
         Assert.False(vm.IsLocationsSectionCollapsed);
         Assert.False(vm.IsMountsSectionCollapsed);
         Assert.True(vm.IsAiSectionCollapsed);
-        Assert.Equal(new[] { "favorites", "locations", "mounts", "ai", "custom_groups" }, vm.SidebarSectionOrder);
+        Assert.False(vm.IsPluginsSectionCollapsed);
+        Assert.Equal(new[] { "favorites", "locations", "mounts", "plugins", "ai", "custom_groups" }, vm.SidebarSectionOrder);
 
         // Toggle collapse states and reorder sections
         vm.ToggleFavoritesCollapsedCommand.Execute(null);
         vm.ToggleLocationsCollapsedCommand.Execute(null);
         vm.ToggleMountsCollapsedCommand.Execute(null);
+        vm.TogglePluginsCollapsedCommand.Execute(null);
         vm.ToggleAiCollapsedCommand.Execute(null);
         vm.MoveSidebarSection("custom_groups", "favorites", afterAnchor: false);
         settings.Set("sidebar_show_folder_tree_expand_button", false);
@@ -82,8 +84,9 @@ public sealed class SidebarRedesignFeatureTests : FileListViewModelTestBase, IDi
         Assert.True(vm.IsFavoritesSectionCollapsed);
         Assert.True(vm.IsLocationsSectionCollapsed);
         Assert.True(vm.IsMountsSectionCollapsed);
+        Assert.True(vm.IsPluginsSectionCollapsed);
         Assert.False(vm.IsAiSectionCollapsed);
-        Assert.Equal(new[] { "custom_groups", "favorites", "locations", "mounts", "ai" }, vm.SidebarSectionOrder);
+        Assert.Equal(new[] { "custom_groups", "favorites", "locations", "mounts", "plugins", "ai" }, vm.SidebarSectionOrder);
 
         // New ViewModel backed by the same SettingsService restores everything
         using var restored = CreateViewModel(files, settingsService: settings);
@@ -91,8 +94,9 @@ public sealed class SidebarRedesignFeatureTests : FileListViewModelTestBase, IDi
         Assert.True(restored.IsFavoritesSectionCollapsed);
         Assert.True(restored.IsLocationsSectionCollapsed);
         Assert.True(restored.IsMountsSectionCollapsed);
+        Assert.True(restored.IsPluginsSectionCollapsed);
         Assert.False(restored.IsAiSectionCollapsed);
-        Assert.Equal(new[] { "custom_groups", "favorites", "locations", "mounts", "ai" }, restored.SidebarSectionOrder);
+        Assert.Equal(new[] { "custom_groups", "favorites", "locations", "mounts", "plugins", "ai" }, restored.SidebarSectionOrder);
     }
 
     [AvaloniaFact]
@@ -313,7 +317,7 @@ public sealed class SidebarRedesignFeatureTests : FileListViewModelTestBase, IDi
 
             Assert.Equal("custom_groups", vm1.SidebarSectionOrder[0]);
             Assert.Equal("custom_groups", vm2.SidebarSectionOrder[0]);
-            Assert.Equal("custom_groups,favorites,locations,mounts,ai", settings.Get(FileListViewModel.SidebarSectionOrderSettingKey));
+            Assert.Equal("custom_groups,favorites,locations,mounts,plugins,ai", settings.Get(FileListViewModel.SidebarSectionOrderSettingKey));
 
             // Verify actual visual Y coordinate moved above Favorites in-place
             var newGroupY = sidebar.GetVisualDescendants().OfType<Grid>()

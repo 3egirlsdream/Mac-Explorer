@@ -38,8 +38,10 @@ internal sealed class PluginManifestPayload
     public int TrialDays { get; set; }
     public bool HasUserInterface { get; set; }
     public string[] Permissions { get; set; } = [];
+    public string[]? AllowedCommands { get; set; } = [];
     public PluginLimits? Limits { get; set; }
     public PluginFormSchema? SettingsSchema { get; set; }
+    public PluginContributions? Contributions { get; set; }
     public PluginCommandPayload[]? Commands { get; set; } = [];
 
     internal PluginManifest ToManifest() => new()
@@ -49,8 +51,9 @@ internal sealed class PluginManifestPayload
         Tags = Tags ?? [], Homepage = Homepage ?? "", Repository = Repository ?? "", Changelog = Changelog ?? "",
         Developer = Developer, Platform = Platform, Architecture = Architecture,
         Paid = Paid, TrialDays = TrialDays, HasUserInterface = HasUserInterface,
-        Permissions = Permissions ?? [], Limits = Limits, SettingsSchema = SettingsSchema,
-        Commands = Commands?.Select(command => command?.ToCommand()!).ToArray()!
+        Permissions = Permissions ?? [], AllowedCommands = AllowedCommands ?? [], Limits = Limits,
+        SettingsSchema = SettingsSchema, Contributions = Contributions,
+        Commands = Commands?.Select(command => command?.ToCommand()!).ToArray() ?? []
     };
 }
 

@@ -18,12 +18,24 @@ public static class PluginPermissions
     public const string ToolsDocument = "tools:document";
     public const string ToolsMedia = "tools:media";
     public const string ToolsCanvas = "tools:canvas";
+    public const string ProcessExec = "process:exec";
+    public const string WorkspacePick = "workspace:pick";
+    public const string HostNavigation = "host:navigation";
 
     public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal)
     {
         FilesRead, FilesWriteOutput, FilesModifyInPlace,
         Storage, Secrets, Clipboard, Network,
-        ToolsHash, ToolsZip, ToolsImage, ToolsPdf, ToolsDocument, ToolsMedia, ToolsCanvas
+        ToolsHash, ToolsZip, ToolsImage, ToolsPdf, ToolsDocument, ToolsMedia, ToolsCanvas,
+        ProcessExec, WorkspacePick, HostNavigation
+    };
+
+    /// <summary>Generic shell / privilege-escalation binaries forbidden from process:exec whitelists.</summary>
+    public static readonly IReadOnlySet<string> ForbiddenExecutables = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "sh", "bash", "zsh", "dash", "csh", "tcsh", "ksh", "fish",
+        "osascript", "sudo", "su", "doas", "launchctl", "dscl", "security",
+        "env", "xargs", "nohup", "open"
     };
 }
 

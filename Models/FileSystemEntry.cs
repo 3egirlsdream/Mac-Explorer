@@ -14,6 +14,9 @@ public class FileSystemEntry : INotifyPropertyChanged
     private bool _isSelected;
     private GitFileStatus _gitStatus;
     private bool _hasGitChanges;
+    private string? _pluginBadgeText;
+    private string? _pluginBadgeColor;
+    private string? _pluginBadgeTooltip;
 
     public string FullPath { get; init; } = string.Empty;
     internal string? ArchiveThumbnailVersion { get; init; }
@@ -94,7 +97,35 @@ public class FileSystemEntry : INotifyPropertyChanged
         {
             if (!SetField(ref _hasGitChanges, value)) return;
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasGitBadge)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasStatusBadge)));
         }
+    }
+
+    public string? PluginBadgeText
+    {
+        get => _pluginBadgeText;
+        set
+        {
+            if (!SetField(ref _pluginBadgeText, value)) return;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasStatusBadge)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(StatusBadgeText)));
+        }
+    }
+
+    public string? PluginBadgeColor
+    {
+        get => _pluginBadgeColor;
+        set
+        {
+            if (!SetField(ref _pluginBadgeColor, value)) return;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(StatusBadgeColor)));
+        }
+    }
+
+    public string? PluginBadgeTooltip
+    {
+        get => _pluginBadgeTooltip;
+        set => SetField(ref _pluginBadgeTooltip, value);
     }
 
     // Value descriptors keep icon invalidation independent of selection, cut and Git
@@ -147,6 +178,9 @@ public class FileSystemEntry : INotifyPropertyChanged
     public string VirtualCountText => IsVirtual ? Services.Impl.LocalizationText.Get("{0} 张照片", VirtualItemCount) : string.Empty;
     public bool HasGitBadge => GitStatus is not GitFileStatus.None and not GitFileStatus.Ignored
                                || IsDirectory && HasGitChanges;
+    public bool HasStatusBadge => HasGitBadge || !string.IsNullOrEmpty(_pluginBadgeText);
+    public string StatusBadgeText => HasGitBadge ? GitBadgeText : (_pluginBadgeText ?? string.Empty);
+    public string StatusBadgeColor => HasGitBadge ? GitBadgeColor : (!string.IsNullOrEmpty(_pluginBadgeColor) ? _pluginBadgeColor : "#E2B714");
     public string GitBadgeText => GitStatus switch
     {
         GitFileStatus.Modified or GitFileStatus.Staged => "M",

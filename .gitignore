@@ -47,6 +47,7 @@ playwright-report/
 Plugins/**/target/
 Plugins/FileConversionWasm/dist/
 *.mexplug
+!Tests/MacExplorer.Tests/Fixtures/Plugins/*.mexplug
 
 # LibRaw is consumed as prebuilt libraries; source downloads stay local
 /ThirdParty/LibRaw/LibRaw-*.tar.gz

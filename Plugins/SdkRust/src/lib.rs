@@ -2,6 +2,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
+pub mod surface;
+pub mod ui;
+pub use surface::*;
+
 #[cfg(target_arch = "wasm32")]
 #[link(wasm_import_module = "macexplorer")]
 extern "C" {
@@ -11,15 +15,45 @@ extern "C" {
     fn host_log(level: i32, msg_ptr: i32, msg_len: i32);
 }
 
-// Native-target stubs so plugin crates can run `cargo test` on host machines without Wasm linker errors.
+// Native-target mockable host bridge so plugin crates can run full end-to-end `cargo test`
+// suites locally (mocking process.exec, storage, image.info, etc.) in 100% safe Rust on 64-bit hosts.
 #[cfg(not(target_arch = "wasm32"))]
-unsafe fn host_call(_op_ptr: i32, _op_len: i32, _req_ptr: i32, _req_len: i32) -> i32 {
-    -1
-}
+pub mod mock_host {
+    use serde_json::Value;
+    use std::cell::RefCell;
 
-#[cfg(not(target_arch = "wasm32"))]
-unsafe fn host_read_response(_dst_ptr: i32, _dst_len: i32) -> i32 {
-    -1
+    type MockHandler = Box<dyn FnMut(&str, &Value) -> Result<Value, String>>;
+
+    thread_local! {
+        static HANDLER: RefCell<Option<MockHandler>> = RefCell::new(None);
+    }
+
+    /// Runs `body` with a thread-local mock handler intercepting every `host::*` call.
+    pub fn with_mock<F, R, T>(handler: F, body: R) -> T
+    where
+        F: FnMut(&str, &Value) -> Result<Value, String> + 'static,
+        R: FnOnce() -> T,
+    {
+        HANDLER.with(|h| *h.borrow_mut() = Some(Box::new(handler)));
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                HANDLER.with(|h| *h.borrow_mut() = None);
+            }
+        }
+        let _guard = Reset;
+        body()
+    }
+
+    pub(crate) fn invoke(op: &str, payload: &Value) -> Result<Value, String> {
+        HANDLER.with(|h| {
+            let mut opt = h.borrow_mut();
+            match opt.as_mut() {
+                Some(func) => func(op, payload),
+                None => Err(format!("Host call '{op}' unavailable outside Wasm runtime (register mock_host::with_mock in tests)")),
+            }
+        })
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -335,6 +369,22 @@ pub struct PluginPreparation {
     pub form: Option<PluginFormSchema>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub panel: Option<PluginPanelSchema>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub surface: Option<PluginSurfaceSchema>,
+}
+
+impl PluginPreparation {
+    pub fn with_form(form: PluginFormSchema) -> Self {
+        Self { form: Some(form), ..Default::default() }
+    }
+
+    pub fn with_panel(panel: PluginPanelSchema) -> Self {
+        Self { panel: Some(panel), ..Default::default() }
+    }
+
+    pub fn with_surface(surface: PluginSurfaceSchema) -> Self {
+        Self { surface: Some(surface), ..Default::default() }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -427,6 +477,7 @@ pub struct PluginAccessResult {
     pub message: String,
 }
 
+#[cfg(target_arch = "wasm32")]
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct HostCallEnvelope {
@@ -435,6 +486,12 @@ struct HostCallEnvelope {
     error: Option<String>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+pub fn call_host(op: &str, payload: &Value) -> Result<Value, String> {
+    mock_host::invoke(op, payload)
+}
+
+#[cfg(target_arch = "wasm32")]
 pub fn call_host(op: &str, payload: &Value) -> Result<Value, String> {
     let payload_bytes = serde_json::to_vec(payload).map_err(|e| e.to_string())?;
     let resp_len = unsafe {
@@ -769,6 +826,61 @@ pub mod host {
         let entries = res.get("entries").cloned().unwrap_or(Value::Array(Vec::new()));
         serde_json::from_value(entries).map_err(|e| format!("Invalid fs.list response: {e}"))
     }
+
+    /// Executes a manifest-whitelisted native CLI tool without invoking a shell (`process:exec`).
+    pub fn process_exec(
+        executable: &str,
+        args: &[&str],
+        cwd: Option<&str>,
+        timeout_seconds: Option<i32>,
+    ) -> Result<ProcessExecResult, String> {
+        let mut obj = json!({
+            "executable": executable,
+            "args": args
+        });
+        if let Some(dir) = cwd {
+            obj["cwd"] = json!(dir);
+        }
+        if let Some(t) = timeout_seconds {
+            obj["timeoutSeconds"] = json!(t);
+        }
+        let res = call_host("process.exec", &obj)?;
+        serde_json::from_value(res).map_err(|e| format!("Invalid process.exec response: {e}"))
+    }
+
+    /// Opens the host folder picker and persists read/CLI authorization for the selected directory (`workspace:pick`).
+    pub fn pick_directory(title: Option<&str>) -> Result<Option<String>, String> {
+        let payload = match title {
+            Some(t) => json!({ "title": t }),
+            None => json!({}),
+        };
+        let res = call_host("host.pickDirectory", &payload)?;
+        if res.get("cancelled").and_then(|v| v.as_bool()).unwrap_or(true) {
+            return Ok(None);
+        }
+        Ok(res.get("path").and_then(|v| v.as_str()).map(|s| s.to_string()))
+    }
+
+    pub fn list_authorized_directories() -> Result<Vec<String>, String> {
+        let res = call_host("host.listAuthorizedDirectories", &json!({}))?;
+        let dirs = res.get("directories").cloned().unwrap_or(Value::Array(Vec::new()));
+        serde_json::from_value(dirs).map_err(|e| format!("Invalid host.listAuthorizedDirectories response: {e}"))
+    }
+
+    pub fn revoke_authorized_directory(path: &str) -> Result<(), String> {
+        call_host("host.revokeAuthorizedDirectory", &json!({ "path": path }))?;
+        Ok(())
+    }
+
+    pub fn open_folder(path: &str) -> Result<(), String> {
+        call_host("host.openFolder", &json!({ "path": path }))?;
+        Ok(())
+    }
+
+    pub fn open_terminal(path: &str) -> Result<(), String> {
+        call_host("host.openTerminal", &json!({ "path": path }))?;
+        Ok(())
+    }
 }
 
 /// Low-level ABI helpers used by `export_plugin!`.
@@ -917,5 +1029,44 @@ mod tests {
         .unwrap();
         assert_eq!(exif.make.as_deref(), Some("Sony"));
         assert_eq!(exif.focal_length_35mm.as_deref(), Some("50"));
+    }
+
+    #[test]
+    fn mock_host_intercepts_host_calls_and_typed_ui_builders_work() {
+        let out = mock_host::with_mock(
+            |op, req| match op {
+                "process.exec" => Ok(json!({
+                    "notFound": false,
+                    "executable": req["executable"],
+                    "exitCode": 0,
+                    "stdout": "r123\n",
+                    "stderr": "",
+                    "timedOut": false,
+                    "truncated": false
+                })),
+                "storage.get" => Ok(json!({ "value": "cached-val" })),
+                _ => Err(format!("unexpected op {op}")),
+            },
+            || {
+                let res = host::process_exec("svn", &["info"], Some("/repo"), Some(10)).unwrap();
+                assert_eq!(res.exit_code, 0);
+                assert_eq!(res.stdout, "r123\n");
+                host::storage_get("k").unwrap()
+            },
+        );
+        assert_eq!(out.as_deref(), Some("cached-val"));
+
+        let node = ui::split_pane(true, &["240", "*"], &[180.0, 260.0], vec![
+            ui::card("8", vec![ui::text("left")]),
+            ui::diff_viewer("diffText", PluginUiBinding::equals("mode", json!("unified")), "empty"),
+        ]);
+        assert_eq!(node.node_type, "split_pane");
+
+        let upd = SurfacePatch::new()
+            .set("opacity", json!(75.0))
+            .host_action(PluginHostAction::open_plugin_settings())
+            .build();
+        assert_eq!(upd.patch_data.unwrap()["opacity"], json!(75.0));
+        assert_eq!(upd.host_actions.unwrap()[0].action_type, "open_plugin_settings");
     }
 }

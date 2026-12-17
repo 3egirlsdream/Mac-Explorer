@@ -19,6 +19,7 @@ public sealed class PluginSession : IAsyncDisposable
     public string WorkDirectory { get; }
     public string DataDirectory { get; }
     public bool IsWasm => _wasm != null;
+    public bool IsDisposed => _disposed;
     public event Action<PluginProgress>? Progress;
 
     internal PluginSession(
@@ -30,7 +31,8 @@ public sealed class PluginSession : IAsyncDisposable
         Action<string>? onLog = null,
         string? workerExecutable = null,
         Func<CancellationToken, Task<string>>? clipboardRead = null,
-        Func<string, CancellationToken, Task>? clipboardWrite = null)
+        Func<string, CancellationToken, Task>? clipboardWrite = null,
+        PluginHostUiBridge? uiBridge = null)
     {
         Manifest = descriptor.Manifest;
         WorkDirectory = workDirectory;
@@ -46,7 +48,8 @@ public sealed class PluginSession : IAsyncDisposable
                 onLog,
                 workerExecutable,
                 clipboardRead: clipboardRead,
-                clipboardWrite: clipboardWrite);
+                clipboardWrite: clipboardWrite,
+                uiBridge: uiBridge);
         }
         else
         {
@@ -81,6 +84,67 @@ public sealed class PluginSession : IAsyncDisposable
     {
         if (_wasm == null) throw new NotSupportedException("当前插件不支持交互式声明式面板。");
         return RunWasmAsync(timeout, token, ct => _wasm.InvokeUiActionAsync(request, timeout, ct));
+    }
+
+    public Task<PluginSurfaceSchema> OpenSurfaceAsync(
+        string surfaceId,
+        PluginInvocation invocation,
+        Dictionary<string, System.Text.Json.JsonElement>? initialPayload,
+        string[]? transientAuthorizedRoots,
+        TimeSpan timeout,
+        CancellationToken token)
+    {
+        if (_wasm == null) throw new NotSupportedException("当前插件不支持声明式界面。");
+        return RunWasmAsync(timeout, token, ct => _wasm.InvokeOpenSurfaceAsync(surfaceId, invocation, initialPayload, transientAuthorizedRoots, timeout, ct));
+    }
+
+    public Task<PluginSurfaceUpdate> InvokeSurfaceEventAsync(
+        PluginSurfaceEventRequest request,
+        string[]? transientAuthorizedRoots,
+        TimeSpan timeout,
+        CancellationToken token)
+    {
+        if (_wasm == null) throw new NotSupportedException("当前插件不支持声明式界面事件。");
+        return RunWasmAsync(timeout, token, ct => _wasm.InvokeSurfaceEventAsync(request, transientAuthorizedRoots, timeout, ct));
+    }
+
+    public Task<PluginDecorateDirectoryResult> DecorateDirectoryAsync(
+        string actionName,
+        PluginDecorateDirectoryRequest request,
+        TimeSpan timeout,
+        CancellationToken token)
+    {
+        if (_wasm == null) throw new NotSupportedException("当前插件不支持文件装饰。");
+        return RunWasmAsync(timeout, token, ct => _wasm.InvokeDecorateDirectoryAsync(actionName, request, timeout, ct));
+    }
+
+    public Task<PluginSidebarBadgeResult> QuerySidebarBadgeAsync(
+        string actionName,
+        PluginSidebarBadgeRequest request,
+        TimeSpan timeout,
+        CancellationToken token)
+    {
+        if (_wasm == null) throw new NotSupportedException("当前插件不支持侧栏角标。");
+        return RunWasmAsync(timeout, token, ct => _wasm.InvokeSidebarBadgeAsync(actionName, request, timeout, ct));
+    }
+
+    public Task<PluginDynamicMenuResult> LoadDynamicMenuAsync(
+        string actionName,
+        PluginDynamicMenuRequest request,
+        TimeSpan timeout,
+        CancellationToken token)
+    {
+        if (_wasm == null) throw new NotSupportedException("当前插件不支持动态右键菜单。");
+        return RunWasmAsync(timeout, token, ct => _wasm.InvokeDynamicMenuAsync(actionName, request, timeout, ct));
+    }
+
+    public Task<PluginMenuInvokeResult> InvokeMenuActionAsync(
+        PluginMenuInvokeRequest request,
+        TimeSpan timeout,
+        CancellationToken token)
+    {
+        if (_wasm == null) throw new NotSupportedException("当前插件不支持动态右键菜单动作。");
+        return RunWasmAsync(timeout, token, ct => _wasm.InvokeMenuActionAsync(request, timeout, ct));
     }
 
     public Task<PluginResult> ExecuteAsync(PluginInvocation invocation, TimeSpan timeout, CancellationToken token)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and package WasmSimplePlugin from an extracted SDK ZIP and verify NativeAOT mexplug-pack."""
+"""Verify an extracted SDK ZIP by running Rust SDK unit tests, building a smoke plugin, and validating NativeAOT mexplug-pack."""
 import argparse
 import json
 import os
@@ -52,15 +52,58 @@ def verify(archive, directory):
         if (result.returncode == 0) != succeeds:
             raise RuntimeError(f'Unexpected exit {result.returncode}: {args}')
 
-    # 1. Build and pack the Rust Wasm example using the NativeAOT mexplug-pack (without dotnet!)
-    run('cargo', 'build', '--manifest-path', 'examples/WasmSimplePlugin/Cargo.toml', '--target', 'wasm32-wasip1', '--release')
-    stage = root / 'out/WasmSimplePlugin'
+    # 1. Verify SDK Rust crate + standalone NativeAOT mexplug-pack using an ephemeral smoke plugin
+    #    (official example plugins are hosted separately at https://github.com/3egirlsdream/Mac-Explorer-Plugins).
+    if (root / 'examples').exists():
+        raise RuntimeError('SDK ZIP must not bundle examples/; examples live in Mac-Explorer-Plugins')
+    if sdk_meta.get('examplesRepository') != 'https://github.com/3egirlsdream/Mac-Explorer-Plugins':
+        raise ValueError('sdk.json missing examplesRepository pointer')
+
+    run('cargo', 'test', '--manifest-path', 'sdk/rust/Cargo.toml')
+
+    smoke = root / '_verify_smoke'
+    (smoke / 'src').mkdir(parents=True, exist_ok=True)
+    (smoke / 'Cargo.toml').write_text(
+        '[package]\nname = "sdk_smoke_plugin"\nversion = "1.0.0"\nedition = "2021"\n\n'
+        '[lib]\ncrate-type = ["cdylib"]\n\n'
+        '[dependencies]\nmacexplorer_plugin_sdk = { path = "../sdk/rust" }\nserde_json = "1"\n'
+    )
+    (smoke / 'src/lib.rs').write_text(
+        'use macexplorer_plugin_sdk::*;\n'
+        'export_plugin!(handle);\n'
+        'fn handle(action: &str, req: &[u8]) -> Result<Vec<u8>, String> {\n'
+        '    let _inv: PluginInvocation = serde_json::from_slice(req).map_err(|e| e.to_string())?;\n'
+        '    match action {\n'
+        '        "prepare" => serde_json::to_vec(&PluginPreparation::default()).map_err(|e| e.to_string()),\n'
+        '        "execute" => serde_json::to_vec(&PluginResult::default()).map_err(|e| e.to_string()),\n'
+        '        _ => Err(format!("Unsupported action: {action}")),\n'
+        '    }\n'
+        '}\n'
+    )
+    (smoke / 'plugin.json').write_text(json.dumps({
+        'id': 'com.example.sdk-smoke',
+        'name': 'SDK Smoke',
+        'version': '1.0.0',
+        'apiVersion': 3,
+        'runtime': 'wasm-wasip1',
+        'entry': 'sdk_smoke_plugin.wasm',
+        'architecture': 'wasm32',
+        'icon': 'code',
+        'permissions': ['files:read'],
+        'commands': [{
+            'id': 'run',
+            'title': 'Run',
+            'match': {'target': 'files', 'extensions': ['.txt'], 'minSelection': 1, 'maxSelection': 1}
+        }]
+    }, indent=2))
+    run('cargo', 'build', '--manifest-path', '_verify_smoke/Cargo.toml', '--target', 'wasm32-wasip1', '--release')
+    stage = root / 'out/sdk_smoke_plugin'
     stage.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(root / 'examples/WasmSimplePlugin/target/wasm32-wasip1/release/wasm_simple_plugin.wasm', stage / 'wasm_simple_plugin.wasm')
-    shutil.copy2(root / 'examples/WasmSimplePlugin/plugin.json', stage / 'plugin.json')
-    run(pack_tool, stage, 'WasmSimplePlugin.mexplug', custom_env=no_dotnet_env)
+    shutil.copy2(smoke / 'target/wasm32-wasip1/release/sdk_smoke_plugin.wasm', stage / 'sdk_smoke_plugin.wasm')
+    shutil.copy2(smoke / 'plugin.json', stage / 'plugin.json')
+    run(pack_tool, stage, 'sdk_smoke_plugin.mexplug', custom_env=no_dotnet_env)
     # Reject overwriting an existing package
-    run(pack_tool, stage, 'WasmSimplePlugin.mexplug', succeeds=False, custom_env=no_dotnet_env)
+    run(pack_tool, stage, 'sdk_smoke_plugin.mexplug', succeeds=False, custom_env=no_dotnet_env)
 
     # 2. Verify bundled PackTool source still compiles cleanly
     run('dotnet', 'build', 'src/PackTool/MacExplorer.PluginPack.csproj', '-c', 'Release', '--configfile', 'NuGet.Config')
@@ -72,13 +115,13 @@ def verify(archive, directory):
     original = manifest.read_text()
 
     data = json.loads(original)
-    data['entry'] = '../wasm_simple_plugin.wasm'
+    data['entry'] = '../sdk_smoke_plugin.wasm'
     manifest.write_text(json.dumps(data))
     run(pack_tool, fixture, 'invalid.mexplug', succeeds=False, custom_env=no_dotnet_env)
     manifest.write_text(original)
 
     if os.name != 'nt':
-        (fixture / 'link').symlink_to(fixture / 'wasm_simple_plugin.wasm')
+        (fixture / 'link').symlink_to(fixture / 'sdk_smoke_plugin.wasm')
         run(pack_tool, fixture, 'invalid.mexplug', succeeds=False, custom_env=no_dotnet_env)
         (fixture / 'link').unlink()
 
@@ -86,7 +129,7 @@ def verify(archive, directory):
     run(pack_tool, fixture, 'invalid.mexplug', succeeds=False, custom_env=no_dotnet_env)
     (fixture / 'evil-native').unlink()
 
-    (fixture / 'wasm_simple_plugin.wasm').write_text('not a wasm module')
+    (fixture / 'sdk_smoke_plugin.wasm').write_text('not a wasm module')
     run(pack_tool, fixture, 'invalid.mexplug', succeeds=False, custom_env=no_dotnet_env)
 
     # 4. Verify custom iconFile (< 50 KB PNG accepted, >= 50 KB or invalid image rejected)

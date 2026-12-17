@@ -587,6 +587,10 @@ public partial class NavigationViewModel : ObservableObject, IMemoryDiagnosticSo
         {
             segments.Add(new BreadcrumbSegment { DisplayName = MacExplorer.Services.Impl.LocalizationText.Get("ui.072"), FullPath = path, HasDropdown = false });
         }
+        else if (VirtualPath.IsPluginPath(path))
+        {
+            segments.Add(new BreadcrumbSegment { DisplayName = MacExplorer.Services.Impl.LocalizationText.Get("插件页面"), FullPath = path, HasDropdown = false });
+        }
         else if (TagPathHelper.TryParse(CurrentPath, out var currentTag))
         {
             currentTag = ResolveTag(currentTag);

@@ -550,18 +550,23 @@ public sealed class FastColumnList : Control, ILogicalScrollable
             context.DrawGeometry(Secondary, null, entry.DetailsIconSource.IsDirectory ? _folderFallback : _fileFallback);
         }
 
-        if (!entry.HasGitBadge) return;
+        if (!entry.HasStatusBadge) return;
         const double badgeSize = 10;
         const double outset = 2;
         var badge = new Rect(bounds.Right - badgeSize + outset, bounds.Bottom - badgeSize + outset, badgeSize, badgeSize);
-        if (!GitBadgeBrushes.TryGetValue(entry.GitBadgeColor, out var badgeBrush))
-            GitBadgeBrushes[entry.GitBadgeColor] = badgeBrush = Brush.Parse(entry.GitBadgeColor);
-        context.DrawRectangle(badgeBrush, GitBadgePen, badge.Deflate(0.5), 4.5, 4.5);
-        if (!_badgeCache.TryGetValue(entry.GitBadgeText, out var glyph))
+        var colorKey = entry.StatusBadgeColor;
+        if (!GitBadgeBrushes.TryGetValue(colorKey, out var badgeBrush))
         {
-            glyph = new TextLayout(entry.GitBadgeText, new Typeface(FontFamily, weight: FontWeight.Bold), 6,
+            try { badgeBrush = Brush.Parse(colorKey); } catch { badgeBrush = Brush.Parse("#E2B714"); }
+            GitBadgeBrushes[colorKey] = badgeBrush;
+        }
+        context.DrawRectangle(badgeBrush, GitBadgePen, badge.Deflate(0.5), 4.5, 4.5);
+        var badgeText = entry.StatusBadgeText;
+        if (!_badgeCache.TryGetValue(badgeText, out var glyph))
+        {
+            glyph = new TextLayout(badgeText, new Typeface(FontFamily, weight: FontWeight.Bold), 6,
                 Brushes.White, textWrapping: TextWrapping.NoWrap);
-            _badgeCache[entry.GitBadgeText] = glyph;
+            _badgeCache[badgeText] = glyph;
         }
         glyph.Draw(context, new Point(
             Math.Round(badge.Center.X - Math.Ceiling(glyph.Width) / 2),

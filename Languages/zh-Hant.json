@@ -2499,6 +2499,12 @@
     "settings.directory_defaults.view_column": "分欄",
     "settings.directory_defaults.view_gallery": "圖庫",
     "settings.directory_defaults.order": "順序",
-    "settings.directory_defaults.group": "分組"
+    "settings.directory_defaults.group": "分組",
+    "plugins.surface.confirm_action": "確認操作",
+    "plugins.perm_process_exec": "呼叫本機命令列工具",
+    "plugins.perm_workspace_pick": "選擇並存取授權資料夾",
+    "plugins.perm_host_navigation": "開啟資料夾與終端機",
+    "plugins.menu.no_actions": "沒有可用的操作",
+    "plugins.page.title": "外掛頁面"
   }
 }

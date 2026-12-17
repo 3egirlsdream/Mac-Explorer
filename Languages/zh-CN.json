@@ -2492,7 +2492,13 @@
     "settings.directory_defaults.view_column": "分栏",
     "settings.directory_defaults.view_gallery": "画廊",
     "settings.directory_defaults.order": "顺序",
-    "settings.directory_defaults.group": "分组"
+    "settings.directory_defaults.group": "分组",
+    "plugins.surface.confirm_action": "确认操作",
+    "plugins.perm_process_exec": "调用本机命令行工具",
+    "plugins.perm_workspace_pick": "选择并访问授权文件夹",
+    "plugins.perm_host_navigation": "打开目录与终端",
+    "plugins.menu.no_actions": "无可用操作",
+    "plugins.page.title": "插件页面"
   },
   "literalKeys": [
     "tasks.literal.000",
@@ -3891,6 +3897,12 @@
     "plugins.lit.ui_unsupported",
     "plugins.lit.user_cancelled",
     "plugins.lit.updated_items",
-    "plugins.lit.any_file"
+    "plugins.lit.any_file",
+    "plugins.surface.confirm_action",
+    "plugins.perm_process_exec",
+    "plugins.perm_workspace_pick",
+    "plugins.perm_host_navigation",
+    "plugins.menu.no_actions",
+    "plugins.page.title"
   ]
 }

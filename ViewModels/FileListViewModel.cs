@@ -256,6 +256,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         if (location == VirtualPath.Disks) return AppIcons.ExternalDrive;
         if (location == VirtualPath.Git) return AppIcons.GitBranch;
         if (location == VirtualPath.Settings) return AppIcons.Settings;
+        if (VirtualPath.IsPluginPath(location)) return ResolvePluginRouteIcon(location);
         if (location == FileDeliveryService.StagingPath) return AppIcons.Download;
         if (location == VirtualPath.Network || VirtualPath.IsRemotePath(location)) return AppIcons.Network;
         if (TagPathHelper.IsTagPath(location)) return AppIcons.Tag;
@@ -287,6 +288,11 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         if (path == VirtualPath.Git)
         {
             NavigateToGitWorkspace();
+            return Task.CompletedTask;
+        }
+        if (VirtualPath.IsPluginPath(path))
+        {
+            NavigateToPluginPage(path);
             return Task.CompletedTask;
         }
         return _navigation.NavigateToAsync(path);
@@ -396,6 +402,13 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         set { if (SetProperty(ref _isMountsCollapsed, value)) _settingsService?.Set("sidebar_mounts_collapsed", value); }
     }
 
+    private bool _isPluginsCollapsed;
+    public bool IsPluginsSectionCollapsed
+    {
+        get => _isPluginsCollapsed;
+        set { if (SetProperty(ref _isPluginsCollapsed, value)) _settingsService?.Set("sidebar_plugins_collapsed", value); }
+    }
+
     private bool _isAiCollapsed;
     public bool IsAiSectionCollapsed
     {
@@ -412,7 +425,8 @@ public partial class FileListViewModel : ObservableObject, IDisposable
 
     // ── Sidebar section ordering ──
     internal const string SidebarSectionOrderSettingKey = "sidebar_section_order";
-    public static readonly string[] DefaultSidebarSectionOrder = ["favorites", "locations", "mounts", "ai", "custom_groups"];
+    internal const string SidebarPluginItemOrderSettingKey = "sidebar_plugin_item_order";
+    public static readonly string[] DefaultSidebarSectionOrder = ["favorites", "locations", "mounts", "plugins", "ai", "custom_groups"];
     private IReadOnlyList<string> _sidebarSectionOrder = DefaultSidebarSectionOrder;
     public IReadOnlyList<string> SidebarSectionOrder
     {
@@ -431,7 +445,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     public bool IsAiView => _navigation.IsAiView;
     public AiViewMode AiViewMode => _ai.AiViewMode;
     public bool IsAiTextSearchPage => CurrentPath == VirtualPath.AiTextSearch;
-    public bool IsCustomWorkspacePage => IsHomePage || IsNetworkPage || IsDiskManagementPage || IsGitWorkspacePage || IsAiTextSearchPage || IsSettingsPage;
+    public bool IsCustomWorkspacePage => IsHomePage || IsNetworkPage || IsDiskManagementPage || IsGitWorkspacePage || IsAiTextSearchPage || IsSettingsPage || IsPluginPage;
     public int? CurrentFaceClusterId => _ai.CurrentFaceClusterId;
     public string? CurrentAiContextLabel => _ai.CurrentAiContextLabel;
     public bool IsAiAnalysisEnabled
@@ -630,6 +644,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         if (_gitStatusService != null) _gitStatusService.RepositoryChanged += OnGitRepositoryChanged;
         _gitWorkspaceService = gitWorkspaceService;
         SubscribeGitWorkspace();
+        SubscribePluginContributions();
         _displayNameService = displayNameService;
         _volumeMonitorService = volumeMonitorService;
         _remoteConnectionService = remoteConnectionService;
@@ -693,6 +708,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         _isFavoritesCollapsed = _settingsService?.Get("sidebar_favorites_collapsed", false) ?? false;
         _isLocationsCollapsed = _settingsService?.Get("sidebar_locations_collapsed", false) ?? false;
         _isMountsCollapsed = _settingsService?.Get("sidebar_mounts_collapsed", false) ?? false;
+        _isPluginsCollapsed = _settingsService?.Get("sidebar_plugins_collapsed", false) ?? false;
         _isAiCollapsed = _settingsService?.Get("sidebar_ai_collapsed", true) ?? true;
         _isTagsCollapsed = _settingsService?.Get("sidebar_tags_collapsed", false) ?? false;
         LoadSidebarSectionOrder();
@@ -1174,6 +1190,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(IsDiskManagementPage));
             OnPropertyChanged(nameof(IsGitWorkspacePage));
             OnPropertyChanged(nameof(IsSettingsPage));
+            OnPropertyChanged(nameof(IsPluginPage));
             OnPropertyChanged(nameof(IsAiTextSearchPage));
             OnPropertyChanged(nameof(IsCustomWorkspacePage));
             OnTreeLocationChanged();
@@ -1446,6 +1463,12 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             return;
         }
 
+        if (VirtualPath.IsPluginPath(path))
+        {
+            NavigateToPluginPage(path);
+            return;
+        }
+
         // Intercept archive sentinel paths
         if (ArchivePathHelper.IsArchivePath(path))
         {
@@ -1661,6 +1684,10 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             else if (path == VirtualPath.Settings)
             {
                 NavigateToSettings();
+            }
+            else if (VirtualPath.IsPluginPath(path))
+            {
+                NavigateToPluginPage(path);
             }
             else if (ArchivePathHelper.IsArchivePath(path))
             {
@@ -3078,6 +3105,12 @@ public partial class FileListViewModel : ObservableObject, IDisposable
 
         var gitMenu = BuildBackgroundGitMenu();
         if (gitMenu != null) { actions.Add(ContextMenuAction.Separator); actions.Add(gitMenu); }
+        var pluginBgMenus = BuildDynamicPluginMenusForBackground();
+        if (pluginBgMenus.Count > 0)
+        {
+            if (gitMenu == null) actions.Add(ContextMenuAction.Separator);
+            actions.AddRange(pluginBgMenus);
+        }
         return actions;
     }
 
@@ -4596,6 +4629,12 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
+    public void TogglePluginsCollapsed()
+    {
+        IsPluginsSectionCollapsed = !IsPluginsSectionCollapsed;
+    }
+
+    [RelayCommand]
     public void ToggleAiCollapsed()
     {
         IsAiSectionCollapsed = !IsAiSectionCollapsed;
@@ -4616,6 +4655,8 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         if (_isLocationsCollapsed != locations) { _isLocationsCollapsed = locations; OnPropertyChanged(nameof(IsLocationsSectionCollapsed)); }
         var mounts = _settingsService.Get("sidebar_mounts_collapsed", false);
         if (_isMountsCollapsed != mounts) { _isMountsCollapsed = mounts; OnPropertyChanged(nameof(IsMountsSectionCollapsed)); }
+        var plugins = _settingsService.Get("sidebar_plugins_collapsed", false);
+        if (_isPluginsCollapsed != plugins) { _isPluginsCollapsed = plugins; OnPropertyChanged(nameof(IsPluginsSectionCollapsed)); }
         var ai = _settingsService.Get("sidebar_ai_collapsed", true);
         if (_isAiCollapsed != ai) { _isAiCollapsed = ai; OnPropertyChanged(nameof(IsAiSectionCollapsed)); }
         var tags = _settingsService.Get("sidebar_tags_collapsed", false);
@@ -5045,6 +5086,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     {
         _ = ResolveIconsInBackgroundAsync(entries, work);
         _ = ResolveGitStatusAsync(work);
+        _ = ResolvePluginDecorationsAsync(work);
         if (includeAnalysis)
             _ = TriggerImageAnalysisAsync(entries, work);
     }
@@ -5288,6 +5330,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         _disposed = true;
         if (_gitStatusService != null) _gitStatusService.RepositoryChanged -= OnGitRepositoryChanged;
         if (_gitWorkspaceService != null) _gitWorkspaceService.Changed -= OnGitWorkspaceChanged;
+        UnsubscribePluginContributions();
         _memoryLifetime?.SetState(DiagnosticObjectState.Disposed);
         _navigation.ReleaseDiagnosticLifetime();
         if (_localizationService != null) _localizationService.LanguageChanged -= OnInterfaceLanguageChanged;

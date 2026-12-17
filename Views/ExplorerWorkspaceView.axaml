@@ -260,6 +260,8 @@
                                                             HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
                                             <ContentControl x:Name="GitWorkspaceViewHost" IsVisible="False"
                                                             HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+                                            <ContentControl x:Name="PluginPageHost" IsVisible="False"
+                                                            HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
                                             <ContentControl x:Name="AiViewHost" DataContext="{Binding FileList}" IsVisible="False"
                                                             HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
                                         </Grid>

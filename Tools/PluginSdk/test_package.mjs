@@ -143,3 +143,47 @@ test('accept custom PNG iconFile smaller than 50 KB and reject >= 50 KB or inval
     })),
     /PNG/);
 });
+
+test('accept API v3 plugin with contributions + empty commands + allowedCommands, reject forbidden shells or bad wasm', async () => {
+  const validWasm = Buffer.from([0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00]);
+  const svnManifest = {
+    id: 'com.macexplorer.svn-workspace',
+    name: 'SVN 版本控制',
+    version: '1.0.0',
+    apiVersion: 3,
+    runtime: 'wasm-wasip1',
+    architecture: 'wasm32',
+    entry: 'svn.wasm',
+    permissions: ['process:exec', 'workspace:pick', 'host:navigation', 'storage'],
+    allowedCommands: ['svn'],
+    contributions: {
+      sidebarItems: [{ id: 'svn-ws', title: 'SVN 工作区', surfaceId: 'workspace' }],
+      fileDecorations: { markerDirectories: ['.svn'], ttlSeconds: 5 },
+      contextMenus: [{ id: 'svn-menu', title: 'SVN', scope: 'both', dynamicAction: 'load_menu', requiresMarkers: ['.svn'] }]
+    },
+    commands: []
+  };
+
+  const ok = await read(zipEntries({ 'plugin.json': JSON.stringify(svnManifest), 'svn.wasm': validWasm }));
+  assert.equal(ok.id, 'com.macexplorer.svn-workspace');
+
+  // Reject process:exec without allowedCommands
+  await assert.rejects(
+    read(zipEntries({ 'plugin.json': JSON.stringify({ ...svnManifest, allowedCommands: [] }), 'svn.wasm': validWasm })),
+    /allowedCommands/);
+
+  // Reject forbidden shells in allowedCommands
+  await assert.rejects(
+    read(zipEntries({ 'plugin.json': JSON.stringify({ ...svnManifest, allowedCommands: ['bash'] }), 'svn.wasm': validWasm })),
+    /Shell/);
+
+  // Reject unknown permission
+  await assert.rejects(
+    read(zipEntries({ 'plugin.json': JSON.stringify({ ...svnManifest, permissions: ['root:all'] }), 'svn.wasm': validWasm })),
+    /权限/);
+
+  // Reject invalid wasm magic
+  await assert.rejects(
+    read(zipEntries({ 'plugin.json': JSON.stringify(svnManifest), 'svn.wasm': Buffer.from('not-wasm-bytes') })),
+    /WebAssembly/);
+});

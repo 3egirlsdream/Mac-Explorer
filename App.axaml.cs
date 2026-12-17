@@ -785,6 +785,7 @@ public partial class App : Application
         services.AddSingleton<INativeContextMenuService, Platforms.MacCatalyst.Services.MacNativeContextMenuService>();
         services.AddSingleton<IQuickLookService, Platforms.MacCatalyst.Services.MacQuickLookService>();
         services.AddSingleton<Services.Plugins.PluginManager>();
+        services.AddSingleton<Services.Plugins.PluginContributionCoordinator>();
         services.AddSingleton<IThumbnailService, Platforms.MacCatalyst.Services.MacThumbnailService>();
         services.AddSingleton<IClipboardService, Platforms.MacCatalyst.Services.MacClipboardService>();
         services.AddSingleton<IDragDropService, Platforms.MacCatalyst.Services.MacDragDropBridge>();

@@ -16,7 +16,8 @@ public sealed record PluginExecutionHost(
     Window? Owner, FileListViewModel View, Func<bool> IsDisposed,
     Func<string> CurrentPath, Func<Task> Refresh,
     Action<IReadOnlyList<string>> SelectOutputs, Action<string> SetStatus,
-    CancellationToken Lifetime);
+    CancellationToken Lifetime,
+    Func<PluginSession, PluginInvocation, PluginSurfaceSchema, Task>? OpenSurfaceTab = null);
 
 /// <summary>The one authorization, configuration, interactive-panel, execution and output-commit path for plugin commands.</summary>
 public sealed class PluginCommandExecutor(
@@ -33,9 +34,11 @@ public sealed class PluginCommandExecutor(
         var committedOutputs = new List<string>();
         var outputsNotified = false;
         using var run = CancellationTokenSource.CreateLinkedTokenSource(host.Lifetime);
+        var sessionTransferred = false;
+        PluginSession? session = null;
         try
         {
-            await using var session = await manager.StartAsync(pluginId, command.Id, files, run.Token);
+            session = await manager.StartAsync(pluginId, command.Id, files, run.Token);
             var language = (App.Services?.GetService(typeof(ILocalizationService)) as ILocalizationService)?.Culture.Name
                 ?? MacExplorer.Services.Impl.LocalizationService.Current?.Culture.Name ?? "zh-CN";
             var request = new PluginInvocation(Guid.NewGuid().ToString("N"), command.Id, files, session.WorkDirectory) { Culture = language };
@@ -87,7 +90,28 @@ public sealed class PluginCommandExecutor(
                 var preparation = await session.PrepareAsync(request, TimeSpan.FromSeconds(30), run.Token);
                 PluginResult? panelResult = null;
 
-                if (preparation.Panel is { } panelSchema)
+                if (preparation.Surface is { } surfaceSchema)
+                {
+                    if (string.Equals(surfaceSchema.Presentation, "tab", StringComparison.OrdinalIgnoreCase) &&
+                        host.OpenSurfaceTab != null)
+                    {
+                        // Hand session ownership over to the MainWindow tab; promote so other commands aren't blocked.
+                        sessionTransferred = true;
+                        await manager.PromoteToSurfaceSessionAsync(pluginId, session);
+                        pump.Complete();
+                        await host.OpenSurfaceTab(session, request, surfaceSchema);
+                        return new(true, surfaceSchema.Title, [], []);
+                    }
+                    if (host.Owner == null)
+                        throw new InvalidOperationException(MacExplorer.Services.Impl.LocalizationText.Get("此插件需要窗口交互，当前环境不支持。"));
+                    var surfaceDialog = new PluginSurfaceDialog(session, request, surfaceSchema, ownsSession: false, run.Token);
+                    using var modalBlock = host.Owner is Views.MainWindow window ? window.BlockModalParentInteraction() : null;
+                    using var cancelDialog = run.Token.Register(() => Dispatcher.UIThread.Post(() => surfaceDialog.Close(null)));
+                    panelResult = await surfaceDialog.ShowDialog<PluginResult?>(host.Owner);
+                    if (panelResult == null)
+                        return new(false, MacExplorer.Services.Impl.LocalizationText.Get("用户取消了插件操作。"), [], []);
+                }
+                else if (preparation.Panel is { } panelSchema)
                 {
                     if (host.Owner == null)
                         throw new InvalidOperationException(MacExplorer.Services.Impl.LocalizationText.Get("此插件需要窗口交互，当前环境不支持。"));
@@ -250,6 +274,8 @@ public sealed class PluginCommandExecutor(
         }
         finally
         {
+            if (session != null && !sessionTransferred)
+                await session.DisposeAsync().ConfigureAwait(false);
             taskCancel.Dispose();
             if (!outputsNotified && committedOutputs.Count > 0)
                 changes?.NotifyChanged(committedOutputs.Select(Path.GetDirectoryName)

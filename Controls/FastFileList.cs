@@ -1806,18 +1806,23 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
                 * Matrix.CreateTranslation(bounds.X, bounds.Y));
             context.DrawGeometry(Secondary, null, entry.DetailsIconSource.IsDirectory ? _folderFallback : _fileFallback);
         }
-        if (NameOnly || !entry.HasGitBadge) return;
+        if (NameOnly || !entry.HasStatusBadge) return;
         var badgeSize = IsGrid ? 16 : 10;
         var outset = IsGrid ? 4 : 2;
         var badge = new Rect(bounds.Right - badgeSize + outset, bounds.Bottom - badgeSize + outset, badgeSize, badgeSize);
         var stroke = IsGrid ? 1.5 : 1;
-        if (!GitBadgeBrushes.TryGetValue(entry.GitBadgeColor, out var badgeBrush))
-            GitBadgeBrushes[entry.GitBadgeColor] = badgeBrush = Brush.Parse(entry.GitBadgeColor);
+        var colorKey = entry.StatusBadgeColor;
+        if (!GitBadgeBrushes.TryGetValue(colorKey, out var badgeBrush))
+        {
+            try { badgeBrush = Brush.Parse(colorKey); } catch { badgeBrush = Brush.Parse("#E2B714"); }
+            GitBadgeBrushes[colorKey] = badgeBrush;
+        }
         context.DrawRectangle(badgeBrush, IsGrid ? GitBadgePenGrid : GitBadgePenList,
             badge.Deflate(stroke / 2), (badgeSize - stroke) / 2, (badgeSize - stroke) / 2);
-        var badgeKey = (IsGrid, entry.GitBadgeText);
+        var badgeText = entry.StatusBadgeText;
+        var badgeKey = (IsGrid, badgeText);
         if (!_badges.TryGetValue(badgeKey, out var glyph))
-            _badges[badgeKey] = glyph = Format(entry.GitBadgeText, IsGrid ? 9 : 6, Brushes.White, double.PositiveInfinity, weight: FontWeight.Bold);
+            _badges[badgeKey] = glyph = Format(badgeText, IsGrid ? 9 : 6, Brushes.White, double.PositiveInfinity, weight: FontWeight.Bold);
         glyph.Draw(context, new Point(Math.Round(badge.Center.X - Math.Ceiling(glyph.Width) / 2), Math.Round(badge.Center.Y - Math.Ceiling(glyph.Height) / 2)));
     }
 

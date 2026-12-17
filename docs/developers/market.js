@@ -6,7 +6,7 @@ import {
   createSvg,
   formatCount,
   getOrCreateClientId
-} from './icons.js';
+} from './icons.js?v=2';
 
 const $ = id => document.getElementById(id);
 const clientId = getOrCreateClientId();
@@ -554,12 +554,19 @@ function renderDetailModal(item, versions) {
   const perms = Array.isArray(m.permissions) && m.permissions.length
     ? m.permissions.map(p => PERMISSION_LABELS[p] || p).join('、')
     : '无特殊权限';
-  const commands = Array.isArray(m.commands) ? m.commands.map(c => c.title).join('、') : '-';
+  const featureList = [
+    ...(Array.isArray(m.commands) ? m.commands.map(c => c.title) : []),
+    ...(Array.isArray(m.contributions?.sidebarItems) ? m.contributions.sidebarItems.map(s => `侧栏：${s.title}`) : []),
+    ...(Array.isArray(m.contributions?.contextMenus) ? m.contributions.contextMenus.map(cm => `菜单：${cm.title}`) : []),
+    ...(m.contributions?.fileDecorations ? ['文件列表状态角标'] : [])
+  ];
+  const commands = featureList.length > 0 ? featureList.join('、') : '-';
   const metaRows = [
     ['插件 ID', m.id || '-'],
     ['分类与版本', `${categoryLabel(effectiveCategory(item))} · v${m.version || '-'} · ${formatCount(item.installCount)} 人在用`],
     ['运行时', m.apiVersion === 3 ? 'WAMR Wasm (wasm32-wasip1 · 全架构通用)' : `${m.platform || 'osx'} / ${m.architecture || 'arm64'}`],
     ['所需权限', perms],
+    ...(Array.isArray(m.allowedCommands) && m.allowedCommands.length > 0 ? [['命令行白名单', m.allowedCommands.join('、')]] : []),
     ['支持功能', commands],
     ['使用方式', m.paid ? `付费${m.trialDays ? ` · 试用 ${m.trialDays} 天` : ''}` : '免费'],
     ['SHA-256', item.sha256 || '-', true]

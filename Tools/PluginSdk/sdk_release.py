@@ -32,7 +32,7 @@ def list_releases(repo):
     pages = json.loads(gh('api', '--paginate', '--slurp', f'repos/{repo}/releases?per_page=100'))
     return [release for page in pages for release in page]
 
-def compatible_host_release(repo, minimum_host, attempts=30, delay=10):
+def compatible_host_release(repo, minimum_host, attempts=240, delay=10):
     endpoint = f'repos/{repo}/releases/tags/v{minimum_host}'
     if attempts < 1 or delay < 0:
         raise ValueError('Invalid host-release retry policy')

@@ -9,7 +9,7 @@
   <link rel="preload" href="../Assets/fonts/montserrat-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="../Assets/fonts/montserrat.css">
   <link rel="stylesheet" href="platform.css?v=1">
-  <script type="module" src="developer.js?v=5"></script>
+  <script type="module" src="developer.js?v=6"></script>
 </head>
 <body>
 <header class="op-header">
@@ -89,7 +89,7 @@
           </svg>
         </span>
         <strong id="file-title">拖入 .mexplug 插件包</strong>
-        <span id="file-hint">支持 API v3 Wasm 插件包 · 最大 128 MB · 建议填写 category / summary / changelog</span>
+        <span id="file-hint">支持 API v3 Wasm（含 A2UI / 扩展点 / 受控 CLI）· 最大 128 MB · 建议填写 category / summary / changelog</span>
         <span class="file-picker" id="file-picker">选择文件</span>
       </label>
       <div id="preview" hidden>
@@ -98,7 +98,7 @@
         <dl id="plugin-meta"></dl>
       </div>
       <div class="publish-footer">
-        <p class="muted" style="margin:0;font-size:12.5px">服务端将自动验证清单、Wasm 魔数与发布者身份。</p>
+        <p class="muted" style="margin:0;font-size:12.5px">本地与服务端将按新版 API v3 规则校验清单、权限/命令白名单、Wasm 魔数与发布者身份。</p>
         <button class="btn btn-primary" id="publish" disabled>上传并发布</button>
       </div>
       <progress id="upload-progress" max="100" value="0" hidden aria-label="上传进度"></progress>

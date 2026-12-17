@@ -1475,6 +1475,8 @@ public partial class SettingsView
 
     private static string ResolvePluginIconSvg(string? icon) => (icon ?? "").Trim().ToLowerInvariant() switch
     {
+        "compare" or "split" => Icons.SplitVertical,
+        "svn" => Icons.SvnTrunk,
         "image" => Icons.Image,
         "document" => Icons.NewFile,
         "pdf" => Icons.FilePdf,
@@ -1498,32 +1500,8 @@ public partial class SettingsView
     private async Task OpenPluginSettingsAsync(string pluginId, PluginFormSchema schema)
     {
         if (_plugins == null || TopLevel.GetTopLevel(this) is not Window owner) return;
-        var initial = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
-        var fields = schema.Sections is { Length: > 0 }
-            ? schema.Sections.SelectMany(s => s.Fields ?? [])
-            : (schema.Fields ?? []);
-        foreach (var field in fields)
-        {
-            if (string.IsNullOrEmpty(field.Id)) continue;
-            var raw = field.Secret
-                ? _plugins.Storage.GetSecret(pluginId, field.Id)
-                : _plugins.Storage.GetKv(pluginId, "settings:" + field.Id);
-            if (raw != null)
-                initial[field.Id] = JsonSerializer.SerializeToElement(raw, PluginJsonContext.Default.String);
-        }
-
-        var dialog = new PluginFormDialog(schema with { InitialValues = initial, SubmitLabel = LocalizationText.Get("保存") });
-        var result = await dialog.ShowDialog<Dictionary<string, JsonElement>?>(owner);
-        if (result == null) return;
-
-        foreach (var field in fields)
-        {
-            if (string.IsNullOrEmpty(field.Id) || !result.TryGetValue(field.Id, out var val)) continue;
-            var str = val.ValueKind == JsonValueKind.String ? val.GetString() ?? "" : val.ToString();
-            if (field.Secret) _plugins.Storage.SetSecret(pluginId, field.Id, str);
-            else _plugins.Storage.SetKv(pluginId, "settings:" + field.Id, str);
-        }
-        if (!_pluginsClosed) PluginStatusText.Text = LocalizationText.Get("已保存插件配置。");
+        var saved = await PluginFormDialog.ShowPluginSettingsAsync(owner, _plugins.Storage, pluginId, schema);
+        if (saved && !_pluginsClosed) PluginStatusText.Text = LocalizationText.Get("已保存插件配置。");
     }
 
     private async Task OpenPluginLogsAsync(string displayName, string pluginId)
@@ -1559,6 +1537,9 @@ public partial class SettingsView
             PluginPermissions.ToolsDocument => LocalizationText.Get("文档转换"),
             PluginPermissions.ToolsMedia => LocalizationText.Get("音视频转换"),
             PluginPermissions.ToolsCanvas => LocalizationText.Get("2D 画布渲染"),
+            PluginPermissions.ProcessExec => LocalizationText.Get("调用本机命令行工具"),
+            PluginPermissions.WorkspacePick => LocalizationText.Get("选择并访问授权文件夹"),
+            PluginPermissions.HostNavigation => LocalizationText.Get("打开目录与终端"),
             _ => p
         }));
     }

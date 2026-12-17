@@ -76,7 +76,11 @@ try
             throw new InvalidDataException($"找不到清单声明的图标文件：{iconRel}");
         ValidateIconFile(iconEntry.Path, iconExt);
     }
-    if (manifest.Commands is not { Length: > 0 and <= 100 } || manifest.Commands.Any(c => c == null ||
+    bool hasEntryContributions = manifest.Contributions is { } contrib &&
+        (contrib.SidebarItems is { Length: > 0 } || contrib.ContextMenus is { Length: > 0 });
+    if (manifest.Commands == null || manifest.Commands.Length > 100 ||
+        (!hasEntryContributions && manifest.Commands.Length == 0) ||
+        manifest.Commands.Any(c => c == null ||
         !Identifier(c.Id) || string.IsNullOrWhiteSpace(c.Title) || c.Match == null || c.Match.Extensions == null || c.Match.FileNames == null ||
         c.Match.MinSelection < 1 || c.Match.MaxSelection < c.Match.MinSelection || c.Match.MaxSelection > 1000 ||
         c.Match.Target is not ("files" or "directories" or "any" or "")) ||
@@ -90,6 +94,17 @@ try
             throw new InvalidDataException("API v3 插件必须声明 runtime=wasm-wasip1 与 architecture=wasm32。");
         if (manifest.Permissions.Any(p => !PluginPermissions.All.Contains(p)))
             throw new InvalidDataException("清单包含未识别的权限声明。");
+        var hasProcessExec = manifest.Permissions.Contains(PluginPermissions.ProcessExec, StringComparer.Ordinal);
+        var allowed = manifest.AllowedCommands ?? [];
+        if (hasProcessExec && allowed.Length == 0)
+            throw new InvalidDataException("声明 process:exec 权限时必须在 allowedCommands 中列出允许调用的命令。");
+        if (allowed.Length > 32 || allowed.Any(cmd => string.IsNullOrWhiteSpace(cmd) || !Regex.IsMatch(cmd, "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")))
+            throw new InvalidDataException("allowedCommands 包含非法命令名或数量超限。");
+        foreach (var cmd in allowed)
+        {
+            if (PluginPermissions.ForbiddenExecutables.Contains(cmd))
+                throw new InvalidDataException($"安全拦截：allowedCommands 不允许声明通用 Shell 或提权解释器（{cmd}）。");
+        }
         if (manifest.Limits is { } limits && (limits.MaxMemoryMb is < 16 or > 512 || limits.MaxDataMb is < 1 or > 2048))
             throw new InvalidDataException("插件资源配额超出允许范围。");
         var entry = files.SingleOrDefault(f => f.Relative == manifest.Entry);

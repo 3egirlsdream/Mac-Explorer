@@ -48,9 +48,6 @@ def build(output):
         for folder in ['SDK', 'PackTool']:
             copy_source(ROOT / 'Plugins' / folder, root / 'src' / folder)
         copy_source(ROOT / 'Plugins/SdkRust', root / 'sdk/rust')
-        copy_source(ROOT / 'Plugins/Examples/WasmSimplePlugin', root / 'examples/WasmSimplePlugin')
-        example_cargo = root / 'examples/WasmSimplePlugin/Cargo.toml'
-        example_cargo.write_text(example_cargo.read_text().replace('path = "../../SdkRust"', 'path = "../../sdk/rust"'))
         tools_dir = root / 'tools'
         tools_dir.mkdir(parents=True, exist_ok=True)
         pack_proj = ROOT / 'Plugins/PackTool/MacExplorer.PluginPack.csproj'
@@ -86,7 +83,8 @@ def build(output):
             'minimumHostVersion': minimum_host,
             'rustTarget': 'wasm32-wasip1',
             'packTool': 'tools/mexplug-pack',
-            'packToolRuntime': 'native-aot-macos-universal' if sys.platform == 'darwin' else 'native-aot'
+            'packToolRuntime': 'native-aot-macos-universal' if sys.platform == 'darwin' else 'native-aot',
+            'examplesRepository': 'https://github.com/3egirlsdream/Mac-Explorer-Plugins'
         }, indent=2) + '\n')
         target = output / f'MacExplorer-PluginSDK-{ver}.zip'
         with zipfile.ZipFile(target, 'w', zipfile.ZIP_DEFLATED) as archive:

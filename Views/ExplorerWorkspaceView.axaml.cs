@@ -181,6 +181,9 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
     }
 
     private SettingsView? _settingsView;
+    private PluginSurfaceView? _pluginSurfaceView;
+    private string? _activePluginRoute;
+    private CancellationTokenSource? _pluginSurfaceLoadCts;
     private SettingsView SettingsViewControl
     {
         get
@@ -254,6 +257,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
                 _tab.FileList.DiskManagementRefreshRequested -= OnRefreshDisks;
                 _tab.FileList.GitWorkspaceRefreshRequested -= OnRefreshGitWorkspace;
                 _tab.FileList.SettingsTargetRequested -= OnSettingsTargetRequested;
+                _tab.FileList.PluginSurfaceLaunchRequested -= OnPluginSurfaceLaunchRequested;
             }
 
             NotifyLoadedPagesTabChanging(oldTab, Tab);
@@ -271,6 +275,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
                 _tab.FileList.DiskManagementRefreshRequested += OnRefreshDisks;
                 _tab.FileList.GitWorkspaceRefreshRequested += OnRefreshGitWorkspace;
                 _tab.FileList.SettingsTargetRequested += OnSettingsTargetRequested;
+                _tab.FileList.PluginSurfaceLaunchRequested += OnPluginSurfaceLaunchRequested;
                 _normalPreviewWidth = _tab.InfoPanelWidth;
                 var expanded = _tab.IsPreviewExpanded;
                 InfoPanelResizeHandle.IsVisible = !expanded;
@@ -305,6 +310,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         (NetworkViewHost.Content as IWorkspaceTabChangeAware)?.OnTabChanging(oldTab, newTab);
         (_diskManagement as IWorkspaceTabChangeAware)?.OnTabChanging(oldTab, newTab);
         (_gitWorkspace as IWorkspaceTabChangeAware)?.OnTabChanging(oldTab, newTab);
+        (_pluginSurfaceView as IWorkspaceTabChangeAware)?.OnTabChanging(oldTab, newTab);
         (_settingsView as IWorkspaceTabChangeAware)?.OnTabChanging(oldTab, newTab);
     }
 
@@ -381,7 +387,9 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
             or nameof(FileListViewModel.IsNetworkPage)
             or nameof(FileListViewModel.IsDiskManagementPage)
             or nameof(FileListViewModel.IsGitWorkspacePage)
+            or nameof(FileListViewModel.IsPluginPage)
             or nameof(FileListViewModel.IsSettingsPage)
+            or nameof(FileListViewModel.CurrentPath)
             or nameof(FileListViewModel.AiViewMode))
         {
             UpdateContentVisibility();
@@ -448,6 +456,13 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
             _gitWorkspace.IsVisible = GitWorkspaceViewHost.IsVisible;
             _gitWorkspace.UpdateActivity();
         }
+        var showPluginPage = fileList?.IsPluginPage == true;
+        PluginPageHost.IsVisible = showPluginPage;
+        if (showPluginPage && fileList != null)
+        {
+            EnsurePluginSurfaceMounted(fileList);
+        }
+        if (_pluginSurfaceView != null) _pluginSurfaceView.IsVisible = showPluginPage;
         var showSettings = fileList?.IsSettingsPage == true;
         SidebarSplitView.IsVisible = !showSettings;
         SettingsViewHost.IsVisible = showSettings;
@@ -473,6 +488,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
             && !fileList.IsNetworkPage
             && !fileList.IsDiskManagementPage
             && !fileList.IsGitWorkspacePage
+            && !fileList.IsPluginPage
             && !showSettings;
 
         StatusSummaryTextBlock.IsVisible = showFileStatus;
@@ -1289,8 +1305,10 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         NetworkViewHost.Content = null;
         DiskManagementViewHost.Content = null;
         GitWorkspaceViewHost.Content = null;
+        PluginPageHost.Content = null;
         SettingsViewHost.Content = null;
         ReleaseBackdropBitmap();
+        DisposePluginSurfaceView();
         _diskManagement?.Dispose();
         _diskManagement = null;
         if (_gitWorkspace != null)
@@ -1310,10 +1328,138 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
             _tab.FileList.DiskManagementRefreshRequested -= OnRefreshDisks;
             _tab.FileList.GitWorkspaceRefreshRequested -= OnRefreshGitWorkspace;
             _tab.FileList.SettingsTargetRequested -= OnSettingsTargetRequested;
+            _tab.FileList.PluginSurfaceLaunchRequested -= OnPluginSurfaceLaunchRequested;
         }
         ToolbarControl.CloseDropdowns();
         BreadcrumbControl.CloseTransientUi();
         FileListControl.DismissContextMenu();
         _tab = null;
+    }
+
+    private void OnPluginSurfaceLaunchRequested()
+    {
+        if (_tab?.FileList is { IsPluginPage: true } fileList)
+            EnsurePluginSurfaceMounted(fileList, forceReload: true);
+    }
+
+    private void EnsurePluginSurfaceMounted(FileListViewModel fileList, bool forceReload = false)
+    {
+        var route = fileList.CurrentPath;
+        var pending = fileList.ConsumePendingPluginSurface();
+        if (!forceReload && pending == null && _pluginSurfaceView != null && string.Equals(_activePluginRoute, route, StringComparison.Ordinal))
+            return;
+
+        if (pending?.ExistingSession != null && pending.ExistingInvocation != null && pending.InitialSchema != null)
+        {
+            MountPluginSurfaceView(fileList, route, pending.ExistingSession, pending.ExistingInvocation, pending.InitialSchema);
+            return;
+        }
+
+        if (!VirtualPath.TryParsePluginPath(route, out var pluginId, out var surfaceId))
+            return;
+
+        // If already mounted for same plugin+surface and only a payload jump arrived, forward as external event!
+        if (pending?.Payload != null && _pluginSurfaceView != null && string.Equals(_activePluginRoute, route, StringComparison.Ordinal))
+        {
+            _ = _pluginSurfaceView.DispatchExternalEventAsync("select_target", pending.Payload);
+            return;
+        }
+
+        _ = LoadPluginSurfaceAsync(fileList, route, pluginId, surfaceId, pending?.Payload);
+    }
+
+    private async Task LoadPluginSurfaceAsync(
+        FileListViewModel fileList,
+        string route,
+        string pluginId,
+        string surfaceId,
+        Dictionary<string, System.Text.Json.JsonElement>? initialPayload)
+    {
+        _pluginSurfaceLoadCts?.Cancel();
+        _pluginSurfaceLoadCts?.Dispose();
+        var cts = _pluginSurfaceLoadCts = new CancellationTokenSource();
+
+        try
+        {
+            var manager = fileList.PluginManagerInstance ?? App.Services?.GetService(typeof(Services.Plugins.PluginManager)) as Services.Plugins.PluginManager;
+            if (manager == null) return;
+            var session = await manager.OpenSurfaceSessionAsync(pluginId, [], cts.Token);
+            var language = LocalizationService.Current?.Culture.Name ?? "zh-CN";
+            var invocation = new PluginSdk.PluginInvocation(Guid.NewGuid().ToString("N"), surfaceId, [], session.WorkDirectory) { Culture = language };
+            var schema = await session.OpenSurfaceAsync(surfaceId, invocation, initialPayload, null, TimeSpan.FromSeconds(30), cts.Token);
+            if (_disposed || cts.IsCancellationRequested)
+            {
+                await session.DisposeAsync();
+                return;
+            }
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (_disposed || cts.IsCancellationRequested || _tab?.FileList != fileList || !string.Equals(fileList.CurrentPath, route, StringComparison.Ordinal))
+                {
+                    _ = session.DisposeAsync();
+                    return;
+                }
+                MountPluginSurfaceView(fileList, route, session, invocation, schema);
+            });
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (_disposed || !string.Equals(fileList.CurrentPath, route, StringComparison.Ordinal)) return;
+                PluginPageHost.Content = new TextBlock
+                {
+                    Text = ex.Message,
+                    Classes = { "settings-description" },
+                    HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center,
+                    VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+                    TextWrapping = Avalonia.Media.TextWrapping.Wrap,
+                    Margin = new Thickness(24)
+                };
+            });
+        }
+    }
+
+    private void MountPluginSurfaceView(
+        FileListViewModel fileList,
+        string route,
+        Services.Plugins.PluginSession session,
+        PluginSdk.PluginInvocation invocation,
+        PluginSdk.PluginSurfaceSchema schema)
+    {
+        DisposePluginSurfaceView();
+        var view = new PluginSurfaceView(session, invocation, schema, ownsSession: true, showEmbeddedHeader: true, CancellationToken.None);
+        view.HeaderChanged += (title, subtitle) => fileList.UpdatePluginPageHeader(title, subtitle, view.CurrentIcon);
+        view.OpenDirectoryRequested += path =>
+        {
+            if (TopLevel.GetTopLevel(this) is MainWindow window) _ = window.OpenNewTabAsync(path);
+            else _ = fileList.NavigateToAsync(path);
+        };
+        view.NavigateSurfaceRequested += (targetPluginId, targetSurfaceId, payload) =>
+            _ = fileList.OpenPluginSurfaceTabAsync(targetPluginId, targetSurfaceId, payload);
+        view.DirectoryChangedRequested += root =>
+        {
+            fileList.PluginContributions?.InvalidateDecorations(root);
+            _ = fileList.PluginContributions?.RefreshSidebarBadgesAsync();
+        };
+        _pluginSurfaceView = view;
+        _activePluginRoute = route;
+        PluginPageHost.Content = view;
+        fileList.UpdatePluginPageHeader(view.CurrentTitle, schema.Subtitle, view.CurrentIcon);
+    }
+
+    private void DisposePluginSurfaceView()
+    {
+        _pluginSurfaceLoadCts?.Cancel();
+        _pluginSurfaceLoadCts?.Dispose();
+        _pluginSurfaceLoadCts = null;
+        if (_pluginSurfaceView != null)
+        {
+            PluginPageHost.Content = null;
+            _pluginSurfaceView.Dispose();
+            _pluginSurfaceView = null;
+        }
+        _activePluginRoute = null;
     }
 }

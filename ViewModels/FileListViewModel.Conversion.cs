@@ -23,7 +23,7 @@ public partial class FileListViewModel
         if (_pluginManager == null || IsTrashActive || IsArchiveView ||
             entries.Any(e => !IsUsableLocalEntry(e) || e.FullPath.StartsWith(TrashPath.TrimEnd('/') + "/", StringComparison.Ordinal))) return [];
         var files = entries.Select(e => new PluginFile(e.FullPath, "local", e.IsDirectory)).ToArray();
-        return _pluginManager.Plugins.Where(p => p.Enabled).Select(plugin =>
+        var staticMenus = _pluginManager.Plugins.Where(p => p.Enabled).Select(plugin =>
         {
             var commands = plugin.Manifest.Commands
                 .Where(command => command.Match.Matches(files)
@@ -53,7 +53,22 @@ public partial class FileListViewModel
                 IconSvg = menuIcon == null ? PluginIcon(plugin.Manifest.Icon) : string.Empty,
                 SubItems = commands
             };
-        }).Where(action => action.SubItems!.Count > 0).ToArray();
+        }).Where(action => action.SubItems!.Count > 0).ToList();
+
+        if (PluginContributions is { } coordinator && Path.IsPathFullyQualified(CurrentPath))
+        {
+            staticMenus.AddRange(coordinator.BuildDynamicContextMenus(
+                "selection",
+                CurrentPath,
+                files,
+                _topLevelWindow,
+                path => NavigateToAsync(path),
+                (pluginId, surfaceId, payload) => OpenPluginSurfaceTabAsync(pluginId, surfaceId, payload),
+                RefreshAsync,
+                _pluginLifetime.Token));
+        }
+
+        return staticMenus;
     }
 
     private static bool IsRedundantSameFormatCommand(string pluginId, string commandId, PluginFile[] files)
@@ -134,7 +149,8 @@ public partial class FileListViewModel
                 var outputSet = new HashSet<string>(outputs, StringComparer.Ordinal);
                 var output = Entries.FirstOrDefault(item => outputSet.Contains(item.FullPath));
                 if (output != null) SelectEntry(output);
-            }, message => StatusText = message, _pluginLifetime.Token);
+            }, message => StatusText = message, _pluginLifetime.Token,
+            OpenSurfaceTab: (session, invocation, schema) => OpenPreparedPluginSurfaceTabAsync(session, invocation, schema));
         return executor.ExecuteAsync(pluginId, command, files, host);
     }
 }

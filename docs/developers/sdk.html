@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>SDK 与示例 · MacExplorer开放平台</title>
-  <meta name="description" content="下载 MacExplorer Wasm 插件 SDK（API v3），浏览并复制官方 WasmSimplePlugin、FileConversionWasm 完整示例代码与打包命令。">
+  <meta name="description" content="下载 MacExplorer Wasm 插件 SDK（API v3 · A2UI），并前往官方示例仓库 Mac-Explorer-Plugins 浏览入门模板、图片对比弹窗、SVN 三栏工作区与 19 款实战插件。">
   <link rel="canonical" href="https://macexplorer.top/developers/sdk.html">
   <link rel="preload" href="../Assets/fonts/montserrat-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="../Assets/fonts/montserrat.css">
   <link rel="stylesheet" href="platform.css?v=1">
-  <script type="module" src="sdk-page.js?v=3"></script>
+  <script type="module" src="sdk-page.js?v=4"></script>
 </head>
 <body>
 <header class="op-header">
@@ -40,10 +40,10 @@
   <section class="op-page-head">
     <div>
       <span class="op-eyebrow">SDK &amp; EXAMPLES</span>
-      <h1>插件 SDK 与官方示例</h1>
-      <p class="op-subtitle">一站式获取 Rust WASI Guest SDK、<code>MacExplorer.PluginPack</code> 打包工具与可直接编译运行的官方示例源码。</p>
+      <h1>插件 SDK 与官方示例仓库</h1>
+      <p class="op-subtitle">一站式获取 Rust WASI Guest SDK（<code>macexplorer_plugin_sdk</code> v3.3 · 含 A2UI 声明式组件、<code>SurfacePatch</code> 与 <code>mock_host</code>）、免 .NET 的 <code>mexplug-pack</code> 打包校验工具，以及独立维护的官方示例仓库。</p>
     </div>
-    <a class="btn" href="https://github.com/3egirlsdream/Mac-Explorer/tree/main/Plugins">GitHub 源码目录 ↗</a>
+    <a class="btn" href="https://github.com/3egirlsdream/Mac-Explorer-Plugins">官方示例仓库 ↗</a>
   </section>
 
   <!-- SDK Download + Package Contents -->
@@ -51,29 +51,72 @@
     <div class="op-card sdk-hero">
       <div class="section-title">
         <h2>下载 MacExplorer Plugin SDK</h2>
-        <span class="badge" id="sdk-version-badge">API v3 · Wasm</span>
+        <span class="badge" id="sdk-version-badge">API v3 · Wasm · A2UI</span>
       </div>
       <p class="muted" style="margin:0;line-height:1.7">
-        包含 Rust WASI Guest SDK（<code>macexplorer_plugin_sdk</code>）、官方最小示例 <code>WasmSimplePlugin</code>、免安装 .NET 的全架构 NativeAOT 打包校验工具 <code>tools/mexplug-pack</code> 以及完整离线接口文档。一次编译，Apple Silicon 与 Intel Mac 全架构通用，免 Apple 签名公证。
+        精简纯工具与协议包：包含 Rust WASI Guest SDK（<code>sdk/rust/</code>，支持 A2UI 积木式界面、受控命令行 <code>process:exec</code>、四大宿主扩展点与离线 <code>mock_host</code> 单测）、免安装 .NET 的全架构 NativeAOT 打包校验工具 <code>tools/mexplug-pack</code> 以及离线协议文档。全部示例插件统一托管在 <a href="https://github.com/3egirlsdream/Mac-Explorer-Plugins" style="color:var(--accent);font-weight:600">Mac-Explorer-Plugins</a>，不再随 SDK 压缩包重复分发。
       </p>
       <p id="sdk-status" role="status" aria-live="polite">正在查询最新 SDK 发布版本…</p>
       <div class="sdk-actions">
         <a id="sdk-download" class="btn btn-primary" hidden>下载 SDK ZIP</a>
         <button id="retry" class="btn" type="button">重新获取</button>
-        <a class="btn" href="docs.html">阅读开发文档</a>
+        <a class="btn" href="https://github.com/3egirlsdream/Mac-Explorer-Plugins">浏览示例仓库 ↗</a>
         <a class="btn btn-ghost" href="https://github.com/3egirlsdream/Mac-Explorer/releases?q=sdk-v">所有 SDK 版本 ↗</a>
       </div>
     </div>
 
     <div class="op-card sdk-tree">
-      <h2>SDK 包内容清单</h2>
+      <h2>SDK 包内容清单（v2.1+）</h2>
       <ul>
-        <li><code>sdk/rust/</code><span>Rust Guest SDK Crate（<code>export_plugin!</code> 与全部 Host API 封装）</span></li>
-        <li><code>examples/WasmSimplePlugin/</code><span>声明式表单、纯动作 SHA-256 与文件夹 ZIP 打包完整示例</span></li>
+        <li><code>sdk/rust/</code><span>Rust Guest SDK Crate（v3.3.0：`export_plugin!`、`host::*`、`ui::*`、`SurfacePatch`、`mock_host`）</span></li>
         <li><code>tools/mexplug-pack</code><span>免 .NET 依赖的全架构 NativeAOT <code>.mexplug</code> 打包与安全校验工具</span></li>
         <li><code>src/SDK/ &amp; src/PackTool/</code><span>宿主契约定义与打包器完整源码</span></li>
-        <li><code>API.md / README.md</code><span>离线完整协议与变更日志</span></li>
+        <li><code>API.md / README.md / CHANGELOG.md</code><span>离线完整协议、校验规则与版本记录</span></li>
+        <li><code>sdk.json</code><span>SDK 版本元信息与官方示例仓库地址</span></li>
       </ul>
+    </div>
+  </section>
+
+  <!-- Official Examples Repository Directory -->
+  <section class="op-card panel-card" style="margin-bottom:20px">
+    <div class="example-meta">
+      <div>
+        <h2 style="margin:0;font-size:17px">官方示例插件独立仓库（GitHub）</h2>
+        <p class="muted" style="margin:4px 0 0;font-size:13px">所有官方样板与社区实战插件统一维护在 <code>github.com/3egirlsdream/Mac-Explorer-Plugins</code>（19 款即用 Wasm 插件 + <code>legacy-csharp/</code> 历史归档），支持一键拉取 SDK、全量单测与打包。</p>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <a class="btn btn-primary btn-sm" href="https://github.com/3egirlsdream/Mac-Explorer-Plugins">前往 Mac-Explorer-Plugins ↗</a>
+        <a class="btn btn-sm" href="https://github.com/3egirlsdream/Mac-Explorer-Plugins/tree/main/plugins/wasm-simple-plugin">入门模板 ↗</a>
+        <a class="btn btn-sm" href="https://github.com/3egirlsdream/Mac-Explorer-Plugins/tree/main/plugins/image-compare">A2UI 图片对比 ↗</a>
+        <a class="btn btn-sm" href="https://github.com/3egirlsdream/Mac-Explorer-Plugins/tree/main/plugins/svn-workspace">SVN 完整工作区 ↗</a>
+      </div>
+    </div>
+    <div class="docs-table-wrap" style="margin-top:12px">
+      <table class="docs-table">
+        <thead><tr><th>推荐示例</th><th>仓库路径</th><th>涵盖的核心 SDK 能力</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><strong>Wasm 入门模板</strong></td>
+            <td><a href="https://github.com/3egirlsdream/Mac-Explorer-Plugins/tree/main/plugins/wasm-simple-plugin" style="color:var(--accent)"><code>plugins/wasm-simple-plugin</code> ↗</a></td>
+            <td>声明式配置表单、文件读写、SHA-256 哈希、文件夹 ZIP 打包、剪贴板与结果摘要</td>
+          </tr>
+          <tr>
+            <td><strong>图片重叠与拉帘对比</strong></td>
+            <td><a href="https://github.com/3egirlsdream/Mac-Explorer-Plugins/tree/main/plugins/image-compare" style="color:var(--accent)"><code>plugins/image-compare</code> ↗</a></td>
+            <td>A2UI 独立弹窗（<code>dialog</code>）、零延迟 <code>compare_slider</code> / <code>zoom_viewport</code>、<code>SurfacePatch</code> 增量更新、Skia 导出对比图</td>
+          </tr>
+          <tr>
+            <td><strong>SVN 版本控制工作区</strong></td>
+            <td><a href="https://github.com/3egirlsdream/Mac-Explorer-Plugins/tree/main/plugins/svn-workspace" style="color:var(--accent)"><code>plugins/svn-workspace</code> ↗</a></td>
+            <td>侧栏「插件」分组与角标、文件列表状态徽标、动态右键菜单、A2UI 新页签三栏工作区、<code>diff_viewer</code>、<code>process:exec</code> 受控命令行</td>
+          </tr>
+          <tr>
+            <td><strong>16 款实战工具插件</strong></td>
+            <td><a href="https://github.com/3egirlsdream/Mac-Explorer-Plugins/tree/main/plugins" style="color:var(--accent)"><code>plugins/*</code> ↗</a></td>
+            <td>隐私脱敏、AES 加密保险箱、截图美化、PDF 水印、音视频转字幕、双栏素材面板等完整工程</td>
+          </tr>
+        </tbody>
+      </table>
     </div>
   </section>
 
@@ -81,27 +124,157 @@
   <section class="op-card panel-card">
     <div class="example-meta">
       <div>
-        <h2 style="margin:0;font-size:17px">官方示例源码浏览器</h2>
-        <p class="muted" style="margin:4px 0 0;font-size:13px">同步自仓库 <code>Plugins/Examples/WasmSimplePlugin</code>，可直接复制或下载 SDK 后运行。</p>
+        <h2 style="margin:0;font-size:17px">核心代码速览（源自 Mac-Explorer-Plugins）</h2>
+        <p class="muted" style="margin:4px 0 0;font-size:13px">快速预览入门插件、A2UI 增量更新、SVN 扩展点清单与一键克隆构建命令；完整源码请前往 GitHub 仓库查看。</p>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <a class="btn btn-sm" href="https://github.com/3egirlsdream/Mac-Explorer/tree/main/Plugins/Examples/WasmSimplePlugin">查看 WasmSimplePlugin ↗</a>
-        <a class="btn btn-sm" href="https://github.com/3egirlsdream/Mac-Explorer/tree/main/Plugins/FileConversionWasm">查看官方内置转换插件 ↗</a>
+        <a class="btn btn-sm" href="https://github.com/3egirlsdream/Mac-Explorer-Plugins">打开完整仓库 ↗</a>
+        <a class="btn btn-sm" href="docs.html">阅读完整开发文档</a>
       </div>
     </div>
 
     <div class="code-tabs" role="tablist" aria-label="示例文件切换">
-      <button type="button" class="code-tab active" role="tab" aria-selected="true" data-example="lib">src/lib.rs（核心逻辑）</button>
-      <button type="button" class="code-tab" role="tab" aria-selected="false" data-example="manifest">plugin.json（标准清单）</button>
-      <button type="button" class="code-tab" role="tab" aria-selected="false" data-example="cargo">Cargo.toml（依赖配置）</button>
-      <button type="button" class="code-tab" role="tab" aria-selected="false" data-example="build">构建、打包与发布命令</button>
+      <button type="button" class="code-tab active" role="tab" aria-selected="true" data-example="build">克隆、测试与打包（推荐）</button>
+      <button type="button" class="code-tab" role="tab" aria-selected="false" data-example="a2ui">A2UI 界面与 SurfacePatch</button>
+      <button type="button" class="code-tab" role="tab" aria-selected="false" data-example="svn">扩展点与受控 CLI 清单</button>
+      <button type="button" class="code-tab" role="tab" aria-selected="false" data-example="lib">入门插件 src/lib.rs</button>
     </div>
 
-    <div class="docs-pre" data-panel="lib">
+    <div class="docs-pre" data-panel="build">
       <button class="docs-copy" type="button" data-copy>复制</button>
-      <pre><code>use macexplorer_plugin_sdk::*;
+      <pre><code># 1. 添加 WASI Preview 1 编译目标（首次需要）
+rustup target add wasm32-wasip1
+
+# 2. 克隆官方示例与插件合集仓库（19 款即用 API v3 插件）
+git clone https://github.com/3egirlsdream/Mac-Explorer-Plugins.git
+cd Mac-Explorer-Plugins
+
+# 3. 下载最新官方 SDK（含 macexplorer_plugin_sdk v3.3 与免 .NET 的 mexplug-pack）
+./scripts/setup-sdk.sh
+# 若已从本页手动下载 ZIP，也可直接指定本地包：
+# ./scripts/setup-sdk.sh --local ~/Downloads/MacExplorer-PluginSDK-2.1.0.zip
+
+# 4. 运行全部 Rust 单元测试（含 mock_host 离线全链路测试）
+cargo test --workspace
+
+# 5. 编译并打包指定示例（产物位于 artifacts/&lt;slug&gt;/&lt;slug&gt;-&lt;version&gt;.mexplug）
+./scripts/build-plugin.sh wasm-simple-plugin image-compare svn-workspace
+
+# 6. 本地实测：Mac Explorer「设置 → 插件 → 导入插件 (.mexplug)…」
+# 7. 上架发布：访问 https://macexplorer.top/developers/console.html 上传并自动上架</code></pre>
+    </div>
+
+    <div class="docs-pre" data-panel="a2ui" hidden>
+      <button class="docs-copy" type="button" data-copy>复制</button>
+      <pre><code>// 完整源码：https://github.com/3egirlsdream/Mac-Explorer-Plugins/tree/main/plugins/image-compare
+use macexplorer_plugin_sdk::*;
+use serde_json::{json, Map};
+
+export_plugin!(handle);
+
+fn handle(action: &amp;str, req_bytes: &amp;[u8]) -&gt; Result&lt;Vec&lt;u8&gt;, String&gt; {
+    match action {
+        "prepare" =&gt; {
+            let inv: PluginInvocation = serde_json::from_slice(req_bytes).map_err(|e| e.to_string())?;
+            let surface = build_compare_surface(&amp;inv)?;
+            serde_json::to_vec(&amp;PluginPreparation::with_surface(surface)).map_err(|e| e.to_string())
+        }
+        "surface_event" =&gt; {
+            let req: PluginSurfaceEventRequest = serde_json::from_slice(req_bytes).map_err(|e| e.to_string())?;
+            let update = match req.action_id.as_str() {
+                // 使用 SurfacePatch 增量更新 DataModel，零重建、零闪烁
+                "swap" =&gt; SurfacePatch::new()
+                    .set("pathA", req.data_str("pathB").unwrap_or(""))
+                    .set("pathB", req.data_str("pathA").unwrap_or(""))
+                    .toast("已交换对比图片 A / B")
+                    .build(),
+                _ =&gt; SurfacePatch::new().build(),
+            };
+            serde_json::to_vec(&amp;update).map_err(|e| e.to_string())
+        }
+        _ =&gt; Err(format!("Unsupported action: {action}")),
+    }
+}
+
+fn build_compare_surface(inv: &amp;PluginInvocation) -&gt; Result&lt;PluginSurfaceSchema, String&gt; {
+    let mut data = Map::new();
+    data.insert("mode".into(), json!("curtain"));
+    data.insert("split".into(), json!(50.0));
+    data.insert("pathA".into(), json!(inv.files[0].effective_path()));
+    data.insert("pathB".into(), json!(inv.files[1].effective_path()));
+
+    // 强类型 ui::* 积木构造器，滑块与拉帘直接在宿主 UI 线程 120Hz 实时刷新
+    let root = ui::column(vec![
+        ui::compare_slider("split").percent(true).build(),
+    ]).build();
+
+    Ok(PluginSurfaceSchema {
+        surface_id: "image-compare".into(),
+        title: "图片重叠对比".into(),
+        presentation: "dialog".into(), // "dialog" 独立弹窗 | "tab" 主窗口新页签
+        data_model: Some(data),
+        root: Some(root),
+        ..Default::default()
+    })
+}</code></pre>
+    </div>
+
+    <div class="docs-pre" data-panel="svn" hidden>
+      <button class="docs-copy" type="button" data-copy>复制</button>
+      <pre><code>// 完整源码：https://github.com/3egirlsdream/Mac-Explorer-Plugins/tree/main/plugins/svn-workspace
+{
+  "id": "com.macexplorer.svn-workspace",
+  "name": "SVN 版本控制",
+  "version": "1.0.0",
+  "apiVersion": 3,
+  "runtime": "wasm-wasip1",
+  "entry": "svn_workspace_plugin.wasm",
+  "architecture": "wasm32",
+  "icon": "svn",
+  "iconFile": "icon.png",
+  "category": "dev",
+  "repository": "https://github.com/3egirlsdream/Mac-Explorer-Plugins",
+  "permissions": [
+    "files:read", "storage", "clipboard",
+    "process:exec", "workspace:pick", "host:navigation"
+  ],
+  "allowedCommands": ["svn"],
+  "contributions": {
+    "sidebarItems": [
+      {
+        "id": "svn-workspace",
+        "title": "SVN 工作区",
+        "icon": "svn",
+        "surfaceId": "workspace",
+        "badgeAction": "sidebar_badge",
+        "defaultVisible": true
+      }
+    ],
+    "fileDecorations": {
+      "markerDirectories": [".svn"],
+      "action": "decorate_directory",
+      "ttlSeconds": 5
+    },
+    "contextMenus": [
+      {
+        "id": "svn-menu",
+        "title": "SVN",
+        "icon": "svn",
+        "scope": "both",
+        "requiresMarkers": [".svn"],
+        "dynamicAction": "load_menu"
+      }
+    ]
+  },
+  "commands": []
+}</code></pre>
+    </div>
+
+    <div class="docs-pre" data-panel="lib" hidden>
+      <button class="docs-copy" type="button" data-copy>复制</button>
+      <pre><code>// 完整源码：https://github.com/3egirlsdream/Mac-Explorer-Plugins/tree/main/plugins/wasm-simple-plugin
+use macexplorer_plugin_sdk::*;
 use serde_json::json;
-use std::fs;
 
 export_plugin!(handle);
 
@@ -119,21 +292,21 @@ fn prepare(inv: &amp;PluginInvocation) -&gt; Result&lt;PluginPreparation, String
     if inv.command_id == "copy-text" {
         return Ok(PluginPreparation {
             form: Some(PluginFormSchema {
-                title: "生成文本副本".to_string(),
-                submit_label: Some("生成".to_string()),
+                title: "生成文本副本".into(),
+                submit_label: Some("生成".into()),
                 fields: vec![
                     PluginFormField {
-                        id: "suffix".to_string(),
-                        field_type: "text".to_string(),
-                        label: "文件名后缀".to_string(),
+                        id: "suffix".into(),
+                        field_type: "text".into(),
+                        label: "文件名后缀".into(),
                         default: Some(json!("_copy")),
                         required: true,
                         ..Default::default()
                     },
                     PluginFormField {
-                        id: "uppercase".to_string(),
-                        field_type: "toggle".to_string(),
-                        label: "将英文字母转为大写".to_string(),
+                        id: "uppercase".into(),
+                        field_type: "toggle".into(),
+                        label: "将英文字母转为大写".into(),
                         default: Some(json!(false)),
                         ..Default::default()
                     },
@@ -147,119 +320,22 @@ fn prepare(inv: &amp;PluginInvocation) -&gt; Result&lt;PluginPreparation, String
 }
 
 fn execute(inv: &amp;PluginInvocation) -&gt; Result&lt;PluginResult, String&gt; {
-    match inv.command_id.as_str() {
-        "copy-text" =&gt; execute_copy(inv),
-        "sha256" =&gt; execute_sha256(inv),
-        "pack-folder" =&gt; execute_pack_folder(inv),
-        other =&gt; Err(format!("未知命令：{other}")),
-    }
-}
-
-fn execute_sha256(inv: &amp;PluginInvocation) -&gt; Result&lt;PluginResult, String&gt; {
     let mut items = Vec::new();
     for file in &amp;inv.files {
-        let name = file.file_name.clone().unwrap_or_else(|| file.path.clone());
-        let hex = host::hash_file("sha256", &amp;file.path)?;
-        items.push(PluginResultItem { label: name, value: hex, copyable: true });
+        let hex = host::hash_file("sha256", file.effective_path())?;
+        items.push(PluginResultItem {
+            label: file.display_name().to_string(),
+            value: hex,
+            copyable: true,
+        });
     }
     Ok(PluginResult {
         clipboard_text: items.first().map(|i| i.value.clone()),
         notification: Some(format!("已计算 {} 个文件的 SHA-256 并复制到剪贴板", items.len())),
-        result_view: Some(PluginResultViewSchema {
-            title: "SHA-256 校验结果".to_string(),
-            items,
-            ..Default::default()
-        }),
+        result_view: Some(PluginResultViewSchema { title: "SHA-256 校验结果".into(), items, ..Default::default() }),
         ..Default::default()
     })
 }</code></pre>
-    </div>
-
-    <div class="docs-pre" data-panel="manifest" hidden>
-      <button class="docs-copy" type="button" data-copy>复制</button>
-      <pre><code>{
-  "id": "com.example.wasm-text-tools",
-  "name": "Wasm 工具示例",
-  "version": "2.0.0",
-  "apiVersion": 3,
-  "runtime": "wasm-wasip1",
-  "entry": "wasm_simple_plugin.wasm",
-  "architecture": "wasm32",
-  "icon": "document",
-  "iconFile": "icon.png",
-  "category": "dev",
-  "summary": "官方 Wasm API v3 示例：表单文本副本、SHA-256 摘要与文件夹打包",
-  "tags": ["示例", "Wasm", "SHA-256", "ZIP"],
-  "description": "演示声明式表单、文件副本生成、纯动作 SHA-256 摘要与文件夹打包。",
-  "developer": "MacExplorer社区",
-  "homepage": "https://macexplorer.top/developers/sdk.html",
-  "repository": "https://github.com/3egirlsdream/Mac-Explorer",
-  "changelog": "升级至 API v3 Wasm，补充完整开放平台清单元数据示例。",
-  "permissions": ["files:read", "files:write-output", "tools:hash", "tools:zip", "clipboard"],
-  "limits": { "maxMemoryMb": 64, "maxDataMb": 16 },
-  "commands": [
-    {
-      "id": "copy-text",
-      "title": "生成文本副本…",
-      "icon": "document",
-      "match": { "target": "files", "extensions": [".txt", ".md"], "minSelection": 1, "maxSelection": 20 }
-    },
-    {
-      "id": "sha256",
-      "title": "计算 SHA-256 校验值",
-      "icon": "code",
-      "match": { "target": "files", "anyFile": true, "minSelection": 1, "maxSelection": 10 }
-    },
-    {
-      "id": "pack-folder",
-      "title": "打包为 ZIP",
-      "icon": "compress",
-      "match": { "target": "directories", "minSelection": 1, "maxSelection": 5 }
-    }
-  ]
-}</code></pre>
-    </div>
-
-    <div class="docs-pre" data-panel="cargo" hidden>
-      <button class="docs-copy" type="button" data-copy>复制</button>
-      <pre><code>[package]
-name = "wasm_simple_plugin"
-version = "2.0.0"
-edition = "2021"
-
-[lib]
-crate-type = ["cdylib"]
-
-[dependencies]
-macexplorer_plugin_sdk = { path = "../../sdk/rust" }
-serde_json = "1"
-
-[profile.release]
-opt-level = "z"
-lto = true
-strip = true</code></pre>
-    </div>
-
-    <div class="docs-pre" data-panel="build" hidden>
-      <button class="docs-copy" type="button" data-copy>复制</button>
-      <pre><code># 1. 添加 WASI Preview 1 目标（首次需要）
-rustup target add wasm32-wasip1
-
-# 2. 编译发布版 .wasm 模块
-cargo build --manifest-path examples/WasmSimplePlugin/Cargo.toml --target wasm32-wasip1 --release
-
-# 3. 整理输出目录并打包为 .mexplug
-mkdir -p out/WasmSimplePlugin
-cp examples/WasmSimplePlugin/target/wasm32-wasip1/release/wasm_simple_plugin.wasm out/WasmSimplePlugin/
-cp examples/WasmSimplePlugin/plugin.json out/WasmSimplePlugin/
-# 可选：放入自定义图标（PNG / WebP / JPEG，必须小于 50 KB）并在 plugin.json 声明 "iconFile": "icon.png"
-./tools/mexplug-pack out/WasmSimplePlugin WasmSimplePlugin.mexplug
-
-# 若浏览器下载后首次运行被 macOS 拦截，可先执行：
-# xattr -dr com.apple.quarantine tools/mexplug-pack
-
-# 4. 本地测试：在 Mac Explorer 中打开「设置 → 插件 → 导入 (.mexplug)…」
-# 5. 上架发布：访问 https://macexplorer.top/developers/console.html 上传并自动上架</code></pre>
     </div>
   </section>
 </main>
@@ -272,6 +348,7 @@ cp examples/WasmSimplePlugin/plugin.json out/WasmSimplePlugin/
       <a href="console.html">开发者中心</a>
       <a href="docs.html">开发文档</a>
       <a href="sdk.html">SDK 与示例</a>
+      <a href="https://github.com/3egirlsdream/Mac-Explorer-Plugins">官方示例仓库 ↗</a>
       <a href="../">Mac Explorer 官网</a>
     </div>
   </div>

@@ -41,10 +41,16 @@ internal static class PluginPackage
                 throw new InvalidDataException("API v3 插件入口必须为 .wasm 文件。");
             if (manifest.Permissions != null && manifest.Permissions.Any(p => !PluginPermissions.All.Contains(p)))
                 throw new InvalidDataException("插件清单包含未识别的权限声明。");
+            ValidateAllowedCommands(manifest);
+            ValidateContributions(manifest);
             if (manifest.Limits is { } limits && (limits.MaxMemoryMb is < 16 or > 512 || limits.MaxDataMb is < 1 or > 2048))
                 throw new InvalidDataException("插件资源配额超出允许范围。");
         }
-        if (manifest.Commands is not { Length: > 0 and <= 100 } || manifest.Commands.Any(c => c == null) ||
+        bool hasEntryContributions = manifest.Contributions is { } contrib &&
+            (contrib.SidebarItems is { Length: > 0 } || contrib.ContextMenus is { Length: > 0 });
+        if (manifest.Commands == null || manifest.Commands.Length > 100 ||
+            (!hasEntryContributions && manifest.Commands.Length == 0) ||
+            manifest.Commands.Any(c => c == null) ||
             manifest.Commands.Select(c => c.Id).Distinct(StringComparer.Ordinal).Count() != manifest.Commands.Length)
             throw new InvalidDataException("插件命令为空或存在重复标识。");
         foreach (var command in manifest.Commands)
@@ -56,6 +62,79 @@ internal static class PluginPackage
                 throw new InvalidDataException("插件命令声明无效。");
         }
         return manifest;
+    }
+
+    private static readonly Regex CommandNameRegex = new("^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$", RegexOptions.CultureInvariant);
+
+    private static void ValidateAllowedCommands(PluginManifest manifest)
+    {
+        var hasProcessExec = manifest.Permissions?.Contains(PluginPermissions.ProcessExec, StringComparer.Ordinal) == true;
+        var allowed = manifest.AllowedCommands ?? [];
+        if (hasProcessExec && allowed.Length == 0)
+            throw new InvalidDataException("声明 process:exec 权限时必须在 allowedCommands 中明确列出允许调用的命令行工具。");
+        if (allowed.Length > 32)
+            throw new InvalidDataException("allowedCommands 最多声明 32 项。");
+        foreach (var cmd in allowed)
+        {
+            if (string.IsNullOrWhiteSpace(cmd) || !CommandNameRegex.IsMatch(cmd))
+                throw new InvalidDataException($"allowedCommands 包含非法命令名：{cmd}");
+            if (PluginPermissions.ForbiddenExecutables.Contains(cmd))
+                throw new InvalidDataException($"安全拦截：禁止在 allowedCommands 中声明通用 Shell 或提权解释器（{cmd}）。");
+        }
+    }
+
+    private static void ValidateContributions(PluginManifest manifest)
+    {
+        var c = manifest.Contributions;
+        if (c == null) return;
+        if (c.SidebarItems is { Length: > 8 })
+            throw new InvalidDataException("插件最多声明 8 个侧栏入口。");
+        if (c.SidebarItems != null)
+        {
+            var ids = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var item in c.SidebarItems)
+            {
+                if (item == null || !Identifier.IsMatch(item.Id) || !ids.Add(item.Id) ||
+                    string.IsNullOrWhiteSpace(item.Title) || item.Title.Length > 40 ||
+                    string.IsNullOrWhiteSpace(item.SurfaceId) || !Identifier.IsMatch(item.SurfaceId))
+                    throw new InvalidDataException("侧栏入口声明无效。");
+            }
+        }
+        if (c.FileDecorations is { } dec)
+        {
+            if (dec.TtlSeconds is < 1 or > 60)
+                throw new InvalidDataException("文件装饰缓存时间必须在 1–60 秒之间。");
+            ValidateMarkers(dec.MarkerDirectories);
+            ValidateMarkers(dec.MarkerFiles);
+            if ((dec.MarkerDirectories?.Length ?? 0) == 0 && (dec.MarkerFiles?.Length ?? 0) == 0)
+                throw new InvalidDataException("文件装饰声明必须至少指定一个 markerDirectories 或 markerFiles。");
+        }
+        if (c.ContextMenus is { Length: > 12 })
+            throw new InvalidDataException("插件最多声明 12 个动态右键菜单。");
+        if (c.ContextMenus != null)
+        {
+            var ids = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var menu in c.ContextMenus)
+            {
+                if (menu == null || !Identifier.IsMatch(menu.Id) || !ids.Add(menu.Id) ||
+                    string.IsNullOrWhiteSpace(menu.Title) || menu.Title.Length > 40 ||
+                    menu.Scope is not ("selection" or "background" or "both"))
+                    throw new InvalidDataException("动态右键菜单声明无效。");
+                ValidateMarkers(menu.RequiresMarkers);
+            }
+        }
+    }
+
+    private static void ValidateMarkers(string[]? markers)
+    {
+        if (markers == null) return;
+        if (markers.Length > 16) throw new InvalidDataException("标记文件/目录数量不能超过 16 项。");
+        foreach (var marker in markers)
+        {
+            if (string.IsNullOrWhiteSpace(marker) || marker.Length > 64 ||
+                marker.Contains('/') || marker.Contains('\\') || marker is "." or "..")
+                throw new InvalidDataException($"非法的目录/文件探测标记：{marker}");
+        }
     }
 
     private const int MaxIconBytes = 512 * 1024;
