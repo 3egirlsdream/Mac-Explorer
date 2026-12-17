@@ -190,8 +190,8 @@ public sealed class AppCapabilityRegistry(
         string id, string[] paths, FileListViewModel pane)
     {
         var (pluginId, command) = ResolvePluginCommand(id);
-        var selected = paths.Select(path => new PluginFile(path)).ToArray();
-        if (!command.Match.Matches(selected) || paths.Any(path => !File.Exists(path)))
+        var selected = paths.Select(path => new PluginFile(path, IsDirectory: Directory.Exists(path))).ToArray();
+        if (!command.Match.Matches(selected) || paths.Any(path => !File.Exists(path) && !Directory.Exists(path)))
             throw new InvalidOperationException("插件命令与所选本地文件不再匹配。");
         var execution = await pane.ExecutePluginCommandAsync(pluginId, command, selected);
         return new(execution.Success, execution.Message,

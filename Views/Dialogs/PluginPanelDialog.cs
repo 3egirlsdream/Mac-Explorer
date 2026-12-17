@@ -59,10 +59,7 @@ public sealed class PluginPanelDialog : DialogWindow
         ShowTitleBarDivider = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
-        Styles.Add(new StyleInclude(new Uri("avares://MacExplorer/"))
-        {
-            Source = new Uri("avares://MacExplorer/Views/Dialogs/SettingsStyles.axaml")
-        });
+        Styles.Add(new DialogSettingsStyles());
 
         // Place title, subtitle and header action buttons right inside the native macOS TitleBar row.
         var titleBarGrid = new Grid

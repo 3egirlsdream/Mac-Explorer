@@ -36,10 +36,7 @@ public sealed class PluginFormDialog : DialogWindow
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
-        Styles.Add(new StyleInclude(new Uri("avares://MacExplorer/"))
-        {
-            Source = new Uri("avares://MacExplorer/Views/Dialogs/SettingsStyles.axaml")
-        });
+        Styles.Add(new DialogSettingsStyles());
 
         var sectionsHost = new StackPanel { Spacing = 10 };
 
