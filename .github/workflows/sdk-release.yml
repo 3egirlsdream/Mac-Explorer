@@ -21,6 +21,8 @@ concurrency:
   cancel-in-progress: false
 jobs:
   sdk:
+    outputs:
+      mode: ${{ steps.version.outputs.mode }}
     runs-on: macos-15
     timeout-minutes: 25
     env:
@@ -48,3 +50,31 @@ jobs:
       - name: Publish verified SDK release
         if: steps.version.outputs.mode == 'publish'
         run: python3 Tools/PluginSdk/sdk_release.py publish --archive 'artifacts/sdk/MacExplorer-PluginSDK-${{ steps.version.outputs.version }}.zip'
+  deploy-website:
+    name: Deploy SDK download
+    needs: sdk
+    if: needs.sdk.outputs.mode == 'publish'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Refresh latest SDK manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 Tools/PluginSdk/sdk_release.py manifest --output docs/developers/sdk-latest.json
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+      - name: Upload static site
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+      - name: Deploy Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

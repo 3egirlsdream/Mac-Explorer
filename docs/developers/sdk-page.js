@@ -1,4 +1,4 @@
-import { loadLatestSdk } from './sdk-download.mjs';
+import { loadLatestSdk } from './sdk-download.mjs?v=3';
 
 const status = document.getElementById('sdk-status');
 const retry = document.getElementById('retry');

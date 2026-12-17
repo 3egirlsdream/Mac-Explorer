@@ -10,6 +10,16 @@ import sdk_release
 def release(version, draft=False, prerelease=False):
     return {'tag_name': version, 'draft': draft, 'prerelease': prerelease}
 
+def published_release(version, asset=True):
+    name = f'MacExplorer-PluginSDK-{version}.zip'
+    assets = [{
+        'name': name,
+        'size': 100,
+        'state': 'uploaded',
+        'browser_download_url': f'https://github.com/3egirlsdream/Mac-Explorer/releases/download/sdk-v{version}/{name}'
+    }] if asset else []
+    return {**release(f'sdk-v{version}'), 'assets': assets}
+
 class ReleaseTests(unittest.TestCase):
     def test_first_and_upgrade(self):
         self.assertEqual('publish', sdk_release.decide('1.0.0', [release('v1.0.44')]))
@@ -24,6 +34,25 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaises(ValueError): sdk_release.decide('1.0.0-preview', [])
     def test_draft_retry_and_prerelease_do_not_block(self):
         self.assertEqual('publish', sdk_release.decide('1.0.0', [release('sdk-v1.0.0', draft=True), release('sdk-v2.0.0', prerelease=True)]))
+
+    def test_site_manifest_selects_latest_published_sdk(self):
+        manifest = sdk_release.site_manifest([
+            published_release('1.10.0'), published_release('2.0.3'),
+            {**published_release('9.0.0'), 'prerelease': True}, release('sdk-v10.0.0', draft=True)
+        ])
+        self.assertEqual({'version': '2.0.3', 'name': 'MacExplorer-PluginSDK-2.0.3.zip',
+                          'url': 'https://github.com/3egirlsdream/Mac-Explorer/releases/download/sdk-v2.0.3/MacExplorer-PluginSDK-2.0.3.zip'}, manifest)
+
+    def test_site_manifest_never_downgrades_to_an_older_asset(self):
+        with self.assertRaisesRegex(ValueError, 'asset'):
+            sdk_release.site_manifest([published_release('2.0.2'), published_release('2.0.3', asset=False)])
+
+    def test_write_site_manifest(self):
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / 'developers/sdk-latest.json'
+            manifest = sdk_release.site_manifest([published_release('2.0.3')])
+            sdk_release.write_site_manifest(output, manifest)
+            self.assertEqual(manifest, json.loads(output.read_text()))
 
     def test_compatible_host_release_waits_for_transient_missing_release(self):
         missing = subprocess.CalledProcessError(1, ['gh', 'api'])

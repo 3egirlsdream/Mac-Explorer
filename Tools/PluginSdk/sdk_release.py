@@ -55,6 +55,29 @@ def compatible_host_release(repo, minimum_host, attempts=30, delay=10):
         raise last_error
     raise ValueError(f'Compatible host release v{minimum_host} is not ready')
 
+def site_manifest(releases):
+    candidates = []
+    for release in releases:
+        version = parsed(release.get('tag_name', ''))
+        if not release.get('draft') and not release.get('prerelease') and version:
+            candidates.append((version, release))
+    if not candidates:
+        raise ValueError('No published SDK release')
+    version = '.'.join(map(str, max(candidates, key=lambda item: item[0])[0]))
+    name = f'MacExplorer-PluginSDK-{version}.zip'
+    expected = f'https://github.com/3egirlsdream/Mac-Explorer/releases/download/sdk-v{version}/{name}'
+    release = next(item for key, item in candidates if key == tuple(map(int, version.split('.'))))
+    asset = next((asset for asset in release.get('assets', []) if asset.get('name') == name), None)
+    if (asset is None or asset.get('state') != 'uploaded' or asset.get('size', 0) <= 0 or
+            asset.get('browser_download_url') != expected):
+        raise ValueError('Latest SDK release asset is unavailable')
+    return {'version': version, 'name': name, 'url': expected}
+
+def write_site_manifest(output, manifest):
+    output = Path(output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + '\n')
+
 def publish(repo, current, archive, commit, releases):
     tag = f'sdk-v{current}'
     if decide(current, releases) != 'publish': return
@@ -87,8 +110,11 @@ def publish(repo, current, archive, commit, releases):
         gh('release', 'edit', tag, '--repo', repo, '--notes-file', notes, '--draft=false', '--latest=false')
 
 if __name__ == '__main__':
-    parser = argparse.ArgumentParser(); parser.add_argument('action', choices=['check', 'publish']); parser.add_argument('--archive')
+    parser = argparse.ArgumentParser(); parser.add_argument('action', choices=['check', 'publish', 'manifest']); parser.add_argument('--archive'); parser.add_argument('--output', default='docs/developers/sdk-latest.json')
     args = parser.parse_args(); repo = os.environ['GITHUB_REPOSITORY']; current = version(); releases = list_releases(repo)
+    if args.action == 'manifest':
+        write_site_manifest(args.output, site_manifest(releases))
+        raise SystemExit(0)
     mode = decide(current, releases)
     print(f'SDK {current}: {mode}')
     if output := os.environ.get('GITHUB_OUTPUT'):
