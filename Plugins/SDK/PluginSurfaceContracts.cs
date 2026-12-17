@@ -80,6 +80,12 @@ public sealed record PluginSurfaceSchema
     public string? FooterToneKey { get; init; }
     /// <summary>Initial reactive data model for host-side bindings.</summary>
     public Dictionary<string, JsonElement>? DataModel { get; init; }
+    /// <summary>
+    /// Top-level DataModel keys sent back on surface events. Configure this whenever the surface keeps
+    /// lists or other large values. Omitting it sends every key, and a request over 1 MiB is rejected;
+    /// the DataModel itself is limited to 1,024 entries, 2 MiB per value and 8 MiB total.
+    /// </summary>
+    public string[]? SendDataKeys { get; init; }
     /// <summary>Root composable UI node tree.</summary>
     public PluginUiNode? Root { get; init; }
 }

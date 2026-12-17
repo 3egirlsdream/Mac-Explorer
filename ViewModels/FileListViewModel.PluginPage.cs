@@ -43,7 +43,7 @@ public partial class FileListViewModel
         coordinator.SidebarItemsChanged += OnPluginSidebarItemsChanged;
         coordinator.DecorationsInvalidated += OnPluginDecorationsInvalidated;
         SyncPluginSidebarItems();
-        _ = WarmPluginSidebarBadgesAsync();
+        coordinator.ScheduleSidebarBadgesRefresh();
     }
 
     private void UnsubscribePluginContributions()
@@ -126,18 +126,6 @@ public partial class FileListViewModel
         return result;
     }
 
-    private async Task WarmPluginSidebarBadgesAsync()
-    {
-        try
-        {
-            await Task.Delay(TimeSpan.FromSeconds(3), _startupSidebarCts.Token);
-            if (_disposed || PluginContributions == null) return;
-            await PluginContributions.RefreshSidebarBadgesAsync(_startupSidebarCts.Token);
-        }
-        catch (OperationCanceledException) { }
-        catch { }
-    }
-
     private void OnPluginDecorationsInvalidated(string? rootPath)
     {
         Dispatcher.UIThread.Post(async () =>
@@ -163,7 +151,7 @@ public partial class FileListViewModel
         if (_topLevelWindow is Views.MainWindow mainWindow && !string.Equals(CurrentPath, route, StringComparison.Ordinal))
             return mainWindow.OpenPluginSurfaceTabAsync(pluginId, surfaceId, launch);
 
-        _pendingPluginSurface = launch;
+        ReplacePendingPluginSurface(launch);
         if (string.Equals(CurrentPath, route, StringComparison.Ordinal))
         {
             PluginSurfaceLaunchRequested?.Invoke();
@@ -189,7 +177,7 @@ public partial class FileListViewModel
 
     internal void ApplyPendingPluginSurfaceLaunch(PendingPluginSurfaceLaunch launch)
     {
-        _pendingPluginSurface = launch;
+        ReplacePendingPluginSurface(launch);
         if (launch.InitialSchema is { } schema)
         {
             _activePluginPageTitle = string.IsNullOrWhiteSpace(schema.Title)
@@ -199,6 +187,19 @@ public partial class FileListViewModel
         }
         PluginSurfaceLaunchRequested?.Invoke();
     }
+
+    private void ReplacePendingPluginSurface(PendingPluginSurfaceLaunch? launch)
+    {
+        var previous = _pendingPluginSurface;
+        _pendingPluginSurface = launch;
+        if (previous?.ExistingSession is { } oldSession &&
+            !ReferenceEquals(oldSession, launch?.ExistingSession))
+        {
+            _ = oldSession.DisposeAsync();
+        }
+    }
+
+    internal void DisposePendingPluginSurface() => ReplacePendingPluginSurface(null);
 
     internal PendingPluginSurfaceLaunch? ConsumePendingPluginSurface()
     {

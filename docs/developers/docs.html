@@ -70,10 +70,10 @@
       <section id="quickstart">
         <h2>1. 环境与五分钟上手</h2>
         <ul>
-          <li>前往 <a href="sdk.html" style="color:var(--accent);font-weight:600">SDK 与示例页面</a> 下载最新 SDK（<code>MacExplorer-PluginSDK-2.1.0.zip</code>），包含 Rust Guest SDK（<code>sdk/rust/</code>）与免 .NET 的全架构 NativeAOT 打包工具 <code>tools/mexplug-pack</code>。</li>
+          <li>前往 <a href="sdk.html" style="color:var(--accent);font-weight:600">SDK 与示例页面</a> 下载最新 SDK（<code>MacExplorer-PluginSDK-2.1.1.zip</code>），包含 Rust Guest SDK（<code>sdk/rust/</code>）与免 .NET 的全架构 NativeAOT 打包工具 <code>tools/mexplug-pack</code>。</li>
           <li><strong>官方示例已独立维护在 GitHub</strong>：<a href="https://github.com/3egirlsdream/Mac-Explorer-Plugins" style="color:var(--accent);font-weight:600">github.com/3egirlsdream/Mac-Explorer-Plugins</a>（包含 <code>wasm-simple-plugin</code>、<code>image-compare</code>、<code>svn-workspace</code> 与 16 款实战插件），SDK 压缩包不再内置重复的 <code>examples/</code> 目录。</li>
           <li>安装 Rust 并添加 WASI 目标（也可用 Go / TinyGo / C / C++ 等任意支持 <code>wasm32-wasip1</code> 的语言）：<code>rustup target add wasm32-wasip1</code>。</li>
-          <li>使用 Mac Explorer 2.0.33 或更新版本安装与调试 A2UI / 受控 CLI / 扩展点插件。</li>
+          <li>使用 Mac Explorer 2.0.34 或更新版本安装与调试 A2UI / 受控 CLI / 扩展点插件。</li>
         </ul>
         <div class="docs-pre">
           <button class="docs-copy" type="button" data-copy>复制</button>
@@ -320,7 +320,7 @@ fn handle(action: &amp;str, req_bytes: &amp;[u8]) -&gt; Result&lt;Vec&lt;u8&gt;,
           </table>
         </div>
 
-        <h3 id="rust-sdk">5.3 Rust SDK（<code>macexplorer_plugin_sdk</code> v3.3.0）便捷封装</h3>
+        <h3 id="rust-sdk">5.3 Rust SDK（<code>macexplorer_plugin_sdk</code> v3.4.0）便捷封装</h3>
         <ul>
           <li><code>host::*</code> 完整覆盖全部 Host API：除文件/画布/转换/HTTP/存储/凭证外，新增 <code>process_exec</code>、<code>pick_directory</code> / <code>list_authorized_directories</code> / <code>revoke_authorized_directory</code>、<code>open_folder</code> / <code>open_terminal</code>。</li>
           <li><code>ui::*</code> 强类型 A2UI 积木构造器（<code>ui::row</code> / <code>column</code> / <code>grid</code> / <code>split_pane</code> / <code>overlay</code> / <code>card</code> / <code>image</code> / <code>zoom_viewport</code> / <code>compare_slider</code> / <code>diff_viewer</code> / <code>list</code> / <code>slider</code> / <code>segmented</code> / <code>toggle</code> / <code>text_input</code> / <code>banner</code> / <code>empty_state</code> 等）与 <code>SurfacePatch</code> 增量更新构包器，配合 <code>PluginPreparation::with_surface(...)</code> 与 <code>PluginHostAction::open_plugin_settings()</code>，彻底告别弱类型手拼 JSON。</li>

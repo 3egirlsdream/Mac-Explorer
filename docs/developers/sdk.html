@@ -68,7 +68,7 @@
     <div class="op-card sdk-tree">
       <h2>SDK 包内容清单（v2.1+）</h2>
       <ul>
-        <li><code>sdk/rust/</code><span>Rust Guest SDK Crate（v3.3.0：`export_plugin!`、`host::*`、`ui::*`、`SurfacePatch`、`mock_host`）</span></li>
+        <li><code>sdk/rust/</code><span>Rust Guest SDK Crate（v3.4.0：`export_plugin!`、`host::*`、`ui::*`、`SurfacePatch`、`mock_host`）</span></li>
         <li><code>tools/mexplug-pack</code><span>免 .NET 依赖的全架构 NativeAOT <code>.mexplug</code> 打包与安全校验工具</span></li>
         <li><code>src/SDK/ &amp; src/PackTool/</code><span>宿主契约定义与打包器完整源码</span></li>
         <li><code>API.md / README.md / CHANGELOG.md</code><span>离线完整协议、校验规则与版本记录</span></li>
@@ -152,7 +152,7 @@ cd Mac-Explorer-Plugins
 # 3. 下载最新官方 SDK（含 macexplorer_plugin_sdk v3.3 与免 .NET 的 mexplug-pack）
 ./scripts/setup-sdk.sh
 # 若已从本页手动下载 ZIP，也可直接指定本地包：
-# ./scripts/setup-sdk.sh --local ~/Downloads/MacExplorer-PluginSDK-2.1.0.zip
+# ./scripts/setup-sdk.sh --local ~/Downloads/MacExplorer-PluginSDK-2.1.1.zip
 
 # 4. 运行全部 Rust 单元测试（含 mock_host 离线全链路测试）
 cargo test --workspace

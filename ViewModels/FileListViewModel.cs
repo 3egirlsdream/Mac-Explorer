@@ -5336,6 +5336,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         if (_localizationService != null) _localizationService.LanguageChanged -= OnInterfaceLanguageChanged;
         if (_settingsService != null) _settingsService.SettingChanged -= OnSettingsChanged;
         if (_pluginManager != null) _pluginManager.Changed -= OnPluginsChanged;
+        DisposePendingPluginSurface();
         _pluginLifetime.Cancel();
         StopTreeWork();
         StopColumnWork();

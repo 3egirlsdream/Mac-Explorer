@@ -2,8 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
@@ -652,6 +654,86 @@ public sealed class SettingsTabTests : FileListViewModelTestBase
 
             // 6. AppWindow inherits FontFamilyUi so Latin/digit text matches button & CJK baseline.
             Assert.Equal("System Font", window.FontFamily.Name);
+
+            // Partial updates touch only the section whose data changed; a refresh with identical data rebuilds nothing.
+            var weekHeaderBefore = pluginRows.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == "本周精选");
+            var listManifest = new PluginManifest
+            {
+                Id = "com.macexplorer.list-only",
+                Name = "仅列表插件",
+                Version = "1.0.0",
+                ApiVersion = 3,
+                Category = "dev",
+                Summary = "只出现在主列表中，用于检查局部刷新。"
+            };
+            var listItem = new PluginMarketItem(
+                Manifest: listManifest,
+                DownloadUrl: "https://example.com/list-only.mexplug",
+                Size: 1024,
+                Sha256: new string('b', 64),
+                Category: "dev",
+                Summary: listManifest.Summary,
+                InstallCount: 2,
+                LikeCount: 1);
+
+            settingsView.SetPluginMarketListSnapshotForTest(pluginManager, [listItem], discover.Categories, total: 1);
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+
+            var searchBoxAfterList = pluginRows.GetVisualDescendants().OfType<TextBox>().Single(t => t.Classes.Contains("plugin-search-input"));
+            Assert.Same(searchBox, searchBoxAfterList);
+            Assert.Same(weekHeaderBefore, pluginRows.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == "本周精选"));
+            var listName = pluginRows.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == "仅列表插件");
+
+            var updatedManifest = new PluginManifest
+            {
+                Id = "com.macexplorer.featured-updated",
+                Name = "精选更新插件",
+                Version = "2.0.0",
+                ApiVersion = 3,
+                Category = "media",
+                Summary = "只替换精选和榜单区域。"
+            };
+            var updatedFeatured = new PluginMarketItem(
+                Manifest: updatedManifest,
+                DownloadUrl: "https://example.com/featured-updated.mexplug",
+                Size: 2048,
+                Sha256: new string('c', 64),
+                Category: "media",
+                Summary: updatedManifest.Summary,
+                InstallCount: 3,
+                LikeCount: 2,
+                IsFeatured: true);
+            var updatedDiscover = new PluginMarketDiscoverResponse(
+                discover.WeekDate,
+                updatedFeatured,
+                [updatedFeatured],
+                [updatedFeatured],
+                discover.Categories,
+                2);
+
+            settingsView.SetPluginMarketDiscoverSnapshotForTest(pluginManager, updatedDiscover);
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+
+            Assert.Contains(listName, pluginRows.GetVisualDescendants().OfType<TextBlock>());
+            Assert.Same(searchBox, pluginRows.GetVisualDescendants().OfType<TextBox>().Single(t => t.Classes.Contains("plugin-search-input")));
+            Assert.Contains(pluginRows.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "精选更新插件");
+
+            var listItemCopy = listItem with { };
+            var updatedDiscoverCopy = new PluginMarketDiscoverResponse(
+                updatedDiscover.WeekDate,
+                updatedFeatured with { },
+                [updatedFeatured with { }],
+                [updatedFeatured with { }],
+                updatedDiscover.Categories,
+                updatedDiscover.TotalCount);
+            settingsView.SetPluginMarketSnapshotForTest(pluginManager, updatedDiscoverCopy, [listItemCopy]);
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+
+            Assert.Contains(listName, pluginRows.GetVisualDescendants().OfType<TextBlock>());
+            Assert.Same(searchBox, pluginRows.GetVisualDescendants().OfType<TextBox>().Single(t => t.Classes.Contains("plugin-search-input")));
         }
         finally
         {
@@ -663,6 +745,358 @@ public sealed class SettingsTabTests : FileListViewModelTestBase
             App.Services = previousServices;
             root.Delete(true);
         }
+    }
+
+    [AvaloniaFact(Explicit = true)]
+    public async Task PluginToggleUpdatesOnlyItsCardWithoutReinitializingSwitches()
+    {
+        if (OperatingSystem.IsMacOS())
+            MacExplorer.Platforms.MacOS.MacFontLifetime.Prepare();
+
+        var settings = new InMemorySettingsService();
+        var root = Directory.CreateTempSubdirectory("fk-settings-plugin-toggle-");
+        var previousServices = App.Services;
+        using var language = new LocalizationService(settings, () => AppLanguage.ChineseSimplified);
+        var pluginStore = new PluginStore(
+            builtInRoot: Path.Combine(root.FullName, "builtin"),
+            legacyBuiltInConversionDir: Path.Combine(root.FullName, "legacy"),
+            installedRoot: Path.Combine(root.FullName, "installed"),
+            dataRoot: Path.Combine(root.FullName, "data"),
+            storage: new PluginStorageService(Path.Combine(root.FullName, "plugins.db")));
+        var pluginManager = new PluginManager(Path.Combine(root.FullName, "work"), pluginStore);
+        var fixtureRoot = Path.Combine(
+            PluginTestEnvironment.Repository,
+            "Tests",
+            "MacExplorer.Tests",
+            "Fixtures",
+            "Plugins");
+        await pluginManager.InstallAsync(
+            Path.Combine(fixtureRoot, "com.macexplorer.image-compare.mexplug"),
+            "local");
+        await pluginManager.InstallAsync(
+            Path.Combine(fixtureRoot, "com.macexplorer.svn-workspace.mexplug"),
+            "local");
+
+        using var provider = new ServiceCollection()
+            .AddSingleton<ISettingsService>(settings)
+            .AddSingleton<IDefaultAppService>(new AppUpdateTests.DefaultAppServiceStub())
+            .AddSingleton<IThemeService>(new AppUpdateTests.ThemeServiceStub())
+            .AddSingleton<ITypographyService>(new AppUpdateTests.TypographyServiceStub())
+            .AddSingleton<IOpenWithAppService>(new AppUpdateTests.OpenWithAppServiceStub())
+            .AddSingleton<IAppUpdateService>(new StubUpdateService("2.0.23"))
+            .AddSingleton<IInteractionStyleService>(new InteractionStyleService(settings))
+            .AddSingleton<IGlobalSearchScopeService>(new GlobalSearchScopeService(settings))
+            .AddSingleton<ILocalSendService>(_ => null!)
+            .AddSingleton<ILocalizationService>(language)
+            .AddSingleton<IPinnedFolderService>(_ => null!)
+            .AddSingleton(pluginManager)
+            .AddSingleton(new PhotoLocationConsent(settings, Path.Combine(root.FullName, "consent")))
+            .BuildServiceProvider();
+        App.Services = provider;
+
+        using var theme = new FastListTestTheme();
+        var componentStyles = (Styles)AvaloniaXamlLoader.Load(new Uri("avares://MacExplorer/Assets/ComponentStyles.axaml"));
+        var buttonStyles = (Styles)AvaloniaXamlLoader.Load(new Uri("avares://MacExplorer/Assets/ButtonStyles.axaml"));
+        var baseStyles = (Styles)AvaloniaXamlLoader.Load(new Uri("avares://MacExplorer/Assets/Styles.axaml"));
+        Application.Current!.Styles.Add(componentStyles);
+        Application.Current!.Styles.Add(buttonStyles);
+        Application.Current!.Styles.Add(baseStyles);
+
+        var pendingMarket = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var http = new HttpClient(new AsyncStubHttpHandler(_ => pendingMarket.Task));
+        var market = new PluginMarketClient(http, "http://127.0.0.1/api/PluginMarket/");
+        var settingsView = new SettingsView();
+        settingsView.ConfigurePluginMarketForTest(pluginManager, market);
+        var window = new AppWindow
+        {
+            Width = 1100,
+            Height = 820,
+            RequestedThemeVariant = ThemeVariant.Light,
+            Content = settingsView
+        };
+
+        try
+        {
+            window.Show();
+            settingsView.SelectPage("plugins");
+            var installedLabel = LocalizationText.Get("plugins.tab.installed");
+            var installedTab = await WaitForVisualAsync<Button>(
+                window,
+                button => button.Classes.Contains("segment-btn") &&
+                          button.Content is string label &&
+                          label.StartsWith(installedLabel, StringComparison.Ordinal) &&
+                          label.Contains("(2)", StringComparison.Ordinal),
+                "已安装插件页签");
+            installedTab.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+
+            var pluginRows = settingsView.FindControl<StackPanel>("PluginRows")!;
+            installedTab = pluginRows.GetVisualDescendants().OfType<Button>().Single(
+                button => button.Classes.Contains("segment-btn") &&
+                          button.Classes.Contains("active") &&
+                          button.Content is string label &&
+                          label.StartsWith(installedLabel, StringComparison.Ordinal));
+            var imageCard = FindPluginCard(pluginRows, "图片重叠对比");
+            var svnCard = FindPluginCard(pluginRows, "SVN 版本控制");
+            var imageToggle = imageCard.GetVisualDescendants().OfType<ToggleSwitch>().Single();
+            var svnToggle = svnCard.GetVisualDescendants().OfType<ToggleSwitch>().Single();
+            var footer = pluginRows.GetVisualDescendants().OfType<Border>().Single(
+                border => border.Classes.Contains("settings-group") &&
+                          border.GetVisualDescendants().OfType<TextBlock>().Any(
+                              text => text.Text == "已有想装的插件包，或想自己开发插件？"));
+            var otherToggleChanges = 0;
+            svnToggle.IsCheckedChanged += (_, _) => otherToggleChanges++;
+
+            imageToggle.IsChecked = false;
+            await WaitForConditionAsync(
+                () => !pluginManager.Plugins.Single(p => p.Manifest.Id == "com.macexplorer.image-compare").Enabled,
+                "图片插件未完成禁用");
+            await WaitForConditionAsync(
+                () => FindPluginCard(pluginRows, "图片重叠对比")
+                    .GetVisualDescendants()
+                    .OfType<TextBlock>()
+                    .Any(text => text.Text?.EndsWith("已禁用", StringComparison.Ordinal) == true),
+                "图片插件卡片未刷新禁用状态");
+
+            Assert.Same(imageCard, FindPluginCard(pluginRows, "图片重叠对比"));
+            Assert.Same(svnCard, FindPluginCard(pluginRows, "SVN 版本控制"));
+            Assert.Same(imageToggle, imageCard.GetVisualDescendants().OfType<ToggleSwitch>().Single());
+            Assert.Same(svnToggle, svnCard.GetVisualDescendants().OfType<ToggleSwitch>().Single());
+            Assert.False(imageToggle.IsChecked);
+            Assert.True(svnToggle.IsChecked);
+            Assert.Equal(0, otherToggleChanges);
+            Assert.Same(installedTab, pluginRows.GetVisualDescendants().OfType<Button>().Single(
+                button => button.Classes.Contains("segment-btn") &&
+                          button.Content is string label &&
+                          label.StartsWith(installedLabel, StringComparison.Ordinal)));
+            Assert.Same(footer, pluginRows.GetVisualDescendants().OfType<Border>().Single(
+                border => border.Classes.Contains("settings-group") &&
+                          border.GetVisualDescendants().OfType<TextBlock>().Any(
+                              text => text.Text == "已有想装的插件包，或想自己开发插件？")));
+
+            imageToggle.IsChecked = true;
+            await WaitForConditionAsync(
+                () => pluginManager.Plugins.Single(p => p.Manifest.Id == "com.macexplorer.image-compare").Enabled,
+                "图片插件未完成启用");
+            await WaitForConditionAsync(
+                () => FindPluginCard(pluginRows, "图片重叠对比")
+                    .GetVisualDescendants()
+                    .OfType<TextBlock>()
+                    .Any(text => text.Text?.EndsWith("已启用", StringComparison.Ordinal) == true),
+                "图片插件卡片未刷新启用状态");
+
+            Assert.Same(imageCard, FindPluginCard(pluginRows, "图片重叠对比"));
+            Assert.Same(svnCard, FindPluginCard(pluginRows, "SVN 版本控制"));
+            Assert.Same(imageToggle, imageCard.GetVisualDescendants().OfType<ToggleSwitch>().Single());
+            Assert.Same(svnToggle, svnCard.GetVisualDescendants().OfType<ToggleSwitch>().Single());
+            Assert.True(imageToggle.IsChecked);
+            Assert.True(svnToggle.IsChecked);
+            Assert.Equal(0, otherToggleChanges);
+        }
+        finally
+        {
+            pendingMarket.TrySetCanceled();
+            window.Close();
+            settingsView.Dispose();
+            Application.Current!.Styles.Remove(baseStyles);
+            Application.Current!.Styles.Remove(buttonStyles);
+            Application.Current!.Styles.Remove(componentStyles);
+            App.Services = previousServices;
+            root.Delete(true);
+        }
+    }
+
+    [AvaloniaFact(Explicit = true)]
+    public async Task PluginMarketRendersListBeforeDelayedDiscoverAndPreservesListControls()
+    {
+        if (OperatingSystem.IsMacOS())
+            MacExplorer.Platforms.MacOS.MacFontLifetime.Prepare();
+
+        var settings = new InMemorySettingsService();
+        var root = Directory.CreateTempSubdirectory("fk-settings-plugins-order-");
+        var previousServices = App.Services;
+        using var language = new LocalizationService(settings, () => AppLanguage.ChineseSimplified);
+        var pluginStore = new PluginStore(Path.Combine(root.FullName, "plugins"));
+        var pluginManager = new PluginManager(Path.Combine(root.FullName, "work"), pluginStore);
+
+        using var provider = new ServiceCollection()
+            .AddSingleton<ISettingsService>(settings)
+            .AddSingleton<IDefaultAppService>(new AppUpdateTests.DefaultAppServiceStub())
+            .AddSingleton<IThemeService>(new AppUpdateTests.ThemeServiceStub())
+            .AddSingleton<ITypographyService>(new AppUpdateTests.TypographyServiceStub())
+            .AddSingleton<IOpenWithAppService>(new AppUpdateTests.OpenWithAppServiceStub())
+            .AddSingleton<IAppUpdateService>(new StubUpdateService("2.0.23"))
+            .AddSingleton<IInteractionStyleService>(new InteractionStyleService(settings))
+            .AddSingleton<IGlobalSearchScopeService>(new GlobalSearchScopeService(settings))
+            .AddSingleton<ILocalSendService>(_ => null!)
+            .AddSingleton<ILocalizationService>(language)
+            .AddSingleton<IPinnedFolderService>(_ => null!)
+            .AddSingleton(pluginManager)
+            .AddSingleton(new PhotoLocationConsent(settings, Path.Combine(root.FullName, "consent")))
+            .BuildServiceProvider();
+        App.Services = provider;
+
+        using var theme = new FastListTestTheme();
+        var componentStyles = (Styles)AvaloniaXamlLoader.Load(new Uri("avares://MacExplorer/Assets/ComponentStyles.axaml"));
+        var buttonStyles = (Styles)AvaloniaXamlLoader.Load(new Uri("avares://MacExplorer/Assets/ButtonStyles.axaml"));
+        var baseStyles = (Styles)AvaloniaXamlLoader.Load(new Uri("avares://MacExplorer/Assets/Styles.axaml"));
+        Application.Current!.Styles.Add(componentStyles);
+        Application.Current!.Styles.Add(buttonStyles);
+        Application.Current!.Styles.Add(baseStyles);
+
+        var listManifest = new PluginManifest
+        {
+            Id = "com.macexplorer.list-first",
+            Name = "先到的列表插件",
+            Version = "1.0.0",
+            ApiVersion = 3,
+            Category = "dev",
+            Summary = "列表响应先到，应立即显示。"
+        };
+        var listItem = new PluginMarketItem(
+            Manifest: listManifest,
+            DownloadUrl: "https://example.com/list-first.mexplug",
+            Size: 1024,
+            Sha256: new string('d', 64),
+            Category: "dev",
+            Summary: listManifest.Summary,
+            InstallCount: 1,
+            LikeCount: 1);
+        var featuredManifest = new PluginManifest
+        {
+            Id = "com.macexplorer.delayed-discover",
+            Name = "稍后到达的精选插件",
+            Version = "2.0.0",
+            ApiVersion = 3,
+            Category = "media",
+            Summary = "发现响应较慢，不应阻塞列表。"
+        };
+        var featuredItem = new PluginMarketItem(
+            Manifest: featuredManifest,
+            DownloadUrl: "https://example.com/delayed-discover.mexplug",
+            Size: 2048,
+            Sha256: new string('e', 64),
+            Category: "media",
+            Summary: featuredManifest.Summary,
+            InstallCount: 2,
+            LikeCount: 2,
+            IsFeatured: true);
+        var categories = new[]
+        {
+            new PluginMarketCategoryCount("all", 2),
+            new PluginMarketCategoryCount("dev", 1),
+            new PluginMarketCategoryCount("media", 1)
+        };
+        var listJson = JsonSerializer.Serialize(
+            new PluginMarketPage([listItem], false, 1, categories),
+            PluginMarketJsonContext.Default.PluginMarketPage);
+        var discoverJson = JsonSerializer.Serialize(
+            new PluginMarketDiscoverResponse("2026-12-17", featuredItem, [featuredItem], [featuredItem], categories, 2),
+            PluginMarketJsonContext.Default.PluginMarketDiscoverResponse);
+        var discoverGate = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handler = new AsyncStubHttpHandler(request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/List", StringComparison.Ordinal))
+            {
+                return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                {
+                    Content = new StringContent(listJson, System.Text.Encoding.UTF8, "application/json")
+                });
+            }
+            if (path.EndsWith("/Discover", StringComparison.Ordinal))
+            {
+                return discoverGate.Task;
+            }
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.NotFound));
+        });
+        using var http = new HttpClient(handler);
+        var market = new PluginMarketClient(http, "http://127.0.0.1/api/PluginMarket/");
+        var settingsView = new SettingsView();
+        settingsView.ConfigurePluginMarketForTest(pluginManager, market);
+        var window = new AppWindow
+        {
+            Width = 1100,
+            Height = 820,
+            RequestedThemeVariant = ThemeVariant.Light,
+            Content = settingsView
+        };
+
+        try
+        {
+            window.Show();
+            settingsView.SelectPage("plugins");
+
+            var listName = await WaitForPluginMarketTextAsync(settingsView, window, "先到的列表插件");
+            var searchBox = window.GetVisualDescendants().OfType<TextBox>().Single(t => t.Classes.Contains("plugin-search-input"));
+            Assert.DoesNotContain(window.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "本周精选");
+
+            discoverGate.TrySetResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent(discoverJson, System.Text.Encoding.UTF8, "application/json")
+            });
+            await WaitForPluginMarketTextAsync(settingsView, window, "稍后到达的精选插件");
+
+            Assert.Contains(listName, window.GetVisualDescendants().OfType<TextBlock>());
+            Assert.Same(searchBox, window.GetVisualDescendants().OfType<TextBox>().Single(t => t.Classes.Contains("plugin-search-input")));
+        }
+        finally
+        {
+            discoverGate.TrySetCanceled();
+            window.Close();
+            settingsView.Dispose();
+            Application.Current!.Styles.Remove(baseStyles);
+            Application.Current!.Styles.Remove(buttonStyles);
+            Application.Current!.Styles.Remove(componentStyles);
+            App.Services = previousServices;
+            root.Delete(true);
+        }
+    }
+
+    private static async Task<TextBlock> WaitForPluginMarketTextAsync(SettingsView settingsView, Window window, string text)
+    {
+        for (int attempt = 0; attempt < 100; attempt++)
+        {
+            Dispatcher.UIThread.RunJobs();
+            var match = window.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault(t => t.Text == text);
+            if (match != null) return match;
+            await Task.Delay(20);
+        }
+
+        throw new TimeoutException($"插件市场未显示文本：{text}");
+    }
+
+    private static Border FindPluginCard(Control root, string pluginName)
+        => root.GetVisualDescendants()
+            .OfType<Border>()
+            .First(border => border.Classes.Contains("settings-group") &&
+                             border.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text == pluginName));
+
+    private static async Task<T> WaitForVisualAsync<T>(Visual root, Func<T, bool> predicate, string description)
+        where T : Visual
+    {
+        for (int attempt = 0; attempt < 100; attempt++)
+        {
+            Dispatcher.UIThread.RunJobs();
+            var match = root.GetVisualDescendants().OfType<T>().FirstOrDefault(predicate);
+            if (match != null) return match;
+            await Task.Delay(20);
+        }
+
+        throw new TimeoutException($"设置页未显示：{description}");
+    }
+
+    private static async Task WaitForConditionAsync(Func<bool> condition, string description)
+    {
+        for (int attempt = 0; attempt < 100; attempt++)
+        {
+            Dispatcher.UIThread.RunJobs();
+            if (condition()) return;
+            await Task.Delay(20);
+        }
+
+        throw new TimeoutException($"设置页状态未完成：{description}");
     }
 
     [AvaloniaFact]
@@ -802,5 +1236,15 @@ public sealed class SettingsTabTests : FileListViewModelTestBase
         public Task<VersionInfo?> CheckVersionAsync(CancellationToken ct = default) => Task.FromResult(latest);
         public Task<VersionInfo?> GetVersionDetailsAsync(CancellationToken ct = default) => Task.FromResult(latest);
         public Task DownloadAndInstallAsync(VersionInfo versionInfo, IProgress<(double Progress, string Status)>? progress = null, CancellationToken ct = default) => Task.CompletedTask;
+    }
+
+    private sealed class AsyncStubHttpHandler(Func<HttpRequestMessage, Task<HttpResponseMessage>> responder) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var response = await responder(request).WaitAsync(cancellationToken);
+            response.RequestMessage = request;
+            return response;
+        }
     }
 }

@@ -127,41 +127,112 @@ public sealed class PluginStore
         }
     }
 
-    public StoredPluginDescriptor InstallPackage(string packagePath, string source = "local")
+    public StoredPluginDescriptor InstallPackage(
+        string packagePath,
+        string source = "local",
+        Action<PluginManifest>? validateBeforeReplace = null)
+    {
+        using var pending = StageInstall(packagePath, source, validateBeforeReplace);
+        return pending.Commit();
+    }
+
+    internal sealed class PendingInstall : IDisposable
+    {
+        private PluginStore? _owner;
+        internal string StageDirectory { get; }
+        internal PluginManifest Manifest { get; }
+        internal string Source { get; }
+        internal string Sha256 { get; }
+        internal string? WasmEntryPath { get; }
+
+        internal PendingInstall(
+            PluginStore owner,
+            string stageDirectory,
+            PluginManifest manifest,
+            string source,
+            string sha256,
+            string? wasmEntryPath)
+        {
+            _owner = owner;
+            StageDirectory = stageDirectory;
+            Manifest = manifest;
+            Source = source;
+            Sha256 = sha256;
+            WasmEntryPath = wasmEntryPath;
+        }
+
+        internal StoredPluginDescriptor Commit()
+        {
+            var owner = _owner ?? throw new ObjectDisposedException(nameof(PendingInstall));
+            var result = owner.CommitStagedInstall(this);
+            _owner = null;
+            return result;
+        }
+
+        public void Dispose()
+        {
+            var owner = _owner;
+            _owner = null;
+            PluginStore.CleanupInstallStage(StageDirectory);
+        }
+    }
+
+    internal PendingInstall StageInstall(
+        string packagePath,
+        string source = "local",
+        Action<PluginManifest>? validateBeforeReplace = null)
     {
         Directory.CreateDirectory(_installedRoot);
         var stageDir = Path.Combine(_installedRoot, ".stage-" + Guid.NewGuid().ToString("N"));
         try
         {
-            var sha = ExtractAndValidatePackage(packagePath, stageDir, out var manifest, out _);
+            var sha = ExtractAndValidatePackage(packagePath, stageDir, out var manifest, out var wasmPath);
             if (manifest.Id == PluginManager.BuiltInId)
                 throw new InvalidDataException("不能使用外部包覆盖内置插件标识。");
 
+            validateBeforeReplace?.Invoke(manifest);
             PluginIconOptimizer.NormalizeInstalledIcon(stageDir, manifest.IconFile);
-
-            var targetDir = Path.Combine(_installedRoot, manifest.Id);
-            var backupDir = targetDir + ".bak-" + Guid.NewGuid().ToString("N");
-            if (Directory.Exists(targetDir))
-                Directory.Move(targetDir, backupDir);
-            try
-            {
-                Directory.Move(stageDir, targetDir);
-                if (Directory.Exists(backupDir)) Directory.Delete(backupDir, true);
-            }
-            catch
-            {
-                if (!Directory.Exists(targetDir) && Directory.Exists(backupDir))
-                    Directory.Move(backupDir, targetDir);
-                throw;
-            }
-
-            _storage.SaveState(manifest.Id, enabled: true, source, sha);
-            return LoadDirectory(targetDir, isBuiltIn: false, defaultSource: source);
+            return new PendingInstall(this, stageDir, manifest, source, sha, wasmPath);
         }
-        finally
+        catch
         {
             try { if (Directory.Exists(stageDir)) Directory.Delete(stageDir, true); } catch { }
+            throw;
         }
+    }
+
+    private StoredPluginDescriptor CommitStagedInstall(PendingInstall pending)
+    {
+        var manifest = pending.Manifest;
+        var targetDir = Path.Combine(_installedRoot, manifest.Id);
+        var backupDir = targetDir + ".bak-" + Guid.NewGuid().ToString("N");
+        bool movedOld = false, movedNew = false;
+        try
+        {
+            if (Directory.Exists(targetDir))
+            {
+                Directory.Move(targetDir, backupDir);
+                movedOld = true;
+            }
+            Directory.Move(pending.StageDirectory, targetDir);
+            movedNew = true;
+            if (Directory.Exists(backupDir)) Directory.Delete(backupDir, true);
+            _storage.SaveState(manifest.Id, enabled: true, pending.Source, pending.Sha256);
+            return LoadDirectory(targetDir, isBuiltIn: false, defaultSource: pending.Source);
+        }
+        catch
+        {
+            if (movedNew && Directory.Exists(targetDir))
+                try { Directory.Delete(targetDir, true); } catch { }
+            if (movedOld && Directory.Exists(backupDir) && !Directory.Exists(targetDir))
+                try { Directory.Move(backupDir, targetDir); } catch { }
+            throw;
+        }
+    }
+
+    private static void CleanupInstallStage(string stageDir)
+    {
+        try { if (Directory.Exists(stageDir)) Directory.Delete(stageDir, true); } catch { }
     }
 
     public void Uninstall(string pluginId, bool clearData = false)

@@ -162,6 +162,9 @@ pub struct PluginSurfaceSchema {
     pub status_text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub data_model: Option<BTreeMap<String, Value>>,
+    /// Top-level DataModel keys returned with surface events. Set this for large lists; host requests over 1 MiB are rejected.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub send_data_keys: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub root: Option<PluginUiNode>,
 }

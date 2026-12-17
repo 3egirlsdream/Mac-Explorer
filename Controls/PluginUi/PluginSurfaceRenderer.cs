@@ -8,9 +8,9 @@ using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using MacExplorer.PluginSdk;
+using MacExplorer.Services;
 using MacExplorer.Services.Preview;
 using MacExplorer.Views;
 
@@ -36,18 +36,39 @@ public sealed class PluginSurfaceRenderer : IDisposable
     private readonly Func<string?, string?> _resolveImagePath;
     private readonly PluginSurfaceActionCallback _onAction;
     private readonly List<IDisposable> _subscriptions = [];
-    private readonly Dictionary<string, Bitmap> _bitmapCache = new(StringComparer.Ordinal);
+    private const int MaxSurfaceImageEdge = 2048;
+    private readonly PluginBitmapCache _bitmapCache = new(96L * 1024 * 1024, maxEntries: 256, shareGlobalBudget: true);
+    private readonly SemaphoreSlim _imageLoadGate = new(2, 2);
     private readonly List<DispatcherTimer> _timers = [];
+    private readonly List<(Action Suspend, Action Resume)> _imageLifecycle = [];
+    private readonly CancellationTokenSource _disposeCts = new();
+    private bool _active;
     private bool _disposed;
 
     public PluginSurfaceRenderer(
         PluginDataModel model,
         Func<string?, string?> resolveImagePath,
-        PluginSurfaceActionCallback onAction)
+        PluginSurfaceActionCallback onAction,
+        bool active = true)
     {
         _model = model;
         _resolveImagePath = resolveImagePath;
         _onAction = onAction;
+        _active = active;
+    }
+
+    internal void SetActive(bool active)
+    {
+        if (_disposed || _active == active) return;
+        _active = active;
+        if (active)
+        {
+            foreach (var item in _imageLifecycle) item.Resume();
+            return;
+        }
+
+        foreach (var item in _imageLifecycle) item.Suspend();
+        _bitmapCache.TrimMemory(DateTime.UtcNow.AddTicks(1));
     }
 
     public Control Render(PluginUiNode node)
@@ -675,7 +696,7 @@ public sealed class PluginSurfaceRenderer : IDisposable
             if (GetString(node, "setKey") is { Length: > 0 } setKey &&
                 node.Props != null && node.Props.TryGetValue("setValue", out var setVal))
             {
-                _model.Set(setKey, setVal);
+                _model.TrySet(setKey, setVal);
             }
             if (TryGetAction(node, "click", out var actionId))
                 _onAction(actionId, node.Id, "click", ExtractPayload(node));
@@ -744,7 +765,7 @@ public sealed class PluginSurfaceRenderer : IDisposable
             btn.Click += (_, _) =>
             {
                 SyncActive(val);
-                if (boundKey != null) _model.SetString(boundKey, val);
+                if (boundKey != null) _model.TrySetString(boundKey, val);
                 if (TryGetAction(node, "change", out var actionId))
                 {
                     var payload = ExtractPayload(node) ?? new Dictionary<string, JsonElement>(StringComparer.Ordinal);
@@ -802,7 +823,7 @@ public sealed class PluginSurfaceRenderer : IDisposable
             if (boundKey != null)
             {
                 updating = true;
-                try { _model.SetDouble(boundKey, v); }
+                try { _model.TrySetDouble(boundKey, v); }
                 finally { updating = false; }
             }
             if (TryGetAction(node, "change", out var actionId))
@@ -856,7 +877,7 @@ public sealed class PluginSurfaceRenderer : IDisposable
             if (boundKey != null)
             {
                 updating = true;
-                try { _model.SetBool(boundKey, val); }
+                try { _model.TrySetBool(boundKey, val); }
                 finally { updating = false; }
             }
             if (TryGetAction(node, "change", out var actionId))
@@ -971,7 +992,7 @@ public sealed class PluginSurfaceRenderer : IDisposable
             if (boundKey != null)
             {
                 updating = true;
-                try { _model.SetString(boundKey, val); }
+                try { _model.TrySetString(boundKey, val); }
                 finally { updating = false; }
             }
             if (immediateChangeAction != null)
@@ -1128,7 +1149,7 @@ public sealed class PluginSurfaceRenderer : IDisposable
             if (boundKey != null)
             {
                 updating = true;
-                try { _model.SetString(boundKey, val); }
+                try { _model.TrySetString(boundKey, val); }
                 finally { updating = false; }
             }
             if (TryGetAction(node, "change", out var actionId))
@@ -1178,44 +1199,137 @@ public sealed class PluginSurfaceRenderer : IDisposable
 
         string? currentPath = GetString(node, "path");
         string? diffPath = GetString(node, "blendDifferencePath");
+        int generation = 0;
+        CancellationTokenSource? activeLoad = null;
+
+        void CancelActiveLoad()
+        {
+            var cts = activeLoad;
+            activeLoad = null;
+            if (cts != null)
+            {
+                try { cts.Cancel(); } catch { }
+            }
+        }
+
+        void ClearSource() => _bitmapCache.ClearVisual(visual);
 
         void ReloadSource()
         {
+            if (_disposed) return;
+            if (!_active)
+            {
+                CancelActiveLoad();
+                ClearSource();
+                return;
+            }
+            var nextGeneration = Interlocked.Increment(ref generation);
+            CancelActiveLoad();
             if (!string.IsNullOrEmpty(diffPath) && !string.IsNullOrEmpty(currentPath))
             {
                 var realA = _resolveImagePath(currentPath);
                 var realB = _resolveImagePath(diffPath);
                 if (realA != null && realB != null)
                 {
-                    var key = $"diff::{realA}::{realB}";
-                    if (!_bitmapCache.TryGetValue(key, out var diffBmp))
-                    {
-                        diffBmp = PluginVisualImage.CreateDifferenceBitmap(realA, realB);
-                        if (diffBmp != null) _bitmapCache[key] = diffBmp;
-                    }
-                    visual.Source = diffBmp;
+                    var diffKey = $"diff::{FileCacheIdentity(realA)}::{FileCacheIdentity(realB)}";
+                    if (_bitmapCache.TryBind(visual, diffKey)) return;
+                    ClearSource();
+                    var loadCts = CancellationTokenSource.CreateLinkedTokenSource(_disposeCts.Token);
+                    activeLoad = loadCts;
+                    _ = LoadDifferenceAsync(nextGeneration, diffKey, realA, realB, loadCts);
                     return;
                 }
             }
             if (string.IsNullOrWhiteSpace(currentPath))
             {
-                visual.Source = null;
+                ClearSource();
                 return;
             }
             var resolved = _resolveImagePath(currentPath);
-            if (resolved == null) { visual.Source = null; return; }
-            if (!_bitmapCache.TryGetValue(resolved, out var bmp))
-            {
-                try
-                {
-                    bmp = new Bitmap(resolved);
-                    _bitmapCache[resolved] = bmp;
-                }
-                catch { return; }
-            }
-            visual.Source = bmp;
+            if (resolved == null) { ClearSource(); return; }
+            var key = "image::" + FileCacheIdentity(resolved);
+            if (_bitmapCache.TryBind(visual, key)) return;
+            ClearSource();
+            var imageCts = CancellationTokenSource.CreateLinkedTokenSource(_disposeCts.Token);
+            activeLoad = imageCts;
+            _ = LoadImageAsync(nextGeneration, key, resolved, imageCts);
         }
 
+        async Task LoadImageAsync(
+            int expectedGeneration,
+            string key,
+            string resolved,
+            CancellationTokenSource cts)
+        {
+            bool entered = false;
+            try
+            {
+                await _imageLoadGate.WaitAsync(cts.Token);
+                entered = true;
+                var bytes = await BoundedImageDecoder.ReadSourceAsync(resolved, cts.Token);
+                if (bytes == null) return;
+                var bmp = await Task.Run(
+                    () => BoundedImageDecoder.Decode(bytes, MaxSurfaceImageEdge, cts.Token),
+                    cts.Token);
+                if (bmp == null) return;
+                if (_disposed || !_active || cts.IsCancellationRequested ||
+                    expectedGeneration != Volatile.Read(ref generation))
+                {
+                    bmp.Dispose();
+                    return;
+                }
+                _bitmapCache.BindOrAdd(visual, key, bmp);
+            }
+            catch (OperationCanceledException) { }
+            catch { }
+            finally
+            {
+                if (entered) _imageLoadGate.Release();
+                if (ReferenceEquals(activeLoad, cts)) activeLoad = null;
+                cts.Dispose();
+            }
+        }
+
+        async Task LoadDifferenceAsync(
+            int expectedGeneration,
+            string key,
+            string realA,
+            string realB,
+            CancellationTokenSource cts)
+        {
+            bool entered = false;
+            try
+            {
+                await _imageLoadGate.WaitAsync(cts.Token);
+                entered = true;
+                var diffBmp = await PluginVisualImage.CreateDifferenceBitmapAsync(realA, realB, token: cts.Token);
+                if (diffBmp == null) return;
+                if (_disposed || !_active || cts.IsCancellationRequested ||
+                    expectedGeneration != Volatile.Read(ref generation))
+                {
+                    diffBmp.Dispose();
+                    return;
+                }
+                _bitmapCache.BindOrAdd(visual, key, diffBmp);
+            }
+            catch (OperationCanceledException) { }
+            catch { }
+            finally
+            {
+                if (entered) _imageLoadGate.Release();
+                if (ReferenceEquals(activeLoad, cts)) activeLoad = null;
+                cts.Dispose();
+            }
+        }
+
+        void SuspendSource()
+        {
+            generation++;
+            CancelActiveLoad();
+            ClearSource();
+        }
+
+        _imageLifecycle.Add((SuspendSource, ReloadSource));
         ReloadSource();
         bool? explicitPercent = TryGetBool(node, "percent");
         bool opacityPercent = explicitPercent ?? false;
@@ -1243,6 +1357,7 @@ public sealed class PluginSurfaceRenderer : IDisposable
             int intervalMs = Math.Clamp((int)GetDouble(node, "flickerMs", 450), 150, 2000);
             var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(intervalMs) };
             bool phase = true;
+            bool requested = false;
             timer.Tick += (_, _) =>
             {
                 phase = !phase;
@@ -1252,11 +1367,13 @@ public sealed class PluginSurfaceRenderer : IDisposable
 
             void SetFlicker(bool active)
             {
+                requested = active;
                 if (active)
                 {
                     phase = true;
                     visual.Opacity = 1.0;
-                    timer.Start();
+                    if (_active) timer.Start();
+                    else timer.Stop();
                 }
                 else
                 {
@@ -1274,6 +1391,15 @@ public sealed class PluginSurfaceRenderer : IDisposable
             }
             SetFlicker(HasBinding(node, "flicker") ? _model.EvaluateBool(node.Bindings!["flicker"]) : GetBool(node, "flicker", false));
             BindBool(node, "flicker", SetFlicker);
+            _imageLifecycle.Add((
+                () => timer.Stop(),
+                () =>
+                {
+                    if (!requested) return;
+                    phase = true;
+                    visual.Opacity = 1.0;
+                    timer.Start();
+                }));
         }
 
         return visual;
@@ -1297,7 +1423,7 @@ public sealed class PluginSurfaceRenderer : IDisposable
         {
             if (syncing || zoomKey == null) return;
             syncing = true;
-            try { _model.SetDouble(zoomKey, Math.Round(z * 100.0)); }
+            try { _model.TrySetDouble(zoomKey, Math.Round(z * 100.0)); }
             finally { syncing = false; }
         };
 
@@ -1337,7 +1463,7 @@ public sealed class PluginSurfaceRenderer : IDisposable
         {
             if (syncing || boundKey == null) return;
             syncing = true;
-            try { _model.SetDouble(boundKey, asPercent ? Math.Round(frac * 1000.0) / 10.0 : frac); }
+            try { _model.TrySetDouble(boundKey, asPercent ? Math.Round(frac * 1000.0) / 10.0 : frac); }
             finally { syncing = false; }
         };
 
@@ -1432,6 +1558,7 @@ public sealed class PluginSurfaceRenderer : IDisposable
 
         bool loadMoreTriggered = false;
         var rowSelectionUpdaters = new List<(string Id, Action<bool> SetSelected)>();
+        var rowCache = new Dictionary<string, (JsonElement Item, Border Row, Action<bool> SetSelected)>(StringComparer.Ordinal);
 
         void ApplySelectionInPlace()
         {
@@ -1469,8 +1596,11 @@ public sealed class PluginSurfaceRenderer : IDisposable
             loadMoreTriggered = false;
             rowSelectionUpdaters.Clear();
             itemsStack.Children.Clear();
+            var nextRowCache = new Dictionary<string, (JsonElement Item, Border Row, Action<bool> SetSelected)>(StringComparer.Ordinal);
+            var seenIds = new Dictionary<string, int>(StringComparer.Ordinal);
             if (currentItems is not { ValueKind: JsonValueKind.Array } arr || arr.GetArrayLength() == 0)
             {
+                rowCache = nextRowCache;
                 if (!string.IsNullOrEmpty(emptyText))
                 {
                     itemsStack.Children.Add(new TextBlock
@@ -1498,9 +1628,11 @@ public sealed class PluginSurfaceRenderer : IDisposable
                 }
             }
 
+            int itemIndex = 0;
             foreach (var item in arr.EnumerateArray())
             {
                 if (item.ValueKind != JsonValueKind.Object) continue;
+                int currentIndex = itemIndex++;
                 var groupName = collapsibleGroups ? GetJsonString(item, "group") : null;
                 if (!string.IsNullOrEmpty(groupName) && !string.Equals(groupName, lastGroup, StringComparison.Ordinal))
                 {
@@ -1548,6 +1680,20 @@ public sealed class PluginSurfaceRenderer : IDisposable
                     continue;
 
                 var itemId = GetJsonString(item, "id") ?? "";
+                seenIds.TryGetValue(itemId, out var occurrence);
+                seenIds[itemId] = occurrence + 1;
+                var rowKey = string.IsNullOrEmpty(itemId)
+                    ? $"index:{currentIndex}"
+                    : $"id:{itemId}:{occurrence}";
+                if (rowCache.TryGetValue(rowKey, out var cachedRow) &&
+                    PluginDataModel.JsonEquals(cachedRow.Item, item))
+                {
+                    nextRowCache[rowKey] = (item, cachedRow.Row, cachedRow.SetSelected);
+                    rowSelectionUpdaters.Add((itemId, cachedRow.SetSelected));
+                    itemsStack.Children.Add(cachedRow.Row);
+                    continue;
+                }
+
                 var title = GetJsonString(item, "title") ?? "";
                 var subtitle = GetJsonString(item, "subtitle");
                 var detail = GetJsonString(item, "detail");
@@ -1962,12 +2108,13 @@ public sealed class PluginSurfaceRenderer : IDisposable
                         hoverActions.Opacity = (rowHovered || rowSelected) ? 1 : 0;
                 }
                 RefreshRowVisual();
-                rowSelectionUpdaters.Add((itemId, nextSel =>
+                Action<bool> updateSelection = nextSel =>
                 {
                     if (rowSelected == nextSel) return;
                     rowSelected = nextSel;
                     RefreshRowVisual();
-                }));
+                };
+                rowSelectionUpdaters.Add((itemId, updateSelection));
 
                 rowBorder.PointerEntered += (_, _) =>
                 {
@@ -1986,7 +2133,7 @@ public sealed class PluginSurfaceRenderer : IDisposable
                     if (!e.GetCurrentPoint(rowBorder).Properties.IsLeftButtonPressed) return;
                     if (string.Equals(selectedId, capturedRowId, StringComparison.Ordinal)) return;
                     selectedId = capturedRowId;
-                    if (selectedKey != null) _model.SetString(selectedKey, capturedRowId);
+                    if (selectedKey != null) _model.TrySetString(selectedKey, capturedRowId);
                     ApplySelectionInPlace();
                     if (TryGetAction(node, "select", out var selAction))
                     {
@@ -2020,8 +2167,10 @@ public sealed class PluginSurfaceRenderer : IDisposable
                     rowBorder.ContextMenu = menu;
                 }
 
+                nextRowCache[rowKey] = (item, rowBorder, updateSelection);
                 itemsStack.Children.Add(rowBorder);
             }
+            rowCache = nextRowCache;
         }
 
         RebuildItems();
@@ -2186,6 +2335,16 @@ public sealed class PluginSurfaceRenderer : IDisposable
 
     private static string? GetBindingPath(PluginUiNode node, string propName)
         => node.Bindings != null && node.Bindings.TryGetValue(propName, out var b) && !string.IsNullOrEmpty(b.Path) ? b.Path : null;
+
+    private static string FileCacheIdentity(string path)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            return $"{path}|{info.Length}|{info.LastWriteTimeUtc.Ticks}";
+        }
+        catch { return path; }
+    }
 
     private static bool TryGetAction(PluginUiNode node, string eventName, out string actionId)
     {
@@ -2366,12 +2525,13 @@ public sealed class PluginSurfaceRenderer : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        try { _disposeCts.Cancel(); } catch { }
         foreach (var t in _timers) t.Stop();
         _timers.Clear();
         foreach (var s in _subscriptions) s.Dispose();
         _subscriptions.Clear();
-        foreach (var bmp in _bitmapCache.Values)
-            try { bmp.Dispose(); } catch { }
-        _bitmapCache.Clear();
+        _imageLifecycle.Clear();
+        _bitmapCache.Dispose();
+        _disposeCts.Dispose();
     }
 }

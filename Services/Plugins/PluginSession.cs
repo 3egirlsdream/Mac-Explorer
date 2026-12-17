@@ -5,6 +5,9 @@ namespace MacExplorer.Services.Plugins;
 
 public sealed class PluginSession : IAsyncDisposable
 {
+    private static readonly TimeSpan CallsDrainTimeout = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan WorkerDisposeTimeout = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan ReleaseCallbackTimeout = TimeSpan.FromSeconds(1);
     private readonly ConversionPlugin? _builtInFallback;
     private readonly WasmPluginSession? _wasm;
     private readonly Func<Task> _onDisposed;
@@ -20,6 +23,14 @@ public sealed class PluginSession : IAsyncDisposable
     public string DataDirectory { get; }
     public bool IsWasm => _wasm != null;
     public bool IsDisposed => _disposed;
+    internal bool HasActiveCalls
+    {
+        get
+        {
+            lock (_lifetimeGate) return _activeCalls > 0;
+        }
+    }
+    internal bool IsHealthy => !_disposed && !_cancel.IsCancellationRequested && (_wasm == null || _wasm.IsHealthy);
     public event Action<PluginProgress>? Progress;
 
     internal PluginSession(
@@ -222,16 +233,33 @@ public sealed class PluginSession : IAsyncDisposable
         await Task.Yield();
         try
         {
-            _cancel.Cancel();
-            _wasm?.Cancel();
-            await _callsDrained.Task.ConfigureAwait(false);
-            if (_wasm != null) await _wasm.DisposeAsync().ConfigureAwait(false);
+            try { _cancel.Cancel(); } catch { }
+            try { _wasm?.Cancel(); } catch { }
+            try { await _callsDrained.Task.WaitAsync(CallsDrainTimeout).ConfigureAwait(false); }
+            catch (TimeoutException)
+            {
+                System.Diagnostics.Debug.WriteLine("Plugin session active calls did not drain before disposal timeout.");
+            }
+            if (_wasm != null)
+            {
+                try { await _wasm.DisposeAsync().AsTask().WaitAsync(WorkerDisposeTimeout).ConfigureAwait(false); }
+                catch (TimeoutException)
+                {
+                    System.Diagnostics.Debug.WriteLine("Plugin worker disposal exceeded its timeout.");
+                }
+                catch { }
+            }
             try { if (Directory.Exists(WorkDirectory)) Directory.Delete(WorkDirectory, true); } catch { }
         }
         finally
         {
             _cancel.Dispose();
-            await _onDisposed().ConfigureAwait(false);
+            try { await _onDisposed().WaitAsync(ReleaseCallbackTimeout).ConfigureAwait(false); }
+            catch (TimeoutException)
+            {
+                System.Diagnostics.Debug.WriteLine("Plugin session release callback exceeded its timeout.");
+            }
+            catch { }
         }
     }
 

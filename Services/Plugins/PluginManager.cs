@@ -11,10 +11,11 @@ public sealed record InstalledPlugin(
     string? LastError,
     bool IsBuiltIn = false,
     string Source = "builtin",
-    string? IconPath = null)
+    string? IconPath = null,
+    bool BackgroundRunning = false)
 {
     public string Status => !Enabled ? LocalizationText.Get("已禁用")
-        : Running ? LocalizationText.Get("正在运行") : LocalizationText.Get("已启用");
+        : Running || BackgroundRunning ? LocalizationText.Get("正在运行") : LocalizationText.Get("已启用");
 
     public string SupportedTypes
     {
@@ -35,9 +36,75 @@ public sealed record InstalledPlugin(
     }
 }
 
-public sealed class PluginManager : IAsyncDisposable
+public sealed class PluginManager : IAsyncDisposable, IIdleMemoryCache
 {
+    private sealed class ServiceSessionEntry(PluginSession session)
+    {
+        public PluginSession Session { get; } = session;
+        public DateTime LastUsedUtc { get; set; } = DateTime.UtcNow;
+        public int ActiveCalls { get; set; }
+    }
+
+    private sealed class PluginLogBuffer
+    {
+        private const int MaxEntries = 500;
+        private const int MaxCharsPerEntry = 2048;
+        private const int MaxTotalChars = 256 * 1024;
+        private static readonly TimeSpan MaxAge = TimeSpan.FromMinutes(10);
+        private readonly object _gate = new();
+        private readonly Queue<(DateTime TimestampUtc, string Text)> _entries = new();
+        private int _chars;
+
+        internal void Append(DateTime timestampUtc, string line)
+        {
+            var text = line.Length > MaxCharsPerEntry
+                ? line[..(MaxCharsPerEntry - 1)] + "…"
+                : line;
+            lock (_gate)
+            {
+                _entries.Enqueue((timestampUtc, text));
+                _chars += text.Length;
+                while (_entries.Count > MaxEntries || _chars > MaxTotalChars)
+                {
+                    if (_entries.Count == 0) break;
+                    _chars -= _entries.Dequeue().Text.Length;
+                }
+                TrimOlderThanLocked(timestampUtc - MaxAge);
+            }
+        }
+
+        internal string[] Snapshot()
+        {
+            lock (_gate) return _entries.Select(entry => entry.Text).ToArray();
+        }
+
+        internal void TrimTo(int maxEntries)
+        {
+            lock (_gate)
+            {
+                while (_entries.Count > Math.Max(0, maxEntries))
+                    _chars -= _entries.Dequeue().Text.Length;
+            }
+        }
+
+        internal void TrimOlderThan(DateTime cutoffUtc)
+        {
+            lock (_gate) TrimOlderThanLocked(cutoffUtc);
+        }
+
+        private void TrimOlderThanLocked(DateTime cutoffUtc)
+        {
+            while (_entries.TryPeek(out var entry) && entry.TimestampUtc < cutoffUtc)
+                _chars -= _entries.Dequeue().Text.Length;
+        }
+    }
+
     public const string BuiltInId = "com.macexplorer.file-conversion";
+    internal static readonly TimeSpan DefaultServiceIdleTimeout = TimeSpan.FromMinutes(3);
+    internal static readonly TimeSpan DefaultServiceReapInterval = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan SessionDisposeTimeout = TimeSpan.FromSeconds(8);
+    private static readonly TimeSpan LogRetention = TimeSpan.FromMinutes(10);
+    private const int DefaultMaxServiceSessions = 4;
 
     private readonly SemaphoreSlim _gate = new(1);
     private readonly PluginStore _store;
@@ -46,26 +113,33 @@ public sealed class PluginManager : IAsyncDisposable
     private readonly Func<CancellationToken, Task<string>>? _clipboardReadOverride;
     private readonly Func<string, CancellationToken, Task>? _clipboardWriteOverride;
     private readonly PluginHostUiBridge? _uiBridge;
+    private readonly TimeSpan _serviceIdleTimeout;
+    private readonly Timer? _serviceReapTimer;
+    private readonly int _maxServiceSessions;
 
     private readonly Dictionary<string, StoredPluginDescriptor> _descriptors = new(StringComparer.Ordinal);
     private readonly Dictionary<string, PluginSession> _activeSessions = new(StringComparer.Ordinal);
     private readonly Dictionary<Guid, (string PluginId, PluginSession Session)> _surfaceSessions = new();
-    private readonly Dictionary<string, (PluginSession Session, DateTime LastUsedUtc)> _serviceSessions = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ServiceSessionEntry> _serviceSessions = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _pendingInstalls = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string?> _lastErrors = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, ConcurrentQueue<string>> _logs = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, PluginLogBuffer> _logs = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<Task, byte> _pendingDisposals = new();
 
     private InstalledPlugin[] _plugins = [];
     private bool _initialized;
     private bool _stopping;
+    private int _serviceReapRunning;
 
     public PluginManager()
         : this(Path.Combine(RuntimePaths.DataDirectory, "Plugins", ".work"), new PluginStore()) { }
 
-    internal PluginManager(string workRoot)
+    internal PluginManager(string workRoot, int? maxServiceSessions = null)
         : this(workRoot, new PluginStore(
             installedRoot: Path.Combine(workRoot, ".installed"),
             dataRoot: Path.Combine(workRoot, ".data"),
-            storage: new PluginStorageService(Path.Combine(workRoot, ".meta", "plugins.db")))) { }
+            storage: new PluginStorageService(Path.Combine(workRoot, ".meta", "plugins.db"))),
+            maxServiceSessions: maxServiceSessions) { }
 
     internal PluginManager(
         string workRoot,
@@ -73,7 +147,10 @@ public sealed class PluginManager : IAsyncDisposable
         string? workerExecutableOverride = null,
         Func<CancellationToken, Task<string>>? clipboardReadOverride = null,
         Func<string, CancellationToken, Task>? clipboardWriteOverride = null,
-        PluginHostUiBridge? uiBridge = null)
+        PluginHostUiBridge? uiBridge = null,
+        TimeSpan? serviceIdleTimeout = null,
+        TimeSpan? serviceReapInterval = null,
+        int? maxServiceSessions = null)
     {
         _workRoot = workRoot;
         _store = store;
@@ -81,6 +158,15 @@ public sealed class PluginManager : IAsyncDisposable
         _clipboardReadOverride = clipboardReadOverride;
         _clipboardWriteOverride = clipboardWriteOverride;
         _uiBridge = uiBridge;
+        _serviceIdleTimeout = serviceIdleTimeout ?? DefaultServiceIdleTimeout;
+        _maxServiceSessions = Math.Max(1, maxServiceSessions ?? DefaultMaxServiceSessions);
+        var reapInterval = serviceReapInterval ?? DefaultServiceReapInterval;
+        if (_serviceIdleTimeout > TimeSpan.Zero && reapInterval > TimeSpan.Zero)
+        {
+            using (ExecutionContext.SuppressFlow())
+                _serviceReapTimer = new Timer(_ => _ = ReapServiceTimerTickAsync(), null, reapInterval, reapInterval);
+        }
+        MemoryCacheMaintenance.Register(this);
     }
 
     public IReadOnlyList<InstalledPlugin> Plugins => Volatile.Read(ref _plugins);
@@ -112,22 +198,83 @@ public sealed class PluginManager : IAsyncDisposable
     public async Task<InstalledPlugin> InstallAsync(string packagePath, string source, CancellationToken token = default)
     {
         await InitializeAsync(token).ConfigureAwait(false);
-        InstalledPlugin installed;
-        await _gate.WaitAsync(token).ConfigureAwait(false);
+        PluginStore.PendingInstall? pending = null;
+        PluginSession? serviceToDispose = null;
+        string? installingId = null;
+        bool changed = false;
+        InstalledPlugin? installed = null;
         try
         {
-            ObjectDisposedException.ThrowIf(_stopping, this);
-            var desc = _store.InstallPackage(packagePath, source);
-            if (_activeSessions.ContainsKey(desc.Manifest.Id))
-                throw new InvalidOperationException("该插件正在运行，请先取消或等待任务完成后再更新。");
-            _descriptors[desc.Manifest.Id] = desc;
-            _lastErrors[desc.Manifest.Id] = null;
-            PublishLocked();
-            installed = Plugins.First(p => p.Manifest.Id == desc.Manifest.Id);
+            await _gate.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                ObjectDisposedException.ThrowIf(_stopping, this);
+                pending = _store.StageInstall(packagePath, source, manifest =>
+                {
+                    var id = manifest.Id;
+                    if (_pendingInstalls.Contains(id))
+                        throw new InvalidOperationException("该插件正在更新，请稍后再试。");
+                    if (_activeSessions.ContainsKey(id) ||
+                        _surfaceSessions.Values.Any(s => string.Equals(s.PluginId, id, StringComparison.Ordinal)))
+                    {
+                        throw new InvalidOperationException("该插件正在运行，请先取消任务并关闭相关页面后再更新。");
+                    }
+                    if (!_pendingInstalls.Add(id))
+                        throw new InvalidOperationException("该插件正在更新，请稍后再试。");
+                    installingId = id;
+                    if (_serviceSessions.Remove(id, out var service))
+                    {
+                        serviceToDispose = service.Session;
+                        serviceToDispose.Cancel();
+                        changed = true;
+                        PublishLocked();
+                    }
+                });
+            }
+            finally { _gate.Release(); }
+
+            if (changed)
+            {
+                Changed?.Invoke();
+                changed = false;
+            }
+            if (serviceToDispose != null)
+                await DisposeSessionBoundedAsync(serviceToDispose).ConfigureAwait(false);
+
+            await _gate.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                ObjectDisposedException.ThrowIf(_stopping, this);
+                if (installingId != null &&
+                    (_activeSessions.ContainsKey(installingId) ||
+                     _surfaceSessions.Values.Any(s => string.Equals(s.PluginId, installingId, StringComparison.Ordinal))))
+                {
+                    throw new InvalidOperationException("该插件正在运行，请先取消任务并关闭相关页面后再更新。");
+                }
+                var desc = pending.Commit();
+                pending = null;
+                _descriptors[desc.Manifest.Id] = desc;
+                _lastErrors[desc.Manifest.Id] = null;
+                PublishLocked();
+                installed = Plugins.First(p => p.Manifest.Id == desc.Manifest.Id);
+                changed = true;
+            }
+            finally { _gate.Release(); }
+            return installed;
         }
-        finally { _gate.Release(); }
-        Changed?.Invoke();
-        return installed;
+        finally
+        {
+            if (installingId != null)
+            {
+                await _gate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+                try { _pendingInstalls.Remove(installingId); }
+                finally { _gate.Release(); }
+            }
+            if (serviceToDispose != null)
+                await DisposeSessionBoundedAsync(serviceToDispose).ConfigureAwait(false);
+            pending?.Dispose();
+            if (changed) Changed?.Invoke();
+        }
     }
 
     public async Task UninstallAsync(string id, bool clearData = false, CancellationToken token = default)
@@ -150,7 +297,7 @@ public sealed class PluginManager : IAsyncDisposable
         }
         finally { _gate.Release(); }
         if (serviceToDispose != null)
-            try { await serviceToDispose.DisposeAsync().ConfigureAwait(false); } catch { }
+            await DisposeSessionBoundedAsync(serviceToDispose).ConfigureAwait(false);
         Changed?.Invoke();
     }
 
@@ -169,13 +316,35 @@ public sealed class PluginManager : IAsyncDisposable
             PublishLocked();
         }
         finally { _gate.Release(); }
+        if (!enabled && _logs.TryGetValue(id, out var logs))
+            logs.TrimTo(64);
         if (serviceToDispose != null)
-            try { await serviceToDispose.DisposeAsync().ConfigureAwait(false); } catch { }
+            await DisposeSessionBoundedAsync(serviceToDispose).ConfigureAwait(false);
         Changed?.Invoke();
     }
 
     public string[] GetLogs(string id)
-        => _logs.TryGetValue(id, out var queue) ? queue.ToArray() : [];
+        => _logs.TryGetValue(id, out var buffer) ? buffer.Snapshot() : [];
+
+    internal int ServiceSessionCount
+    {
+        get
+        {
+            _gate.Wait();
+            try { return _serviceSessions.Count; }
+            finally { _gate.Release(); }
+        }
+    }
+
+    internal int SurfaceSessionCount
+    {
+        get
+        {
+            _gate.Wait();
+            try { return _surfaceSessions.Count; }
+            finally { _gate.Release(); }
+        }
+    }
 
     public async Task<PluginSession> StartAsync(string id, string commandId, PluginFile[] files, CancellationToken token = default)
     {
@@ -190,7 +359,8 @@ public sealed class PluginManager : IAsyncDisposable
                 throw new InvalidOperationException($"未找到插件：{id}");
             if (_activeSessions.ContainsKey(id))
                 throw new InvalidOperationException("此插件正在处理另一项任务。");
-            if (!desc.Enabled || !desc.Manifest.Commands.Any(c => c.Id == commandId && c.Match.Matches(files)) ||
+            if (_pendingInstalls.Contains(id) || !desc.Enabled ||
+                !desc.Manifest.Commands.Any(c => c.Id == commandId && c.Match.Matches(files)) ||
                 files.Any(f => f.IsDirectory ? !Directory.Exists(f.Path) : !File.Exists(f.Path)))
                 throw new InvalidOperationException("所选文件不存在或不适用于此插件命令。");
 
@@ -240,7 +410,7 @@ public sealed class PluginManager : IAsyncDisposable
         try
         {
             ObjectDisposedException.ThrowIf(_stopping, this);
-            if (!_descriptors.TryGetValue(id, out var desc) || !desc.Enabled)
+            if (!_descriptors.TryGetValue(id, out var desc) || !desc.Enabled || _pendingInstalls.Contains(id))
                 throw new InvalidOperationException($"插件不可用：{id}");
             var work = Path.Combine(_workRoot, "surface-" + sessionKey.ToString("N"));
             session = new PluginSession(
@@ -267,42 +437,176 @@ public sealed class PluginManager : IAsyncDisposable
     {
         await InitializeAsync(token).ConfigureAwait(false);
         PluginSession session;
+        PluginSession? replacedStale = null;
+        bool serviceStateChanged = false;
+        List<PluginSession> overflowSessions = [];
         await _gate.WaitAsync(token).ConfigureAwait(false);
         try
         {
             ObjectDisposedException.ThrowIf(_stopping, this);
-            if (!_descriptors.TryGetValue(id, out var desc) || !desc.Enabled)
+            if (!_descriptors.TryGetValue(id, out var desc) || !desc.Enabled || _pendingInstalls.Contains(id))
                 throw new InvalidOperationException($"插件不可用：{id}");
             if (_serviceSessions.TryGetValue(id, out var existing))
             {
-                session = existing.Session;
-                _serviceSessions[id] = (session, DateTime.UtcNow);
+                if (existing.Session.IsHealthy)
+                {
+                    session = existing.Session;
+                    existing.LastUsedUtc = DateTime.UtcNow;
+                    existing.ActiveCalls++;
+                }
+                else
+                {
+                    _serviceSessions.Remove(id);
+                    replacedStale = existing.Session;
+                    session = CreateServiceSession(desc, id);
+                    _serviceSessions[id] = new ServiceSessionEntry(session) { ActiveCalls = 1 };
+                    serviceStateChanged = true;
+                }
             }
             else
             {
-                var work = Path.Combine(_workRoot, "svc-" + Guid.NewGuid().ToString("N"));
-                session = new PluginSession(
-                    desc, [], work, _store.Storage,
-                    () => ReleaseServiceAsync(id),
-                    msg => AppendLog(id, msg),
-                    _workerExecutableOverride,
-                    _clipboardReadOverride,
-                    _clipboardWriteOverride,
-                    _uiBridge);
-                _serviceSessions[id] = (session, DateTime.UtcNow);
+                session = CreateServiceSession(desc, id);
+                _serviceSessions[id] = new ServiceSessionEntry(session) { ActiveCalls = 1 };
+                serviceStateChanged = true;
             }
+            if (serviceStateChanged) PublishLocked();
+            overflowSessions = TakeOverflowServiceSessionsLocked();
         }
         finally { _gate.Release(); }
+        var staleDisposals = new List<PluginSession>(overflowSessions.Count + 1);
+        if (replacedStale != null) staleDisposals.Add(replacedStale);
+        staleDisposals.AddRange(overflowSessions);
+        if (staleDisposals.Count > 0)
+            TrackDisposal(staleDisposals);
+        if (serviceStateChanged || overflowSessions.Count > 0) Changed?.Invoke();
 
         try
         {
             return await operation(session, token).ConfigureAwait(false);
         }
-        catch (IOException)
+        catch (Exception ex) when (
+            !session.IsHealthy ||
+            ex is IOException or TimeoutException or ObjectDisposedException)
         {
-            // Worker exited unexpectedly; evict stale service session so next call respawns cleanly.
+            // Timeout/cancellation intentionally terminates the worker; never reuse the poisoned session.
             await EvictServiceSessionAsync(id, session).ConfigureAwait(false);
             throw;
+        }
+        finally
+        {
+            var overflow = await MarkServiceCallCompletedAsync(id, session).ConfigureAwait(false);
+            if (overflow.Length > 0)
+            {
+                TrackDisposal(overflow);
+                Changed?.Invoke();
+            }
+        }
+    }
+
+    private PluginSession CreateServiceSession(StoredPluginDescriptor desc, string id)
+    {
+        var work = Path.Combine(_workRoot, "svc-" + Guid.NewGuid().ToString("N"));
+        PluginSession? created = null;
+        created = new PluginSession(
+            desc, [], work, _store.Storage,
+            () => ReleaseServiceAsync(id, created!),
+            msg => AppendLog(id, msg),
+            _workerExecutableOverride,
+            _clipboardReadOverride,
+            _clipboardWriteOverride,
+            _uiBridge);
+        return created;
+    }
+
+    private async Task<PluginSession[]> MarkServiceCallCompletedAsync(string id, PluginSession session)
+    {
+        PluginSession[] overflow;
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (_serviceSessions.TryGetValue(id, out var entry) && ReferenceEquals(entry.Session, session))
+            {
+                entry.ActiveCalls = Math.Max(0, entry.ActiveCalls - 1);
+                entry.LastUsedUtc = DateTime.UtcNow;
+            }
+            overflow = TakeOverflowServiceSessionsLocked().ToArray();
+        }
+        finally { _gate.Release(); }
+        return overflow;
+    }
+
+    private List<PluginSession> TakeOverflowServiceSessionsLocked()
+    {
+        var removed = new List<PluginSession>();
+        if (_serviceSessions.Count <= _maxServiceSessions) return removed;
+        foreach (var item in _serviceSessions
+                     .Where(kv => kv.Value.ActiveCalls == 0)
+                     .OrderBy(kv => kv.Value.LastUsedUtc)
+                     .ToArray())
+        {
+            if (_serviceSessions.Count <= _maxServiceSessions) break;
+            if (_serviceSessions.Remove(item.Key))
+                removed.Add(item.Value.Session);
+        }
+        if (removed.Count > 0) PublishLocked();
+        return removed;
+    }
+
+    private async Task ReapServiceTimerTickAsync()
+    {
+        if (_stopping || Interlocked.Exchange(ref _serviceReapRunning, 1) != 0) return;
+        try
+        {
+            await ReapIdleServiceSessionsAsync(DateTime.UtcNow - _serviceIdleTimeout).ConfigureAwait(false);
+        }
+        catch { }
+        finally { Volatile.Write(ref _serviceReapRunning, 0); }
+    }
+
+    internal async Task<int> ReapIdleServiceSessionsAsync(DateTime cutoffUtc)
+    {
+        PluginSession[] stale;
+        bool changed = false;
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (_stopping) return 0;
+            var staleIds = _serviceSessions
+                .Where(kv => kv.Value.LastUsedUtc <= cutoffUtc && kv.Value.ActiveCalls == 0)
+                .Select(kv => kv.Key)
+                .ToArray();
+            var list = new List<PluginSession>(staleIds.Length);
+            foreach (var id in staleIds)
+            {
+                if (!_serviceSessions.Remove(id, out var entry)) continue;
+                list.Add(entry.Session);
+                changed = true;
+            }
+            stale = list.ToArray();
+            if (changed) PublishLocked();
+        }
+        finally { _gate.Release(); }
+
+        if (stale.Length > 0)
+            await DisposeSessionsBoundedAsync(stale).ConfigureAwait(false);
+        if (changed) Changed?.Invoke();
+        return stale.Length;
+    }
+
+    void IIdleMemoryCache.TrimMemory(DateTime unusedBefore)
+    {
+        var now = DateTime.UtcNow;
+        var idleCutoff = now - _serviceIdleTimeout;
+        var cutoff = now - unusedBefore <= TimeSpan.FromSeconds(5)
+            ? now
+            : (unusedBefore < idleCutoff ? unusedBefore : idleCutoff);
+        _ = ReapIdleServiceSessionsAsync(cutoff);
+        foreach (var buffer in _logs.Values)
+        {
+            if (now - unusedBefore <= TimeSpan.FromSeconds(5))
+                buffer.TrimTo(0);
+            else
+                buffer.TrimOlderThan(now - LogRetention);
         }
     }
 
@@ -315,12 +619,14 @@ public sealed class PluginManager : IAsyncDisposable
             if (_serviceSessions.TryGetValue(id, out var current) && ReferenceEquals(current.Session, stale))
             {
                 _serviceSessions.Remove(id);
+                PublishLocked();
                 removed = true;
             }
         }
         finally { _gate.Release(); }
-        if (removed)
-            try { await stale.DisposeAsync().ConfigureAwait(false); } catch { }
+        if (!removed) return;
+        Changed?.Invoke();
+        await DisposeSessionBoundedAsync(stale).ConfigureAwait(false);
     }
 
     public async Task CancelAsync(string id)
@@ -338,8 +644,9 @@ public sealed class PluginManager : IAsyncDisposable
         try
         {
             if (!_descriptors.ContainsKey(id)) return;
-            _lastErrors[id] = message;
-            AppendLog(id, $"[{DateTime.Now:HH:mm:ss}] [ERROR] {message}");
+            var bounded = message.Length > 4096 ? message[..4095] + "…" : message;
+            _lastErrors[id] = bounded;
+            AppendLog(id, $"[{DateTime.Now:HH:mm:ss}] [ERROR] {bounded}");
             PublishLocked();
         }
         finally { _gate.Release(); }
@@ -369,9 +676,7 @@ public sealed class PluginManager : IAsyncDisposable
 
     private void AppendLog(string pluginId, string line)
     {
-        var queue = _logs.GetOrAdd(pluginId, _ => new ConcurrentQueue<string>());
-        queue.Enqueue(line);
-        while (queue.Count > 500) queue.TryDequeue(out _);
+        _logs.GetOrAdd(pluginId, _ => new PluginLogBuffer()).Append(DateTime.UtcNow, line);
     }
 
     private async Task ReleaseAsync(string id)
@@ -400,11 +705,22 @@ public sealed class PluginManager : IAsyncDisposable
         Changed?.Invoke();
     }
 
-    private async Task ReleaseServiceAsync(string id)
+    private async Task ReleaseServiceAsync(string id, PluginSession session)
     {
+        bool changed = false;
         await _gate.WaitAsync().ConfigureAwait(false);
-        try { _serviceSessions.Remove(id); }
+        try
+        {
+            if (_serviceSessions.TryGetValue(id, out var current) &&
+                ReferenceEquals(current.Session, session) &&
+                _serviceSessions.Remove(id))
+            {
+                PublishLocked();
+                changed = true;
+            }
+        }
         finally { _gate.Release(); }
+        if (changed) Changed?.Invoke();
     }
 
     private void PublishLocked()
@@ -420,13 +736,40 @@ public sealed class PluginManager : IAsyncDisposable
                 _lastErrors.GetValueOrDefault(d.Manifest.Id),
                 d.IsBuiltIn,
                 d.Source,
-                PluginPackage.TryResolveIconPath(d.Directory, d.Manifest.IconFile)))
+                PluginPackage.TryResolveIconPath(d.Directory, d.Manifest.IconFile),
+                _surfaceSessions.Values.Any(s => string.Equals(s.PluginId, d.Manifest.Id, StringComparison.Ordinal)) ||
+                _serviceSessions.ContainsKey(d.Manifest.Id)))
             .ToArray();
         Volatile.Write(ref _plugins, list);
     }
 
+    private static async Task DisposeSessionBoundedAsync(PluginSession session)
+    {
+        try { await session.DisposeAsync().AsTask().WaitAsync(SessionDisposeTimeout).ConfigureAwait(false); }
+        catch (TimeoutException)
+        {
+            System.Diagnostics.Debug.WriteLine($"Plugin session disposal exceeded {SessionDisposeTimeout.TotalSeconds:0}s.");
+        }
+        catch { }
+    }
+
+    private static Task DisposeSessionsBoundedAsync(IEnumerable<PluginSession> sessions)
+        => Task.WhenAll(sessions.Select(DisposeSessionBoundedAsync));
+
+    private void TrackDisposal(IEnumerable<PluginSession> sessions)
+    {
+        var task = DisposeSessionsBoundedAsync(sessions);
+        _pendingDisposals[task] = 0;
+        _ = task.ContinueWith(
+            completed => _pendingDisposals.TryRemove(completed, out _),
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+    }
+
     public async ValueTask DisposeAsync()
     {
+        _serviceReapTimer?.Dispose();
         PluginSession[] sessions;
         await _gate.WaitAsync().ConfigureAwait(false);
         try
@@ -437,12 +780,19 @@ public sealed class PluginManager : IAsyncDisposable
                 .Concat(_serviceSessions.Values.Select(v => v.Session))
                 .Distinct()
                 .ToArray();
+            _activeSessions.Clear();
             _serviceSessions.Clear();
             _surfaceSessions.Clear();
         }
         finally { _gate.Release(); }
 
-        foreach (var session in sessions)
-            await session.DisposeAsync().ConfigureAwait(false);
+        await DisposeSessionsBoundedAsync(sessions).ConfigureAwait(false);
+        var pendingDisposals = _pendingDisposals.Keys.ToArray();
+        if (pendingDisposals.Length > 0)
+        {
+            try { await Task.WhenAll(pendingDisposals).WaitAsync(SessionDisposeTimeout).ConfigureAwait(false); }
+            catch (TimeoutException) { }
+            catch { }
+        }
     }
 }

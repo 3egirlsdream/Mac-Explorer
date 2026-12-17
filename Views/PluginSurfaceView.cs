@@ -25,6 +25,8 @@ namespace MacExplorer.Views;
 /// </summary>
 public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabChangeAware
 {
+    private const int MaxOutboundDataModelBytes = 1024 * 1024;
+    private const int WarningOutboundDataModelBytes = 256 * 1024;
     private readonly PluginSession _session;
     private readonly bool _ownsSession;
     private readonly PluginInvocation _invocation;
@@ -32,6 +34,7 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
     private readonly CancellationTokenSource _lifetime;
     private readonly bool _showEmbeddedHeader;
     private readonly PluginDataModel _dataModel;
+    private readonly HashSet<string>? _sendDataKeys;
 
     private readonly TextBlock _titleText = new() { FontSize = 14, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _subtitleText = new() { Classes = { "settings-description" }, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
@@ -50,11 +53,14 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
     private string _surfaceId;
     private bool _busy;
     private bool _disposed;
+    private bool _pendingBroadcastRefresh;
+    private bool _workspaceVisible = true;
 
     public string SurfaceId => _surfaceId;
     public string CurrentTitle { get; private set; }
     public string? CurrentIcon { get; private set; }
     public StackPanel HeaderActionsHost => _headerActions;
+    internal bool HasPendingBroadcastRefresh => _pendingBroadcastRefresh;
     public event Action<string, string?>? HeaderChanged;
     public event Action<PluginResult?>? Completed;
     public event Action<string>? OpenDirectoryRequested;
@@ -80,6 +86,9 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
         CurrentTitle = string.IsNullOrWhiteSpace(initial.Title) ? session.Manifest.Name : initial.Title;
         CurrentIcon = initial.Icon ?? session.Manifest.Icon;
         _dataModel = new PluginDataModel(initial.DataModel);
+        _sendDataKeys = initial.SendDataKeys is { } keys
+            ? new HashSet<string>(keys.Where(k => !string.IsNullOrWhiteSpace(k)), StringComparer.Ordinal)
+            : null;
 
         Styles.Add(new DialogSettingsStyles());
         if (showEmbeddedHeader)
@@ -131,17 +140,18 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
         if (_coordinator != null)
             _coordinator.SurfaceRefreshRequested += OnCoordinatorSurfaceRefreshRequested;
 
+        AttachedToVisualTree += (_, _) => UpdateRefreshTimer();
+        DetachedFromVisualTree += (_, _) => UpdateRefreshTimer();
+        PropertyChanged += (_, e) => { if (e.Property == IsVisibleProperty) UpdateRefreshTimer(); };
+
         if (initial.RefreshIntervalSeconds > 0)
         {
             _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(Math.Clamp(initial.RefreshIntervalSeconds, 3, 300)) };
             _refreshTimer.Tick += (_, _) =>
             {
-                if (!_disposed && !_busy && IsEffectivelyVisible)
+                if (!_disposed && !_busy && _workspaceVisible && IsEffectivelyVisible)
                     _ = DispatchEventAsync("refresh", null, "timer", null, silent: true);
             };
-            AttachedToVisualTree += (_, _) => UpdateRefreshTimer();
-            DetachedFromVisualTree += (_, _) => _refreshTimer?.Stop();
-            PropertyChanged += (_, e) => { if (e.Property == IsVisibleProperty) UpdateRefreshTimer(); };
         }
     }
 
@@ -175,18 +185,33 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
 
     private void UpdateRefreshTimer()
     {
-        if (_refreshTimer == null) return;
-        if (!_disposed && IsEffectivelyVisible) _refreshTimer.Start();
-        else _refreshTimer.Stop();
+        bool visible = !_disposed && _workspaceVisible && IsEffectivelyVisible;
+        _renderer?.SetActive(visible);
+        if (_refreshTimer != null)
+        {
+            if (visible) _refreshTimer.Start();
+            else _refreshTimer.Stop();
+        }
+        if (visible && _pendingBroadcastRefresh && !_busy)
+        {
+            _pendingBroadcastRefresh = false;
+            _ = DispatchEventAsync("refresh", null, "broadcast", null);
+        }
     }
+
+    internal void UpdateActivity(bool workspaceVisible)
+    {
+        _workspaceVisible = workspaceVisible;
+        UpdateRefreshTimer();
+    }
+
+    internal void NotifySurfaceRefresh(string pluginId, string? targetSurfaceId)
+        => OnCoordinatorSurfaceRefreshRequested(pluginId, targetSurfaceId);
 
     void IWorkspaceTabChangeAware.OnTabChanging(ExplorerTabViewModel? oldTab, ExplorerTabViewModel? newTab)
     {
         if (ReferenceEquals(oldTab, newTab)) return;
-        if (newTab?.FileList.IsPluginPage != true)
-            _refreshTimer?.Stop();
-        else
-            Dispatcher.UIThread.Post(UpdateRefreshTimer);
+        Dispatcher.UIThread.Post(UpdateRefreshTimer);
     }
 
     private void ApplyHeader(string? title, string? subtitle, PluginUiAction[]? headerActions, string? statusText)
@@ -237,7 +262,8 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
         _renderer = new PluginSurfaceRenderer(
             _dataModel,
             path => ResolveDisplayImagePath(path),
-            (actionId, nodeId, eventType, payload) => _ = DispatchEventAsync(actionId, nodeId, eventType, payload));
+            (actionId, nodeId, eventType, payload) => _ = DispatchEventAsync(actionId, nodeId, eventType, payload),
+            active: !_disposed && _workspaceVisible && IsEffectivelyVisible);
         _bodyHost.Content = _renderer.Render(rootNode);
     }
 
@@ -265,6 +291,20 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
         else _busy = true;
         try
         {
+            if (!_dataModel.TrySnapshot(
+                    _sendDataKeys,
+                    MaxOutboundDataModelBytes,
+                    out var outboundDataModel,
+                    out var outboundDataBytes))
+            {
+                throw new InvalidOperationException(
+                    $"插件事件回传的 DataModel 超过 {MaxOutboundDataModelBytes / (1024 * 1024)} MiB，请在 Surface 中配置更小的 sendDataKeys。");
+            }
+            if (outboundDataBytes > WarningOutboundDataModelBytes)
+            {
+                System.Diagnostics.Debug.WriteLine(
+                    $"Plugin surface {_session.Manifest.Id}:{_surfaceId} is sending {outboundDataBytes} bytes of DataModel on every event.");
+            }
             var req = new PluginSurfaceEventRequest
             {
                 Invocation = _invocation,
@@ -273,7 +313,7 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
                 NodeId = nodeId,
                 EventType = eventType,
                 Payload = payload,
-                DataModel = _dataModel.Snapshot(),
+                DataModel = outboundDataModel,
                 FormValues = formValues
             };
             var update = await _session.InvokeSurfaceEventAsync(
@@ -412,7 +452,9 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
         if (!string.IsNullOrEmpty(targetSurfaceId) && !string.Equals(targetSurfaceId, _surfaceId, StringComparison.Ordinal)) return;
         Dispatcher.UIThread.Post(() =>
         {
-            if (!_disposed && !_busy) _ = DispatchEventAsync("refresh", null, "broadcast", null);
+            if (_disposed) return;
+            _pendingBroadcastRefresh = true;
+            UpdateRefreshTimer();
         });
     }
 
@@ -440,13 +482,21 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
 
     private async Task OpenChildSurfaceAsync(PluginSurfaceSchema child)
     {
-        if (TopLevel.GetTopLevel(this) is not Window owner) return;
-        var dialog = new PluginSurfaceDialog(_session, _invocation, child, ownsSession: false, _lifetime.Token, _transientAuthorizedRoots);
-        var result = await dialog.ShowDialog<PluginResult?>(owner);
-        if (result != null && !_disposed)
+        try
         {
-            DirectoryChangedRequested?.Invoke(null);
-            await DispatchEventAsync("refresh", null, "child_completed", null, silent: true);
+            if (TopLevel.GetTopLevel(this) is not Window owner) return;
+            var dialog = new PluginSurfaceDialog(_session, _invocation, child, ownsSession: false, _lifetime.Token, _transientAuthorizedRoots);
+            var result = await dialog.ShowDialog<PluginResult?>(owner);
+            if (result != null && !_disposed)
+            {
+                DirectoryChangedRequested?.Invoke(null);
+                await DispatchEventAsync("refresh", null, "child_completed", null, silent: true);
+            }
+        }
+        catch (Exception ex) when (!_disposed)
+        {
+            _statusText.Text = ex.Message;
+            UpdateFooterVisibility();
         }
     }
 
@@ -455,6 +505,11 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
         _busy = busy;
         _progressBar.IsVisible = busy;
         UpdateFooterVisibility();
+        if (!busy && !_disposed && _pendingBroadcastRefresh && _workspaceVisible && IsEffectivelyVisible)
+        {
+            _pendingBroadcastRefresh = false;
+            _ = DispatchEventAsync("refresh", null, "broadcast", null);
+        }
     }
 
     private Border BuildWorkspaceFooter(string? leftKey, string? rightKey, string? toneKey)
@@ -589,6 +644,7 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
         }
         _refreshTimer?.Stop();
         _refreshTimer = null;
+        _pendingBroadcastRefresh = false;
         try { _lifetime.Cancel(); } catch { }
         _lifetime.Dispose();
         _renderer?.Dispose();

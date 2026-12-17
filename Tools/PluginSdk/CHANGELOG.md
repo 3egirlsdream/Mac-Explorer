@@ -1,5 +1,11 @@
 # 版本记录
 
+## 2.1.1
+
+- **A2UI 数据回传控制**：`PluginSurfaceSchema` 新增 `sendDataKeys`（Rust：`send_data_keys`），仅回传界面事件需要的顶层 DataModel 键，避免超大列表随每次交互往返；省略时保持回传全部键的兼容行为。
+- **体积与协议上限**：DataModel 限制为 1,024 项、单值 2 MiB、总计 8 MiB，单次事件回传超过 1 MiB 会被拒绝；JSON-RPC 单行消息上限 8 MiB，Base64 图片解码、图标缩放与插件日志同步采用有界资源控制。
+- **Rust Guest SDK v3.4.0（`macexplorer_plugin_sdk`）**：补充 `send_data_keys` 强类型字段及字节/像素限制说明。
+
 ## 2.1.0
 
 - **A2UI 可组合声明式 UI（`PluginSurfaceSchema`）**：支持独立弹窗（`dialog`）与主窗口新页签（`tab`）双宿主承载，内置本地响应式 `DataModel`、复合条件绑定（`all`）以及 18+ 原生组件目录（`pane` / `pane_header` / `pane_footer`、`split_pane`、`zoom_viewport`、`compare_slider`、`diff_viewer`、增强版 `list` / `segmented` / `text_input` / `badge` / `empty_state` 等），支持 `hideHeader`、底部工作区状态栏、`ChildSurface` 子弹窗、`HostActions`（含 `open_plugin_settings`）与跨页签刷新广播（`notifySurfaceIds`）。

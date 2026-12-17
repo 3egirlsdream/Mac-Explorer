@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Net;
 using System.Text.Json;
 using MacExplorer.PluginSdk;
 using MacExplorer.Services.Plugins;
@@ -383,6 +384,17 @@ public sealed class WasmPluginSystemTests : IDisposable
         var installed = await client.InstallAsync(listed, manager, new Progress<double?>(_ => { }), Token);
         Assert.Equal("com.thankful.litograph", installed.Manifest.Id);
         Assert.Equal("market", installed.Source);
+    }
+
+    [Fact]
+    [Trait("Kind", "Unit")]
+    public void PluginMarketHttpHandlerEnablesStandardResponseDecompression()
+    {
+        using var handler = PluginMarketClient.CreateHttpMessageHandler();
+
+        Assert.True(handler.AutomaticDecompression.HasFlag(DecompressionMethods.GZip));
+        Assert.True(handler.AutomaticDecompression.HasFlag(DecompressionMethods.Brotli));
+        Assert.True(handler.AutomaticDecompression.HasFlag(DecompressionMethods.Deflate));
     }
 
     [Fact]

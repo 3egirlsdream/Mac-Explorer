@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
@@ -109,6 +110,13 @@ public sealed class PluginMarketClient(HttpClient http, string? baseUrl = null)
     public const string OfficialCommunityName = "MacExplorer社区";
 
     public string BaseUrl { get; } = baseUrl ?? Environment.GetEnvironmentVariable("MACEXPLORER_MARKET_URL") ?? DefaultBaseUrl;
+
+    internal static SocketsHttpHandler CreateHttpMessageHandler() => new()
+    {
+        AutomaticDecompression = DecompressionMethods.All
+    };
+
+    internal static HttpClient CreateHttpClient() => new(CreateHttpMessageHandler());
 
     public Task<PluginMarketPage> ListAsync(string keyword, int page, CancellationToken token)
         => ListAsync(keyword, "all", "all", "hot", page, "", token);

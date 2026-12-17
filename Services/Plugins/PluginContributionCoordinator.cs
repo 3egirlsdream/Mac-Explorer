@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Text.Json;
 using Avalonia.Controls;
@@ -57,22 +56,66 @@ public sealed class PluginSidebarItemModel : INotifyPropertyChanged
 /// Coordinates host extension points contributed by enabled Wasm plugins:
 /// sidebar workspace entries + badges, directory-marker file decorations, and lazy dynamic context menus.
 /// </summary>
-public sealed class PluginContributionCoordinator : IDisposable
+public sealed class PluginContributionCoordinator : IDisposable, IIdleMemoryCache
 {
+    private const int MaxDecorationCacheEntries = 512;
+    private const long MaxDecorationCacheBytes = 32L * 1024 * 1024;
+    private static readonly TimeSpan BadgeWarmDelay = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan MinSidebarBadgeRefreshInterval = TimeSpan.FromSeconds(15);
+
+    private sealed class DecorationCacheEntry(
+        DateTime expiresUtc,
+        DateTime lastUsedUtc,
+        PluginDecorateDirectoryResult result,
+        long bytes)
+    {
+        internal DateTime ExpiresUtc { get; } = expiresUtc;
+        internal DateTime LastUsedUtc { get; set; } = lastUsedUtc;
+        internal PluginDecorateDirectoryResult Result { get; } = result;
+        internal long Bytes { get; } = bytes;
+    }
+
     private readonly PluginManager _manager;
-    private readonly ConcurrentDictionary<string, (DateTime ExpiresUtc, PluginDecorateDirectoryResult Result)> _decorationCache = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, DecorationCacheEntry> _decorationCache = new(StringComparer.Ordinal);
     private readonly List<PluginSidebarItemModel> _sidebarItems = [];
     private readonly object _sidebarGate = new();
-    private bool _disposed;
+    private readonly object _decorationGate = new();
+    private readonly object _badgeRefreshGate = new();
+    private readonly long _maxDecorationCacheBytes;
+    private CancellationTokenSource? _badgeRefreshCts;
+    private Task? _badgeRefreshTask;
+    private DateTime _lastSidebarBadgeRefreshUtc = DateTime.MinValue;
+    private long _decorationBytes;
+    private volatile bool _disposed;
+
+    internal int DecorationCacheCount
+    {
+        get
+        {
+            lock (_decorationGate) return _decorationCache.Count;
+        }
+    }
+
+    internal long DecorationCacheBytes
+    {
+        get
+        {
+            lock (_decorationGate) return _decorationBytes;
+        }
+    }
 
     public event Action? SidebarItemsChanged;
     public event Action<string?>? DecorationsInvalidated;
     public event Action<string, string?>? SurfaceRefreshRequested;
 
-    public PluginContributionCoordinator(PluginManager manager)
+    public PluginContributionCoordinator(PluginManager manager) : this(manager, MaxDecorationCacheBytes) { }
+
+    internal PluginContributionCoordinator(PluginManager manager, long maxDecorationCacheBytes)
     {
         _manager = manager;
+        _maxDecorationCacheBytes = Math.Max(1, maxDecorationCacheBytes);
         _manager.Changed += OnPluginsChanged;
+        MemoryCacheMaintenance.Register(this);
         RebuildSidebarItems();
     }
 
@@ -85,15 +128,18 @@ public sealed class PluginContributionCoordinator : IDisposable
     {
         if (string.IsNullOrWhiteSpace(rootPath))
         {
-            _decorationCache.Clear();
+            ClearDecorationCache();
         }
         else
         {
             var normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(rootPath));
-            foreach (var key in _decorationCache.Keys.ToArray())
+            lock (_decorationGate)
             {
-                if (key.Contains(normalized, StringComparison.Ordinal))
-                    _decorationCache.TryRemove(key, out _);
+                foreach (var key in _decorationCache.Keys.ToArray())
+                {
+                    if (key.Contains(normalized, StringComparison.Ordinal))
+                        RemoveDecorationEntryLocked(key);
+                }
             }
         }
         DecorationsInvalidated?.Invoke(rootPath);
@@ -109,6 +155,51 @@ public sealed class PluginContributionCoordinator : IDisposable
         else
         {
             SurfaceRefreshRequested?.Invoke(pluginId, null);
+        }
+    }
+
+    public void ScheduleSidebarBadgesRefresh(TimeSpan? delay = null)
+    {
+        lock (_badgeRefreshGate)
+        {
+            if (_disposed || _badgeRefreshTask is { IsCompleted: false }) return;
+            var now = DateTime.UtcNow;
+            if (delay == null && now - _lastSidebarBadgeRefreshUtc < MinSidebarBadgeRefreshInterval)
+                return;
+            var cts = new CancellationTokenSource();
+            _badgeRefreshCts?.Dispose();
+            _badgeRefreshCts = cts;
+            _badgeRefreshTask = RunScheduledSidebarBadgeRefreshAsync(delay ?? BadgeWarmDelay, cts);
+        }
+    }
+
+    private async Task RunScheduledSidebarBadgeRefreshAsync(TimeSpan delay, CancellationTokenSource cts)
+    {
+        try
+        {
+            await Task.Yield();
+            if (delay > TimeSpan.Zero)
+                await Task.Delay(delay, cts.Token).ConfigureAwait(false);
+            if (delay > TimeSpan.Zero)
+            {
+                lock (_badgeRefreshGate)
+                    if (DateTime.UtcNow - _lastSidebarBadgeRefreshUtc < MinSidebarBadgeRefreshInterval) return;
+            }
+            await RefreshSidebarBadgesAsync(cts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) { }
+        catch { }
+        finally
+        {
+            lock (_badgeRefreshGate)
+            {
+                if (ReferenceEquals(_badgeRefreshCts, cts))
+                {
+                    _badgeRefreshCts = null;
+                    _badgeRefreshTask = null;
+                }
+            }
+            cts.Dispose();
         }
     }
 
@@ -135,8 +226,17 @@ public sealed class PluginContributionCoordinator : IDisposable
                     item.BadgeTooltip = result.Tooltip;
                 });
             }
+            catch (OperationCanceledException) { throw; }
             catch { /* keep existing count */ }
         }
+        lock (_badgeRefreshGate)
+            _lastSidebarBadgeRefreshUtc = DateTime.UtcNow;
+    }
+
+    private async Task RefreshSidebarBadgesBestEffortAsync(CancellationToken token)
+    {
+        try { await RefreshSidebarBadgesAsync(token).ConfigureAwait(false); }
+        catch { }
     }
 
     /// <summary>
@@ -166,9 +266,9 @@ public sealed class PluginContributionCoordinator : IDisposable
 
             var cacheKey = $"{plugin.Manifest.Id}|{directoryPath}|{markerRoot}";
             PluginDecorateDirectoryResult? result = null;
-            if (_decorationCache.TryGetValue(cacheKey, out var cached) && cached.ExpiresUtc > DateTime.UtcNow)
+            if (TryGetDecorationResult(cacheKey, DateTime.UtcNow, out var cachedResult))
             {
-                result = cached.Result;
+                result = cachedResult;
             }
             else
             {
@@ -183,7 +283,7 @@ public sealed class PluginContributionCoordinator : IDisposable
                             ct),
                         token).ConfigureAwait(false);
                     var ttl = TimeSpan.FromSeconds(Math.Clamp(dec.TtlSeconds, 1, 60));
-                    _decorationCache[cacheKey] = (DateTime.UtcNow + ttl, result);
+                    CacheDecorationResult(cacheKey, result, ttl);
                 }
                 catch (OperationCanceledException) { throw; }
                 catch { continue; }
@@ -198,6 +298,107 @@ public sealed class PluginContributionCoordinator : IDisposable
         }
 
         return merged;
+    }
+
+    internal bool CacheDecorationResult(
+        string cacheKey,
+        PluginDecorateDirectoryResult result,
+        TimeSpan ttl,
+        DateTime? nowUtc = null)
+    {
+        var now = nowUtc ?? DateTime.UtcNow;
+        var bytes = EstimateDecorationBytes(cacheKey, result);
+        if (_disposed || bytes > _maxDecorationCacheBytes) return false;
+        lock (_decorationGate)
+        {
+            if (_disposed) return false;
+            RemoveDecorationEntryLocked(cacheKey);
+            _decorationCache[cacheKey] = new DecorationCacheEntry(now + ttl, now, result, bytes);
+            _decorationBytes += bytes;
+            TrimDecorationCacheLocked(now, MaxDecorationCacheEntries);
+        }
+        return true;
+    }
+
+    private bool TryGetDecorationResult(string cacheKey, DateTime now, out PluginDecorateDirectoryResult? result)
+    {
+        lock (_decorationGate)
+        {
+            if (!_decorationCache.TryGetValue(cacheKey, out var entry))
+            {
+                result = null;
+                return false;
+            }
+            if (entry.ExpiresUtc <= now)
+            {
+                RemoveDecorationEntryLocked(cacheKey);
+                result = null;
+                return false;
+            }
+            entry.LastUsedUtc = now;
+            result = entry.Result;
+            return true;
+        }
+    }
+
+    private void TrimDecorationCache(DateTime now, int maxEntries)
+    {
+        lock (_decorationGate) TrimDecorationCacheLocked(now, maxEntries);
+    }
+
+    private void TrimDecorationCacheLocked(DateTime now, int maxEntries)
+    {
+        foreach (var item in _decorationCache.Where(kv => kv.Value.ExpiresUtc <= now).ToArray())
+            RemoveDecorationEntryLocked(item.Key);
+        if (maxEntries <= 0) maxEntries = MaxDecorationCacheEntries;
+        while (_decorationCache.Count > maxEntries || _decorationBytes > _maxDecorationCacheBytes)
+        {
+            if (_decorationCache.Count == 0) break;
+            var oldest = _decorationCache
+                .OrderBy(kv => kv.Value.LastUsedUtc)
+                .ThenBy(kv => kv.Value.ExpiresUtc)
+                .First();
+            RemoveDecorationEntryLocked(oldest.Key);
+        }
+    }
+
+    private void RemoveDecorationEntryLocked(string cacheKey)
+    {
+        if (_decorationCache.Remove(cacheKey, out var removed))
+            _decorationBytes = Math.Max(0, _decorationBytes - removed.Bytes);
+    }
+
+    private void ClearDecorationCache()
+    {
+        lock (_decorationGate)
+        {
+            _decorationCache.Clear();
+            _decorationBytes = 0;
+        }
+    }
+
+    private static long EstimateDecorationBytes(string cacheKey, PluginDecorateDirectoryResult result)
+    {
+        long bytes = 192L + cacheKey.Length * 2L;
+        if (!string.IsNullOrEmpty(result.RepoRoot))
+            bytes += 64L + result.RepoRoot.Length * 2L;
+        if (result.Items == null) return bytes;
+        foreach (var (name, badge) in result.Items)
+        {
+            bytes += 256L + (name.Length + badge.Text.Length + badge.Color.Length) * 2L;
+            if (!string.IsNullOrEmpty(badge.Tooltip))
+                bytes += 64L + badge.Tooltip.Length * 2L;
+        }
+        return bytes;
+    }
+
+    void IIdleMemoryCache.TrimMemory(DateTime unusedBefore)
+    {
+        var now = DateTime.UtcNow;
+        if (now - unusedBefore <= TimeSpan.FromSeconds(5))
+            ClearDecorationCache();
+        else
+            TrimDecorationCache(now, MaxDecorationCacheEntries);
     }
 
     public IReadOnlyList<ContextMenuAction> BuildDynamicContextMenus(
@@ -370,10 +571,17 @@ public sealed class PluginContributionCoordinator : IDisposable
                         else if (ownerWindow != null)
                         {
                             var surfaceSession = await _manager.OpenSurfaceSessionAsync(pluginId, files, lifetimeToken);
-                            var inv = new PluginInvocation(Guid.NewGuid().ToString("N"), menuId, files, surfaceSession.WorkDirectory) { Culture = culture };
-                            var roots = string.IsNullOrWhiteSpace(markerRoot) ? new[] { directoryPath } : new[] { markerRoot, directoryPath };
-                            var dialog = new PluginSurfaceDialog(surfaceSession, inv, surface, ownsSession: true, lifetimeToken, roots);
-                            await dialog.ShowDialog<PluginResult?>(ownerWindow);
+                            try
+                            {
+                                var inv = new PluginInvocation(Guid.NewGuid().ToString("N"), menuId, files, surfaceSession.WorkDirectory) { Culture = culture };
+                                var roots = string.IsNullOrWhiteSpace(markerRoot) ? new[] { directoryPath } : new[] { markerRoot, directoryPath };
+                                var dialog = new PluginSurfaceDialog(surfaceSession, inv, surface, ownsSession: false, lifetimeToken, roots);
+                                await dialog.ShowDialog<PluginResult?>(ownerWindow);
+                            }
+                            finally
+                            {
+                                await surfaceSession.DisposeAsync();
+                            }
                         }
                     }
 
@@ -391,7 +599,7 @@ public sealed class PluginContributionCoordinator : IDisposable
                         }
                     }
 
-                    _ = RefreshSidebarBadgesAsync(lifetimeToken);
+                    _ = RefreshSidebarBadgesBestEffortAsync(lifetimeToken);
                 }
                 catch (OperationCanceledException) { }
                 catch (Exception ex)
@@ -446,7 +654,7 @@ public sealed class PluginContributionCoordinator : IDisposable
     private void OnPluginsChanged()
     {
         if (_disposed) return;
-        _decorationCache.Clear();
+        ClearDecorationCache();
         RebuildSidebarItems();
         SidebarItemsChanged?.Invoke();
     }
@@ -486,6 +694,14 @@ public sealed class PluginContributionCoordinator : IDisposable
         if (_disposed) return;
         _disposed = true;
         _manager.Changed -= OnPluginsChanged;
-        _decorationCache.Clear();
+        ClearDecorationCache();
+        CancellationTokenSource? badgeCts;
+        lock (_badgeRefreshGate)
+        {
+            badgeCts = _badgeRefreshCts;
+            _badgeRefreshCts = null;
+            if (_badgeRefreshTask == null) badgeCts?.Dispose();
+        }
+        try { badgeCts?.Cancel(); } catch { }
     }
 }

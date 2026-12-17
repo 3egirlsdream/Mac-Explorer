@@ -1,5 +1,5 @@
-using System.Collections.Concurrent;
 using Avalonia.Media.Imaging;
+using MacExplorer.Services.Impl;
 using SkiaSharp;
 
 namespace MacExplorer.Services.Plugins;
@@ -11,8 +11,10 @@ namespace MacExplorer.Services.Plugins;
 public static class PluginIconOptimizer
 {
     public const int MaxMenuIconBytes = 10 * 1024;
+    public const long MaxMenuIconPixels = 1_000_000;
+    public const long MaxInputIconPixels = 16_000_000;
     private static readonly int[] CandidateEdges = [128, 96, 72, 64, 56, 48, 40, 36, 32, 24];
-    private static readonly ConcurrentDictionary<string, Bitmap?> MenuIconCache = new(StringComparer.Ordinal);
+    private static readonly WeakBitmapCache MenuIconCache = new(8L * 1024 * 1024, maxEntries: 128);
 
     /// <summary>
     /// If an installed plugin's icon exceeds <see cref="MaxMenuIconBytes"/>, downsamples it
@@ -63,7 +65,11 @@ public static class PluginIconOptimizer
             return true;
         }
 
-        using var decoded = SKBitmap.Decode(sourceBytes);
+        using var encoded = SKData.CreateCopy(sourceBytes);
+        using var codec = SKCodec.Create(encoded);
+        if (codec == null || (long)codec.Info.Width * codec.Info.Height > MaxInputIconPixels)
+            return false;
+        using var decoded = SKBitmap.Decode(codec);
         if (decoded == null || decoded.Width <= 0 || decoded.Height <= 0)
             return false;
 
@@ -152,7 +158,7 @@ public static class PluginIconOptimizer
                 return null;
 
             var cacheKey = $"{iconPath}|{info.LastWriteTimeUtc.Ticks}|{info.Length}";
-            if (MenuIconCache.TryGetValue(cacheKey, out var cached))
+            if (MenuIconCache.TryGet(cacheKey, out var cached))
                 return cached;
 
             var bytes = File.ReadAllBytes(iconPath);
@@ -163,10 +169,17 @@ public static class PluginIconOptimizer
             }
 
             using var ms = new MemoryStream(bytes);
+            using var encoded = SKData.CreateCopy(bytes);
+            using var codec = SKCodec.Create(encoded);
+            if (codec == null || (long)codec.Info.Width * codec.Info.Height > MaxInputIconPixels)
+                return null;
             var bmp = new Bitmap(ms);
-            if (MenuIconCache.Count > 128)
-                MenuIconCache.Clear();
-            MenuIconCache[cacheKey] = bmp;
+            if ((long)bmp.PixelSize.Width * bmp.PixelSize.Height > MaxMenuIconPixels)
+            {
+                bmp.Dispose();
+                return null;
+            }
+            MenuIconCache.Add(cacheKey, bmp);
             return bmp;
         }
         catch

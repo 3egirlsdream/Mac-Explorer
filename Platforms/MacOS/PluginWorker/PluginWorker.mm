@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <condition_variable>
@@ -104,6 +105,10 @@ void os_icache_flush(void *start, size_t len) {
 
 namespace {
 
+static constexpr size_t kMaxProtocolLineBytes = 8 * 1024 * 1024;
+static constexpr size_t kMaxProgressBytes = 64 * 1024;
+static constexpr size_t kMaxLogBytes = 2048;
+
 // Retain resolved security-scoped URLs for the lifetime of the helper process.
 static NSArray<NSURL *> *gRetainedBookmarks = nil;
 
@@ -163,23 +168,32 @@ struct WorkerState {
 
 static WorkerState gState;
 
-static void WriteJsonLine(NSDictionary *dict) {
+static bool WriteJsonLine(NSDictionary *dict) {
     @autoreleasepool {
         NSError *err = nil;
         NSData *data = [NSJSONSerialization dataWithJSONObject:dict options:0 error:&err];
-        if (!data || err) return;
+        if (!data || err || data.length > kMaxProtocolLineBytes) return false;
         std::lock_guard<std::mutex> lock(gState.stdout_mu);
         fwrite(data.bytes, 1, data.length, stdout);
         fputc('\n', stdout);
         fflush(stdout);
+        return true;
     }
 }
 
 static void SendRpcResult(id reqId, id result) {
-    WriteJsonLine(@{
+    if (WriteJsonLine(@{
         @"jsonrpc": @"2.0",
         @"id": reqId ?: [NSNull null],
         @"result": result ?: [NSNull null]
+    })) return;
+    WriteJsonLine(@{
+        @"jsonrpc": @"2.0",
+        @"id": reqId ?: [NSNull null],
+        @"error": @{
+            @"code": @(-32016),
+            @"message": @"Plugin response exceeds the 8 MiB protocol limit"
+        }
     });
 }
 
@@ -202,6 +216,17 @@ static void SendNotification(NSString *method, id params) {
     });
 }
 
+static NSString *BoundedUTF8String(const char *ptr, size_t length, size_t maxBytes) {
+    size_t copy = std::min(length, maxBytes);
+    if (length > maxBytes) {
+        while (copy > 0 && (((unsigned char)ptr[copy] & 0xC0) == 0x80)) copy--;
+    }
+    NSString *text = [[NSString alloc] initWithBytes:ptr
+                                               length:copy
+                                             encoding:NSUTF8StringEncoding] ?: @"";
+    return length > maxBytes ? [text stringByAppendingString:@"…"] : text;
+}
+
 // Host import: macexplorer.host_call(op_ptr, op_len, req_ptr, req_len) -> i32
 static int32_t NativeHostCall(wasm_exec_env_t exec_env,
                               int32_t op_ptr, int32_t op_len,
@@ -212,6 +237,10 @@ static int32_t NativeHostCall(wasm_exec_env_t exec_env,
         if (!wasm_runtime_validate_app_addr(inst, (uint64_t)(uint32_t)op_ptr, (uint64_t)(uint32_t)op_len) ||
             !wasm_runtime_validate_app_addr(inst, (uint64_t)(uint32_t)req_ptr, (uint64_t)(uint32_t)req_len)) {
             gState.last_host_response = "{\"ok\":false,\"error\":\"Invalid guest memory pointer in host_call\"}";
+            return -(int32_t)gState.last_host_response.size();
+        }
+        if (op_len > 1024 || (size_t)req_len > kMaxProtocolLineBytes) {
+            gState.last_host_response = "{\"ok\":false,\"error\":\"Host call exceeds the 8 MiB protocol limit\"}";
             return -(int32_t)gState.last_host_response.size();
         }
 
@@ -247,7 +276,7 @@ static int32_t NativeHostCall(wasm_exec_env_t exec_env,
             gState.pending_calls[callId] = pending;
         }
 
-        WriteJsonLine(@{
+        if (!WriteJsonLine(@{
             @"jsonrpc": @"2.0",
             @"id": @(callId),
             @"method": @"host.call",
@@ -255,7 +284,14 @@ static int32_t NativeHostCall(wasm_exec_env_t exec_env,
                 @"op": opStr,
                 @"payload": payloadObj
             }
-        });
+        })) {
+            {
+                std::lock_guard<std::mutex> lock(gState.pending_mu);
+                gState.pending_calls.erase(callId);
+            }
+            gState.last_host_response = "{\"ok\":false,\"error\":\"Host call exceeds the 8 MiB protocol limit\"}";
+            return -(int32_t)gState.last_host_response.size();
+        }
 
         std::unique_lock<std::mutex> lk(pending->mu);
         pending->cv.wait(lk, [&]() { return pending->done || gState.cancelled.load() || gState.stdin_closed; });
@@ -294,7 +330,7 @@ static int32_t NativeHostReadResponse(wasm_exec_env_t exec_env, int32_t dst_ptr,
 static void NativeHostProgress(wasm_exec_env_t exec_env, int32_t json_ptr, int32_t json_len) {
     @autoreleasepool {
         wasm_module_inst_t inst = wasm_runtime_get_module_inst(exec_env);
-        if (!inst || json_len <= 0) return;
+        if (!inst || json_len <= 0 || (size_t)json_len > kMaxProgressBytes) return;
         if (!wasm_runtime_validate_app_addr(inst, (uint64_t)(uint32_t)json_ptr, (uint64_t)(uint32_t)json_len)) return;
         const void *ptr = wasm_runtime_addr_app_to_native(inst, (uint64_t)(uint32_t)json_ptr);
         NSData *data = [NSData dataWithBytes:ptr length:(NSUInteger)json_len];
@@ -312,7 +348,7 @@ static void NativeHostLog(wasm_exec_env_t exec_env, int32_t level, int32_t msg_p
         if (!inst || msg_len < 0) return;
         if (!wasm_runtime_validate_app_addr(inst, (uint64_t)(uint32_t)msg_ptr, (uint64_t)(uint32_t)msg_len)) return;
         const char *ptr = (const char *)wasm_runtime_addr_app_to_native(inst, (uint64_t)(uint32_t)msg_ptr);
-        NSString *msg = [[NSString alloc] initWithBytes:ptr length:(NSUInteger)msg_len encoding:NSUTF8StringEncoding] ?: @"";
+        NSString *msg = BoundedUTF8String(ptr, (size_t)msg_len, kMaxLogBytes);
         SendNotification(@"plugin.log", @{ @"level": @(level), @"message": msg });
     }
 }
@@ -503,15 +539,30 @@ static void HandleInvoke(id reqId, NSDictionary *params) {
         }
 
         uint32_t actionPtr = 0, reqPtr = 0;
-        if (!CallGuestAlloc(inst, env, (uint32_t)actionData.length, &actionPtr) ||
-            !CallGuestAlloc(inst, env, (uint32_t)std::max<NSUInteger>(1, payloadData.length), &reqPtr)) {
+        const uint32_t actionLen = (uint32_t)actionData.length;
+        const uint32_t reqLen = (uint32_t)std::max<NSUInteger>(1, payloadData.length);
+        if (!CallGuestAlloc(inst, env, actionLen, &actionPtr)) {
             const char *exc = wasm_runtime_get_exception(inst);
-            SendRpcError(reqId, -32012, [NSString stringWithFormat:@"Guest allocation failed: %s", exc ? exc : "OOM"]);
+            std::string errorMessage = exc ? exc : "OOM";
+            wasm_runtime_clear_exception(inst);
+            SendRpcError(reqId, -32012, [NSString stringWithFormat:@"Guest allocation failed: %s", errorMessage.c_str()]);
+            return;
+        }
+        if (!CallGuestAlloc(inst, env, reqLen, &reqPtr)) {
+            const char *exc = wasm_runtime_get_exception(inst);
+            std::string errorMessage = exc ? exc : "OOM";
+            wasm_runtime_clear_exception(inst);
+            CallGuestFree(inst, env, actionPtr, actionLen);
+            wasm_runtime_clear_exception(inst);
+            SendRpcError(reqId, -32012, [NSString stringWithFormat:@"Guest allocation failed: %s", errorMessage.c_str()]);
             return;
         }
 
-        if (!wasm_runtime_validate_app_addr(inst, actionPtr, (uint64_t)actionData.length) ||
-            !wasm_runtime_validate_app_addr(inst, reqPtr, (uint64_t)payloadData.length)) {
+        if (!wasm_runtime_validate_app_addr(inst, actionPtr, (uint64_t)actionLen) ||
+            !wasm_runtime_validate_app_addr(inst, reqPtr, (uint64_t)reqLen)) {
+            CallGuestFree(inst, env, actionPtr, actionLen);
+            CallGuestFree(inst, env, reqPtr, reqLen);
+            wasm_runtime_clear_exception(inst);
             SendRpcError(reqId, -32012, @"Guest returned invalid memory address");
             return;
         }
@@ -523,25 +574,28 @@ static void HandleInvoke(id reqId, NSDictionary *params) {
 
         uint32_t argv[4] = {
             actionPtr,
-            (uint32_t)actionData.length,
+            actionLen,
             reqPtr,
             (uint32_t)payloadData.length
         };
 
         bool ok = wasm_runtime_call_wasm(env, invokeFn, 4, argv);
-        CallGuestFree(inst, env, actionPtr, (uint32_t)actionData.length);
-        CallGuestFree(inst, env, reqPtr, (uint32_t)std::max<NSUInteger>(1, payloadData.length));
-
         if (!ok) {
             const char *exc = wasm_runtime_get_exception(inst);
+            std::string errorMessage = exc ? exc : "unknown";
+            wasm_runtime_clear_exception(inst);
+            CallGuestFree(inst, env, actionPtr, actionLen);
+            CallGuestFree(inst, env, reqPtr, reqLen);
             wasm_runtime_clear_exception(inst);
             int code = gState.cancelled.load() ? -32099 : -32013;
             NSString *msg = gState.cancelled.load()
                 ? @"Plugin execution cancelled"
-                : [NSString stringWithFormat:@"Wasm trap: %s", exc ? exc : "unknown"];
+                : [NSString stringWithFormat:@"Wasm trap: %s", errorMessage.c_str()];
             SendRpcError(reqId, code, msg);
             return;
         }
+        CallGuestFree(inst, env, actionPtr, actionLen);
+        CallGuestFree(inst, env, reqPtr, reqLen);
 
         uint64_t packed = ((uint64_t)argv[1] << 32) | (uint64_t)argv[0];
         uint32_t respPtr = (uint32_t)(packed >> 32);
@@ -550,6 +604,11 @@ static void HandleInvoke(id reqId, NSDictionary *params) {
         if (respPtr == 0 || respLen == 0 ||
             !wasm_runtime_validate_app_addr(inst, respPtr, respLen)) {
             SendRpcError(reqId, -32014, @"Plugin returned invalid response buffer");
+            return;
+        }
+        if (respLen > kMaxProtocolLineBytes) {
+            CallGuestFree(inst, env, respPtr, respLen);
+            SendRpcError(reqId, -32016, @"Plugin response exceeds the 8 MiB protocol limit");
             return;
         }
 
@@ -594,6 +653,11 @@ static void StdinReaderLoop() {
     char buf[4096];
     while (fgets(buf, sizeof(buf), stdin) != nullptr) {
         line.append(buf);
+        if (line.size() > kMaxProtocolLineBytes) {
+            fprintf(stderr, "Plugin worker input line exceeds %zu bytes\n", kMaxProtocolLineBytes);
+            line.clear();
+            break;
+        }
         if (!line.empty() && line.back() == '\n') {
             while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) line.pop_back();
             if (!line.empty()) {

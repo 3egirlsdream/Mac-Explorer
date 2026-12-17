@@ -129,6 +129,11 @@ public sealed class PluginSurfaceAndCliTests : IDisposable
         Assert.Single(back.Contributions!.SidebarItems);
         Assert.Equal(".svn", Assert.Single(back.Contributions.FileDecorations!.MarkerDirectories));
         Assert.Single(back.Contributions.ContextMenus);
+
+        var schema = new PluginSurfaceSchema { SendDataKeys = ["opacity"], DataModel = new() };
+        var schemaJson = JsonSerializer.Serialize(schema, PluginJsonContext.Default.PluginSurfaceSchema);
+        var schemaBack = JsonSerializer.Deserialize(schemaJson, PluginJsonContext.Default.PluginSurfaceSchema);
+        Assert.Equal(["opacity"], schemaBack!.SendDataKeys);
     }
 
     [Fact]

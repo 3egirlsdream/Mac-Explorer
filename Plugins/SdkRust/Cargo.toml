@@ -1,6 +1,6 @@
 [package]
 name = "macexplorer_plugin_sdk"
-version = "3.3.0"
+version = "3.4.0"
 edition = "2021"
 license = "MIT"
 description = "WASI Preview 1 Guest SDK for MacExplorer API v3 Wasm plugins"

@@ -11,20 +11,20 @@ Mac Explorer 2.0+ 主程序采用 NativeAOT 编译，插件系统全面升级为
 
 ## 1. 准备环境
 
-- [下载完整 SDK](developers/sdk.html)（最新 `MacExplorer-PluginSDK-2.1.0.zip`），解压后保留整个目录。
+- [下载完整 SDK](developers/sdk.html)（最新 `MacExplorer-PluginSDK-2.1.1.zip`），解压后保留整个目录。
 - **官方示例仓库**：所有示例插件已统一维护在 [github.com/3egirlsdream/Mac-Explorer-Plugins](https://github.com/3egirlsdream/Mac-Explorer-Plugins)（不再打包进 SDK 压缩包）。
 - 安装 **Rust 工具链** 并添加 WASI 目标（也可使用 Go / TinyGo / C / C++ 等任意支持 `wasm32-wasip1` 的语言）：
   ```sh
   rustup target add wasm32-wasip1
   ```
 - **免安装 .NET**：SDK 已内置 macOS 全架构 NativeAOT 原生打包校验工具 `tools/mexplug-pack`（同时支持 Apple Silicon 与 Intel Mac），解压即用。
-- 使用 **Mac Explorer 2.0.33** 或更新版本安装与调试插件。
+- 使用 **Mac Explorer 2.0.34** 或更新版本安装与调试插件。
 
 SDK 目录结构：
 
 | 目录或文件 | 用途 |
 | :--- | :--- |
-| `sdk/rust/` | Rust Guest SDK Crate（`macexplorer_plugin_sdk` v3.3.0，含 `export_plugin!`、`host::*`、`ui::*`、`SurfacePatch` 与 `mock_host`） |
+| `sdk/rust/` | Rust Guest SDK Crate（`macexplorer_plugin_sdk` v3.4.0，含 `export_plugin!`、`host::*`、`ui::*`、`SurfacePatch` 与 `mock_host`） |
 | `tools/mexplug-pack` | 免 .NET 依赖的 NativeAOT 原生打包校验工具（macOS Universal） |
 | `src/SDK/`、`src/PackTool/` | 宿主契约与打包工具源码（供宿主集成或跨平台自行编译） |
 | `API.md`、`README.md`、`CHANGELOG.md` | 完整协议说明与版本记录 |
@@ -210,7 +210,7 @@ fn handle(action: &str, req_bytes: &[u8]) -> Result<Vec<u8>, String> {
 - 颜色字符串支持 `#RGB`、`#RRGGBB` 或 `#AARRGGBB`（例如 `#80000000` 表示 50% 透明黑色）。
 - 阴影对象 `shadow` 通用格式：`{ "dx": 0, "dy": 8, "blur": 16, "color": "#50000000", "only": false }`。
 - 画布根字段：
-  - `width` / `height`：整数像素，范围 `1–16384`；
+  - `width` / `height`：整数像素，范围 `1–16384`，且 `width × height` 不超过 `64,000,000` 像素；宿主会对渲染请求做全局串行预算控制；
   - `backgroundColor`：底色（默认 `#FFFFFFFF`）；
   - `format`：`"jpg"`（默认）、`"png"` 或 `"webp"`；`quality`：`1–100`（默认 `95`）；
   - `output`：输出虚拟路径（如 `"/work/out.png"`）；
@@ -254,7 +254,8 @@ fn handle(action: &str, req_bytes: &[u8]) -> Result<Vec<u8>, String> {
 2. **交互式双栏面板（`PluginPreparation.panel`）**：适合模板库、在线素材市场、分步预览等场景；支持 `headerActions`、`leftPane`/`rightPane` 卡片列表与封面缩略图、搜索框、滚动自动加载下一页以及 `formModal`。
 3. **A2UI 积木式声明界面（`PluginPreparation.surface` / `open_surface` + `surface_event`）**：
    - 支持以独立弹窗（`presentation: "dialog"`）或**主窗口新页签**（`presentation: "tab"`，路由 `__plugin:<pluginId>:<surfaceId>`）呈现。
-   - **响应式 DataModel 本地绑定**：界面树与数据模型分离，滑块、拉帘分割线、分段切换、缩放平移等高频交互直接在宿主 UI 线程 60/120fps 实时刷新，零 Wasm 往返延迟；交互事件返回 `PluginSurfaceUpdate`（支持 `patchData` 局部更新、`replaceRoot`、`confirmModal`、`formModal`、`childSurface` 与 `hostActions`）。
+   - **响应式 DataModel 本地绑定**：界面树与数据模型分离，滑块、拉帘分割线、分段切换、缩放平移等高频交互直接在宿主 UI 线程 60/120fps 实时刷新，零 Wasm 往返延迟；交互事件返回 `PluginSurfaceUpdate`（支持 `patchData` 局部更新、`replaceRoot`、`confirmModal`、`formModal`、`childSurface` 与 `hostActions`）。含列表或大字段的界面应在 Surface Schema 中声明 `sendDataKeys`，仅回传当前交互需要的顶层键；省略时会回传全部键，单次事件回传超过 1 MiB 会被拒绝，DataModel 总量限制为 1,024 项、单值 2 MiB、总计 8 MiB。
+   - **协议与日志上限**：宿主与 Worker 的 JSON-RPC 单行消息上限为 8 MiB，单条插件日志保留最多 2,048 字符、每个插件日志总量最多 256 KiB；超限响应会返回明确错误，超长 stderr 日志会截断。
    - **内置通用积木目录（18+）**：
      - 布局：`row`、`column`、`grid`、`split_pane`（支持 `GridSplitter` 多栏可调宽）、`overlay`（层叠）、`card`、`scroll`、`divider`、`spacer`、`empty_state`
      - 视觉与预览：`image`（支持透明度/裁切/棋盘底纹/像素差值高亮/快速闪烁）、`zoom_viewport`（滚轮缩放与拖拽平移）、`compare_slider`（交互式拉帘分割线）、`diff_viewer`（直接复用内置双栏/统一 Diff 预览器）

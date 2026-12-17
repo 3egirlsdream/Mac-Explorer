@@ -9,7 +9,9 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using MacExplorer.Controls;
+using MacExplorer.Controls.PluginUi;
 using MacExplorer.PluginSdk;
+using MacExplorer.Services;
 using MacExplorer.Services.Impl;
 using MacExplorer.Services.Plugins;
 
@@ -35,7 +37,14 @@ public sealed class PluginPanelDialog : DialogWindow
     private readonly TextBlock _hintText = new() { Classes = { "settings-description" }, FontSize = 11, Opacity = 0.7, TextWrapping = TextWrapping.Wrap };
     private readonly StackPanel _footerPanel;
 
-    private readonly List<Bitmap> _loadedBitmaps = [];
+    private const int ThumbnailDecodeEdge = 128;
+    private const int MaxThumbnailCacheEntries = 512;
+    private const long MaxThumbnailCacheBytes = 32L * 1024 * 1024;
+    private readonly PluginBitmapCache _thumbnailCache =
+        new(MaxThumbnailCacheBytes, MaxThumbnailCacheEntries, shareGlobalBudget: true);
+    private readonly SemaphoreSlim _thumbnailLoadGate = new(2, 2);
+    private readonly List<PluginVisualImage> _thumbnailVisuals = [];
+    private readonly List<CancellationTokenSource> _thumbnailLoads = [];
     private ScrollViewer? _leftScroll;
     private ScrollViewer? _rightScroll;
     private double _savedLeftScrollY;
@@ -45,6 +54,8 @@ public sealed class PluginPanelDialog : DialogWindow
     private bool _autoLoadTriggered;
     private bool _autoLoadBlockedAtBottom;
     private bool _restoringScroll;
+    private bool _closed;
+    private int _thumbnailGeneration;
 
     public PluginPanelDialog(PluginSession session, PluginInvocation invocation, PluginPanelSchema initial, CancellationToken token)
     {
@@ -109,8 +120,12 @@ public sealed class PluginPanelDialog : DialogWindow
 
         Closed += (_, _) =>
         {
+            _closed = true;
             _lifetime.Cancel();
-            DisposeBitmaps();
+            CancelThumbnailLoads();
+            ReleaseThumbnailVisuals();
+            _thumbnailCache.Dispose();
+            _lifetime.Dispose();
         };
 
         ApplySchema(initial, preserveScroll: false);
@@ -152,7 +167,9 @@ public sealed class PluginPanelDialog : DialogWindow
             _headerActions.Children.Add(btn);
         }
 
-        DisposeBitmaps();
+        _thumbnailGeneration++;
+        CancelThumbnailLoads();
+        ReleaseThumbnailVisuals();
         _panesHost.Children.Clear();
         _panesHost.ColumnDefinitions.Clear();
         _leftScroll = null;
@@ -342,25 +359,43 @@ public sealed class PluginPanelDialog : DialogWindow
             var resolved = _session.ResolveUiImagePath(card.ImagePath);
             if (resolved != null)
             {
-                try
+                var thumb = new Border
                 {
-                    var bmp = new Bitmap(resolved);
-                    _loadedBitmaps.Add(bmp);
-                    double ratio = bmp.PixelSize.Height > 0 ? (double)bmp.PixelSize.Width / bmp.PixelSize.Height : 1.0;
-                    bool isSquare = ratio >= 0.85 && ratio <= 1.15;
-                    var thumb = new Border
-                    {
-                        Width = isSquare ? 44 : 64,
-                        Height = isSquare ? 44 : 48,
-                        CornerRadius = new CornerRadius(8),
-                        ClipToBounds = true,
-                        VerticalAlignment = VerticalAlignment.Center,
-                        Child = new Image { Source = bmp, Stretch = isSquare ? Stretch.Uniform : Stretch.UniformToFill }
-                    };
-                    Grid.SetColumn(thumb, 0);
-                    row.Children.Add(thumb);
+                    Width = 44,
+                    Height = 44,
+                    CornerRadius = new CornerRadius(8),
+                    ClipToBounds = true,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                var visual = new PluginVisualImage
+                {
+                    Stretch = Stretch.UniformToFill
+                };
+                thumb.Child = visual;
+                _thumbnailVisuals.Add(visual);
+
+                void UpdateThumbnailShape()
+                {
+                    if (visual.Source is not Bitmap bmp || bmp.PixelSize.Height <= 0) return;
+                    var ratio = (double)bmp.PixelSize.Width / bmp.PixelSize.Height;
+                    var isSquare = ratio >= 0.85 && ratio <= 1.15;
+                    thumb.Width = isSquare ? 44 : 64;
+                    thumb.Height = isSquare ? 44 : 48;
+                    visual.Stretch = isSquare ? Stretch.Uniform : Stretch.UniformToFill;
                 }
-                catch { /* ignore corrupt preview cover */ }
+
+                var key = ThumbnailCacheKey(resolved);
+                if (_thumbnailCache.TryBind(visual, key))
+                {
+                    UpdateThumbnailShape();
+                }
+                else
+                {
+                    _ = LoadThumbnailAsync(visual, resolved, key, _thumbnailGeneration, UpdateThumbnailShape);
+                }
+
+                Grid.SetColumn(thumb, 0);
+                row.Children.Add(thumb);
             }
         }
 
@@ -515,12 +550,67 @@ public sealed class PluginPanelDialog : DialogWindow
         _footerPanel.IsVisible = _progressBar.IsVisible || _statusText.IsVisible || _hintText.IsVisible;
     }
 
-    private void DisposeBitmaps()
+    private async Task LoadThumbnailAsync(
+        PluginVisualImage visual,
+        string resolved,
+        string key,
+        int generation,
+        Action updateShape)
     {
-        foreach (var bmp in _loadedBitmaps)
+        if (_closed || generation != _thumbnailGeneration) return;
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        _thumbnailLoads.Add(cts);
+        bool entered = false;
+        try
         {
-            try { bmp.Dispose(); } catch { }
+            await _thumbnailLoadGate.WaitAsync(cts.Token);
+            entered = true;
+            var bytes = await BoundedImageDecoder.ReadSourceAsync(resolved, cts.Token);
+            if (bytes == null) return;
+            var bmp = await Task.Run(
+                () => BoundedImageDecoder.Decode(bytes, ThumbnailDecodeEdge, cts.Token),
+                cts.Token);
+            if (bmp == null) return;
+            if (_closed || generation != _thumbnailGeneration || cts.IsCancellationRequested)
+            {
+                bmp.Dispose();
+                return;
+            }
+            if (_thumbnailCache.BindOrAdd(visual, key, bmp))
+                updateShape();
         }
-        _loadedBitmaps.Clear();
+        catch (OperationCanceledException) { }
+        catch { }
+        finally
+        {
+            if (entered) _thumbnailLoadGate.Release();
+            _thumbnailLoads.Remove(cts);
+            cts.Dispose();
+        }
+    }
+
+    private static string ThumbnailCacheKey(string path)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            return $"{path}|{info.Length}|{info.LastWriteTimeUtc.Ticks}";
+        }
+        catch { return path; }
+    }
+
+    private void ReleaseThumbnailVisuals()
+    {
+        foreach (var visual in _thumbnailVisuals)
+            _thumbnailCache.ClearVisual(visual);
+        _thumbnailVisuals.Clear();
+    }
+
+    private void CancelThumbnailLoads()
+    {
+        foreach (var cts in _thumbnailLoads.ToArray())
+        {
+            try { cts.Cancel(); } catch { }
+        }
     }
 }

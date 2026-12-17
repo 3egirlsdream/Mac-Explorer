@@ -141,7 +141,7 @@ internal sealed class PluginHostApiDispatcher
 
             case "canvas.render":
                 RequirePermission(PluginPermissions.ToolsCanvas);
-                return RenderCanvas(payload);
+                return await RenderCanvasAsync(payload, token).ConfigureAwait(false);
             case "canvas.measureText":
                 RequirePermission(PluginPermissions.ToolsCanvas);
                 return MeasureCanvasText(payload);
@@ -546,9 +546,9 @@ internal sealed class PluginHostApiDispatcher
         });
     }
 
-    private JsonElement RenderCanvas(JsonElement payload)
+    private async Task<JsonElement> RenderCanvasAsync(JsonElement payload, CancellationToken token)
     {
-        var (wpx, hpx, bytes) = PluginCanvasRenderer.Render(payload, ResolveVirtualPath);
+        var (wpx, hpx, bytes) = await PluginCanvasRenderer.RenderAsync(payload, ResolveVirtualPath, token).ConfigureAwait(false);
         return MakeJson(w =>
         {
             w.WriteStartObject();

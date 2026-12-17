@@ -13,15 +13,58 @@ namespace MacExplorer.Services.Plugins.Capabilities;
 internal static class PluginCanvasRenderer
 {
     public const int MaxDimension = 16384;
+    internal const long MaxCanvasPixels = 64_000_000;
+    private static readonly SemaphoreSlim RenderGate = new(1, 1);
 
     public static (int Width, int Height, long Bytes) Render(
         JsonElement payload,
-        Func<string, bool, string> resolveVirtualPath)
+        Func<string, bool, string> resolveVirtualPath,
+        CancellationToken token = default)
+    {
+        var (width, height) = ValidateCanvasDimensions(payload);
+
+        RenderGate.Wait(token);
+        try
+        {
+            return RenderCore(payload, resolveVirtualPath, width, height, token);
+        }
+        finally { RenderGate.Release(); }
+    }
+
+    public static async Task<(int Width, int Height, long Bytes)> RenderAsync(
+        JsonElement payload,
+        Func<string, bool, string> resolveVirtualPath,
+        CancellationToken token = default)
+    {
+        var (width, height) = ValidateCanvasDimensions(payload);
+        await RenderGate.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            return await Task.Run(
+                () => RenderCore(payload, resolveVirtualPath, width, height, token),
+                token).ConfigureAwait(false);
+        }
+        finally { RenderGate.Release(); }
+    }
+
+    private static (int Width, int Height) ValidateCanvasDimensions(JsonElement payload)
     {
         int width = GetInt(payload, "width", 0);
         int height = GetInt(payload, "height", 0);
         if (width <= 0 || height <= 0 || width > MaxDimension || height > MaxDimension)
             throw new InvalidDataException($"画布尺寸超出允许范围（1–{MaxDimension}）。");
+        if ((long)width * height > MaxCanvasPixels)
+            throw new InvalidDataException($"画布总像素超出允许范围（最多 {MaxCanvasPixels:N0} 像素）。");
+        return (width, height);
+    }
+
+    private static (int Width, int Height, long Bytes) RenderCore(
+        JsonElement payload,
+        Func<string, bool, string> resolveVirtualPath,
+        int width,
+        int height,
+        CancellationToken token)
+    {
 
         var outputVirtual = GetString(payload, "output")
             ?? throw new InvalidDataException("缺少 canvas.render 输出路径。");
@@ -42,6 +85,7 @@ internal static class PluginCanvasRenderer
         {
             foreach (var layer in layers.EnumerateArray())
             {
+                token.ThrowIfCancellationRequested();
                 bool hasClip = layer.TryGetProperty("clipRect", out var clipEl) && clipEl.ValueKind == JsonValueKind.Object;
                 if (hasClip)
                 {
@@ -50,7 +94,7 @@ internal static class PluginCanvasRenderer
                         GetFloat(clipEl, "x", 0), GetFloat(clipEl, "y", 0),
                         GetFloat(clipEl, "width", width), GetFloat(clipEl, "height", height)));
                 }
-                DrawLayer(canvas, layer, resolveVirtualPath);
+                DrawLayer(canvas, layer, resolveVirtualPath, token);
                 if (hasClip) canvas.Restore();
             }
         }
@@ -119,7 +163,11 @@ internal static class PluginCanvasRenderer
         return (width, height);
     }
 
-    private static void DrawLayer(SKCanvas canvas, JsonElement layer, Func<string, bool, string> resolveVirtualPath)
+    private static void DrawLayer(
+        SKCanvas canvas,
+        JsonElement layer,
+        Func<string, bool, string> resolveVirtualPath,
+        CancellationToken token)
     {
         var type = (GetString(layer, "type") ?? "").ToLowerInvariant();
         switch (type)
@@ -131,7 +179,7 @@ internal static class PluginCanvasRenderer
                 DrawGradientLayer(canvas, layer);
                 break;
             case "image":
-                DrawImageLayer(canvas, layer, resolveVirtualPath);
+                DrawImageLayer(canvas, layer, resolveVirtualPath, token);
                 break;
             case "svg":
                 DrawSvgLayer(canvas, layer, resolveVirtualPath);
@@ -153,8 +201,8 @@ internal static class PluginCanvasRenderer
         float radius = GetFloat(layer, "cornerRadius", 0);
         float opacity = Math.Clamp(GetFloat(layer, "opacity", 1f), 0f, 1f);
 
-        using var paint = new SKPaint { IsAntialias = true };
-        ApplyShadow(paint, layer);
+        using var shadowFilter = CreateShadowFilter(layer);
+        using var paint = new SKPaint { IsAntialias = true, ImageFilter = shadowFilter };
 
         if (GetString(layer, "color") is { Length: > 0 } fillStr)
         {
@@ -192,14 +240,28 @@ internal static class PluginCanvasRenderer
         else canvas.DrawRect(rect, paint);
     }
 
-    private static void DrawImageLayer(SKCanvas canvas, JsonElement layer, Func<string, bool, string> resolveVirtualPath)
+    private static void DrawImageLayer(
+        SKCanvas canvas,
+        JsonElement layer,
+        Func<string, bool, string> resolveVirtualPath,
+        CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         var vpath = GetString(layer, "path");
         if (string.IsNullOrWhiteSpace(vpath)) return;
         var path = resolveVirtualPath(vpath, false);
         if (!File.Exists(path)) return;
 
-        using var rawBitmap = DecodeOrientedBitmap(path);
+        float requestedWidth = GetFloat(layer, "width", 0);
+        float requestedHeight = GetFloat(layer, "height", 0);
+        int maxDecodeWidth = requestedWidth > 0 && requestedHeight > 0
+            ? (int)Math.Min(MaxDimension, Math.Ceiling(Math.Max(1d, requestedWidth)))
+            : 0;
+        int maxDecodeHeight = requestedWidth > 0 && requestedHeight > 0
+            ? (int)Math.Min(MaxDimension, Math.Ceiling(Math.Max(1d, requestedHeight)))
+            : 0;
+        var fit = (GetString(layer, "fit") ?? "contain").ToLowerInvariant();
+        using var rawBitmap = DecodeOrientedBitmap(path, maxDecodeWidth, maxDecodeHeight, fit);
         if (rawBitmap == null || rawBitmap.Width <= 0 || rawBitmap.Height <= 0) return;
         using var transparentBitmap = GetBool(layer, "whiteToTransparent", false)
             ? ConvertWhiteToTransparent(rawBitmap)
@@ -210,7 +272,6 @@ internal static class PluginCanvasRenderer
             GetFloat(layer, "width", bitmap.Width), GetFloat(layer, "height", bitmap.Height));
         if (dest.Width <= 0 || dest.Height <= 0) return;
 
-        var fit = (GetString(layer, "fit") ?? "contain").ToLowerInvariant();
         float radius = GetFloat(layer, "cornerRadius", 0);
         float blur = GetFloat(layer, "blurRadius", 0);
         float opacity = Math.Clamp(GetFloat(layer, "opacity", 1f), 0f, 1f);
@@ -220,16 +281,17 @@ internal static class PluginCanvasRenderer
         // Draw shadow underneath rounded image before clipping.
         if (layer.TryGetProperty("shadow", out var shadowEl) && shadowEl.ValueKind == JsonValueKind.Object)
         {
+            using var shadowFilter = SKImageFilter.CreateDropShadowOnly(
+                GetFloat(shadowEl, "dx", 0),
+                GetFloat(shadowEl, "dy", 8),
+                GetFloat(shadowEl, "blur", 16),
+                GetFloat(shadowEl, "blur", 16),
+                ParseColor(GetString(shadowEl, "color"), new SKColor(0, 0, 0, 90)));
             using var shadowPaint = new SKPaint
             {
                 IsAntialias = true,
                 Color = ParseColor(GetString(shadowEl, "color"), new SKColor(0, 0, 0, 90)),
-                ImageFilter = SKImageFilter.CreateDropShadowOnly(
-                    GetFloat(shadowEl, "dx", 0),
-                    GetFloat(shadowEl, "dy", 8),
-                    GetFloat(shadowEl, "blur", 16),
-                    GetFloat(shadowEl, "blur", 16),
-                    ParseColor(GetString(shadowEl, "color"), new SKColor(0, 0, 0, 90)))
+                ImageFilter = shadowFilter
             };
             if (radius > 0) canvas.DrawRoundRect(drawRect, radius, radius, shadowPaint);
             else canvas.DrawRect(drawRect, shadowPaint);
@@ -247,15 +309,15 @@ internal static class PluginCanvasRenderer
             canvas.ClipRect(dest);
         }
 
+        using var blurFilter = blur > 0
+            ? SKImageFilter.CreateBlur(blur, blur, SKShaderTileMode.Clamp)
+            : null;
         using var paint = new SKPaint
         {
             IsAntialias = true,
             Color = new SKColor(255, 255, 255, (byte)(opacity * 255))
         };
-        if (blur > 0)
-        {
-            paint.ImageFilter = SKImageFilter.CreateBlur(blur, blur, SKShaderTileMode.Clamp);
-        }
+        if (blurFilter != null) paint.ImageFilter = blurFilter;
         using var img = SKImage.FromBitmap(bitmap);
         canvas.DrawImage(img, srcRect, drawRect, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear), paint);
         canvas.Restore();
@@ -294,17 +356,17 @@ internal static class PluginCanvasRenderer
         canvas.Save();
         canvas.Translate(ox, oy);
         canvas.Scale(scale);
+        var tintText = GetString(layer, "tintColor");
+        using var tintFilter = !string.IsNullOrEmpty(tintText)
+            ? SKColorFilter.CreateBlendMode(WithOpacity(ParseColor(tintText, SKColors.Black), opacity), SKBlendMode.SrcIn)
+            : null;
         using var paint = new SKPaint
         {
             IsAntialias = true,
-            Color = new SKColor(255, 255, 255, (byte)Math.Round(opacity * 255f))
+            Color = new SKColor(255, 255, 255, (byte)Math.Round(opacity * 255f)),
+            ColorFilter = tintFilter
         };
-        if (GetString(layer, "tintColor") is { Length: > 0 } tintStr)
-        {
-            var tint = WithOpacity(ParseColor(tintStr, SKColors.Black), opacity);
-            paint.Color = SKColors.White;
-            paint.ColorFilter = SKColorFilter.CreateBlendMode(tint, SKBlendMode.SrcIn);
-        }
+        if (tintFilter != null) paint.Color = SKColors.White;
         canvas.DrawPicture(picture, paint);
         canvas.Restore();
     }
@@ -342,8 +404,8 @@ internal static class PluginCanvasRenderer
 
         using var typeface = ResolveTypeface(family, fontPath, weight, italic, resolveVirtualPath, out var fileBacked);
         using var font = CreateFont(typeface, fontSize, weight, italic, fileBacked);
-        using var paint = new SKPaint { IsAntialias = true, Color = color };
-        ApplyShadow(paint, layer);
+        using var shadowFilter = CreateShadowFilter(layer);
+        using var paint = new SKPaint { IsAntialias = true, Color = color, ImageFilter = shadowFilter };
 
         // Auto-shrink slightly if maxWidth specified and text exceeds maxWidth.
         float measured = MeasureWithLetterSpacing(font, text, letterSpacing);
@@ -421,8 +483,10 @@ internal static class PluginCanvasRenderer
 
             using var typeface = ResolveTypeface(family, fontPath, weight, italic, resolveVirtualPath, out var fileBacked);
             using var font = CreateFont(typeface, size, weight, italic, fileBacked);
-            using var paint = canvas != null ? new SKPaint { IsAntialias = true, Color = color } : null;
-            if (paint != null) ApplyShadow(paint, container);
+            using var shadowFilter = canvas != null ? CreateShadowFilter(container) : null;
+            using var paint = canvas != null
+                ? new SKPaint { IsAntialias = true, Color = color, ImageFilter = shadowFilter }
+                : null;
 
             var metrics = font.Metrics;
             float lineHeight = metrics.Descent - metrics.Ascent;
@@ -529,11 +593,33 @@ internal static class PluginCanvasRenderer
             GetFloat(layer, "x2", 0), GetFloat(layer, "y2", 0), paint);
     }
 
-    private static SKBitmap? DecodeOrientedBitmap(string path)
+    private static SKBitmap? DecodeOrientedBitmap(
+        string path,
+        int maxWidth = 0,
+        int maxHeight = 0,
+        string fit = "contain")
     {
         using var codec = SKCodec.Create(path);
         if (codec == null) return SKBitmap.Decode(path);
-        var bitmap = SKBitmap.Decode(codec);
+        SKBitmap? bitmap = null;
+        float scale = ComputeDecodeScale(
+            codec.Info.Width,
+            codec.Info.Height,
+            codec.EncodedOrigin,
+            maxWidth,
+            maxHeight,
+            fit);
+        if (scale < 0.999f)
+        {
+            var scaled = codec.GetScaledDimensions(scale);
+            var scaledInfo = new SKImageInfo(
+                Math.Max(1, scaled.Width),
+                Math.Max(1, scaled.Height),
+                SKColorType.Bgra8888,
+                SKAlphaType.Premul);
+            bitmap = SKBitmap.Decode(codec, scaledInfo);
+        }
+        bitmap ??= SKBitmap.Decode(codec);
         if (bitmap == null) return null;
 
         var origin = codec.EncodedOrigin;
@@ -576,6 +662,38 @@ internal static class PluginCanvasRenderer
         canvas.DrawBitmap(bitmap, 0, 0);
         bitmap.Dispose();
         return rotated;
+    }
+
+    internal static float ComputeDecodeScale(
+        int encodedWidth,
+        int encodedHeight,
+        SKEncodedOrigin origin,
+        int requestedWidth,
+        int requestedHeight,
+        string fit)
+    {
+        if (encodedWidth <= 0 || encodedHeight <= 0) return 1f;
+        bool swap = origin is SKEncodedOrigin.LeftTop or SKEncodedOrigin.RightTop
+            or SKEncodedOrigin.RightBottom or SKEncodedOrigin.LeftBottom;
+        double displayWidth = swap ? encodedHeight : encodedWidth;
+        double displayHeight = swap ? encodedWidth : encodedHeight;
+        double scale = 1d;
+        if (requestedWidth > 0 && requestedHeight > 0)
+        {
+            double widthScale = requestedWidth / displayWidth;
+            double heightScale = requestedHeight / displayHeight;
+            scale = fit is "cover" or "fill"
+                ? Math.Max(widthScale, heightScale)
+                : Math.Min(widthScale, heightScale);
+        }
+        scale = Math.Min(1d, scale);
+        double maxEncodedEdge = Math.Max(encodedWidth, encodedHeight);
+        if (maxEncodedEdge * scale > MaxDimension)
+            scale = MaxDimension / maxEncodedEdge;
+        double pixels = (double)encodedWidth * encodedHeight;
+        if (pixels * scale * scale > MaxCanvasPixels)
+            scale = Math.Sqrt(MaxCanvasPixels / pixels);
+        return (float)Math.Max(0.000001d, scale);
     }
 
     private static (SKRect Src, SKRect Dst) ComputeFitRects(int imgW, int imgH, SKRect dest, string fit)
@@ -652,14 +770,14 @@ internal static class PluginCanvasRenderer
             ?? SKTypeface.Default;
     }
 
-    private static void ApplyShadow(SKPaint paint, JsonElement layer)
+    private static SKImageFilter? CreateShadowFilter(JsonElement layer)
     {
-        if (!layer.TryGetProperty("shadow", out var s) || s.ValueKind != JsonValueKind.Object) return;
+        if (!layer.TryGetProperty("shadow", out var s) || s.ValueKind != JsonValueKind.Object) return null;
         float dx = GetFloat(s, "dx", 0);
         float dy = GetFloat(s, "dy", 4);
         float blur = GetFloat(s, "blur", 8);
         var color = ParseColor(GetString(s, "color"), new SKColor(0, 0, 0, 80));
-        paint.ImageFilter = GetBool(s, "only", false)
+        return GetBool(s, "only", false)
             ? SKImageFilter.CreateDropShadowOnly(dx, dy, blur, blur, color)
             : SKImageFilter.CreateDropShadow(dx, dy, blur, blur, color);
     }

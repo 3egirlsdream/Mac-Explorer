@@ -96,10 +96,10 @@ public sealed class PluginCommandExecutor(
                         host.OpenSurfaceTab != null)
                     {
                         // Hand session ownership over to the MainWindow tab; promote so other commands aren't blocked.
-                        sessionTransferred = true;
                         await manager.PromoteToSurfaceSessionAsync(pluginId, session);
                         pump.Complete();
                         await host.OpenSurfaceTab(session, request, surfaceSchema);
+                        sessionTransferred = true;
                         return new(true, surfaceSchema.Title, [], []);
                     }
                     if (host.Owner == null)

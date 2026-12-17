@@ -2,9 +2,11 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -24,6 +26,7 @@ using MacExplorer.Services.Impl;
 using MacExplorer.Services.Plugins;
 using MacExplorer.Views.Dialogs;
 using Microsoft.Extensions.DependencyInjection;
+using SkiaSharp;
 
 namespace MacExplorer.Views;
 
@@ -31,8 +34,10 @@ public partial class SettingsView
 {
     private const string PluginMarketClientIdKey = "plugin_market_client_id";
     private const int MaxCustomPluginIconBytes = 50 * 1024;
-    private static readonly HttpClient SharedPluginMarketHttp = new();
-    private static readonly ConcurrentDictionary<string, Bitmap?> PluginIconBitmapCache = new(StringComparer.Ordinal);
+    private const long MaxPluginIconPixels = 4_000_000;
+    private static readonly HttpClient SharedPluginMarketHttp = PluginMarketClient.CreateHttpClient();
+    private static readonly WeakBitmapCache PluginIconBitmapCache = new(16L * 1024 * 1024, maxEntries: 256);
+    private static readonly ConcurrentDictionary<string, Lazy<Task<Bitmap?>>> RemotePluginIconLoads = new(StringComparer.Ordinal);
 
     private enum PluginSubTab { Discover, Installed, BuiltIn }
 
@@ -54,6 +59,50 @@ public partial class SettingsView
     private readonly List<PluginMarketItem> _marketItems = [];
     private PluginMarketCategoryCount[] _marketCategories = [];
     private CancellationTokenSource? _marketCts;
+    private CancellationTokenSource? _discoverCts;
+    private bool _pluginMarketChromeActive;
+    private string _pluginMarketUiCulture = "";
+    private int _pluginMarketExternalCount;
+    private int _pluginMarketBuiltInCount;
+    private StackPanel? _marketHeroHost;
+    private StackPanel? _marketFilterHost;
+    private StackPanel? _marketListHost;
+    private StackPanel? _marketFooterHost;
+    private string? _marketHeroRenderKey;
+    private string? _marketFilterRenderKey;
+    private string? _marketListRenderKey;
+    private AppButton? _marketSearchButton;
+    private AppButton? _marketRefreshButton;
+    private AppButton? _marketMoreButton;
+    private bool _pluginCollectionChromeActive;
+    private PluginSubTab _pluginCollectionTab = PluginSubTab.Installed;
+    private string _pluginCollectionUiCulture = "";
+    private int _pluginCollectionExternalCount;
+    private int _pluginCollectionBuiltInCount;
+    private Control? _pluginCollectionToolbar;
+    private StackPanel? _pluginCollectionHost;
+    private StackPanel? _pluginCollectionCardsHost;
+    private StackPanel? _pluginCollectionEmptyHost;
+    private StackPanel? _pluginCollectionFooterHost;
+    private readonly Dictionary<string, PluginCardState> _pluginCardStates = new(StringComparer.Ordinal);
+
+    private sealed class PluginCardState(
+        Border card,
+        Grid header,
+        ToggleSwitch toggle,
+        StackPanel details,
+        StackPanel actions)
+    {
+        public Border Card { get; } = card;
+        public Grid Header { get; } = header;
+        public ToggleSwitch Toggle { get; } = toggle;
+        public StackPanel Details { get; } = details;
+        public StackPanel Actions { get; } = actions;
+        public Control? Icon { get; set; }
+        public string IconKey { get; set; } = "";
+        public string ContentKey { get; set; } = "";
+        public bool Updating { get; set; }
+    }
 
     private string GetOrCreateMarketClientId()
     {
@@ -80,8 +129,11 @@ public partial class SettingsView
     private void DisposePlugins()
     {
         _pluginsClosed = true;
-        try { _marketCts?.Cancel(); _marketCts?.Dispose(); } catch { }
-        _marketCts = null;
+        PluginIconBitmapCache.TrimMemory(DateTime.UtcNow.AddSeconds(1));
+        CancelMarketRequest(ref _marketCts);
+        CancelMarketRequest(ref _discoverCts);
+        ResetPluginMarketShell();
+        ResetPluginCollectionShell();
         if (_plugins != null)
             _plugins.Changed -= OnPluginRegistryChanged;
     }
@@ -155,9 +207,12 @@ public partial class SettingsView
     private async Task LoadPluginDiscoverAndListAsync()
     {
         if (_pluginMarket == null || DistributionChannel.IsAppStore) return;
-        try { _marketCts?.Cancel(); _marketCts?.Dispose(); } catch { }
+        CancelMarketRequest(ref _marketCts);
         _marketCts = new CancellationTokenSource();
-        var ct = _marketCts.Token;
+        var listCts = _marketCts;
+        CancelMarketRequest(ref _discoverCts);
+        _discoverCts = new CancellationTokenSource();
+        var discoverCts = _discoverCts;
 
         _discoverLoading = true;
         _marketLoading = true;
@@ -166,48 +221,21 @@ public partial class SettingsView
         RenderPlugins();
 
         var clientId = GetOrCreateMarketClientId();
-        try
-        {
-            var discoverTask = _pluginMarket.DiscoverAsync(clientId, ct);
-            var listTask = _pluginMarket.ListAsync(_marketKeyword, _marketCategory, _marketSource, _marketSort, 0, clientId, ct);
-            await Task.WhenAll(discoverTask, listTask);
-            if (_pluginsClosed || ct.IsCancellationRequested) return;
-
-            var page = listTask.Result;
-            _marketItems.Clear();
-            _marketItems.AddRange(page.Items ?? []);
-            _marketHasMore = page.HasMore;
-            _marketTotal = page.Total > 0 ? page.Total : _marketItems.Count;
-            _marketPage = 1;
-
-            _marketDiscover = discoverTask.Result;
-            if (page.Categories is { Length: > 0 })
-                _marketCategories = page.Categories;
-            else if (_marketDiscover.Categories is { Length: > 0 })
-                _marketCategories = _marketDiscover.Categories;
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception ex)
-        {
-            if (!_pluginsClosed) _marketError = ex.Message;
-        }
-        finally
-        {
-            _discoverLoading = false;
-            _marketLoading = false;
-            if (!_pluginsClosed) Dispatcher.UIThread.Post(RenderPlugins);
-        }
+        var listTask = LoadPluginMarketPageAsync(0, reset: true, listCts, clientId);
+        var discoverTask = LoadPluginDiscoverAsync(discoverCts, clientId);
+        await Task.WhenAll(listTask, discoverTask);
     }
 
     private async Task LoadPluginMarketListAsync(bool reset)
     {
         if (_pluginMarket == null || DistributionChannel.IsAppStore || _marketLoading) return;
-        try { _marketCts?.Cancel(); _marketCts?.Dispose(); } catch { }
+        CancelMarketRequest(ref _marketCts);
         _marketCts = new CancellationTokenSource();
-        var ct = _marketCts.Token;
+        var cts = _marketCts;
 
         _marketLoading = true;
         _marketError = null;
+        var pageNumber = reset ? 0 : _marketPage;
         if (reset)
         {
             _marketPage = 0;
@@ -216,29 +244,74 @@ public partial class SettingsView
         }
         RenderPlugins();
 
+        var clientId = GetOrCreateMarketClientId();
+        await LoadPluginMarketPageAsync(pageNumber, reset, cts, clientId);
+    }
+
+    private async Task LoadPluginMarketPageAsync(
+        int pageNumber,
+        bool reset,
+        CancellationTokenSource cts,
+        string clientId)
+    {
         try
         {
-            var clientId = GetOrCreateMarketClientId();
-            var page = await _pluginMarket.ListAsync(_marketKeyword, _marketCategory, _marketSource, _marketSort, _marketPage, clientId, ct);
-            if (_pluginsClosed || ct.IsCancellationRequested) return;
+            var page = await _pluginMarket!.ListAsync(
+                _marketKeyword,
+                _marketCategory,
+                _marketSource,
+                _marketSort,
+                pageNumber,
+                clientId,
+                cts.Token);
+            if (_pluginsClosed || cts.IsCancellationRequested || !ReferenceEquals(_marketCts, cts)) return;
             if (reset) _marketItems.Clear();
             _marketItems.AddRange(page.Items ?? []);
             _marketHasMore = page.HasMore;
             _marketTotal = page.Total > 0 ? page.Total : _marketItems.Count;
             if (page.Categories is { Length: > 0 })
                 _marketCategories = page.Categories;
-            _marketPage++;
+            else if (_marketDiscover?.Categories is { Length: > 0 })
+                _marketCategories = _marketDiscover.Categories;
+            _marketPage = pageNumber + 1;
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            if (!_pluginsClosed) _marketError = ex.Message;
+            if (!_pluginsClosed && ReferenceEquals(_marketCts, cts)) _marketError = ex.Message;
         }
         finally
         {
-            _marketLoading = false;
+            if (ReferenceEquals(_marketCts, cts)) _marketLoading = false;
             if (!_pluginsClosed) Dispatcher.UIThread.Post(RenderPlugins);
         }
+    }
+
+    private async Task LoadPluginDiscoverAsync(CancellationTokenSource cts, string clientId)
+    {
+        try
+        {
+            var discover = await _pluginMarket!.DiscoverAsync(clientId, cts.Token);
+            if (_pluginsClosed || cts.IsCancellationRequested || !ReferenceEquals(_discoverCts, cts)) return;
+            _marketDiscover = discover;
+            if (_marketCategories.Length == 0 && discover.Categories is { Length: > 0 })
+                _marketCategories = discover.Categories;
+        }
+        catch (OperationCanceledException) { }
+        catch { }
+        finally
+        {
+            if (ReferenceEquals(_discoverCts, cts)) _discoverLoading = false;
+            if (!_pluginsClosed) Dispatcher.UIThread.Post(RenderPlugins);
+        }
+    }
+
+    private static void CancelMarketRequest(ref CancellationTokenSource? cts)
+    {
+        var current = cts;
+        cts = null;
+        if (current == null) return;
+        try { current.Cancel(); current.Dispose(); } catch { }
     }
 
     private async Task<PluginMarketLikeResponse?> TogglePluginLikeAsync(PluginMarketItem item)
@@ -323,6 +396,8 @@ public partial class SettingsView
         PluginMarketDiscoverResponse discover,
         IReadOnlyList<PluginMarketItem> items)
     {
+        CancelMarketRequest(ref _marketCts);
+        CancelMarketRequest(ref _discoverCts);
         _plugins = plugins;
         _pluginTab = PluginSubTab.Discover;
         _marketDiscover = discover;
@@ -336,16 +411,129 @@ public partial class SettingsView
         RenderPlugins();
     }
 
+    internal void SetPluginMarketListSnapshotForTest(
+        PluginManager plugins,
+        IReadOnlyList<PluginMarketItem> items,
+        PluginMarketCategoryCount[]? categories = null,
+        bool hasMore = false,
+        int total = 0)
+    {
+        CancelMarketRequest(ref _marketCts);
+        _plugins = plugins;
+        _pluginTab = PluginSubTab.Discover;
+        _marketItems.Clear();
+        _marketItems.AddRange(items);
+        _marketHasMore = hasMore;
+        _marketTotal = total > 0 ? total : items.Count;
+        if (categories != null) _marketCategories = categories;
+        _marketError = null;
+        _marketLoading = false;
+        RenderPlugins();
+    }
+
+    internal void SetPluginMarketDiscoverSnapshotForTest(
+        PluginManager plugins,
+        PluginMarketDiscoverResponse discover)
+    {
+        CancelMarketRequest(ref _discoverCts);
+        _plugins = plugins;
+        _pluginTab = PluginSubTab.Discover;
+        _marketDiscover = discover;
+        if (_marketCategories.Length == 0 && discover.Categories is { Length: > 0 })
+            _marketCategories = discover.Categories;
+        _discoverLoading = false;
+        RenderPlugins();
+    }
+
+    internal void ConfigurePluginMarketForTest(PluginManager plugins, PluginMarketClient market)
+    {
+        _plugins = plugins;
+        _pluginMarket = market;
+        _pluginTab = PluginSubTab.Discover;
+        _marketDiscover = null;
+        _marketItems.Clear();
+        _marketCategories = [];
+        _marketHasMore = false;
+        _marketTotal = 0;
+        _marketError = null;
+        _marketLoading = false;
+        _discoverLoading = false;
+    }
+
     private void RenderPlugins()
     {
-        PluginRows.Children.Clear();
-        if (_plugins == null) return;
+        if (_plugins == null)
+        {
+            PluginRows.Children.Clear();
+            ResetPluginMarketShell();
+            ResetPluginCollectionShell();
+            return;
+        }
 
         var externalCount = _plugins.Plugins.Count(p => !p.IsBuiltIn);
         var builtInCount = _plugins.Plugins.Count(p => p.IsBuiltIn);
+        var uiCulture = CultureInfo.CurrentUICulture.Name;
+        if (_pluginTab == PluginSubTab.Discover &&
+            !DistributionChannel.IsAppStore &&
+            _pluginMarketChromeActive &&
+            string.Equals(_pluginMarketUiCulture, uiCulture, StringComparison.Ordinal) &&
+            _pluginMarketExternalCount == externalCount &&
+            _pluginMarketBuiltInCount == builtInCount)
+        {
+            UpdatePluginDiscoverContent();
+            return;
+        }
 
+        if (_pluginTab != PluginSubTab.Discover &&
+            _pluginCollectionChromeActive &&
+            _pluginCollectionTab == _pluginTab &&
+            _pluginCollectionCardsHost != null &&
+            string.Equals(_pluginCollectionUiCulture, uiCulture, StringComparison.Ordinal))
+        {
+            if (_pluginCollectionExternalCount != externalCount ||
+                _pluginCollectionBuiltInCount != builtInCount)
+            {
+                ReplacePluginCollectionToolbar(externalCount, builtInCount);
+                _pluginCollectionExternalCount = externalCount;
+                _pluginCollectionBuiltInCount = builtInCount;
+            }
+            UpdatePluginCollectionContent(_pluginTab == PluginSubTab.BuiltIn);
+            return;
+        }
+
+        PluginRows.Children.Clear();
+        ResetPluginMarketShell();
+        ResetPluginCollectionShell();
+        var bar = BuildPluginToolbar(externalCount, builtInCount);
+        PluginRows.Children.Add(bar);
+
+        if (_pluginTab == PluginSubTab.Discover && !DistributionChannel.IsAppStore)
+        {
+            InitializePluginDiscoverShell();
+            _pluginMarketExternalCount = externalCount;
+            _pluginMarketBuiltInCount = builtInCount;
+            _pluginMarketUiCulture = uiCulture;
+            _pluginMarketChromeActive = true;
+            UpdatePluginDiscoverContent();
+            return;
+        }
+
+        _pluginCollectionChromeActive = true;
+        _pluginCollectionTab = _pluginTab;
+        _pluginCollectionUiCulture = uiCulture;
+        _pluginCollectionExternalCount = externalCount;
+        _pluginCollectionBuiltInCount = builtInCount;
+        _pluginCollectionToolbar = bar;
+        InitializePluginCollectionShell(_pluginTab == PluginSubTab.BuiltIn);
+        UpdatePluginCollectionContent(_pluginTab == PluginSubTab.BuiltIn);
+    }
+
+    private Grid BuildPluginToolbar(int externalCount, int builtInCount)
+    {
         // Top toolbar: Sub-tabs (Discover / Installed / Built-in) + Search & Refresh on Discover
         var bar = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 12 };
+        _marketSearchButton = null;
+        _marketRefreshButton = null;
 
         var segGrid = new UniformGrid { Rows = 1 };
         if (!DistributionChannel.IsAppStore)
@@ -392,6 +580,7 @@ public partial class SettingsView
                 VerticalAlignment = VerticalAlignment.Center,
                 IsEnabled = !_marketLoading
             };
+            _marketSearchButton = searchBtn;
             searchBtn.Click += (_, _) =>
             {
                 _marketKeyword = searchBox.Text?.Trim() ?? "";
@@ -408,6 +597,7 @@ public partial class SettingsView
                 Content = new PathIcon { Data = Geometry.Parse(Icons.Refresh), Width = 14, Height = 14 }
             };
             ToolTip.SetTip(refreshBtn, LocalizationText.Get("刷新"));
+            _marketRefreshButton = refreshBtn;
             refreshBtn.Click += (_, _) => _ = LoadPluginDiscoverAndListAsync();
 
             rightTools.Children.Add(searchBox);
@@ -416,16 +606,7 @@ public partial class SettingsView
             Grid.SetColumn(rightTools, 2);
             bar.Children.Add(rightTools);
         }
-
-        PluginRows.Children.Add(bar);
-
-        if (_pluginTab == PluginSubTab.Discover && !DistributionChannel.IsAppStore)
-        {
-            RenderPluginDiscover();
-            return;
-        }
-
-        RenderPluginCollection(_pluginTab == PluginSubTab.BuiltIn);
+        return bar;
     }
 
     private Button CreateSubTabButton(string label, PluginSubTab target)
@@ -449,83 +630,225 @@ public partial class SettingsView
         return btn;
     }
 
-    private void RenderPluginDiscover()
+    private void ResetPluginMarketShell()
     {
-        if (!string.IsNullOrWhiteSpace(_marketError))
-        {
-            var errStack = new StackPanel { Spacing = 8 };
-            errStack.Children.Add(new TextBlock { Text = LocalizationText.Get("无法加载插件市场：{0}", _marketError), Classes = { "settings-description" }, TextWrapping = TextWrapping.Wrap });
-            var btnRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-            var retry = new AppButton { Content = LocalizationText.Get("重试"), Classes = { "secondary", "compact" } };
-            retry.Click += (_, _) => _ = LoadPluginDiscoverAndListAsync();
-            var openWeb = new AppButton { Content = LocalizationText.Get("访问 MacExplorer开放平台 ↗"), Classes = { "ghost", "compact" } };
-            openWeb.Click += (_, _) => OpenExternalUrl(PluginMarketClient.OpenPlatformUrl);
-            btnRow.Children.Add(retry);
-            btnRow.Children.Add(openWeb);
-            errStack.Children.Add(btnRow);
-            PluginRows.Children.Add(new Border { Padding = new Thickness(16, 14), Classes = { "settings-group" }, Child = errStack });
-            RenderQuickImportFooter();
-            return;
-        }
+        _pluginMarketChromeActive = false;
+        _pluginMarketUiCulture = "";
+        _pluginMarketExternalCount = 0;
+        _pluginMarketBuiltInCount = 0;
+        _marketHeroHost = null;
+        _marketFilterHost = null;
+        _marketListHost = null;
+        _marketFooterHost = null;
+        _marketHeroRenderKey = null;
+        _marketFilterRenderKey = null;
+        _marketListRenderKey = null;
+        _marketSearchButton = null;
+        _marketRefreshButton = null;
+        _marketMoreButton = null;
+    }
 
-        if ((_discoverLoading || _marketLoading) && _marketDiscover == null && _marketItems.Count == 0)
-        {
-            PluginRows.Children.Add(new TextBlock { Text = LocalizationText.Get("正在加载 MacExplorer 插件市场…"), Classes = { "settings-description" }, Margin = new Thickness(4, 10) });
-            return;
-        }
+    private void ResetPluginCollectionShell()
+    {
+        _pluginCollectionChromeActive = false;
+        _pluginCollectionTab = PluginSubTab.Installed;
+        _pluginCollectionUiCulture = "";
+        _pluginCollectionExternalCount = 0;
+        _pluginCollectionBuiltInCount = 0;
+        _pluginCollectionToolbar = null;
+        _pluginCollectionHost = null;
+        _pluginCollectionCardsHost = null;
+        _pluginCollectionEmptyHost = null;
+        _pluginCollectionFooterHost = null;
+        _pluginCardStates.Clear();
+    }
 
-        var installedMap = _plugins!.Plugins.ToDictionary(p => p.Manifest.Id, StringComparer.Ordinal);
+    private void ReplacePluginCollectionToolbar(int externalCount, int builtInCount)
+    {
+        var toolbar = BuildPluginToolbar(externalCount, builtInCount);
+        var index = _pluginCollectionToolbar == null
+            ? -1
+            : PluginRows.Children.IndexOf(_pluginCollectionToolbar);
+        if (index >= 0)
+        {
+            PluginRows.Children.RemoveAt(index);
+            PluginRows.Children.Insert(index, toolbar);
+        }
+        else
+        {
+            PluginRows.Children.Insert(0, toolbar);
+        }
+        _pluginCollectionToolbar = toolbar;
+    }
+
+    private void InitializePluginCollectionShell(bool builtInOnly)
+    {
+        _pluginCollectionCardsHost = new StackPanel { Spacing = 14 };
+        _pluginCollectionEmptyHost = new StackPanel
+        {
+            Children = { BuildPluginCollectionEmptyState(builtInOnly) }
+        };
+        _pluginCollectionFooterHost = new StackPanel
+        {
+            Children = { BuildQuickImportFooter() }
+        };
+        _pluginCollectionHost = new StackPanel
+        {
+            Spacing = 14,
+            Children =
+            {
+                _pluginCollectionCardsHost,
+                _pluginCollectionEmptyHost,
+                _pluginCollectionFooterHost
+            }
+        };
+        PluginRows.Children.Add(_pluginCollectionHost);
+    }
+
+    private void InitializePluginDiscoverShell()
+    {
+        var shell = new StackPanel { Spacing = 14 };
+        _marketHeroHost = new StackPanel { Spacing = 14 };
+        _marketFilterHost = new StackPanel();
+        _marketListHost = new StackPanel { Spacing = 14 };
+        _marketFooterHost = new StackPanel { Children = { BuildQuickImportFooter() } };
+        shell.Children.Add(_marketHeroHost);
+        shell.Children.Add(_marketFilterHost);
+        shell.Children.Add(_marketListHost);
+        shell.Children.Add(_marketFooterHost);
+        PluginRows.Children.Add(shell);
+    }
+
+    private void UpdatePluginMarketToolbarState()
+    {
+        if (_marketSearchButton != null) _marketSearchButton.IsEnabled = !_marketLoading;
+        if (_marketRefreshButton != null) _marketRefreshButton.IsEnabled = !_marketLoading && !_discoverLoading;
+    }
+
+    private void UpdatePluginDiscoverContent()
+    {
+        if (_plugins == null ||
+            _marketHeroHost == null ||
+            _marketFilterHost == null ||
+            _marketListHost == null ||
+            _marketFooterHost == null)
+            return;
+
+        UpdatePluginMarketToolbarState();
+        var installedMap = _plugins.Plugins.ToDictionary(p => p.Manifest.Id, StringComparer.Ordinal);
         bool showingOverview = string.IsNullOrWhiteSpace(_marketKeyword) && _marketCategory == "all" && _marketSource == "all";
 
-        // 1. Featured Hero + Dual Leaderboards (when browsing discovery home without active keyword/filter)
         if (showingOverview && _marketDiscover != null)
         {
-            var weekHeader = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(2, 2, 0, -4) };
-            weekHeader.Children.Add(new TextBlock
+            var heroKey = BuildPluginMarketHeroKey(installedMap);
+            if (!string.Equals(heroKey, _marketHeroRenderKey, StringComparison.Ordinal))
             {
-                Text = LocalizationText.Get("本周精选"),
-                FontSize = 15,
-                LineHeight = 22,
-                FontWeight = FontWeight.SemiBold,
-                VerticalAlignment = VerticalAlignment.Center
-            });
-            weekHeader.Children.Add(new TextBlock
-            {
-                Text = FormatDisplayDate(_marketDiscover.WeekDate),
-                Classes = { "settings-description" },
-                LineHeight = 18,
-                VerticalAlignment = VerticalAlignment.Center
-            });
-            PluginRows.Children.Add(weekHeader);
-
-            if (_marketDiscover.Featured is { } featured)
-                PluginRows.Children.Add(BuildFeaturedHeroCard(featured, installedMap));
-
-            var topUsed = _marketDiscover.TopUsed ?? [];
-            var topLiked = _marketDiscover.TopLiked ?? [];
-            if (topUsed.Length > 0 || topLiked.Length > 0)
-            {
-                var boardsGrid = new Grid
-                {
-                    ColumnDefinitions = new ColumnDefinitions("*,*"),
-                    ColumnSpacing = 12
-                };
-                var usedCard = BuildLeaderboardCard(LocalizationText.Get("用的人最多"), LocalizationText.Get("MacExplorer 热门"), topUsed, installedMap, showLikes: false);
-                var likedCard = BuildLeaderboardCard(LocalizationText.Get("最受好评"), LocalizationText.Get("社区用户点赞"), topLiked, installedMap, showLikes: true);
-                Grid.SetColumn(usedCard, 0);
-                Grid.SetColumn(likedCard, 1);
-                boardsGrid.Children.Add(usedCard);
-                boardsGrid.Children.Add(likedCard);
-                PluginRows.Children.Add(boardsGrid);
+                RebuildPluginMarketHero(installedMap);
+                _marketHeroRenderKey = heroKey;
             }
+            _marketHeroHost.IsVisible = true;
+        }
+        else
+        {
+            _marketHeroHost.IsVisible = false;
         }
 
-        // 2. Category pills + Source & Sort bar
-        PluginRows.Children.Add(BuildFilterAndSortBar());
+        var filterKey = BuildPluginMarketFilterKey();
+        if (!string.Equals(filterKey, _marketFilterRenderKey, StringComparison.Ordinal))
+        {
+            _marketFilterHost.Children.Clear();
+            _marketFilterHost.Children.Add(BuildFilterAndSortBar());
+            _marketFilterRenderKey = filterKey;
+        }
+        _marketFilterHost.IsVisible = _marketItems.Count > 0 || _marketDiscover != null || _marketCategories.Length > 0;
 
-        // 3. Plugin cards grid
+        var listKey = BuildPluginMarketListKey(installedMap);
+        if (!string.Equals(listKey, _marketListRenderKey, StringComparison.Ordinal))
+        {
+            RebuildPluginMarketList(installedMap);
+            _marketListRenderKey = listKey;
+        }
+        _marketFooterHost.IsVisible =
+            _marketItems.Count > 0 ||
+            _marketDiscover != null ||
+            !string.IsNullOrWhiteSpace(_marketError) ||
+            (!_marketLoading && !_discoverLoading);
+        UpdatePluginMarketMoreButton();
+    }
+
+    private void RebuildPluginMarketHero(Dictionary<string, InstalledPlugin> installedMap)
+    {
+        if (_marketHeroHost == null || _marketDiscover == null) return;
+        _marketHeroHost.Children.Clear();
+
+        var weekHeader = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(2, 2, 0, -4) };
+        weekHeader.Children.Add(new TextBlock
+        {
+            Text = LocalizationText.Get("本周精选"),
+            FontSize = 15,
+            LineHeight = 22,
+            FontWeight = FontWeight.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        weekHeader.Children.Add(new TextBlock
+        {
+            Text = FormatDisplayDate(_marketDiscover.WeekDate),
+            Classes = { "settings-description" },
+            LineHeight = 18,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        _marketHeroHost.Children.Add(weekHeader);
+
+        if (_marketDiscover.Featured is { } featured)
+            _marketHeroHost.Children.Add(BuildFeaturedHeroCard(featured, installedMap));
+
+        var topUsed = _marketDiscover.TopUsed ?? [];
+        var topLiked = _marketDiscover.TopLiked ?? [];
+        if (topUsed.Length > 0 || topLiked.Length > 0)
+        {
+            var boardsGrid = new Grid
+            {
+                ColumnDefinitions = new ColumnDefinitions("*,*"),
+                ColumnSpacing = 12
+            };
+            var usedCard = BuildLeaderboardCard(LocalizationText.Get("用的人最多"), LocalizationText.Get("MacExplorer 热门"), topUsed, installedMap, showLikes: false);
+            var likedCard = BuildLeaderboardCard(LocalizationText.Get("最受好评"), LocalizationText.Get("社区用户点赞"), topLiked, installedMap, showLikes: true);
+            Grid.SetColumn(usedCard, 0);
+            Grid.SetColumn(likedCard, 1);
+            boardsGrid.Children.Add(usedCard);
+            boardsGrid.Children.Add(likedCard);
+            _marketHeroHost.Children.Add(boardsGrid);
+        }
+    }
+
+    private void RebuildPluginMarketList(Dictionary<string, InstalledPlugin> installedMap)
+    {
+        if (_marketListHost == null) return;
+        _marketListHost.Children.Clear();
+        _marketMoreButton = null;
+
+        if (!string.IsNullOrWhiteSpace(_marketError) && _marketItems.Count > 0)
+            _marketListHost.Children.Add(BuildPluginMarketErrorGroup(_marketError));
+
         if (_marketItems.Count == 0)
         {
+            if (_marketLoading)
+            {
+                _marketListHost.Children.Add(new TextBlock
+                {
+                    Text = LocalizationText.Get("正在加载 MacExplorer 插件市场…"),
+                    Classes = { "settings-description" },
+                    Margin = new Thickness(4, 10)
+                });
+                return;
+            }
+
+            if (!string.IsNullOrWhiteSpace(_marketError))
+            {
+                _marketListHost.Children.Add(BuildPluginMarketErrorGroup(_marketError));
+                return;
+            }
+
             var emptyStack = new StackPanel { Spacing = 8 };
             emptyStack.Children.Add(new TextBlock
             {
@@ -533,62 +856,155 @@ public partial class SettingsView
                 Classes = { "settings-description" },
                 TextWrapping = TextWrapping.Wrap
             });
-            PluginRows.Children.Add(new Border { Padding = new Thickness(16, 14), Classes = { "settings-group" }, Child = emptyStack });
+            _marketListHost.Children.Add(new Border { Padding = new Thickness(16, 14), Classes = { "settings-group" }, Child = emptyStack });
+            return;
         }
-        else
+
+        var sectionTitle = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(2, 0, 0, -4) };
+        sectionTitle.Children.Add(new TextBlock
         {
-            var sectionTitle = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(2, 0, 0, -4) };
-            sectionTitle.Children.Add(new TextBlock
-            {
-                Text = PluginMarketClient.CategoryLabel(_marketCategory),
-                FontSize = 14,
-                LineHeight = 20,
-                FontWeight = FontWeight.SemiBold,
-                VerticalAlignment = VerticalAlignment.Center
-            });
-            sectionTitle.Children.Add(new TextBlock
-            {
-                Text = _marketTotal.ToString(),
-                Classes = { "settings-description" },
-                LineHeight = 18,
-                VerticalAlignment = VerticalAlignment.Center
-            });
-            PluginRows.Children.Add(sectionTitle);
+            Text = PluginMarketClient.CategoryLabel(_marketCategory),
+            FontSize = 14,
+            LineHeight = 20,
+            FontWeight = FontWeight.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        sectionTitle.Children.Add(new TextBlock
+        {
+            Text = _marketTotal.ToString(),
+            Classes = { "settings-description" },
+            LineHeight = 18,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        _marketListHost.Children.Add(sectionTitle);
 
-            // 2-column card grid fits cleanly inside Settings pane width (680-980px) without cramping.
-            var cardsGrid = new Grid { RowSpacing = 12, ColumnSpacing = 12 };
-            int cols = 2;
-            for (int c = 0; c < cols; c++)
-                cardsGrid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
-            int rows = (_marketItems.Count + cols - 1) / cols;
-            for (int r = 0; r < rows; r++)
-                cardsGrid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+        // 2-column card grid fits cleanly inside Settings pane width (680-980px) without cramping.
+        var cardsGrid = new Grid { RowSpacing = 12, ColumnSpacing = 12 };
+        int cols = 2;
+        for (int c = 0; c < cols; c++)
+            cardsGrid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
+        int rows = (_marketItems.Count + cols - 1) / cols;
+        for (int r = 0; r < rows; r++)
+            cardsGrid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
 
-            for (int i = 0; i < _marketItems.Count; i++)
-            {
-                var card = BuildMarketPluginCard(_marketItems[i], installedMap);
-                Grid.SetRow(card, i / cols);
-                Grid.SetColumn(card, i % cols);
-                cardsGrid.Children.Add(card);
-            }
-            PluginRows.Children.Add(cardsGrid);
+        for (int i = 0; i < _marketItems.Count; i++)
+        {
+            var card = BuildMarketPluginCard(_marketItems[i], installedMap);
+            Grid.SetRow(card, i / cols);
+            Grid.SetColumn(card, i % cols);
+            cardsGrid.Children.Add(card);
+        }
+        _marketListHost.Children.Add(cardsGrid);
 
-            if (_marketHasMore)
+        if (_marketHasMore)
+        {
+            var moreBtn = new AppButton
             {
-                var moreBtn = new AppButton
-                {
-                    Content = _marketLoading ? LocalizationText.Get("正在加载…") : LocalizationText.Get("加载更多"),
-                    Classes = { "secondary", "compact" },
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    IsEnabled = !_marketLoading
-                };
-                moreBtn.Click += (_, _) => _ = LoadPluginMarketListAsync(reset: false);
-                PluginRows.Children.Add(moreBtn);
-            }
+                Classes = { "secondary", "compact" },
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            moreBtn.Click += (_, _) => _ = LoadPluginMarketListAsync(reset: false);
+            _marketMoreButton = moreBtn;
+            _marketListHost.Children.Add(moreBtn);
+        }
+    }
+
+    private Control BuildPluginMarketErrorGroup(string error)
+    {
+        var errStack = new StackPanel { Spacing = 8 };
+        errStack.Children.Add(new TextBlock
+        {
+            Text = LocalizationText.Get("无法加载插件市场：{0}", error),
+            Classes = { "settings-description" },
+            TextWrapping = TextWrapping.Wrap
+        });
+        var btnRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var retry = new AppButton { Content = LocalizationText.Get("重试"), Classes = { "secondary", "compact" } };
+        retry.Click += (_, _) => _ = LoadPluginDiscoverAndListAsync();
+        var openWeb = new AppButton { Content = LocalizationText.Get("访问 MacExplorer开放平台 ↗"), Classes = { "ghost", "compact" } };
+        openWeb.Click += (_, _) => OpenExternalUrl(PluginMarketClient.OpenPlatformUrl);
+        btnRow.Children.Add(retry);
+        btnRow.Children.Add(openWeb);
+        errStack.Children.Add(btnRow);
+        return new Border { Padding = new Thickness(16, 14), Classes = { "settings-group" }, Child = errStack };
+    }
+
+    private void UpdatePluginMarketMoreButton()
+    {
+        if (_marketMoreButton == null) return;
+        _marketMoreButton.Content = _marketLoading ? LocalizationText.Get("正在加载…") : LocalizationText.Get("加载更多");
+        _marketMoreButton.IsEnabled = !_marketLoading;
+    }
+
+    private string BuildPluginMarketHeroKey(Dictionary<string, InstalledPlugin> installedMap)
+    {
+        if (_marketDiscover == null) return "";
+        var key = new StringBuilder(512);
+        key.Append("hero|").Append(_marketDiscover.WeekDate ?? "");
+        key.Append("|f:");
+        AppendPluginMarketItemKey(key, _marketDiscover.Featured, installedMap);
+        key.Append("|u:");
+        foreach (var item in _marketDiscover.TopUsed ?? [])
+            AppendPluginMarketItemKey(key, item, installedMap);
+        key.Append("|l:");
+        foreach (var item in _marketDiscover.TopLiked ?? [])
+            AppendPluginMarketItemKey(key, item, installedMap);
+        return key.ToString();
+    }
+
+    private string BuildPluginMarketFilterKey()
+    {
+        var key = new StringBuilder(128);
+        key.Append(_marketCategory).Append('|')
+            .Append(_marketSource).Append('|')
+            .Append(_marketSort).Append('|')
+            .Append(_marketTotal);
+        foreach (var category in _marketCategories)
+            key.Append('|').Append(category.Key).Append(':').Append(category.Count);
+        return key.ToString();
+    }
+
+    private string BuildPluginMarketListKey(Dictionary<string, InstalledPlugin> installedMap)
+    {
+        var key = new StringBuilder(2048);
+        key.Append(_marketCategory).Append('|')
+            .Append(_marketTotal).Append('|')
+            .Append(_marketHasMore ? '1' : '0').Append('|')
+            .Append(_marketItems.Count == 0 && _marketLoading ? "loading" : "ready").Append('|')
+            .Append(_marketError ?? "");
+        foreach (var item in _marketItems)
+            AppendPluginMarketItemKey(key, item, installedMap);
+        return key.ToString();
+    }
+
+    private static void AppendPluginMarketItemKey(
+        StringBuilder key,
+        PluginMarketItem? item,
+        Dictionary<string, InstalledPlugin> installedMap)
+    {
+        if (item == null)
+        {
+            key.Append("<null>;");
+            return;
         }
 
-        // 4. Bottom quick-import & Open Platform footer
-        RenderQuickImportFooter();
+        var manifest = item.Manifest;
+        key.Append(manifest.Id).Append('\u001f')
+            .Append(manifest.Name).Append('\u001f')
+            .Append(manifest.Version).Append('\u001f')
+            .Append(manifest.Icon).Append('\u001f')
+            .Append(item.IconUrl ?? "").Append('\u001f')
+            .Append(item.EffectivePublisher).Append('\u001f')
+            .Append(item.IsOfficial ? '1' : '0').Append('\u001f')
+            .Append(item.ReviewStatus ?? "").Append('\u001f')
+            .Append(item.EffectiveCategory).Append('\u001f')
+            .Append(item.EffectiveSummary).Append('\u001f')
+            .Append(item.InstallCount).Append('\u001f')
+            .Append(item.LikeCount).Append('\u001f')
+            .Append(item.Liked ? '1' : '0').Append('\u001f');
+        if (installedMap.TryGetValue(manifest.Id, out var installed))
+            key.Append(installed.Manifest.Version).Append(installed.IsBuiltIn ? ":builtin" : ":external");
+        key.Append(';');
     }
 
     private Control BuildFeaturedHeroCard(PluginMarketItem item, Dictionary<string, InstalledPlugin> installedMap)
@@ -606,7 +1022,7 @@ public partial class SettingsView
         stack.Children.Add(badge);
 
         var header = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 14 };
-        var iconBox = CreatePluginIconBox(m.Icon, 48, 22, item.IconUrl);
+        var iconBox = CreatePluginIconBox(m.Icon, 48, 22, item.IconUrl, isAlive: () => !_pluginsClosed);
         iconBox.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(iconBox, 0);
 
@@ -751,7 +1167,7 @@ public partial class SettingsView
                     VerticalAlignment = VerticalAlignment.Center,
                     HorizontalAlignment = HorizontalAlignment.Center
                 };
-                var icon = CreatePluginIconBox(item.Manifest.Icon, 32, 16, item.IconUrl);
+                var icon = CreatePluginIconBox(item.Manifest.Icon, 32, 16, item.IconUrl, isAlive: () => !_pluginsClosed);
                 icon.VerticalAlignment = VerticalAlignment.Center;
 
                 var info = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
@@ -921,7 +1337,7 @@ public partial class SettingsView
 
         // Top row: icon + title/author + install button
         var top = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 10 };
-        var icon = CreatePluginIconBox(m.Icon, 38, 18, item.IconUrl);
+        var icon = CreatePluginIconBox(m.Icon, 38, 18, item.IconUrl, isAlive: () => !_pluginsClosed);
         icon.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(icon, 0);
 
@@ -1014,7 +1430,7 @@ public partial class SettingsView
         };
     }
 
-    private void RenderQuickImportFooter()
+    private Control BuildQuickImportFooter()
     {
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 12 };
         var left = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
@@ -1048,181 +1464,304 @@ public partial class SettingsView
         grid.Children.Add(left);
         grid.Children.Add(right);
 
-        PluginRows.Children.Add(new Border
+        return new Border
         {
             Classes = { "settings-group" },
             Padding = new Thickness(16, 12),
             Child = grid
-        });
+        };
     }
 
-    private void RenderPluginCollection(bool builtInOnly)
+    private Control BuildPluginCollectionEmptyState(bool builtInOnly)
     {
-        if (_plugins == null) return;
+        var emptyStack = new StackPanel { Spacing = 8 };
+        emptyStack.Children.Add(new TextBlock
+        {
+            Text = builtInOnly
+                ? LocalizationText.Get("当前没有内置插件。")
+                : LocalizationText.Get("尚未安装任何外部插件。你可以去「发现」浏览插件市场，或点击右上角导入本地 .mexplug 文件。"),
+            Classes = { "settings-description" },
+            TextWrapping = TextWrapping.Wrap
+        });
+        if (!builtInOnly && !DistributionChannel.IsAppStore)
+        {
+            var goDiscover = new AppButton
+            {
+                Content = LocalizationText.Get("前往发现页"),
+                Classes = { "secondary", "compact" },
+                HorizontalAlignment = HorizontalAlignment.Left
+            };
+            goDiscover.Click += (_, _) =>
+            {
+                _pluginTab = PluginSubTab.Discover;
+                if (_marketDiscover == null && _marketItems.Count == 0 && !_marketLoading)
+                    _ = LoadPluginDiscoverAndListAsync();
+                else
+                    RenderPlugins();
+            };
+            emptyStack.Children.Add(goDiscover);
+        }
+        return new Border { Padding = new Thickness(16, 14), Classes = { "settings-group" }, Child = emptyStack };
+    }
+
+    private void UpdatePluginCollectionContent(bool builtInOnly)
+    {
+        if (_plugins == null ||
+            _pluginCollectionCardsHost == null ||
+            _pluginCollectionEmptyHost == null)
+            return;
+
         var list = _plugins.Plugins.Where(p => p.IsBuiltIn == builtInOnly).ToList();
+        var activeIds = new HashSet<string>(list.Select(p => p.Manifest.Id), StringComparer.Ordinal);
+        foreach (var staleId in _pluginCardStates.Keys.Where(id => !activeIds.Contains(id)).ToList())
+        {
+            var stale = _pluginCardStates[staleId];
+            _pluginCollectionCardsHost.Children.Remove(stale.Card);
+            _pluginCardStates.Remove(staleId);
+        }
+
         if (list.Count == 0)
         {
-            var emptyStack = new StackPanel { Spacing = 8 };
-            emptyStack.Children.Add(new TextBlock
-            {
-                Text = builtInOnly
-                    ? LocalizationText.Get("当前没有内置插件。")
-                    : LocalizationText.Get("尚未安装任何外部插件。你可以去「发现」浏览插件市场，或点击右上角导入本地 .mexplug 文件。"),
-                Classes = { "settings-description" },
-                TextWrapping = TextWrapping.Wrap
-            });
-            if (!builtInOnly && !DistributionChannel.IsAppStore)
-            {
-                var goDiscover = new AppButton
-                {
-                    Content = LocalizationText.Get("前往发现页"),
-                    Classes = { "secondary", "compact" },
-                    HorizontalAlignment = HorizontalAlignment.Left
-                };
-                goDiscover.Click += (_, _) =>
-                {
-                    _pluginTab = PluginSubTab.Discover;
-                    if (_marketDiscover == null && _marketItems.Count == 0 && !_marketLoading)
-                        _ = LoadPluginDiscoverAndListAsync();
-                    else
-                        RenderPlugins();
-                };
-                emptyStack.Children.Add(goDiscover);
-            }
-            PluginRows.Children.Add(new Border { Padding = new Thickness(16, 14), Classes = { "settings-group" }, Child = emptyStack });
-            RenderQuickImportFooter();
+            _pluginCollectionCardsHost.IsVisible = false;
+            _pluginCollectionEmptyHost.IsVisible = true;
             return;
         }
 
+        _pluginCollectionCardsHost.IsVisible = true;
+        _pluginCollectionEmptyHost.IsVisible = false;
+        var orderedCards = new List<Control>(list.Count);
         foreach (var plugin in list)
         {
             var pluginId = plugin.Manifest.Id;
-            var headerGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 12 };
-
-            var iconBox = CreatePluginIconBox(plugin.Manifest.Icon, 40, 18, null, plugin.IconPath);
-            iconBox.VerticalAlignment = VerticalAlignment.Top;
-            Grid.SetColumn(iconBox, 0);
-
-            var details = new StackPanel { Spacing = 3 };
-            var displayName = pluginId == PluginManager.BuiltInId
-                ? LocalizationText.Get("ui.367")
-                : plugin.Manifest.Name;
-            var sourceLabel = plugin.IsBuiltIn
-                ? LocalizationText.Get("内置")
-                : plugin.Source == "market" ? LocalizationText.Get("插件市场") : LocalizationText.Get("本地导入");
-
-            var nameLine = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-            nameLine.Children.Add(new TextBlock
+            if (!_pluginCardStates.TryGetValue(pluginId, out var state))
             {
-                Text = displayName,
-                Classes = { "settings-label" },
-                LineHeight = 20,
-                FontWeight = FontWeight.SemiBold,
-                VerticalAlignment = VerticalAlignment.Center,
-                TextWrapping = TextWrapping.Wrap
-            });
-            var isOfficial = plugin.IsBuiltIn || string.Equals(plugin.Manifest.Developer, PluginMarketClient.OfficialCommunityName, StringComparison.Ordinal);
-            var publisher = isOfficial ? PluginMarketClient.OfficialCommunityName : (string.IsNullOrWhiteSpace(plugin.Manifest.Developer) ? sourceLabel : plugin.Manifest.Developer);
-            nameLine.Children.Add(BuildPublisherBadge(publisher, isOfficial, isOfficial ? "official" : "approved"));
-            details.Children.Add(nameLine);
+                state = CreatePluginCard(plugin);
+                _pluginCardStates[pluginId] = state;
+            }
+            else
+            {
+                UpdatePluginCard(state, plugin);
+            }
+            orderedCards.Add(state.Card);
+        }
+        AlignPluginCardOrder(orderedCards);
+    }
 
+    private void AlignPluginCardOrder(IReadOnlyList<Control> orderedCards)
+    {
+        if (_pluginCollectionCardsHost == null) return;
+        var children = _pluginCollectionCardsHost.Children;
+        for (int i = 0; i < orderedCards.Count; i++)
+        {
+            var target = orderedCards[i];
+            if (i < children.Count && ReferenceEquals(children[i], target)) continue;
+            var currentIndex = children.IndexOf(target);
+            if (currentIndex >= 0) children.RemoveAt(currentIndex);
+            children.Insert(Math.Min(i, children.Count), target);
+        }
+        while (children.Count > orderedCards.Count)
+            children.RemoveAt(children.Count - 1);
+    }
+
+    private PluginCardState CreatePluginCard(InstalledPlugin plugin)
+    {
+        var pluginId = plugin.Manifest.Id;
+        var headerGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 12 };
+        var details = new StackPanel { Spacing = 3 };
+        var toggle = new ToggleSwitch
+        {
+            Classes = { "compact" },
+            IsChecked = plugin.Enabled,
+            VerticalAlignment = VerticalAlignment.Top
+        };
+        Grid.SetColumn(details, 1);
+        Grid.SetColumn(toggle, 2);
+        headerGrid.Children.Add(details);
+        headerGrid.Children.Add(toggle);
+
+        var actionRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            Margin = new Thickness(52, 6, 0, 0)
+        };
+        var cardBody = new StackPanel { Spacing = 4, Children = { headerGrid, actionRow } };
+        var card = new Border
+        {
+            Padding = new Thickness(16, 12),
+            Child = cardBody,
+            Classes = { "settings-group" }
+        };
+        var state = new PluginCardState(card, headerGrid, toggle, details, actionRow);
+        toggle.IsCheckedChanged += async (_, _) =>
+        {
+            if (state.Updating || _plugins == null) return;
+            var targetState = toggle.IsChecked == true;
+            var current = _plugins.Plugins.FirstOrDefault(p => string.Equals(p.Manifest.Id, pluginId, StringComparison.Ordinal));
+            if (current != null && targetState != current.Enabled)
+                await RunPluginActionAsync(() => _plugins.SetEnabledAsync(pluginId, targetState));
+        };
+        UpdatePluginCard(state, plugin);
+        return state;
+    }
+
+    private void UpdatePluginCard(PluginCardState state, InstalledPlugin plugin)
+    {
+        if (state.Toggle.IsChecked != plugin.Enabled)
+        {
+            state.Updating = true;
+            try { state.Toggle.IsChecked = plugin.Enabled; }
+            finally { state.Updating = false; }
+        }
+
+        var iconKey = $"{plugin.Manifest.Icon}\u001f{plugin.IconPath}";
+        if (!string.Equals(state.IconKey, iconKey, StringComparison.Ordinal))
+        {
+            var icon = CreatePluginIconBox(plugin.Manifest.Icon, 40, 18, null, plugin.IconPath);
+            icon.VerticalAlignment = VerticalAlignment.Top;
+            Grid.SetColumn(icon, 0);
+            if (state.Icon != null)
+            {
+                var oldIndex = state.Header.Children.IndexOf(state.Icon);
+                if (oldIndex >= 0) state.Header.Children.RemoveAt(oldIndex);
+            }
+            state.Header.Children.Insert(0, icon);
+            state.Icon = icon;
+            state.IconKey = iconKey;
+        }
+
+        var contentKey = BuildPluginCardContentKey(plugin);
+        if (string.Equals(state.ContentKey, contentKey, StringComparison.Ordinal)) return;
+        state.Details.Children.Clear();
+        PopulatePluginCardDetails(state.Details, plugin);
+        state.Actions.Children.Clear();
+        PopulatePluginCardActions(state.Actions, plugin);
+        state.ContentKey = contentKey;
+    }
+
+    private static string BuildPluginCardContentKey(InstalledPlugin plugin)
+    {
+        var key = new StringBuilder(256);
+        key.Append(plugin.Manifest.Name).Append('\u001f')
+            .Append(plugin.Manifest.Version).Append('\u001f')
+            .Append(plugin.Manifest.Developer ?? "").Append('\u001f')
+            .Append(plugin.Manifest.Description ?? "").Append('\u001f')
+            .Append(plugin.Source).Append('\u001f')
+            .Append(plugin.IsBuiltIn ? '1' : '0').Append('\u001f')
+            .Append(plugin.Status).Append('\u001f')
+            .Append(plugin.Running ? '1' : '0').Append('\u001f')
+            .Append(plugin.BackgroundRunning ? '1' : '0').Append('\u001f')
+            .Append(plugin.LastError ?? "").Append('\u001f')
+            .Append(plugin.SupportedTypes).Append('\u001f')
+            .Append(plugin.Manifest.SettingsSchema != null ? '1' : '0').Append('\u001f');
+        if (plugin.Manifest.Permissions is { Length: > 0 } permissions)
+            key.Append(string.Join('\u001e', permissions));
+        return key.ToString();
+    }
+
+    private static string GetPluginDisplayName(InstalledPlugin plugin)
+        => plugin.Manifest.Id == PluginManager.BuiltInId
+            ? LocalizationText.Get("ui.367")
+            : plugin.Manifest.Name;
+
+    private static string GetPluginSourceLabel(InstalledPlugin plugin)
+        => plugin.IsBuiltIn
+            ? LocalizationText.Get("内置")
+            : plugin.Source == "market" ? LocalizationText.Get("插件市场") : LocalizationText.Get("本地导入");
+
+    private void PopulatePluginCardDetails(StackPanel details, InstalledPlugin plugin)
+    {
+        var pluginId = plugin.Manifest.Id;
+        var displayName = GetPluginDisplayName(plugin);
+        var sourceLabel = GetPluginSourceLabel(plugin);
+        var nameLine = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        nameLine.Children.Add(new TextBlock
+        {
+            Text = displayName,
+            Classes = { "settings-label" },
+            LineHeight = 20,
+            FontWeight = FontWeight.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap
+        });
+        var isOfficial = plugin.IsBuiltIn || string.Equals(plugin.Manifest.Developer, PluginMarketClient.OfficialCommunityName, StringComparison.Ordinal);
+        var publisher = isOfficial ? PluginMarketClient.OfficialCommunityName : (string.IsNullOrWhiteSpace(plugin.Manifest.Developer) ? sourceLabel : plugin.Manifest.Developer);
+        nameLine.Children.Add(BuildPublisherBadge(publisher, isOfficial, isOfficial ? "official" : "approved"));
+        details.Children.Add(nameLine);
+
+        details.Children.Add(new TextBlock
+        {
+            Text = $"v{plugin.Manifest.Version} · {sourceLabel} · {plugin.Status}",
+            Classes = { "settings-description" },
+            TextWrapping = TextWrapping.Wrap
+        });
+        if (!string.IsNullOrWhiteSpace(plugin.Manifest.Description) && pluginId != PluginManager.BuiltInId)
+        {
             details.Children.Add(new TextBlock
             {
-                Text = $"v{plugin.Manifest.Version} · {sourceLabel} · {plugin.Status}",
+                Text = plugin.Manifest.Description,
                 Classes = { "settings-description" },
                 TextWrapping = TextWrapping.Wrap
             });
-            if (!string.IsNullOrWhiteSpace(plugin.Manifest.Description) && pluginId != PluginManager.BuiltInId)
+        }
+        if (plugin.SupportedTypes is { Length: > 0 } types)
+        {
+            details.Children.Add(new TextBlock
             {
-                details.Children.Add(new TextBlock
-                {
-                    Text = plugin.Manifest.Description,
-                    Classes = { "settings-description" },
-                    TextWrapping = TextWrapping.Wrap
-                });
-            }
-            if (plugin.SupportedTypes is { Length: > 0 } types)
-            {
-                details.Children.Add(new TextBlock
-                {
-                    Text = LocalizationText.Get("支持：") + types,
-                    Classes = { "settings-description" },
-                    TextWrapping = TextWrapping.Wrap
-                });
-            }
-            if (plugin.Manifest.Permissions is { Length: > 0 } perms && !plugin.IsBuiltIn)
-            {
-                details.Children.Add(new TextBlock
-                {
-                    Text = LocalizationText.Get("权限：") + FormatPermissions(perms),
-                    Classes = { "settings-description" },
-                    TextWrapping = TextWrapping.Wrap
-                });
-            }
-            if (plugin.LastError is { } error)
-            {
-                details.Children.Add(new TextBlock
-                {
-                    Text = LocalizationText.Get("最近错误：") + error,
-                    TextWrapping = TextWrapping.Wrap
-                });
-            }
-
-            var toggle = new ToggleSwitch
-            {
-                Classes = { "compact" },
-                IsChecked = plugin.Enabled,
-                VerticalAlignment = VerticalAlignment.Top
-            };
-            toggle.IsCheckedChanged += async (_, _) =>
-            {
-                bool targetState = toggle.IsChecked == true;
-                if (targetState != plugin.Enabled)
-                    await RunPluginActionAsync(() => _plugins.SetEnabledAsync(pluginId, targetState));
-            };
-
-            Grid.SetColumn(details, 1);
-            Grid.SetColumn(toggle, 2);
-            headerGrid.Children.Add(iconBox);
-            headerGrid.Children.Add(details);
-            headerGrid.Children.Add(toggle);
-
-            var actionRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(52, 6, 0, 0) };
-            if (plugin.Manifest.SettingsSchema is { } settingsSchema)
-            {
-                var configBtn = new AppButton { Content = LocalizationText.Get("配置"), Classes = { "secondary", "compact" } };
-                configBtn.Click += async (_, _) => await OpenPluginSettingsAsync(pluginId, settingsSchema);
-                actionRow.Children.Add(configBtn);
-            }
-
-            var logsBtn = new AppButton { Content = LocalizationText.Get("日志"), Classes = { "ghost", "compact" } };
-            logsBtn.Click += async (_, _) => await OpenPluginLogsAsync(displayName, pluginId);
-            actionRow.Children.Add(logsBtn);
-
-            if (plugin.Running)
-            {
-                var cancel = new AppButton { Content = LocalizationText.Get("取消任务"), Classes = { "secondary", "compact" } };
-                cancel.Click += async (_, _) => await RunPluginActionAsync(() => _plugins.CancelAsync(pluginId));
-                actionRow.Children.Add(cancel);
-            }
-
-            if (!plugin.IsBuiltIn)
-            {
-                var uninstall = new AppButton { Content = LocalizationText.Get("卸载"), Classes = { "ghost", "compact" } };
-                uninstall.Click += async (_, _) => await RunPluginActionAsync(() => _plugins.UninstallAsync(pluginId, clearData: false));
-                actionRow.Children.Add(uninstall);
-            }
-
-            var cardBody = new StackPanel { Spacing = 4, Children = { headerGrid, actionRow } };
-            PluginRows.Children.Add(new Border
-            {
-                Padding = new Thickness(16, 12),
-                Child = cardBody,
-                Classes = { "settings-group" }
+                Text = LocalizationText.Get("支持：") + types,
+                Classes = { "settings-description" },
+                TextWrapping = TextWrapping.Wrap
             });
         }
+        if (plugin.Manifest.Permissions is { Length: > 0 } perms && !plugin.IsBuiltIn)
+        {
+            details.Children.Add(new TextBlock
+            {
+                Text = LocalizationText.Get("权限：") + FormatPermissions(perms),
+                Classes = { "settings-description" },
+                TextWrapping = TextWrapping.Wrap
+            });
+        }
+        if (plugin.LastError is { } error)
+        {
+            details.Children.Add(new TextBlock
+            {
+                Text = LocalizationText.Get("最近错误：") + error,
+                TextWrapping = TextWrapping.Wrap
+            });
+        }
+    }
 
-        RenderQuickImportFooter();
+    private void PopulatePluginCardActions(StackPanel actionRow, InstalledPlugin plugin)
+    {
+        var plugins = _plugins;
+        if (plugins == null) return;
+        var pluginId = plugin.Manifest.Id;
+        var displayName = GetPluginDisplayName(plugin);
+        if (plugin.Manifest.SettingsSchema is { } settingsSchema)
+        {
+            var configBtn = new AppButton { Content = LocalizationText.Get("配置"), Classes = { "secondary", "compact" } };
+            configBtn.Click += async (_, _) => await OpenPluginSettingsAsync(pluginId, settingsSchema);
+            actionRow.Children.Add(configBtn);
+        }
+
+        var logsBtn = new AppButton { Content = LocalizationText.Get("日志"), Classes = { "ghost", "compact" } };
+        logsBtn.Click += async (_, _) => await OpenPluginLogsAsync(displayName, pluginId);
+        actionRow.Children.Add(logsBtn);
+
+        if (plugin.Running)
+        {
+            var cancel = new AppButton { Content = LocalizationText.Get("取消任务"), Classes = { "secondary", "compact" } };
+            cancel.Click += async (_, _) => await RunPluginActionAsync(() => plugins.CancelAsync(pluginId));
+            actionRow.Children.Add(cancel);
+        }
+
+        if (!plugin.IsBuiltIn)
+        {
+            var uninstall = new AppButton { Content = LocalizationText.Get("卸载"), Classes = { "ghost", "compact" } };
+            uninstall.Click += async (_, _) => await RunPluginActionAsync(() => plugins.UninstallAsync(pluginId, clearData: false));
+            actionRow.Children.Add(uninstall);
+        }
     }
 
     private AppButton CreateInstallActionButton(PluginMarketItem item, InstalledPlugin? existing, bool primary)
@@ -1353,7 +1892,8 @@ public partial class SettingsView
         double boxSize,
         double glyphSize,
         string? iconUrl = null,
-        string? localIconPath = null)
+        string? localIconPath = null,
+        Func<bool>? isAlive = null)
     {
         var corner = new CornerRadius(boxSize >= 44 ? 12 : 9);
         var border = new Border
@@ -1400,13 +1940,13 @@ public partial class SettingsView
             uri.Scheme == Uri.UriSchemeHttps)
         {
             var url = uri.AbsoluteUri;
-            if (PluginIconBitmapCache.TryGetValue(url, out var cached))
+            if (PluginIconBitmapCache.TryGet(url, out var cached))
             {
                 if (cached != null) ApplyBitmap(cached);
                 return border;
             }
 
-            _ = LoadRemotePluginIconAsync(url, border, boxSize);
+            _ = LoadRemotePluginIconAsync(url, border, boxSize, isAlive);
         }
 
         return border;
@@ -1414,52 +1954,62 @@ public partial class SettingsView
 
     private static Bitmap? TryLoadLocalPluginIcon(string path)
     {
-        var cacheKey = "file:" + path;
-        if (PluginIconBitmapCache.TryGetValue(cacheKey, out var cached)) return cached;
         try
         {
             var info = new FileInfo(path);
             if (!info.Exists || info.Length <= 0 || info.Length >= MaxCustomPluginIconBytes)
-            {
-                PluginIconBitmapCache[cacheKey] = null;
                 return null;
-            }
-            var bytes = File.ReadAllBytes(path);
-            using var ms = new MemoryStream(bytes);
-            var bmp = new Bitmap(ms);
-            PluginIconBitmapCache[cacheKey] = bmp;
+            var cacheKey = $"file:{path}|{info.LastWriteTimeUtc.Ticks}|{info.Length}";
+            if (PluginIconBitmapCache.TryGet(cacheKey, out var cached)) return cached;
+            var bmp = TryDecodePluginIcon(File.ReadAllBytes(path));
+            if (bmp == null) return null;
+            PluginIconBitmapCache.Add(cacheKey, bmp);
             return bmp;
         }
         catch
         {
-            PluginIconBitmapCache[cacheKey] = null;
             return null;
         }
     }
 
-    private static async Task LoadRemotePluginIconAsync(string url, Border target, double boxSize)
+    private static bool IsAcceptablePluginIcon(Bitmap bitmap)
+        => (long)bitmap.PixelSize.Width * bitmap.PixelSize.Height <= MaxPluginIconPixels;
+
+    private static Bitmap? TryDecodePluginIcon(byte[] bytes)
     {
         try
         {
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            using var resp = await SharedPluginMarketHttp.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
-            if (!resp.IsSuccessStatusCode) return;
-            if (resp.Content.Headers.ContentLength is >= MaxCustomPluginIconBytes) return;
-            await using var stream = await resp.Content.ReadAsStreamAsync(cts.Token).ConfigureAwait(false);
-            using var ms = new MemoryStream();
-            var buf = new byte[8192];
-            int n;
-            while ((n = await stream.ReadAsync(buf, cts.Token).ConfigureAwait(false)) > 0)
+            using var encoded = SKData.CreateCopy(bytes);
+            using var codec = SKCodec.Create(encoded);
+            if (codec == null || (long)codec.Info.Width * codec.Info.Height > MaxPluginIconPixels)
+                return null;
+            using var ms = new MemoryStream(bytes);
+            var bitmap = new Bitmap(ms);
+            if (IsAcceptablePluginIcon(bitmap)) return bitmap;
+            bitmap.Dispose();
+            return null;
+        }
+        catch { return null; }
+    }
+
+    private static async Task LoadRemotePluginIconAsync(string url, Border target, double boxSize, Func<bool>? isAlive)
+    {
+        try
+        {
+            var load = RemotePluginIconLoads.GetOrAdd(
+                url,
+                key => new Lazy<Task<Bitmap?>>(() => LoadRemotePluginIconBitmapAsync(key), LazyThreadSafetyMode.ExecutionAndPublication));
+            Bitmap? bmp;
+            try { bmp = await load.Value.ConfigureAwait(false); }
+            finally
             {
-                if (ms.Length + n >= MaxCustomPluginIconBytes) return;
-                ms.Write(buf, 0, n);
+                if (RemotePluginIconLoads.TryGetValue(url, out var current) && ReferenceEquals(current, load))
+                    RemotePluginIconLoads.TryRemove(url, out _);
             }
-            if (ms.Length == 0) return;
-            ms.Position = 0;
-            var bmp = new Bitmap(ms);
-            PluginIconBitmapCache[url] = bmp;
+            if (bmp == null || isAlive?.Invoke() == false) return;
             Dispatcher.UIThread.Post(() =>
             {
+                if (isAlive?.Invoke() == false) return;
                 target.Background = Brushes.Transparent;
                 target.Child = new Image
                 {
@@ -1471,6 +2021,32 @@ public partial class SettingsView
             });
         }
         catch { }
+    }
+
+    private static async Task<Bitmap?> LoadRemotePluginIconBitmapAsync(string url)
+    {
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            using var resp = await SharedPluginMarketHttp.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode) return null;
+            if (resp.Content.Headers.ContentLength is >= MaxCustomPluginIconBytes) return null;
+            await using var stream = await resp.Content.ReadAsStreamAsync(cts.Token).ConfigureAwait(false);
+            using var ms = new MemoryStream();
+            var buf = new byte[8192];
+            int n;
+            while ((n = await stream.ReadAsync(buf, cts.Token).ConfigureAwait(false)) > 0)
+            {
+                if (ms.Length + n >= MaxCustomPluginIconBytes) return null;
+                ms.Write(buf, 0, n);
+            }
+            if (ms.Length == 0) return null;
+            var bmp = TryDecodePluginIcon(ms.ToArray());
+            if (bmp == null) return null;
+            PluginIconBitmapCache.Add(url, bmp);
+            return bmp;
+        }
+        catch { return null; }
     }
 
     private static string ResolvePluginIconSvg(string? icon) => (icon ?? "").Trim().ToLowerInvariant() switch

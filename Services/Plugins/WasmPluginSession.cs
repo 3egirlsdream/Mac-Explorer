@@ -15,6 +15,10 @@ namespace MacExplorer.Services.Plugins;
 internal sealed class WasmPluginSession : IAsyncDisposable
 {
     private const long MaxDirectStageCopyBytes = 64L * 1024 * 1024;
+    private const int MaxRpcLineBytes = 8 * 1024 * 1024;
+    private const int MaxStdoutLineChars = 8 * 1024 * 1024;
+    private const int MaxStderrLineChars = 8 * 1024;
+    private static readonly TimeSpan ReaderShutdownTimeout = TimeSpan.FromMilliseconds(500);
 
     private readonly StoredPluginDescriptor _descriptor;
     private readonly PluginFile[] _files;
@@ -43,6 +47,21 @@ internal sealed class WasmPluginSession : IAsyncDisposable
     private int _nextReqId = 1;
     private bool _initialized;
     private bool _disposed;
+    private volatile bool _faulted;
+
+    internal bool IsHealthy
+    {
+        get
+        {
+            if (_disposed || _faulted || _sessionCts.IsCancellationRequested) return false;
+            try
+            {
+                var process = _process;
+                return process == null ? !_initialized : !process.HasExited;
+            }
+            catch { return false; }
+        }
+    }
 
     public WasmPluginSession(
         StoredPluginDescriptor descriptor,
@@ -91,6 +110,7 @@ internal sealed class WasmPluginSession : IAsyncDisposable
     public void Cancel()
     {
         if (_disposed) return;
+        _faulted = true;
         try { _sessionCts.Cancel(); } catch { }
         _ = SendCancelBestEffortAsync();
     }
@@ -316,63 +336,71 @@ internal sealed class WasmPluginSession : IAsyncDisposable
     {
         if (_initialized) return;
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (string.IsNullOrEmpty(_descriptor.WasmEntryPath) || !File.Exists(_descriptor.WasmEntryPath))
-            throw new FileNotFoundException("找不到 Wasm 插件入口文件。", _descriptor.WasmEntryPath);
-        if (!File.Exists(_workerExecutable))
-            throw new FileNotFoundException("找不到内置 WAMR 插件执行器 MacExplorer.PluginWorker。", _workerExecutable);
-
-        Directory.CreateDirectory(_workDirectory);
-        Directory.CreateDirectory(_descriptor.DataDirectory);
-        StageInputs();
-
-        _dispatcher = new PluginHostApiDispatcher(
-            _descriptor.Manifest,
-            _workDirectory,
-            _descriptor.DataDirectory,
-            _mounts,
-            _storage,
-            _configureHelper,
-            _clipboardRead,
-            _clipboardWrite,
-            _uiBridge);
-
-        var startInfo = new ProcessStartInfo
+        try
         {
-            FileName = _workerExecutable,
-            UseShellExecute = false,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true,
-            StandardInputEncoding = new UTF8Encoding(false),
-            StandardOutputEncoding = new UTF8Encoding(false),
-            StandardErrorEncoding = new UTF8Encoding(false)
-        };
-        foreach (var file in _files) DirectoryAccess.Current.EnsureAccess(file.Path);
-        _configureHelper?.Invoke(startInfo);
+            if (string.IsNullOrEmpty(_descriptor.WasmEntryPath) || !File.Exists(_descriptor.WasmEntryPath))
+                throw new FileNotFoundException("找不到 Wasm 插件入口文件。", _descriptor.WasmEntryPath);
+            if (!File.Exists(_workerExecutable))
+                throw new FileNotFoundException("找不到内置 WAMR 插件执行器 MacExplorer.PluginWorker。", _workerExecutable);
 
-        _process = Process.Start(startInfo)
-            ?? throw new InvalidOperationException("无法启动 MacExplorer.PluginWorker。");
+            Directory.CreateDirectory(_workDirectory);
+            Directory.CreateDirectory(_descriptor.DataDirectory);
+            StageInputs();
 
-        _stdoutLoop = Task.Run(() => ReadStdoutLoopAsync(_process.StandardOutput), CancellationToken.None);
-        _stderrLoop = Task.Run(() => ReadStderrLoopAsync(_process.StandardError), CancellationToken.None);
+            _dispatcher = new PluginHostApiDispatcher(
+                _descriptor.Manifest,
+                _workDirectory,
+                _descriptor.DataDirectory,
+                _mounts,
+                _storage,
+                _configureHelper,
+                _clipboardRead,
+                _clipboardWrite,
+                _uiBridge);
 
-        bool canModify = _descriptor.Manifest.Permissions.Contains(PluginPermissions.FilesModifyInPlace, StringComparer.Ordinal);
-        var wasiMounts = _mounts.Select(m => new WasmPathMount(m.VirtualPrefix, m.StagedWasiPath, m.ReadOnly)).ToArray();
-        var maxMem = Math.Clamp(_descriptor.Manifest.Limits?.MaxMemoryMb ?? 256, 16, 512);
-        var initReq = new WasmWorkerInitRequest(
-            _descriptor.Manifest.Id,
-            _descriptor.WasmEntryPath,
-            _workDirectory,
-            _descriptor.DataDirectory,
-            wasiMounts,
-            maxMem,
-            _descriptor.Manifest.Permissions);
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = _workerExecutable,
+                UseShellExecute = false,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+                StandardInputEncoding = new UTF8Encoding(false),
+                StandardOutputEncoding = new UTF8Encoding(false),
+                StandardErrorEncoding = new UTF8Encoding(false)
+            };
+            foreach (var file in _files) DirectoryAccess.Current.EnsureAccess(file.Path);
+            _configureHelper?.Invoke(startInfo);
 
-        using var initCts = CancellationTokenSource.CreateLinkedTokenSource(token, _sessionCts.Token);
-        initCts.CancelAfter(TimeSpan.FromSeconds(15));
-        await SendRequestAsync("init", JsonSerializer.SerializeToElement(initReq, PluginJsonContext.Default.WasmWorkerInitRequest), initCts.Token).ConfigureAwait(false);
-        _initialized = true;
+            _process = Process.Start(startInfo)
+                ?? throw new InvalidOperationException("无法启动 MacExplorer.PluginWorker。");
+
+            _stdoutLoop = Task.Run(() => ReadStdoutLoopAsync(_process.StandardOutput, _sessionCts.Token), CancellationToken.None);
+            _stderrLoop = Task.Run(() => ReadStderrLoopAsync(_process.StandardError, _sessionCts.Token), CancellationToken.None);
+
+            var wasiMounts = _mounts.Select(m => new WasmPathMount(m.VirtualPrefix, m.StagedWasiPath, m.ReadOnly)).ToArray();
+            var maxMem = Math.Clamp(_descriptor.Manifest.Limits?.MaxMemoryMb ?? 256, 16, 512);
+            var initReq = new WasmWorkerInitRequest(
+                _descriptor.Manifest.Id,
+                _descriptor.WasmEntryPath,
+                _workDirectory,
+                _descriptor.DataDirectory,
+                wasiMounts,
+                maxMem,
+                _descriptor.Manifest.Permissions);
+
+            using var initCts = CancellationTokenSource.CreateLinkedTokenSource(token, _sessionCts.Token);
+            initCts.CancelAfter(TimeSpan.FromSeconds(15));
+            await SendRequestAsync("init", JsonSerializer.SerializeToElement(initReq, PluginJsonContext.Default.WasmWorkerInitRequest), initCts.Token).ConfigureAwait(false);
+            _initialized = true;
+        }
+        catch
+        {
+            _faulted = true;
+            Cancel();
+            throw;
+        }
     }
 
     private void StageInputs()
@@ -570,6 +598,7 @@ internal sealed class WasmPluginSession : IAsyncDisposable
         {
             if (_process is { HasExited: false })
             {
+                _faulted = true;
                 await WriteJsonMessageAsync(new PluginRpcMessage { Method = "cancel" }, CancellationToken.None).ConfigureAwait(false);
                 _ = Task.Run(async () =>
                 {
@@ -586,6 +615,8 @@ internal sealed class WasmPluginSession : IAsyncDisposable
         var proc = _process;
         if (proc == null || proc.HasExited) throw new IOException("插件工作进程已退出。");
         var line = JsonSerializer.Serialize(message, PluginJsonContext.Default.PluginRpcMessage);
+        if (Encoding.UTF8.GetByteCount(line) > MaxRpcLineBytes)
+            throw new InvalidDataException($"插件协议消息超过 {MaxRpcLineBytes / (1024 * 1024)} MiB 上限。");
         await _stdinLock.WaitAsync(token).ConfigureAwait(false);
         try
         {
@@ -598,11 +629,12 @@ internal sealed class WasmPluginSession : IAsyncDisposable
         }
     }
 
-    private async Task ReadStdoutLoopAsync(StreamReader reader)
+    private async Task ReadStdoutLoopAsync(StreamReader reader, CancellationToken token)
     {
+        var lines = new BoundedLineReader(reader, MaxStdoutLineChars);
         try
         {
-            while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
+            while (await lines.ReadLineAsync(token).ConfigureAwait(false) is { } line)
             {
                 if (string.IsNullOrWhiteSpace(line)) continue;
                 PluginRpcMessage? msg;
@@ -643,6 +675,14 @@ internal sealed class WasmPluginSession : IAsyncDisposable
                 }
             }
         }
+        catch (OperationCanceledException) { }
+        catch (InvalidDataException ex)
+        {
+            _faulted = true;
+            _onLog?.Invoke($"[Worker] stdout protocol error: {ex.Message}");
+            try { _sessionCts.Cancel(); } catch { }
+            _ = SendCancelBestEffortAsync();
+        }
         catch (Exception ex)
         {
             _onLog?.Invoke($"[Worker] stdout error: {ex.Message}");
@@ -679,21 +719,37 @@ internal sealed class WasmPluginSession : IAsyncDisposable
         try
         {
             var resEl = JsonSerializer.SerializeToElement(response, PluginJsonContext.Default.HostCallResponse);
-            await WriteJsonMessageAsync(new PluginRpcMessage { Id = workerCallId, Result = resEl }, CancellationToken.None).ConfigureAwait(false);
+            try
+            {
+                await WriteJsonMessageAsync(
+                    new PluginRpcMessage { Id = workerCallId, Result = resEl },
+                    CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (InvalidDataException)
+            {
+                var error = JsonSerializer.SerializeToElement(
+                    new HostCallResponse(false, Error: "Host response exceeds the 8 MiB protocol limit."),
+                    PluginJsonContext.Default.HostCallResponse);
+                await WriteJsonMessageAsync(
+                    new PluginRpcMessage { Id = workerCallId, Result = error },
+                    CancellationToken.None).ConfigureAwait(false);
+            }
         }
         catch { /* process already exiting */ }
     }
 
-    private async Task ReadStderrLoopAsync(StreamReader reader)
+    private async Task ReadStderrLoopAsync(StreamReader reader, CancellationToken token)
     {
+        var lines = new BoundedLineReader(reader, MaxStderrLineChars, truncateOverflow: true);
         try
         {
-            while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
+            while (await lines.ReadLineAsync(token).ConfigureAwait(false) is { } line)
             {
                 if (!string.IsNullOrWhiteSpace(line))
                     _onLog?.Invoke($"[{DateTime.Now:HH:mm:ss}] [STDERR] {line}");
             }
         }
+        catch (OperationCanceledException) { }
         catch { }
     }
 
@@ -702,6 +758,11 @@ internal sealed class WasmPluginSession : IAsyncDisposable
         if (_disposed) return;
         _disposed = true;
         try { _sessionCts.Cancel(); } catch { }
+        foreach (var kv in _pendingHostRequests)
+        {
+            if (_pendingHostRequests.TryRemove(kv.Key, out var tcs))
+                tcs.TrySetCanceled();
+        }
 
         if (_process != null)
         {
@@ -713,7 +774,11 @@ internal sealed class WasmPluginSession : IAsyncDisposable
                     using var waitCts = new CancellationTokenSource(400);
                     try { await _process.WaitForExitAsync(waitCts.Token).ConfigureAwait(false); } catch { }
                     if (!_process.HasExited)
+                    {
                         _process.Kill(entireProcessTree: true);
+                        using var killCts = new CancellationTokenSource(400);
+                        try { await _process.WaitForExitAsync(killCts.Token).ConfigureAwait(false); } catch { }
+                    }
                 }
             }
             catch { }
@@ -724,10 +789,29 @@ internal sealed class WasmPluginSession : IAsyncDisposable
             }
         }
 
-        if (_stdoutLoop != null) { try { await _stdoutLoop.ConfigureAwait(false); } catch { } }
-        if (_stderrLoop != null) { try { await _stderrLoop.ConfigureAwait(false); } catch { } }
-        _stdinLock.Dispose();
-        _invokeLock.Dispose();
-        _sessionCts.Dispose();
+        var stdoutCompleted = await WaitForReaderAsync(_stdoutLoop, ReaderShutdownTimeout).ConfigureAwait(false);
+        var stderrCompleted = await WaitForReaderAsync(_stderrLoop, ReaderShutdownTimeout).ConfigureAwait(false);
+        if (stdoutCompleted && stderrCompleted)
+        {
+            _stdinLock.Dispose();
+            _invokeLock.Dispose();
+            _sessionCts.Dispose();
+        }
+        else
+        {
+            _onLog?.Invoke($"[{DateTime.Now:HH:mm:ss}] [Worker] 管道读取器未在释放时限内结束，已放弃等待。");
+        }
+    }
+
+    private static async Task<bool> WaitForReaderAsync(Task? task, TimeSpan timeout)
+    {
+        if (task == null) return true;
+        try
+        {
+            await task.WaitAsync(timeout).ConfigureAwait(false);
+            return true;
+        }
+        catch (TimeoutException) { return false; }
+        catch { return true; }
     }
 }

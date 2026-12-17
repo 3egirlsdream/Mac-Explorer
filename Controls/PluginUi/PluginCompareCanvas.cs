@@ -1,9 +1,12 @@
+using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
+using Avalonia.Threading;
+using MacExplorer.Services;
 
 namespace MacExplorer.Controls.PluginUi;
 
@@ -512,73 +515,134 @@ public sealed class PluginVisualImage : Control
         };
     }
 
+    internal readonly record struct DifferencePixelBuffer(byte[] Pixels, int Width, int Height);
+    private const int MaxDifferenceEdge = 2048;
+    private static readonly SemaphoreSlim DifferenceComputeGate = new(1, 1);
+
     /// <summary>
-    /// Computes an amplified pixel-difference bitmap between two images using SkiaSharp (native, fast).
+    /// Computes an amplified pixel-difference bitmap off the UI thread with bounded source decoding.
     /// </summary>
-    public static Bitmap? CreateDifferenceBitmap(string pathA, string pathB, int amplify = 3)
+    public static async Task<Bitmap?> CreateDifferenceBitmapAsync(
+        string pathA,
+        string pathB,
+        int amplify = 3,
+        CancellationToken token = default)
     {
         try
         {
-            using var skA = SkiaSharp.SKBitmap.Decode(pathA);
-            using var skB = SkiaSharp.SKBitmap.Decode(pathB);
-            if (skA == null || skB == null) return null;
+            var buffer = await Task.Run(() => ComputeDifferencePixels(pathA, pathB, amplify, token), token).ConfigureAwait(true);
+            if (buffer is not { } pixels) return null;
+            if (Application.Current != null && !Dispatcher.UIThread.CheckAccess())
+                return await Dispatcher.UIThread.InvokeAsync(() => CreateDifferenceBitmap(pixels));
+            return CreateDifferenceBitmap(pixels);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch { return null; }
+    }
 
-            int w = Math.Min(Math.Max(skA.Width, skB.Width), 2048);
-            int h = Math.Min(Math.Max(skA.Height, skB.Height), 2048);
+    internal static DifferencePixelBuffer? ComputeDifferencePixels(
+        string pathA,
+        string pathB,
+        int amplify,
+        CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        DifferenceComputeGate.Wait(token);
+        try
+        {
+            var bytesA = BoundedImageDecoder.ReadSourceAsync(pathA, token).GetAwaiter().GetResult();
+            var bytesB = BoundedImageDecoder.ReadSourceAsync(pathB, token).GetAwaiter().GetResult();
+            if (bytesA == null || bytesB == null) return null;
+            using var decodedA = BoundedImageDecoder.DecodeSkia(bytesA, MaxDifferenceEdge, token);
+            using var decodedB = BoundedImageDecoder.DecodeSkia(bytesB, MaxDifferenceEdge, token);
+            if (decodedA == null || decodedB == null) return null;
+            int w = Math.Max(1, Math.Max(decodedA.Width, decodedB.Width));
+            int h = Math.Max(1, Math.Max(decodedA.Height, decodedB.Height));
+            if (w <= 0 || h <= 0) return null;
+
             var info = new SkiaSharp.SKImageInfo(w, h, SkiaSharp.SKColorType.Bgra8888, SkiaSharp.SKAlphaType.Premul);
+            using var targetA = new SkiaSharp.SKBitmap(info);
+            using var targetB = new SkiaSharp.SKBitmap(info);
+            DrawScaled(decodedA, targetA, w, h);
+            DrawScaled(decodedB, targetB, w, h);
+            token.ThrowIfCancellationRequested();
 
-            using var surfA = SkiaSharp.SKSurface.Create(info);
-            using var surfB = SkiaSharp.SKSurface.Create(info);
-            if (surfA == null || surfB == null) return null;
-
-            surfA.Canvas.Clear(SkiaSharp.SKColors.Transparent);
-            surfA.Canvas.DrawBitmap(skA, new SkiaSharp.SKRect(0, 0, w, h));
-            surfB.Canvas.Clear(SkiaSharp.SKColors.Transparent);
-            surfB.Canvas.DrawBitmap(skB, new SkiaSharp.SKRect(0, 0, w, h));
-
-            using var bmpA = new SkiaSharp.SKBitmap(info);
-            using var bmpB = new SkiaSharp.SKBitmap(info);
-            surfA.ReadPixels(info, bmpA.GetPixels(), info.RowBytes, 0, 0);
-            surfB.ReadPixels(info, bmpB.GetPixels(), info.RowBytes, 0, 0);
-
-            var wb = new WriteableBitmap(new PixelSize(w, h), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
-            using var fb = wb.Lock();
-            unsafe
+            using var pixA = targetA.PeekPixels();
+            using var pixB = targetB.PeekPixels();
+            if (pixA == null || pixB == null) return null;
+            var srcA = pixA.GetPixelSpan<byte>();
+            var srcB = pixB.GetPixelSpan<byte>();
+            var output = new byte[w * h * 4];
+            for (int y = 0; y < h; y++)
             {
-                byte* ptrA = (byte*)bmpA.GetPixels().ToPointer();
-                byte* ptrB = (byte*)bmpB.GetPixels().ToPointer();
-                byte* dst = (byte*)fb.Address.ToPointer();
-                int total = w * h;
-                for (int i = 0; i < total; i++)
+                if ((y & 31) == 0) token.ThrowIfCancellationRequested();
+                int rowA = y * pixA.RowBytes;
+                int rowB = y * pixB.RowBytes;
+                int dstRow = y * w * 4;
+                for (int x = 0; x < w; x++)
                 {
-                    int idx = i * 4;
-                    int db = Math.Abs(ptrA[idx] - ptrB[idx]);
-                    int dg = Math.Abs(ptrA[idx + 1] - ptrB[idx + 1]);
-                    int dr = Math.Abs(ptrA[idx + 2] - ptrB[idx + 2]);
-                    int da = Math.Abs(ptrA[idx + 3] - ptrB[idx + 3]);
+                    int sa = rowA + x * 4;
+                    int sb = rowB + x * 4;
+                    int di = dstRow + x * 4;
+                    int db = Math.Abs(srcA[sa] - srcB[sb]);
+                    int dg = Math.Abs(srcA[sa + 1] - srcB[sb + 1]);
+                    int dr = Math.Abs(srcA[sa + 2] - srcB[sb + 2]);
+                    int da = Math.Abs(srcA[sa + 3] - srcB[sb + 3]);
                     int delta = Math.Max(Math.Max(dr, dg), Math.Max(db, da));
                     if (delta <= 2)
                     {
-                        dst[idx] = (byte)(ptrA[idx] / 4);
-                        dst[idx + 1] = (byte)(ptrA[idx + 1] / 4);
-                        dst[idx + 2] = (byte)(ptrA[idx + 2] / 4);
-                        dst[idx + 3] = 255;
+                        output[di] = (byte)(srcA[sa] / 4);
+                        output[di + 1] = (byte)(srcA[sa + 1] / 4);
+                        output[di + 2] = (byte)(srcA[sa + 2] / 4);
+                        output[di + 3] = 255;
                     }
                     else
                     {
                         int boost = Math.Min(255, delta * amplify + 60);
-                        dst[idx] = (byte)Math.Min(255, db * amplify + 40);
-                        dst[idx + 1] = (byte)Math.Min(255, dg * amplify / 2);
-                        dst[idx + 2] = (byte)boost;
-                        dst[idx + 3] = 255;
+                        output[di] = (byte)Math.Min(255, db * amplify + 40);
+                        output[di + 1] = (byte)Math.Min(255, dg * amplify / 2);
+                        output[di + 2] = (byte)boost;
+                        output[di + 3] = 255;
                     }
                 }
             }
-            return wb;
+            return new DifferencePixelBuffer(output, w, h);
         }
-        catch
+        finally { DifferenceComputeGate.Release(); }
+    }
+
+    private static void DrawScaled(SkiaSharp.SKBitmap source, SkiaSharp.SKBitmap target, int width, int height)
+    {
+        using var canvas = new SkiaSharp.SKCanvas(target);
+        canvas.Clear(SkiaSharp.SKColors.Transparent);
+        using var image = SkiaSharp.SKImage.FromBitmap(source);
+        using var paint = new SkiaSharp.SKPaint { IsAntialias = false, IsDither = true };
+        canvas.DrawImage(
+            image,
+            new SkiaSharp.SKRect(0, 0, source.Width, source.Height),
+            new SkiaSharp.SKRect(0, 0, width, height),
+            new SkiaSharp.SKSamplingOptions(SkiaSharp.SKFilterMode.Linear, SkiaSharp.SKMipmapMode.None),
+            paint);
+    }
+
+    private static Bitmap CreateDifferenceBitmap(DifferencePixelBuffer buffer)
+    {
+        var bitmap = new WriteableBitmap(
+            new PixelSize(buffer.Width, buffer.Height),
+            new Vector(96, 96),
+            PixelFormat.Bgra8888,
+            AlphaFormat.Premul);
+        using var frame = bitmap.Lock();
+        int sourceRowBytes = buffer.Width * 4;
+        if (frame.RowBytes == sourceRowBytes)
         {
-            return null;
+            Marshal.Copy(buffer.Pixels, 0, frame.Address, buffer.Pixels.Length);
         }
+        else
+        {
+            for (int y = 0; y < buffer.Height; y++)
+                Marshal.Copy(buffer.Pixels, y * sourceRowBytes, frame.Address + y * frame.RowBytes, sourceRowBytes);
+        }
+        return bitmap;
     }
 }

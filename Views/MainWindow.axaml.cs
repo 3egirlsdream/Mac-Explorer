@@ -2232,6 +2232,7 @@ public partial class MainWindow : AppWindow
     {
         if (_vm == null || _paneSlots.Count == 0) return;
         bool keepHome = false, keepAi = false, keepNetwork = false, keepDisk = false, keepGit = false, keepSettings = false;
+        var keepPluginRoutes = new HashSet<string>(StringComparer.Ordinal);
         foreach (var openTab in _vm.Tabs)
         {
             var fl = openTab.FileList;
@@ -2241,9 +2242,10 @@ public partial class MainWindow : AppWindow
             if (fl.IsDiskManagementPage) keepDisk = true;
             if (fl.IsGitWorkspacePage) keepGit = true;
             if (fl.IsSettingsPage) keepSettings = true;
+            if (fl.IsPluginPage) keepPluginRoutes.Add(fl.CurrentPath);
         }
         foreach (var workspace in _paneSlots)
-            workspace.ReleaseUnusedPages(keepHome, keepAi, keepNetwork, keepDisk, keepGit, keepSettings);
+            workspace.ReleaseUnusedPages(keepHome, keepAi, keepNetwork, keepDisk, keepGit, keepSettings, keepPluginRoutes);
     }
 
     private async Task ActivateSelectedWorkspaceAsync()
@@ -3001,7 +3003,12 @@ public partial class MainWindow : AppWindow
         string surfaceId = "main",
         PendingPluginSurfaceLaunch? launch = null)
     {
-        if (_vm == null) return;
+        if (_vm == null)
+        {
+            if (launch?.ExistingSession is { } abandoned)
+                await abandoned.DisposeAsync();
+            return;
+        }
         var route = VirtualPath.BuildPluginPath(pluginId, surfaceId);
         var group = _vm.SelectedTab?.Group;
         var existing = _vm.Tabs.FirstOrDefault(tab => tab.Group == group && string.Equals(tab.FileList.CurrentPath, route, StringComparison.Ordinal))
@@ -3021,6 +3028,21 @@ public partial class MainWindow : AppWindow
         }
 
         if (targetTab != null && launch != null)
-            targetTab.FileList.ApplyPendingPluginSurfaceLaunch(launch);
+        {
+            try
+            {
+                targetTab.FileList.ApplyPendingPluginSurfaceLaunch(launch);
+            }
+            catch
+            {
+                if (launch.ExistingSession is { } failedSession)
+                    await failedSession.DisposeAsync();
+                throw;
+            }
+        }
+        else if (launch?.ExistingSession is { } abandoned)
+        {
+            await abandoned.DisposeAsync();
+        }
     }
 }
