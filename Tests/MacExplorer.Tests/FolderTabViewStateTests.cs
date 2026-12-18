@@ -337,6 +337,31 @@ public sealed class FolderTabViewStateTests : FileListViewModelTestBase
         Assert.False(verticalBar.UpdateAvailableButton.IsVisible);
     }
 
+    [AvaloniaFact(Explicit = true)]
+    public async Task GlobalFoldersFirstSettingOverridesSavedDirectoryPriority()
+    {
+        using var root = new TestDirectory();
+        var files = Files(root.Path);
+        var settings = new StartupSettings();
+        settings.Set("SortField", SortField.Name);
+        settings.Set("SortAscending", true);
+        settings.Set("GlobalFoldersFirst", true);
+        var sortFilter = new SortFilterViewModel(settings);
+        Assert.Equal(SortPriority.Folders, sortFilter.SortPriority);
+        using var vm = CreateViewModel(files, sortFilter: sortFilter, settingsService: settings);
+        var directories = new DirectoryPreferencesStub();
+        vm.UseDirectoryPreferences(directories);
+        directories.Stored[root.Path] = vm.CaptureDirectoryPreferences() with { Priority = SortPriority.Files };
+        await vm.NavigateToAsync(root.Path);
+        Assert.Equal(SortPriority.Folders, vm.SortPriority);
+        Assert.Equal(new[] { "Gamma", "alpha.txt", "beta.txt" }, vm.Entries.Select(e => e.Name));
+        vm.SetGlobalFoldersFirst(false);
+        Dispatcher.UIThread.RunJobs();
+        Assert.False(settings.Get("GlobalFoldersFirst", false));
+        Assert.Equal(SortPriority.Files, vm.SortPriority);
+        Assert.Equal(new[] { "alpha.txt", "beta.txt", "Gamma" }, vm.Entries.Select(e => e.Name));
+    }
+
     private static void AssertState(FolderTabViewState expected, FolderTabViewState actual)
         => Assert.Equal(JsonSerializer.Serialize(expected), JsonSerializer.Serialize(actual));
 

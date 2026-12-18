@@ -2016,6 +2016,7 @@
     "directory.reset": "重設目前目錄偏好",
     "sort.ascending": "升序",
     "sort.descending": "降序",
+    "sort.globalFoldersFirst": "全域資料夾優先",
     "conflict.title": "處理同名檔案",
     "conflict.source": "傳入檔案",
     "conflict.destination": "現有檔案",

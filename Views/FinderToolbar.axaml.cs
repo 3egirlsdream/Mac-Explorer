@@ -398,7 +398,8 @@ public partial class FinderToolbar : UserControl
             || e.PropertyName is nameof(FileListViewModel.IsInfoPanelVisible) or nameof(FileListViewModel.IsColumnInlinePreviewVisible) or nameof(FileListViewModel.ViewMode))
             Dispatcher.UIThread.Post(SyncInfoToggle);
         if (e.PropertyName is nameof(FileListViewModel.SortField) or nameof(FileListViewModel.SortAscending)
-            or nameof(FileListViewModel.SortPriority) or nameof(FileListViewModel.GroupField))
+            or nameof(FileListViewModel.SortPriority) or nameof(FileListViewModel.GroupField)
+            or nameof(FileListViewModel.GlobalFoldersFirstEnabled))
             Dispatcher.UIThread.Post(SyncSortMenu);
         if (e.PropertyName is nameof(FileListViewModel.StatusSummaryText) or nameof(FileListViewModel.CutPaths)
             or nameof(FileListViewModel.IsHomePage) or nameof(FileListViewModel.CurrentPath)
@@ -549,6 +550,20 @@ public partial class FinderToolbar : UserControl
             button.SetValue(Avalonia.Automation.AutomationProperties.HelpTextProperty,
                 isSelected ? Services.Impl.LocalizationText.Get("已选中") : "");
         }
+        var globalButton = SortDropdown.Child!.GetLogicalDescendants().OfType<Button>()
+            .FirstOrDefault(b => b.Classes.Contains("sort-global-folders"));
+        if (globalButton != null)
+        {
+            globalButton.Classes.Set("selected", viewModel.GlobalFoldersFirstEnabled);
+            globalButton.Classes.Set("active", viewModel.GlobalFoldersFirstEnabled);
+        }
+    }
+
+    private void ToggleGlobalFoldersFirst(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not { } viewModel) return;
+        viewModel.SetGlobalFoldersFirst(!viewModel.GlobalFoldersFirstEnabled);
+        SyncSortMenu();
     }
 
     private async void SelectPriorityField(object? sender, RoutedEventArgs e)
@@ -556,6 +571,8 @@ public partial class FinderToolbar : UserControl
         if (sender is Button { Tag: string value } && Enum.TryParse<SortPriority>(value, out var priority)
             && ViewModel is { } viewModel)
         {
+            if (priority != SortPriority.Folders && viewModel.GlobalFoldersFirstEnabled)
+                viewModel.SetGlobalFoldersFirst(false);
             await InvokeUiCapabilityAsync("ui.sort", new SortArguments(viewModel.SortField.ToString(), viewModel.SortAscending, priority.ToString()));
             SyncSortMenu();
         }

@@ -2010,6 +2010,7 @@
     "directory.reset": "Reset this folder’s preferences",
     "sort.ascending": "Ascending",
     "sort.descending": "Descending",
+    "sort.globalFoldersFirst": "Folders first in all folders",
     "conflict.title": "Resolve name conflicts",
     "conflict.source": "Incoming file",
     "conflict.destination": "Existing file",
