@@ -258,13 +258,23 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         if (location == FileDeliveryService.StagingPath) return AppIcons.Download;
         if (location == VirtualPath.Network || VirtualPath.IsRemotePath(location)) return AppIcons.Network;
         if (TagPathHelper.IsTagPath(location)) return AppIcons.Tag;
-        var path = location == "/" ? "/" : location.TrimEnd('/');
+        var path = Platforms.Abstractions.PlatformPath.IsDriveOrRootPath(location)
+            ? Platforms.Abstractions.PlatformPath.Normalize(location)
+            : location == "/" ? "/" : location.TrimEnd('/', '\\');
+        var cmp = Platforms.Abstractions.PlatformPath.Comparison;
         var item = SidebarFavorites.Concat(SidebarLocations).Concat(SidebarAiItems)
-            .FirstOrDefault(item => string.Equals(item.Path, path, StringComparison.Ordinal));
+            .FirstOrDefault(item => string.Equals(
+                Platforms.Abstractions.PlatformPath.IsDriveOrRootPath(item.Path)
+                    ? Platforms.Abstractions.PlatformPath.Normalize(item.Path)
+                    : item.Path == "/" ? "/" : item.Path.TrimEnd('/', '\\'),
+                path, cmp));
         if (!string.IsNullOrWhiteSpace(item?.IconData)) return item.IconData;
-        if (path == "/Applications") return AppIcons.Apps;
-        if (path == _fileService.TrashDirectory || path == VirtualPath.SystemTrash) return AppIcons.Trash;
-        if (ExternalVolumes.FirstOrDefault(volume => string.Equals(path, volume.Path.TrimEnd('/'), StringComparison.Ordinal)) is { } volume) return volume.IconData;
+        if (!OperatingSystem.IsWindows() && path == "/Applications") return AppIcons.Apps;
+        if (string.Equals(path, _fileService.TrashDirectory.TrimEnd('/', '\\'), cmp) || location == VirtualPath.SystemTrash) return AppIcons.Trash;
+        if (LocalVolumes.FirstOrDefault(volume => Platforms.Abstractions.PlatformPath.PathsEqual(
+            Platforms.Abstractions.PlatformPath.Normalize(volume.Path), path)) is { } localVolume) return localVolume.IconData;
+        if (ExternalVolumes.FirstOrDefault(volume => Platforms.Abstractions.PlatformPath.PathsEqual(
+            Platforms.Abstractions.PlatformPath.Normalize(volume.Path), path)) is { } volume) return volume.IconData;
         return AppIcons.Folder;
     }
 
@@ -349,11 +359,11 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     public bool ShowSidebarGitWorkspace { get; set; } = true;
     public bool ShowSidebarApplications { get; set; } = !OperatingSystem.IsWindows();
     public bool ShowSidebarTrash { get; set; } = true;
-    public bool ShowSidebarAiPeople { get; set; } = true;
-    public bool ShowSidebarAiCategories { get; set; } = true;
-    public bool ShowSidebarAiLocations { get; set; } = true;
-    public bool ShowSidebarAiDates { get; set; } = true;
-    public bool ShowSidebarAiTextSearch { get; set; } = true;
+    public bool ShowSidebarAiPeople { get; set; } = AiViewModel.IsSupportedOnCurrentPlatform;
+    public bool ShowSidebarAiCategories { get; set; } = AiViewModel.IsSupportedOnCurrentPlatform;
+    public bool ShowSidebarAiLocations { get; set; } = AiViewModel.IsSupportedOnCurrentPlatform;
+    public bool ShowSidebarAiDates { get; set; } = AiViewModel.IsSupportedOnCurrentPlatform;
+    public bool ShowSidebarAiTextSearch { get; set; } = AiViewModel.IsSupportedOnCurrentPlatform;
     public bool ShowSidebarFolderTreeExpandButton { get; set; } = true;
     public bool ShowSidebarAiSection => ShowSidebarAiPeople || ShowSidebarAiCategories
         || ShowSidebarAiLocations || ShowSidebarAiDates || ShowSidebarAiTextSearch;
@@ -365,8 +375,9 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         + (ShowSidebarPictures ? 1 : 0)
         + (ShowSidebarMusic ? 1 : 0)
         + PinnedFolders.Count;
+    public bool ShowAdditionalLocalVolumes => ShowSidebarMacintoshHd && LocalVolumes.Count > 0;
     public int VisibleSidebarLocationsCount =>
-        (ShowSidebarMacintoshHd ? 1 : 0)
+        (ShowSidebarMacintoshHd ? 1 + LocalVolumes.Count : 0)
         + 1 // Network
         + (ShowSidebarGitWorkspace ? 1 : 0)
         + (ShowSidebarApplications ? 1 : 0)
@@ -432,7 +443,8 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         private set => SetProperty(ref _sidebarSectionOrder, value);
     }
 
-    // ── External volumes ──
+    // ── Local & External volumes ──
+    public ObservableCollection<VolumeInfo> LocalVolumes { get; } = [];
     public ObservableCollection<VolumeInfo> ExternalVolumes { get; } = [];
 
     // ── Trash helpers ──
@@ -2175,6 +2187,11 @@ public partial class FileListViewModel : ObservableObject, IDisposable
 
     private async Task HandleAiNavigationAsync(string sentinelPath)
     {
+        if (!AiViewModel.IsSupportedOnCurrentPlatform)
+        {
+            GoHome();
+            return;
+        }
         var work = BeginDirectoryWork();
         _navigation.SetWatchedDirectory(null);
         _navigation.IsHomePage = false;
@@ -4733,11 +4750,12 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         ShowSidebarGitWorkspace = _settingsService.Get("sidebar_show_git_workspace", true);
         ShowSidebarApplications = !OperatingSystem.IsWindows() && _settingsService.Get("sidebar_show_applications", true);
         ShowSidebarTrash = DistributionChannel.SupportsSystemIntegration && _settingsService.Get("sidebar_show_trash", true);
-        ShowSidebarAiPeople = _settingsService.Get("sidebar_show_ai_people", true);
-        ShowSidebarAiCategories = _settingsService.Get("sidebar_show_ai_categories", true);
-        ShowSidebarAiLocations = _settingsService.Get("sidebar_show_ai_locations", true);
-        ShowSidebarAiDates = _settingsService.Get("sidebar_show_ai_dates", true);
-        ShowSidebarAiTextSearch = _settingsService.Get("sidebar_show_ai_text_search", true);
+        var aiSupported = AiViewModel.IsSupportedOnCurrentPlatform;
+        ShowSidebarAiPeople = aiSupported && _settingsService.Get("sidebar_show_ai_people", true);
+        ShowSidebarAiCategories = aiSupported && _settingsService.Get("sidebar_show_ai_categories", true);
+        ShowSidebarAiLocations = aiSupported && _settingsService.Get("sidebar_show_ai_locations", true);
+        ShowSidebarAiDates = aiSupported && _settingsService.Get("sidebar_show_ai_dates", true);
+        ShowSidebarAiTextSearch = aiSupported && _settingsService.Get("sidebar_show_ai_text_search", true);
         ShowSidebarFolderTreeExpandButton = _settingsService.Get("sidebar_show_folder_tree_expand_button", true);
         OnPropertyChanged(nameof(ShowSidebarUsername));
         OnPropertyChanged(nameof(ShowSidebarDesktop));
@@ -4746,6 +4764,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ShowSidebarPictures));
         OnPropertyChanged(nameof(ShowSidebarMusic));
         OnPropertyChanged(nameof(ShowSidebarMacintoshHd));
+        OnPropertyChanged(nameof(ShowAdditionalLocalVolumes));
         OnPropertyChanged(nameof(ShowSidebarGitWorkspace));
         OnPropertyChanged(nameof(ShowSidebarApplications));
         OnPropertyChanged(nameof(ShowSidebarTrash));
@@ -4763,12 +4782,22 @@ public partial class FileListViewModel : ObservableObject, IDisposable
 
     private void RefreshExternalVolumes()
     {
+        LocalVolumes.Clear();
+        if (_volumeMonitorService?.LocalVolumes != null)
+        {
+            foreach (var vol in _volumeMonitorService.LocalVolumes)
+                LocalVolumes.Add(vol);
+        }
         ExternalVolumes.Clear();
         if (_volumeMonitorService?.ExternalVolumes != null)
         {
             foreach (var vol in _volumeMonitorService.ExternalVolumes)
                 ExternalVolumes.Add(vol);
         }
+        _sidebarLocations = BuildSidebarLocations();
+        OnPropertyChanged(nameof(SidebarLocations));
+        OnPropertyChanged(nameof(ShowAdditionalLocalVolumes));
+        OnPropertyChanged(nameof(VisibleSidebarLocationsCount));
         OnPropertyChanged(nameof(CurrentLocationIcon));
     }
 
@@ -4777,16 +4806,17 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
             var wasNetworkVolume = ExternalVolumes.Any(v => v.IsNetwork && DirectoryAccess.IsWithin(CurrentPath, v.Path));
+            var wasLocalExternalVolume = !wasNetworkVolume && ExternalVolumes.Any(v => !v.IsNetwork && DirectoryAccess.IsWithin(CurrentPath, v.Path));
             RefreshExternalVolumes();
             RefreshLocationStatus();
 
-            // If currently browsing a removed volume, navigate home
-            if (wasNetworkVolume || (!string.IsNullOrEmpty(CurrentPath) && CurrentPath.StartsWith("/Volumes/", StringComparison.Ordinal)))
+            // If currently browsing a removed volume, navigate to Network or root
+            if (wasNetworkVolume || wasLocalExternalVolume || (!string.IsNullOrEmpty(CurrentPath) && CurrentPath.StartsWith("/Volumes/", StringComparison.Ordinal)))
             {
                 var stillMounted = ExternalVolumes.Any(v =>
                     DirectoryAccess.IsWithin(CurrentPath, v.Path));
                 if (!stillMounted)
-                    _ = NavigateToAsync(wasNetworkVolume ? VirtualPath.Network : "/");
+                    _ = NavigateToAsync(wasNetworkVolume ? VirtualPath.Network : _fileService.RootDirectory);
             }
         });
     }
@@ -5097,6 +5127,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
 
     private async Task TriggerImageAnalysisAsync(IReadOnlyList<FileSystemEntry> entries, DirectoryWork work)
     {
+        if (!AiViewModel.IsSupportedOnCurrentPlatform) return;
         var images = _ai.TriggerImageAnalysisAsync(
             entries,
             _navigation.CurrentPath,
@@ -5490,14 +5521,30 @@ public partial class FileListViewModel : ObservableObject, IDisposable
 
     private List<SidebarItem> BuildSidebarLocations()
     {
-        return new()
+        var rootPath = OperatingSystem.IsWindows()
+            ? Platforms.Abstractions.PlatformPath.Normalize(_fileService.RootDirectory)
+            : "/";
+        var items = new List<SidebarItem>
         {
-            new() { Name = VolumeName, Path = "/", IconKey = "folder", IconData = Icons.ExternalDrive, IconColor = "#22D3EE" },
+            new() { Name = VolumeName, Path = rootPath, IconKey = "folder", IconData = Icons.ExternalDrive, IconColor = "#22D3EE" },
         };
+        foreach (var vol in LocalVolumes)
+        {
+            items.Add(new SidebarItem
+            {
+                Name = vol.DisplayName,
+                Path = Platforms.Abstractions.PlatformPath.Normalize(vol.Path),
+                IconKey = "folder",
+                IconData = Icons.ExternalDrive,
+                IconColor = "#22D3EE"
+            });
+        }
+        return items;
     }
 
     private List<SidebarItem> BuildSidebarAiItems()
     {
+        if (!AiViewModel.IsSupportedOnCurrentPlatform) return [];
         return new()
         {
             new() { Name = "人物", Path = VirtualPath.AiPeople, IconKey = "people", IconData = Icons.People, IconColor = "#EC4899" },

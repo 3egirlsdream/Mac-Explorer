@@ -1,141 +1,146 @@
 <controls:DialogWindow xmlns="https://github.com/avaloniaui"
         xmlns:loc="using:MacExplorer.Controls"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:icons="using:MacExplorer.Assets"
         xmlns:controls="using:MacExplorer.Controls"
         x:Class="MacExplorer.Views.Dialogs.RemoteConnectionDialog"
         Title="{loc:Loc ui.028}"
-        Width="520" Height="520" MinWidth="380" MinHeight="320" MaxHeight="800"
+        Width="450" Height="486" MinWidth="380" MinHeight="280" MaxHeight="720"
         CanResize="True" WindowStartupLocation="CenterOwner">
     <Window.Styles>
         <StyleInclude Source="avares://MacExplorer/Views/Dialogs/SettingsStyles.axaml"/>
+        <Style Selector="Border.settings-compact-row">
+            <Setter Property="Padding" Value="14,4"/>
+            <Setter Property="MinHeight" Value="36"/>
+        </Style>
     </Window.Styles>
     <controls:DialogWindow.TitleBarContent>
         <TextBlock Classes="dialog-window-title centered" Text="{loc:Loc ui.028}"/>
     </controls:DialogWindow.TitleBarContent>
-    <Border Background="{DynamicResource DialogContentBrush}" Padding="16,12,16,16">
-        <Grid RowDefinitions="*,Auto,Auto" RowSpacing="8">
-        <ScrollViewer Grid.Row="0" HorizontalScrollBarVisibility="Disabled">
-            <StackPanel Spacing="8">
-                <Border Classes="settings-group">
-                    <StackPanel>
-                        <Border Classes="settings-row settings-divider">
-                            <Grid ColumnDefinitions="90,*" ColumnSpacing="10">
-                                <TextBlock Classes="settings-label" Text="{loc:Loc ui.010}" VerticalAlignment="Center"/>
-                                <TextBox Grid.Column="1" x:Name="NameBox" Classes="settings-inline-input" PlaceholderText="{loc:Loc ui.513}" AutomationProperties.Name="{loc:Loc ui.514}"/>
-                            </Grid>
-                        </Border>
-                        <Border Classes="settings-row">
-                            <Grid ColumnDefinitions="90,*" ColumnSpacing="10">
-                                <TextBlock Classes="settings-label" Text="{loc:Loc remote.type}" VerticalAlignment="Center"/>
-                                <controls:AppComboBox Grid.Column="1" x:Name="ServiceTypeBox" Classes="compact settings-inline-input" SelectedIndex="0" SelectionChanged="OnServiceTypeChanged" AutomationProperties.Name="{loc:Loc remote.type}">
-                                    <ComboBoxItem Content="SFTP"/>
-                                    <ComboBoxItem Content="SMB"/>
-                                    <ComboBoxItem Content="WebDAV"/>
-                                </controls:AppComboBox>
-                            </Grid>
-                        </Border>
-                    </StackPanel>
-                </Border>
-                <StackPanel x:Name="ServiceParametersHost" Spacing="8">
-                <Border Classes="settings-group">
-                    <StackPanel>
-                        <Border Classes="settings-row settings-divider">
+    <Border Background="{DynamicResource DialogContentBrush}" Padding="16,10,16,14">
+        <Grid RowDefinitions="*,Auto,Auto">
+            <ScrollViewer Grid.Row="0" Margin="-8,-8,-8,-6" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                <StackPanel Spacing="6" Margin="8,8,8,6">
+                    <Border Classes="settings-group">
+                        <StackPanel>
+                            <Border Classes="settings-compact-row settings-divider">
+                                <Grid ColumnDefinitions="76,*" ColumnSpacing="8">
+                                    <TextBlock Classes="settings-label" Text="{loc:Loc ui.010}"/>
+                                    <TextBox Grid.Column="1" x:Name="NameBox" Classes="settings-inline-input" PlaceholderText="{loc:Loc ui.513}" AutomationProperties.Name="{loc:Loc ui.514}"/>
+                                </Grid>
+                            </Border>
+                            <Border Classes="settings-compact-row">
+                                <Grid ColumnDefinitions="76,*" ColumnSpacing="8">
+                                    <TextBlock Classes="settings-label" Text="{loc:Loc remote.type}"/>
+                                    <controls:AppComboBox Grid.Column="1" x:Name="ServiceTypeBox" Classes="compact settings-inline-input" SelectedIndex="0" SelectionChanged="OnServiceTypeChanged" AutomationProperties.Name="{loc:Loc remote.type}">
+                                        <ComboBoxItem Content="SFTP"/>
+                                        <ComboBoxItem Content="SMB"/>
+                                        <ComboBoxItem Content="WebDAV"/>
+                                    </controls:AppComboBox>
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+                    </Border>
+                    <StackPanel x:Name="ServiceParametersHost" Spacing="6">
+                        <Border Classes="settings-group">
                             <StackPanel>
-                                <Grid ColumnDefinitions="90,*" ColumnSpacing="10">
-                                    <TextBlock x:Name="HostLabel" Classes="settings-label" Text="{loc:Loc ui.515}" VerticalAlignment="Center"/>
-                                    <TextBox Grid.Column="1" x:Name="HostBox" Classes="settings-inline-input" PlaceholderText="{loc:Loc ui.516}" AutomationProperties.Name="{loc:Loc ui.515}"/>
-                                </Grid>
-                                <TextBlock x:Name="HostError" IsVisible="False" Text="{loc:Loc ui.517}" TextWrapping="Wrap"
-                                           Foreground="{DynamicResource DangerBrush}"/>
+                                <Border Classes="settings-compact-row settings-divider">
+                                    <StackPanel>
+                                        <Grid ColumnDefinitions="76,*" ColumnSpacing="8">
+                                            <TextBlock x:Name="HostLabel" Classes="settings-label" Text="{loc:Loc ui.515}"/>
+                                            <TextBox Grid.Column="1" x:Name="HostBox" Classes="settings-inline-input" PlaceholderText="{loc:Loc ui.516}" AutomationProperties.Name="{loc:Loc ui.515}"/>
+                                        </Grid>
+                                        <TextBlock x:Name="HostError" IsVisible="False" Text="{loc:Loc ui.517}" TextWrapping="Wrap"
+                                                   Foreground="{DynamicResource DangerBrush}"/>
+                                    </StackPanel>
+                                </Border>
+                                <Border x:Name="PortRow" Classes="settings-compact-row settings-divider">
+                                    <Grid ColumnDefinitions="76,*" ColumnSpacing="8">
+                                        <TextBlock Classes="settings-label" Text="{loc:Loc ui.497}"/>
+                                        <TextBox Grid.Column="1" x:Name="PortBox" Classes="settings-inline-input" PlaceholderText="22" AutomationProperties.Name="{loc:Loc ui.497}"/>
+                                    </Grid>
+                                </Border>
+                                <Border Classes="settings-compact-row settings-divider">
+                                    <Grid ColumnDefinitions="76,*" ColumnSpacing="8">
+                                        <TextBlock Classes="settings-label" Text="{loc:Loc ui.518}"/>
+                                        <TextBox Grid.Column="1" x:Name="UsernameBox" Classes="settings-inline-input" PlaceholderText="root" AutomationProperties.Name="{loc:Loc ui.518}"/>
+                                    </Grid>
+                                </Border>
+                                <Border x:Name="AuthMethodPanel" Classes="settings-compact-row settings-divider">
+                                    <Grid ColumnDefinitions="76,*" ColumnSpacing="8">
+                                        <TextBlock Classes="settings-label" Text="{loc:Loc ui.519}"/>
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12">
+                                            <RadioButton x:Name="PasswordRadio" Content="{loc:Loc ui.510}" IsChecked="True" GroupName="Auth" Click="OnAuthMethodChanged"/>
+                                            <RadioButton x:Name="KeyRadio" Content="{loc:Loc ui.520}" GroupName="Auth" Click="OnAuthMethodChanged"/>
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                                <Border x:Name="PasswordPanel" Classes="settings-compact-row settings-divider">
+                                    <Grid ColumnDefinitions="76,*" ColumnSpacing="8">
+                                        <TextBlock Classes="settings-label" Text="{loc:Loc ui.510}"/>
+                                        <TextBox Grid.Column="1" x:Name="PasswordBox" Classes="settings-inline-input" PasswordChar="•" AutomationProperties.Name="{loc:Loc ui.510}"/>
+                                    </Grid>
+                                </Border>
+                                <Border x:Name="KeyPanel" Classes="settings-compact-row settings-divider" IsVisible="False">
+                                    <Grid ColumnDefinitions="76,*,Auto" ColumnSpacing="8">
+                                        <TextBlock Classes="settings-label" Text="{loc:Loc ui.521}"/>
+                                        <TextBox Grid.Column="1" x:Name="KeyPathBox" Classes="settings-inline-input" AutomationProperties.Name="{loc:Loc ui.522}"/>
+                                        <controls:AppButton Grid.Column="2" Content="{loc:Loc ui.523}" Classes="secondary compact" Click="OnBrowseKeyFile"/>
+                                    </Grid>
+                                </Border>
+                                <Border x:Name="KeyPassphrasePanel" Classes="settings-compact-row settings-divider" IsVisible="False">
+                                    <StackPanel Spacing="4">
+                                        <Grid ColumnDefinitions="76,*" ColumnSpacing="8">
+                                            <TextBlock Classes="settings-label" Text="{loc:Loc ui.524}"/>
+                                            <TextBox Grid.Column="1" x:Name="KeyPassphraseBox" PasswordChar="•" Classes="settings-inline-input" PlaceholderText="{loc:Loc ui.525}" AutomationProperties.Name="{loc:Loc ui.526}"/>
+                                        </Grid>
+                                        <CheckBox x:Name="RememberKeyPassphrase" Content="{loc:Loc ui.527}" ToolTip.Tip="{loc:Loc ui.528}"/>
+                                    </StackPanel>
+                                </Border>
+                                <Border x:Name="DefaultPathRow" Classes="settings-compact-row">
+                                    <Grid ColumnDefinitions="76,*" ColumnSpacing="8">
+                                        <TextBlock Classes="settings-label" Text="{loc:Loc ui.529}"/>
+                                        <TextBox Grid.Column="1" x:Name="DefaultPathBox" Classes="settings-inline-input" Text="/" AutomationProperties.Name="{loc:Loc ui.529}"/>
+                                    </Grid>
+                                </Border>
                             </StackPanel>
                         </Border>
-                        <Border x:Name="PortRow" Classes="settings-row settings-divider">
-                            <Grid ColumnDefinitions="90,*" ColumnSpacing="10">
-                                <TextBlock Classes="settings-label" Text="{loc:Loc ui.497}" VerticalAlignment="Center"/>
-                                <TextBox Grid.Column="1" x:Name="PortBox" Classes="settings-inline-input" PlaceholderText="22" AutomationProperties.Name="{loc:Loc ui.497}"/>
-                            </Grid>
-                        </Border>
-                        <Border Classes="settings-row">
-                            <Grid ColumnDefinitions="90,*" ColumnSpacing="10">
-                                <TextBlock Classes="settings-label" Text="{loc:Loc ui.518}" VerticalAlignment="Center"/>
-                                <TextBox Grid.Column="1" x:Name="UsernameBox" Classes="settings-inline-input" PlaceholderText="root" AutomationProperties.Name="{loc:Loc ui.518}"/>
-                            </Grid>
-                        </Border>
-                    </StackPanel>
-                </Border>
-                <Border Classes="settings-group">
-                    <StackPanel>
-                        <Border x:Name="AuthMethodPanel" Classes="settings-row settings-divider">
-                            <Grid ColumnDefinitions="90,*" ColumnSpacing="10">
-                                <TextBlock Classes="settings-label" Text="{loc:Loc ui.519}" VerticalAlignment="Center"/>
-                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12">
-                                    <RadioButton x:Name="PasswordRadio" Content="{loc:Loc ui.510}" IsChecked="True" GroupName="Auth" Click="OnAuthMethodChanged"/>
-                                    <RadioButton x:Name="KeyRadio" Content="{loc:Loc ui.520}" GroupName="Auth" Click="OnAuthMethodChanged"/>
-                                </StackPanel>
-                            </Grid>
-                        </Border>
-                        <Border x:Name="PasswordPanel" Classes="settings-row settings-divider">
-                            <Grid ColumnDefinitions="90,*" ColumnSpacing="10">
-                                <TextBlock Classes="settings-label" Text="{loc:Loc ui.510}" VerticalAlignment="Center"/>
-                                <TextBox Grid.Column="1" x:Name="PasswordBox" Classes="settings-inline-input" PasswordChar="•" AutomationProperties.Name="{loc:Loc ui.510}"/>
-                            </Grid>
-                        </Border>
-                        <Border x:Name="KeyPanel" Classes="settings-row settings-divider" IsVisible="False">
-                            <Grid ColumnDefinitions="90,*,Auto" ColumnSpacing="8">
-                                <TextBlock Classes="settings-label" Text="{loc:Loc ui.521}" VerticalAlignment="Center"/>
-                                <TextBox Grid.Column="1" x:Name="KeyPathBox" Classes="settings-inline-input" AutomationProperties.Name="{loc:Loc ui.522}"/>
-                                <controls:AppButton Grid.Column="2" Content="{loc:Loc ui.523}" Classes="secondary compact" Click="OnBrowseKeyFile"/>
-                            </Grid>
-                        </Border>
-                        <Border x:Name="KeyPassphrasePanel" Classes="settings-row settings-divider" IsVisible="False">
-                            <StackPanel Spacing="4">
-                                <Grid ColumnDefinitions="90,*" ColumnSpacing="10">
-                                    <TextBlock Classes="settings-label" Text="{loc:Loc ui.524}" VerticalAlignment="Center"/>
-                                    <TextBox Grid.Column="1" x:Name="KeyPassphraseBox" PasswordChar="•" Classes="settings-inline-input" PlaceholderText="{loc:Loc ui.525}" AutomationProperties.Name="{loc:Loc ui.526}"/>
-                                </Grid>
-                                <CheckBox x:Name="RememberKeyPassphrase" Content="{loc:Loc ui.527}" ToolTip.Tip="{loc:Loc ui.528}"/>
+                        <Border x:Name="SmbParameters" Classes="settings-group" IsVisible="False">
+                            <StackPanel>
+                                <Border Classes="settings-compact-row settings-divider">
+                                    <Grid ColumnDefinitions="76,*" ColumnSpacing="8">
+                                        <TextBlock Classes="settings-label" Text="{loc:Loc network.share}"/>
+                                        <TextBox Grid.Column="1" x:Name="ShareBox" Classes="settings-inline-input" PlaceholderText="{loc:Loc network.choose-share}" AutomationProperties.Name="{loc:Loc network.share}"/>
+                                    </Grid>
+                                </Border>
+                                <Border Classes="settings-compact-row">
+                                    <Grid ColumnDefinitions="76,*" ColumnSpacing="8">
+                                        <TextBlock Classes="settings-label" Text="{loc:Loc network.domain}"/>
+                                        <TextBox Grid.Column="1" x:Name="DomainBox" Classes="settings-inline-input" PlaceholderText="{loc:Loc network.optional}" AutomationProperties.Name="{loc:Loc network.domain}"/>
+                                    </Grid>
+                                </Border>
                             </StackPanel>
                         </Border>
-                        <Border x:Name="DefaultPathRow" Classes="settings-row">
-                            <Grid ColumnDefinitions="90,*" ColumnSpacing="10">
-                                <TextBlock Classes="settings-label" Text="{loc:Loc ui.529}" VerticalAlignment="Center"/>
-                                <TextBox Grid.Column="1" x:Name="DefaultPathBox" Classes="settings-inline-input" Text="/" AutomationProperties.Name="{loc:Loc ui.529}"/>
-                            </Grid>
-                        </Border>
                     </StackPanel>
-                </Border>
-                <Border x:Name="SmbParameters" Classes="settings-group" IsVisible="False">
-                    <StackPanel>
-                        <Border Classes="settings-row settings-divider"><Grid ColumnDefinitions="90,*" ColumnSpacing="10">
-                            <TextBlock Classes="settings-label" Text="{loc:Loc network.share}" VerticalAlignment="Center"/>
-                            <TextBox Grid.Column="1" x:Name="ShareBox" Classes="settings-inline-input" PlaceholderText="{loc:Loc network.choose-share}" AutomationProperties.Name="{loc:Loc network.share}"/>
-                        </Grid></Border>
-                        <Border Classes="settings-row"><Grid ColumnDefinitions="90,*" ColumnSpacing="10">
-                            <TextBlock Classes="settings-label" Text="{loc:Loc network.domain}" VerticalAlignment="Center"/>
-                            <TextBox Grid.Column="1" x:Name="DomainBox" Classes="settings-inline-input" PlaceholderText="{loc:Loc network.optional}" AutomationProperties.Name="{loc:Loc network.domain}"/>
-                        </Grid></Border>
-                    </StackPanel>
-                </Border>
+                    <controls:AppButton x:Name="SystemConnectButton" Classes="ghost compact" IsVisible="False" Content="{loc:Loc network.system-connect}" Click="OnSystemConnect"/>
                 </StackPanel>
-                <controls:AppButton x:Name="SystemConnectButton" Classes="ghost compact" IsVisible="False" Content="{loc:Loc network.system-connect}" Click="OnSystemConnect"/>
-                <StackPanel x:Name="AuxiliaryActions" Orientation="Horizontal" Spacing="8">
-                    <controls:AppButton Classes="ghost compact" Content="{loc:Loc ui.530}" Click="OnRetryCredentials"
-                            ToolTip.Tip="{loc:Loc ui.531}"/>
-                    <controls:AppButton x:Name="ForgetHostKeyButton" Classes="ghost compact" Content="{loc:Loc ui.532}" Click="OnForgetHostKey"
-                            ToolTip.Tip="{loc:Loc ui.533}"/>
+            </ScrollViewer>
+            <ScrollViewer x:Name="StatusScroller" Grid.Row="1" IsVisible="False" Margin="0,8,0,0" MaxHeight="72" HorizontalScrollBarVisibility="Disabled">
+                <TextBlock x:Name="ConnectionStatus" Classes="settings-description" TextWrapping="Wrap" AutomationProperties.Name="{loc:Loc ui.534}"/>
+            </ScrollViewer>
+            <Grid Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="0,12,0,0">
+                <StackPanel x:Name="AuxiliaryActions" Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <controls:AppButton Classes="ghost compact small" Content="{loc:Loc ui.530}" Click="OnRetryCredentials"
+                                        ToolTip.Tip="{loc:Loc ui.531}"/>
+                    <controls:AppButton x:Name="ForgetHostKeyButton" Classes="ghost compact small" Content="{loc:Loc ui.532}" Click="OnForgetHostKey"
+                                        ToolTip.Tip="{loc:Loc ui.533}"/>
                 </StackPanel>
-            </StackPanel>
-        </ScrollViewer>
-        <ScrollViewer Grid.Row="1" MaxHeight="100" HorizontalScrollBarVisibility="Disabled">
-            <TextBlock x:Name="ConnectionStatus" Classes="settings-description" TextWrapping="Wrap" AutomationProperties.Name="{loc:Loc ui.534}"/>
-        </ScrollViewer>
-        <Grid Grid.Row="2" ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="8" Margin="0,4,0,0">
-
-            <controls:AppButton Grid.Column="2" Content="{loc:Loc ui.094}" Classes="secondary compact" Click="OnCancel"/>
-            <controls:AppButton Grid.Column="3" x:Name="SaveButton" Content="{loc:Loc ui.095}" Classes="secondary compact" Click="OnSave"/>
-            <controls:AppButton Grid.Column="4" x:Name="ConnectButton" Content="{loc:Loc ui.499}" Classes="primary compact" Click="OnConnect"/>
-        </Grid>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <controls:AppButton Content="{loc:Loc ui.094}" Classes="secondary compact" IsCancel="True" Click="OnCancel"/>
+                    <controls:AppButton x:Name="SaveButton" Content="{loc:Loc ui.095}" Classes="secondary compact" Click="OnSave"/>
+                    <controls:AppButton x:Name="ConnectButton" Content="{loc:Loc ui.499}" Classes="primary compact" IsDefault="True" Click="OnConnect"/>
+                </StackPanel>
+            </Grid>
         </Grid>
     </Border>
 </controls:DialogWindow>

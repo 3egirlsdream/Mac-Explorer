@@ -919,35 +919,36 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
         }
 
         ExifNoDataLabel.IsVisible = false;
-        var fields = new List<(string Label, string Value)>
+        var fields = new List<(string Label, string Value, string? SourceKey)>
         {
-            ("尺寸", image.PixelWidth > 0 && image.PixelHeight > 0 ? $"{image.PixelWidth} × {image.PixelHeight}" : ""),
-            ("色彩空间", image.ColorSpace),
-            ("制造商", image.CameraMake),
-            ("相机", image.CameraModel),
-            ("镜头", image.LensModel),
-            ("焦距", image.FocalLength),
-            ("光圈", image.Aperture),
-            ("曝光", image.ExposureTime),
-            ("ISO", image.IsoSpeed),
-            ("白平衡", image.WhiteBalance),
-            ("闪光灯", image.Flash),
-            ("曝光程序", image.ExposureProgram),
-            ("测光模式", image.MeteringMode),
-            ("拍摄日期", image.PhotoTakenDate?.ToString("yyyy-MM-dd HH:mm:ss") ?? ""),
+            ("尺寸", image.PixelWidth > 0 && image.PixelHeight > 0 ? $"{image.PixelWidth} × {image.PixelHeight}" : "", null),
+            ("色彩空间", image.ColorSpace, nameof(ImageMetadata.ColorSpace)),
+            ("制造商", image.CameraMake, nameof(ImageMetadata.CameraMake)),
+            ("相机", image.CameraModel, nameof(ImageMetadata.CameraModel)),
+            ("镜头", image.LensModel, nameof(ImageMetadata.LensModel)),
+            ("焦距", image.FocalLength, nameof(ImageMetadata.FocalLength)),
+            ("光圈", image.Aperture, nameof(ImageMetadata.Aperture)),
+            ("曝光", image.ExposureTime, nameof(ImageMetadata.ExposureTime)),
+            ("ISO", image.IsoSpeed, nameof(ImageMetadata.IsoSpeed)),
+            ("白平衡", image.WhiteBalance, nameof(ImageMetadata.WhiteBalance)),
+            ("闪光灯", image.Flash, nameof(ImageMetadata.Flash)),
+            ("曝光程序", image.ExposureProgram, nameof(ImageMetadata.ExposureProgram)),
+            ("测光模式", image.MeteringMode, nameof(ImageMetadata.MeteringMode)),
+            ("拍摄日期", image.PhotoTakenDate?.ToString("yyyy-MM-dd HH:mm:ss") ?? "", nameof(ImageMetadata.PhotoTakenDate)),
         };
 
         if (image.Latitude != 0 || image.Longitude != 0)
         {
-            fields.Add(("纬度", image.Latitude.ToString("F6", LocalizationService.Current?.Culture ?? System.Globalization.CultureInfo.CurrentCulture)));
-            fields.Add(("经度", image.Longitude.ToString("F6", LocalizationService.Current?.Culture ?? System.Globalization.CultureInfo.CurrentCulture)));
+            fields.Add(("纬度", image.Latitude.ToString("F6", LocalizationService.Current?.Culture ?? System.Globalization.CultureInfo.CurrentCulture), nameof(ImageMetadata.Latitude)));
+            fields.Add(("经度", image.Longitude.ToString("F6", LocalizationService.Current?.Culture ?? System.Globalization.CultureInfo.CurrentCulture), nameof(ImageMetadata.Longitude)));
             if (!string.IsNullOrEmpty(image.Altitude))
-                fields.Add(("海拔", image.Altitude));
+                fields.Add(("海拔", image.Altitude, nameof(ImageMetadata.Altitude)));
         }
 
-        foreach (var (label, value) in fields)
+        foreach (var (label, value, sourceKey) in fields)
         {
             if (string.IsNullOrWhiteSpace(value)) continue;
+            var isXmpOnly = sourceKey != null && image.IsXmpOnly(sourceKey);
             var valueText = new TextBlock
             {
                 [Grid.ColumnProperty] = 1,
@@ -956,18 +957,38 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
                 TextWrapping = TextWrapping.Wrap
             };
             ToolTip.SetTip(valueText, value);
+            var rowGrid = new Grid
+            {
+                ColumnDefinitions = isXmpOnly
+                    ? new ColumnDefinitions("72,*,Auto")
+                    : new ColumnDefinitions("72,*"),
+                Children =
+                {
+                    new TextBlock { Classes = { "info-field-label" }, Text = LocalizationText.Get(label) },
+                    valueText
+                }
+            };
+            if (isXmpOnly)
+            {
+                var xmpTip = LocalizationText.Get("仅存在于 XMP 元数据，标准 EXIF 中不含此字段");
+                var badge = new Border
+                {
+                    [Grid.ColumnProperty] = 2,
+                    Classes = { "info-source-badge" },
+                    Child = new TextBlock
+                    {
+                        Classes = { "info-source-badge-text" },
+                        Text = "XMP"
+                    }
+                };
+                ToolTip.SetTip(badge, xmpTip);
+                Avalonia.Automation.AutomationProperties.SetName(badge, xmpTip);
+                rowGrid.Children.Add(badge);
+            }
             ExifFieldsPanel.Children.Add(new Border
             {
                 Classes = { "info-field-row" },
-                Child = new Grid
-                {
-                    ColumnDefinitions = new ColumnDefinitions("72,*"),
-                    Children =
-                    {
-                        new TextBlock { Classes = { "info-field-label" }, Text = LocalizationText.Get(label) },
-                        valueText
-                    }
-                }
+                Child = rowGrid
             });
         }
         ExifNoDataLabel.IsVisible = ExifFieldsPanel.Children.Count == 0;

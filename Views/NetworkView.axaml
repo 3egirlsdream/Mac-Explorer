@@ -31,8 +31,8 @@
                 </StackPanel>
             </Grid>
         </Border>
-        <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
-            <Grid MinWidth="900" RowDefinitions="Auto,*" x:Name="TableSurface">
+        <ScrollViewer x:Name="TableScroll" Grid.Row="1" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+            <Grid MinWidth="780" RowDefinitions="Auto,*" x:Name="TableSurface">
                 <Border Classes="file-list-header" Background="{DynamicResource WorkspaceContentBrush}" BorderBrush="{DynamicResource WorkspaceDividerBrush}"
                         BorderThickness="0,0,0,1" Margin="0,0,0,6" Height="38" Padding="13,0">
                     <Grid x:Name="ColumnHeaders"/>

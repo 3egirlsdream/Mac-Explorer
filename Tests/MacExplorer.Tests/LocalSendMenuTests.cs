@@ -19,8 +19,9 @@ public sealed class LocalSendMenuViewModelTests : FileListViewModelTestBase
     [AvaloniaFact(Explicit = true)]
     public async Task LocalSendMenuAppearsOnlyForEnabledLocalEntries()
     {
-        var files = new FakeFileService("/private/tmp/fk-localsend-menu");
-        var local = new FileSystemEntry { FullPath = "/private/tmp/fk-localsend-menu/file.txt", Name = "file.txt" };
+        var root = Path.Combine(OperatingSystem.IsMacOS() ? "/private/tmp" : Path.GetTempPath(), "fk-localsend-menu");
+        var files = new FakeFileService(root);
+        var local = new FileSystemEntry { FullPath = Path.Combine(root, "file.txt"), Name = "file.txt" };
         files.Seed(local);
         var service = new FakeLocalSend();
         using var vm = CreateViewModel(files, localSendService: service);
@@ -49,8 +50,9 @@ public sealed class LocalSendMenuViewModelTests : FileListViewModelTestBase
     [AvaloniaFact(Explicit = true)]
     public async Task ConnectingByIpSendsTheSelectedFile()
     {
-        var files = new FakeFileService("/private/tmp/fk-localsend-menu");
-        var entry = new FileSystemEntry { FullPath = "/private/tmp/fk-localsend-menu/file.txt", Name = "file.txt" };
+        var root = Path.Combine(OperatingSystem.IsMacOS() ? "/private/tmp" : Path.GetTempPath(), "fk-localsend-menu");
+        var files = new FakeFileService(root);
+        var entry = new FileSystemEntry { FullPath = Path.Combine(root, "file.txt"), Name = "file.txt" };
         files.Seed(entry);
         var service = new FakeLocalSend();
         using var vm = CreateViewModel(files, localSendService: service);
@@ -122,7 +124,7 @@ public abstract partial class FileListViewModelTestBase
         public string? LastError => null;
         public int ListeningPort => 53317;
         public string Alias { get; set; } = "Test";
-        public string ReceiveDirectory { get; set; } = "/private/tmp";
+        public string ReceiveDirectory { get; set; } = OperatingSystem.IsMacOS() ? "/private/tmp" : Path.GetTempPath();
         public Func<LocalSendIncomingRequest, CancellationToken, Task<LocalSendReceiveDecision>>? ConfirmReceiveAsync { get; set; }
         public Func<CancellationToken, Task<string?>>? RequestPinAsync { get; set; }
         public Task StartReceivingAsync(CancellationToken token = default) => Task.CompletedTask;

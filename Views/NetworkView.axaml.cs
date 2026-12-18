@@ -55,6 +55,7 @@ public partial class NetworkView : UserControl, IWorkspaceTabChangeAware
         ServersList.AddHandler(KeyDownEvent, OnServerKeyDown, RoutingStrategies.Tunnel);
         ServersList.PointerPressed += OnRowPointerPressed;
         ServersList.ViewportChanged += UpdateRowActions;
+        TableScroll.SizeChanged += (_, _) => UpdateColumns();
         ServersList.SizeChanged += (_, _) => UpdateColumns();
         UpdateColumns();
         AttachedToVisualTree += (_, _) => { _attached = true; UpdateLease(); };
@@ -158,13 +159,15 @@ public partial class NetworkView : UserControl, IWorkspaceTabChangeAware
     }
     private void UpdateColumns()
     {
-        var nameWidth = Math.Max(180, ServersList.Bounds.Width - 707);
-        double[] widths = [nameWidth, 200, 70, 124, 155, 110];
+        var viewportWidth = TableScroll.Bounds.Width > 0 ? TableScroll.Bounds.Width : Bounds.Width;
+        var nameWidth = Math.Max(140, Math.Floor(viewportWidth - 640));
+        double[] widths = [nameWidth, 170, 64, 108, 142, 108];
         string[] keys = ["name", "address", "protocol", "status", "last-connected", "actions"];
         var labels = keys.Select(key => LocalizationText.Get("network.column." + key)).ToArray();
         if (ServersList.DetailColumnWidths?.SequenceEqual(widths) == true
             && ColumnHeaders.Children.OfType<TextBlock>().Select(t => t.Text).SequenceEqual(labels)) return;
         ServersList.DetailColumnWidths = widths;
+        ServersList.InvalidateMeasure();
         ColumnHeaders.ColumnDefinitions = new ColumnDefinitions("22," + string.Join(",", widths.Select(w => w.ToString(System.Globalization.CultureInfo.InvariantCulture))) + ",*");
         ColumnHeaders.Children.Clear();
         for (var i = 0; i < keys.Length; i++)

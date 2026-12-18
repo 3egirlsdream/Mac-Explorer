@@ -59,7 +59,10 @@ public partial class FileListViewModel
             Avalonia.Threading.Dispatcher.UIThread.Post(() =>
             {
                 if (_disposed) return;
-                if (_settingsService?.Get(key, true) == true) ResumeDocumentIndex(); else CancelDocumentIndex();
+                if (AiViewModel.IsSupportedOnCurrentPlatform && _settingsService?.Get(key, true) == true)
+                    ResumeDocumentIndex();
+                else
+                    CancelDocumentIndex();
             });
             return;
         }

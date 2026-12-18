@@ -757,7 +757,18 @@
     "network.discovery-permission": "Allow local network access for this app in System Settings, then refresh.",
     "network.invalid-address": "Enter a valid SMB address without credentials or query parameters.",
     "network.mount-error": "The system could not mount the share (error {0}). Check the address, account and network permissions.",
-    "network.macos-only": "System SMB mounting currently requires macOS.",
+    "network.macos-only": "System SMB mounting currently supports macOS and Windows.",
+    "network.windows-invalid-path": "Unrecognized Windows network path: {0}",
+    "network.windows-smb-port-unsupported": "Windows system SMB mounting only supports the default port 445.",
+    "network.windows-smb-share-required": "Please enter the SMB share name to connect.",
+    "network.windows-smb-no-shares": "No browsable shared folders were found on the host. Please enter the share name manually.",
+    "network.windows-credential-conflict": "Windows does not allow multiple connections to the same server with different credentials. Disconnect the existing connection and try again.",
+    "network.windows-share-enum-failed": "Could not list shared folders on the host: {0}. Check the address and account, or enter the share name manually.",
+    "network.windows-mount-failed": "Failed to connect to network share: {0} (Win32={1})",
+    "network.windows-webdav-service-error": "Failed to connect to WebDAV: {0} (Win32={1}). Make sure the Windows WebClient service is available and verify the URL and credentials.",
+    "network.windows-webdav-http-error": "Failed to connect to HTTP WebDAV: {0} (Win32={1}). Windows blocks Basic authentication over unencrypted HTTP by default; use HTTPS or check the WebClient service settings.",
+    "network.select-share-title": "Select Shared Folder",
+    "network.select-share-hint": "Choose a shared folder to mount on {0}:",
     "network.no-mount": "The system returned no mount directory.",
     "network.disconnect": "Eject Share",
     "network.disconnect-confirm": "Ejecting this share also disconnects other apps using it. Eject the share?",
@@ -1456,6 +1467,7 @@
     "ui.660": "Maximum",
     "ui.661": "Current folder",
     "ui.662": "This Mac",
+    "ui.662.windows": "This PC",
     "ui.663": "Custom locations…",
     "ui.664": "Search: {0}",
     "ui.665": "Scope: {0} (including indexed subfolders)",
@@ -2502,6 +2514,7 @@
     "plugins.perm_workspace_pick": "Select and access authorized folders",
     "plugins.perm_host_navigation": "Open folders and Terminal",
     "plugins.menu.no_actions": "No actions available",
-    "plugins.page.title": "Plugin Page"
+    "plugins.page.title": "Plugin Page",
+    "info.xmp_only_tip": "Stored in XMP metadata only, not in standard EXIF"
   }
 }

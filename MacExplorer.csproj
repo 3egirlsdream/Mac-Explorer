@@ -13,7 +13,7 @@
     <AppStoreBundleId Condition="'$(AppStoreBundleId)' == ''">com.thankful.top.macexplorer.store</AppStoreBundleId>
     <AppStoreSubscriptionProductId Condition="'$(DistributionChannel)' == 'AppStore' and '$(AppStoreSubscriptionProductId)' == ''">001</AppStoreSubscriptionProductId>
     <ApplicationId Condition="'$(DistributionChannel)' == 'AppStore'">$(AppStoreBundleId)</ApplicationId>
-    <Version>2.0.36</Version>
+    <Version>2.0.37</Version>
     <MacOSBuildNumber Condition="'$(MacOSBuildNumber)' == ''">$(Version)</MacOSBuildNumber>
     <Nullable>enable</Nullable>
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">$(DefaultRuntimeIdentifier)</RuntimeIdentifier>
@@ -126,6 +126,11 @@
   </ItemGroup>
 
   <!-- Language files are discovered at build time. Runtime lookups never read or parse files. -->
+  <ItemGroup>
+    <UpToDateCheckInput Include="Languages\*.json" />
+    <UpToDateCheckInput Include="Tools\Localization\generate_catalog.py" />
+  </ItemGroup>
+
   <Target Name="GenerateLocalizationCatalog" BeforeTargets="BeforeCompile">
     <PropertyGroup>
       <_LocalizationCatalog>$(IntermediateOutputPath)LocalizationCatalog.g.cs</_LocalizationCatalog>
@@ -195,6 +200,27 @@
 
   <Target Name="BuildMacOSPluginWorker" DependsOnTargets="PrepareMacOSNativeOptions" AfterTargets="Build" BeforeTargets="CreateMacOSBundle" Condition="$([MSBuild]::IsOSPlatform('osx')) and '$(SkipMacOSNativeHelpers)' != 'true'" Inputs="Platforms/MacOS/PluginWorker/PluginWorker.mm;ThirdParty/WAMR/$(RuntimeIdentifier)/libiwasm.a;ThirdParty/WAMR/include/wasm_export.h;Tools/Distribution/build-plugin-worker.sh;MacExplorer.csproj;Directory.Build.props;$(IntermediateOutputPath)macos-native-options.txt" Outputs="$(OutputPath)MacExplorer.PluginWorker">
     <Exec Command="bash Tools/Distribution/build-plugin-worker.sh '$(_NativeArchitecture)' '$(MacOSMinimumVersion)' '$(OutputPath)MacExplorer.PluginWorker'" />
+  </Target>
+
+  <Target Name="BuildWindowsPluginWorker"
+          BeforeTargets="AssignTargetPaths;GetCopyToOutputDirectoryItems"
+          Condition="$([MSBuild]::IsOSPlatform('windows')) and '$(IsWindowsTarget)' == 'true' and '$(SkipWindowsNativeHelpers)' != 'true' and Exists('ThirdParty/WAMR/$(RuntimeIdentifier)/libiwasm.lib')"
+          Inputs="Platforms/Windows/PluginWorker/PluginWorker.cpp;Platforms/Windows/PluginWorker/PluginWorker.manifest;ThirdParty/WAMR/$(RuntimeIdentifier)/libiwasm.lib;ThirdParty/WAMR/include/wasm_export.h;Tools/Distribution/build-plugin-worker.ps1;MacExplorer.csproj;Directory.Build.props"
+          Outputs="obj/PluginWorker/$(RuntimeIdentifier)/MacExplorer.PluginWorker.exe">
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File Tools/Distribution/build-plugin-worker.ps1 -RuntimeIdentifier &quot;$(RuntimeIdentifier)&quot; -OutputPath &quot;obj/PluginWorker/$(RuntimeIdentifier)/MacExplorer.PluginWorker.exe&quot;" />
+  </Target>
+
+  <Target Name="IncludeWindowsPluginWorker"
+          DependsOnTargets="BuildWindowsPluginWorker"
+          BeforeTargets="AssignTargetPaths;GetCopyToOutputDirectoryItems"
+          Condition="$([MSBuild]::IsOSPlatform('windows')) and '$(IsWindowsTarget)' == 'true' and '$(SkipWindowsNativeHelpers)' != 'true' and Exists('ThirdParty/WAMR/$(RuntimeIdentifier)/libiwasm.lib')">
+    <ItemGroup>
+      <None Include="obj/PluginWorker/$(RuntimeIdentifier)/MacExplorer.PluginWorker.exe"
+            Link="MacExplorer.PluginWorker.exe"
+            TargetPath="MacExplorer.PluginWorker.exe"
+            CopyToOutputDirectory="PreserveNewest"
+            CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
   </Target>
 
   <Target Name="BuildMacOSGitHelper" DependsOnTargets="PrepareMacOSNativeOptions" AfterTargets="Build" BeforeTargets="CreateMacOSBundle" Condition="$([MSBuild]::IsOSPlatform('osx')) and '$(DistributionChannel)' == 'AppStore' and '$(SkipMacOSNativeHelpers)' != 'true'" Inputs="Platforms/MacOS/GitHelper.swift;Platforms/MacOS/HelperFileAccess.swift;Tools/Distribution/build-helper.sh;MacExplorer.csproj;Directory.Build.props;$(IntermediateOutputPath)macos-native-options.txt" Outputs="$(OutputPath)MacExplorer.Git">

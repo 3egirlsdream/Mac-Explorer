@@ -77,7 +77,7 @@ feat: 优化文件夹恢复
 - 首页与展开页通过 `HomeThumbnailCache` 复用已解码缩略图；栅格未满不显示展开入口，溢出时才在末格显示文件类型组合图标。
 - 首页工作区复用 `Assets/HomeStyles.axaml` 与 `Assets/ButtonStyles.axaml` 的分组卡片与行组件（`home-card-surface` / `home-disk-card` / `home-preset-card` / `home-row-container` / `home-tag-pill` / `home-mini-segmented` / `home-script-run`）：底面透明以与左侧浮层侧栏无缝衔接，默认使用柔和浅灰／深灰分组卡片与无实体线的四周均匀轻阴影（按钮卡片复用 `ShadowCardButtonTheme` 与 `SettingsSurfaceShadow`，微标签复用 `ShadowSm`），背景主题下通过 `BackdropGlassSurface.IsCardEnabled` 与 `ShadowCardButtonTheme` 内置 `PART_CardBackdrop` 自动切为与左侧栏一致的 GPU `BackdropEffect` 毛玻璃表面（设置页 `PART_NavRail` / `settings-group` 与磁盘管理卡片同理）；包含顶部搜索与模块自定义弹层、存储与设备条（单盘横排）、工作组横条、等高常用目录（过滤侧栏默认与已固定目录，显示父路径与 Git 分支）与刚刚处理（过滤系统临时目录）、以及标签胶囊筛选的去重收藏与标签列表／网格视图，行尾时间贴右并在悬停时原地切换为快捷操作。
 
-- 信息面板使用单页分区；标题、字段行统一复用全局 `info-section-title` / `info-field-row` / `info-field-label` / `info-field-value`，字段值右对齐，行底部使用主题细分割线。
+- 信息面板使用单页分区；标题、字段行统一复用全局 `info-section-title` / `info-field-row` / `info-field-label` / `info-field-value`，字段值右对齐，行底部使用主题细分割线；仅存在于 XMP、标准 EXIF 缺失的图像元数据字段在字段值右侧附带全局 `info-source-badge` / `info-source-badge-text` 微型 `XMP` 标签及悬停说明。
 
 - 滚动条统一复用 `Assets/ScrollBarStyles.axaml` 与 `AppScrollBarTheme`，沿用 Fluent 原生交互、默认 8px 尺寸、透明无描边轨道和圆角滑块；Markdown 等第三方预览在局部主题之后引用同一全局样式，避免替换模板。PDF／Office 的原生滚动条由 `DocumentPreviewHost` 传入同一组全局尺寸与浅深色资源；Office 网页预览铺满宿主，滚动条位于预览最右侧，不保留居中的纸张宽度滚动视口，也不增加右侧命中面板。
 

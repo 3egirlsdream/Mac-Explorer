@@ -1,5 +1,8 @@
 {
   "profiles": {
+    "MExplorer (Windows)": {
+      "commandName": "Project"
+    },
     "macOS App Bundle": {
       "commandName": "Executable",
       "executablePath": "bin/Debug/net10.0/osx-arm64/Mac Explorer.app/Contents/MacOS/MacExplorer",

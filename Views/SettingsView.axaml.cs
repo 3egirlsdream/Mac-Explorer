@@ -258,10 +258,13 @@ public partial class SettingsView : UserControl, IDisposable
                 RenderDirectoryAccess();
             }
             RefreshDefaultManager();
+            var aiSupported = AiViewModel.IsSupportedOnCurrentPlatform;
+            AiAnalysisRow.IsVisible = aiSupported;
+            DefaultManagerRow.Classes.Set("settings-divider", aiSupported);
             RefreshWindowsOptionalComponents();
             _ = RefreshDatabaseStorageStatusAsync();
             if (ViewModel == null) return;
-            AiAnalysisToggle.IsChecked = ViewModel.IsAiAnalysisEnabled;
+            AiAnalysisToggle.IsChecked = aiSupported && ViewModel.IsAiAnalysisEnabled;
         }
         finally { _initializing = initializing; }
     }
@@ -639,7 +642,7 @@ public partial class SettingsView : UserControl, IDisposable
 
     private void OnAiAnalysisChanged(object? sender, RoutedEventArgs e)
     {
-        if (!_initializing && ViewModel != null)
+        if (!_initializing && ViewModel != null && AiViewModel.IsSupportedOnCurrentPlatform)
             ViewModel.IsAiAnalysisEnabled = AiAnalysisToggle.IsChecked == true;
     }
 
@@ -666,12 +669,18 @@ public partial class SettingsView : UserControl, IDisposable
             FfmpegDownloadButton,
             FfmpegRemoveButton,
             "按需下载，用于完整音视频转码与高级格式支持");
-        UpdateOptionalComponentRow(
-            OptionalComponentId.OnnxAiModels,
-            OnnxComponentStatus,
-            OnnxDownloadButton,
-            OnnxRemoveButton,
-            "系统已内置文字识别（OCR），按需下载此包启用人脸聚类与场景分类");
+        var showOnnxComponent = AiViewModel.IsSupportedOnCurrentPlatform;
+        OnnxComponentRow.IsVisible = showOnnxComponent;
+        FfmpegComponentRow.Classes.Set("settings-divider", showOnnxComponent);
+        if (showOnnxComponent)
+        {
+            UpdateOptionalComponentRow(
+                OptionalComponentId.OnnxAiModels,
+                OnnxComponentStatus,
+                OnnxDownloadButton,
+                OnnxRemoveButton,
+                "系统已内置文字识别（OCR），按需下载此包启用人脸聚类与场景分类");
+        }
     }
 
     private void UpdateOptionalComponentRow(

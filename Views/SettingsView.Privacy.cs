@@ -13,7 +13,11 @@ public partial class SettingsView
 
     private void LoadPrivacySettings()
     {
-        PhotoLocationToggle.IsChecked = PhotoConsent.Enabled;
+        var photoLocationSupported = !OperatingSystem.IsWindows();
+        PrivacySection.IsVisible = photoLocationSupported;
+        PhotoLocationToggle.IsChecked = photoLocationSupported && PhotoConsent.Enabled;
+        if (!photoLocationSupported)
+            PhotoLocationStatus.Text = string.Empty;
     }
 
     private void RefreshCopilotConsent()

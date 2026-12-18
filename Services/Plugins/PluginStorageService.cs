@@ -1,4 +1,5 @@
 using System.Text;
+using MacExplorer.Platforms.Abstractions;
 using MacExplorer.PluginSdk;
 using MacExplorer.Services.Impl;
 
@@ -450,8 +451,8 @@ public sealed class PluginStorageService
         var roots = ListAuthorizedDirectories(pluginId);
         foreach (var root in roots)
         {
-            if (string.Equals(full, root, StringComparison.Ordinal) ||
-                full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            if (string.Equals(full, root, PlatformPath.Comparison) ||
+                full.StartsWith(root + Path.DirectorySeparatorChar, PlatformPath.Comparison))
                 return true;
         }
         return false;

@@ -1,3 +1,4 @@
+using MacExplorer.Platforms.Abstractions;
 using MacExplorer.Services.Impl;
 using MacExplorer.PluginSdk;
 
@@ -10,7 +11,7 @@ internal static class PluginOutputCommitter
     {
         if (outputs is not { Length: > 0 and <= 500 }) throw new InvalidDataException("插件未返回有效输出文件。");
         token.ThrowIfCancellationRequested();
-        var sources = files.Select(file => Path.GetFullPath(file.Path)).ToHashSet(StringComparer.Ordinal);
+        var sources = files.Select(file => Path.GetFullPath(file.Path)).ToHashSet(PlatformPath.Comparer);
         var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(workDirectory));
         var validated = new List<(string Path, string ParentDirectory, string? Subdirectory, string SuggestedName)>(outputs.Length);
         // Validate the entire batch before exposing any output in a user directory.
@@ -18,7 +19,8 @@ internal static class PluginOutputCommitter
         {
             token.ThrowIfCancellationRequested();
             if (output == null) throw new InvalidDataException("插件输出条目为空。");
-            var path = PluginPackage.ContainedPath(root, Path.GetRelativePath(root, output.Path));
+            var relativeOutput = Path.GetRelativePath(root, output.Path).Replace('\\', '/');
+            var path = PluginPackage.ContainedPath(root, relativeOutput);
             if (!File.Exists(path) || new FileInfo(path).Length == 0 ||
                 string.IsNullOrWhiteSpace(output.SuggestedName) || output.SuggestedName is "." or ".." ||
                 output.SuggestedName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
@@ -34,7 +36,7 @@ internal static class PluginOutputCommitter
                     throw new InvalidDataException("插件输出子目录名称无效。");
                 subdirectory = output.Subdirectory;
             }
-            for (var current = path; current != root; current = Path.GetDirectoryName(current)!)
+            for (var current = path; !string.IsNullOrEmpty(current) && !string.Equals(current, root, PlatformPath.Comparison); current = Path.GetDirectoryName(current))
                 if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
                     throw new InvalidDataException("插件输出不允许符号链接。");
             var source = ResolveSource(output, files, sources);

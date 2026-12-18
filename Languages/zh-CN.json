@@ -756,7 +756,18 @@
     "network.discovery-permission": "请在系统设置中允许本应用访问本地网络，然后刷新。",
     "network.invalid-address": "请输入有效的 SMB 地址，不要在地址中包含账号、密码或查询参数。",
     "network.mount-error": "系统无法挂载共享（错误 {0}），请检查地址、账号及网络权限。",
-    "network.macos-only": "系统 SMB 挂载当前仅支持 macOS。",
+    "network.macos-only": "系统 SMB 挂载当前仅支持 macOS 与 Windows。",
+    "network.windows-invalid-path": "无法识别的 Windows 网络路径：{0}",
+    "network.windows-smb-port-unsupported": "Windows 系统 SMB 挂载仅支持默认 445 端口。",
+    "network.windows-smb-share-required": "请填写要连接的 SMB 共享名称。",
+    "network.windows-smb-no-shares": "未在目标主机上发现可用的共享文件夹，请手动填写共享名称。",
+    "network.windows-credential-conflict": "Windows 不允许使用不同凭据同时连接同一服务器，请先断开现有连接后重试。",
+    "network.windows-share-enum-failed": "无法列出目标主机的共享文件夹：{0}。请检查地址与账号，或手动填写共享名称。",
+    "network.windows-mount-failed": "连接网络共享失败：{0} (Win32={1})",
+    "network.windows-webdav-service-error": "连接 WebDAV 失败：{0} (Win32={1})。请确认 Windows 的 WebClient 服务可用，且服务器地址与账号正确。",
+    "network.windows-webdav-http-error": "连接 HTTP WebDAV 失败：{0} (Win32={1})。Windows 默认禁止通过非加密 HTTP 发送基础认证凭据，请改用 HTTPS 或检查 WebClient 服务配置。",
+    "network.select-share-title": "选择共享文件夹",
+    "network.select-share-hint": "选择 {0} 上要挂载的共享文件夹：",
     "network.no-mount": "系统未返回挂载目录。",
     "network.disconnect": "弹出共享",
     "network.disconnect-confirm": "弹出后，其他应用也将无法继续访问此共享。确定弹出吗？",
@@ -1455,6 +1466,7 @@
     "ui.660": "最大",
     "ui.661": "当前文件夹",
     "ui.662": "这台 Mac",
+    "ui.662.windows": "此电脑",
     "ui.663": "自定义位置…",
     "ui.664": "搜索：{0}",
     "ui.665": "范围：{0}（包含已索引子文件夹）",
@@ -2501,7 +2513,8 @@
     "plugins.perm_workspace_pick": "选择并访问授权文件夹",
     "plugins.perm_host_navigation": "打开目录与终端",
     "plugins.menu.no_actions": "无可用操作",
-    "plugins.page.title": "插件页面"
+    "plugins.page.title": "插件页面",
+    "info.xmp_only_tip": "仅存在于 XMP 元数据，标准 EXIF 中不含此字段"
   },
   "literalKeys": [
     "tasks.literal.000",
@@ -3906,6 +3919,7 @@
     "plugins.perm_workspace_pick",
     "plugins.perm_host_navigation",
     "plugins.menu.no_actions",
-    "plugins.page.title"
+    "plugins.page.title",
+    "info.xmp_only_tip"
   ]
 }

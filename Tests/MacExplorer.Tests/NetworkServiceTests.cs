@@ -22,7 +22,9 @@ public sealed class NetworkServiceTests
         Assert.Equal(host, address.Host); Assert.Equal(port, address.Port);
         Assert.Equal(share, address.Share); Assert.Equal(path, address.Path);
         Assert.Empty(address.MountUri.UserInfo);
-        Assert.Equal("/Volumes/Files/项目", SmbAddress.Parse("nas", share: "Files", path: "/项目").LocationWithin("/Volumes/Files"));
+        var mountRoot = OperatingSystem.IsWindows() ? @"\\nas\Files" : "/Volumes/Files";
+        var expectedPath = Path.GetFullPath(Path.Combine(mountRoot, "项目"));
+        Assert.Equal(expectedPath, SmbAddress.Parse("nas", share: "Files", path: "/项目").LocationWithin(mountRoot));
     }
 
     [Theory]

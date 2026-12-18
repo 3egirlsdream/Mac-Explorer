@@ -47,20 +47,23 @@ public sealed class NetworkLifecycleTests : IDisposable
     [Fact]
     public async Task SameNameSharesUseTheActualSystemMountPath()
     {
-        var existing = new VolumeInfo { Path = "/Volumes/Files", SourceUrl = "smb://fixture@first/Files", IsNetwork = true };
-        var mount = new NetworkMountService(() => [existing], (_, _, _, _) => Task.FromResult(new[] { "/Volumes/Files-1" }), _ => Task.FromResult(true));
+        var firstMount = OperatingSystem.IsWindows() ? @"\\first\Files" : "/Volumes/Files";
+        var secondMount = OperatingSystem.IsWindows() ? @"\\second\Files" : "/Volumes/Files-1";
+        var existing = new VolumeInfo { Path = firstMount, SourceUrl = "smb://fixture@first/Files", IsNetwork = true };
+        var mount = new NetworkMountService(() => [existing], (_, _, _, _) => Task.FromResult(new[] { secondMount }), _ => Task.FromResult(true));
         var server = new RemoteServerInfo { ServiceType = RemoteServiceType.Smb, Host = "second", Port = 445, ShareName = "Files", Username = "fixture", DefaultPath = "/Sub" };
-        Assert.Equal("/Volumes/Files-1/Sub", await mount.MountAsync(server));
+        Assert.Equal(Path.GetFullPath(Path.Combine(secondMount, "Sub")), await mount.MountAsync(server));
     }
 
     [Fact]
     public async Task ExistingMountIsReusedForTheSameAccountAndCancellationIsHonored()
     {
         var calls = 0;
-        var volume = new VolumeInfo { Path = "/Volumes/Files", SourceUrl = "smb://fixture@nas/Files", IsNetwork = true };
+        var mountRoot = OperatingSystem.IsWindows() ? @"\\nas\Files" : "/Volumes/Files";
+        var volume = new VolumeInfo { Path = mountRoot, SourceUrl = "smb://fixture@nas/Files", IsNetwork = true };
         var mount = new NetworkMountService(() => [volume], (_, _, _, _) => { calls++; return Task.FromResult(new[] { volume.Path }); }, _ => Task.FromResult(true));
         var server = new RemoteServerInfo { ServiceType = RemoteServiceType.Smb, Host = "nas", ShareName = "Files", Port = 445, Username = "fixture", DefaultPath = "/Sub" };
-        Assert.Equal("/Volumes/Files/Sub", await mount.MountAsync(server)); Assert.Equal(0, calls);
+        Assert.Equal(Path.GetFullPath(Path.Combine(mountRoot, "Sub")), await mount.MountAsync(server)); Assert.Equal(0, calls);
         using var cts = new CancellationTokenSource(); cts.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => mount.MountAsync(server, cts.Token));
         server.Username = "another-account";
@@ -77,7 +80,8 @@ public sealed class NetworkLifecycleTests : IDisposable
         try
         {
             using var remote = new RemoteConnectionService(Path.Combine(root, "servers.json"), new PrivacySecurityFollowupTests.MemoryCredentials());
-            var volume = new VolumeInfo { Path = "/Volumes/Files", SourceUrl = "smb://fixture@first/Files", IsNetwork = true };
+            var mountRoot = OperatingSystem.IsWindows() ? @"\\first\Files" : "/Volumes/Files";
+            var volume = new VolumeInfo { Path = mountRoot, SourceUrl = "smb://fixture@first/Files", IsNetwork = true };
             var unmounts = 0;
             var mount = new NetworkMountService(() => [volume], (_, _, _, _) => Task.FromResult(new[] { volume.Path }), _ => { unmounts++; return Task.FromResult(true); });
             using var coordinator = new ServerConnectionCoordinator(remote, mount, new Volumes());
@@ -98,7 +102,8 @@ public sealed class NetworkLifecycleTests : IDisposable
         try
         {
             using var remote = new RemoteConnectionService(Path.Combine(root, "servers.json"), new PrivacySecurityFollowupTests.MemoryCredentials());
-            var volume = new VolumeInfo { Path = "/Volumes/Files", IsNetwork = true, SourceUrl = "smb://nas/Files" };
+            var mountRoot = OperatingSystem.IsWindows() ? @"\\nas\Files" : "/Volumes/Files";
+            var volume = new VolumeInfo { Path = mountRoot, IsNetwork = true, SourceUrl = "smb://nas/Files" };
             var calls = 0; var canUnmount = false;
             var mount = new NetworkMountService(() => [volume], (_, _, _, _) => { calls++; return Task.FromResult(new[] { volume.Path }); }, _ => Task.FromResult(canUnmount));
             using var coordinator = new ServerConnectionCoordinator(remote, mount, new Volumes());

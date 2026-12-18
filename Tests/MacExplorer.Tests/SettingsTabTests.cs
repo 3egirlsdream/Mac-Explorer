@@ -265,15 +265,25 @@ public sealed class SettingsTabTests : FileListViewModelTestBase
             Assert.True(string.IsNullOrEmpty(photoStatus.Text));
             Assert.False(photoStatus.IsVisible);
 
-            Control[] rightControls =
-            [
+            var aiAnalysisRow = settingsView.FindControl<Border>("AiAnalysisRow")!;
+            var privacySection = settingsView.FindControl<StackPanel>("PrivacySection")!;
+            var onnxComponentRow = settingsView.FindControl<Border>("OnnxComponentRow")!;
+            var aiSupported = ViewModels.AiViewModel.IsSupportedOnCurrentPlatform;
+            Assert.Equal(aiSupported, aiAnalysisRow.IsVisible);
+            Assert.Equal(!OperatingSystem.IsWindows(), privacySection.IsVisible);
+            Assert.False(onnxComponentRow.IsVisible);
+
+            var rightControls = new List<Control>
+            {
                 settingsView.FindControl<Control>("LanguageCombo")!,
                 settingsView.FindControl<Control>("DefaultManagerToggle")!,
-                settingsView.FindControl<Control>("AiAnalysisToggle")!,
                 settingsView.FindControl<Control>("RestoreFolderTabsToggle")!,
-                settingsView.FindControl<Control>("PhotoLocationToggle")!,
                 settingsView.FindControl<Control>("OptimizeDatabaseButton")!
-            ];
+            };
+            if (aiSupported)
+                rightControls.Insert(2, settingsView.FindControl<Control>("AiAnalysisToggle")!);
+            if (!OperatingSystem.IsWindows())
+                rightControls.Insert(rightControls.Count - 1, settingsView.FindControl<Control>("PhotoLocationToggle")!);
 
             var expectedRight = RightEdgeX(rightControls[0], settingsView);
             foreach (var control in rightControls)

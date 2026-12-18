@@ -26,7 +26,7 @@ public sealed class LocalSendReviewCollection { }
 public sealed class LocalSendReviewTests : IAsyncLifetime
 {
     private readonly string? _oldRoot = Environment.GetEnvironmentVariable(RuntimePaths.TestRootVariable);
-    private readonly string _root = Path.Combine("/private/tmp", "fk-localsend-review-" + Guid.NewGuid().ToString("N"));
+    private readonly string _root = Path.Combine(OperatingSystem.IsMacOS() ? "/private/tmp" : Path.GetTempPath(), "fk-localsend-review-" + Guid.NewGuid().ToString("N"));
     private readonly BackgroundTaskManager _tasks = new();
     private LocalSendService _service = null!;
     private readonly DirectoryAccess _testAccess;

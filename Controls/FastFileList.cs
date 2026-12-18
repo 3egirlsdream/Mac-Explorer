@@ -553,7 +553,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
     }
 
     protected override Size MeasureOverride(Size availableSize) => new(
-        double.IsFinite(availableSize.Width) ? availableSize.Width : Inset * 2 + IconSlot + _columns.Total,
+        double.IsFinite(availableSize.Width) ? availableSize.Width : Inset * 2 + IconSlot + (DetailColumnWidths?.Sum() ?? _columns.Total),
         double.IsFinite(availableSize.Height) ? availableSize.Height : Math.Min(Extent.Height, RowHeight * 20));
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)

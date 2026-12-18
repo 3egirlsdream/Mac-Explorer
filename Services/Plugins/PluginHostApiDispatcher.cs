@@ -8,6 +8,7 @@ using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input.Platform;
 using Avalonia.Threading;
+using MacExplorer.Platforms.Abstractions;
 using MacExplorer.PluginSdk;
 using MacExplorer.Services.Plugins.Capabilities;
 
@@ -74,7 +75,7 @@ internal sealed class PluginHostApiDispatcher
             ? []
             : roots.Where(r => !string.IsNullOrWhiteSpace(r) && Path.IsPathFullyQualified(r))
                 .Select(r => Path.TrimEndingDirectorySeparator(Path.GetFullPath(r)))
-                .Distinct(StringComparer.Ordinal)
+                .Distinct(PlatformPath.Comparer)
                 .ToArray();
     }
 
@@ -242,9 +243,15 @@ internal sealed class PluginHostApiDispatcher
     {
         if (string.IsNullOrWhiteSpace(virtualPath))
             throw new InvalidDataException("虚拟路径不能为空。");
+
         var normalized = virtualPath.Replace('\\', '/');
         if (!normalized.StartsWith('/'))
+        {
+            // Allow read-only access to explicitly authorized Windows/host paths (e.g. C:\Users\...).
+            if (!forWrite && Path.IsPathFullyQualified(virtualPath) && IsHostPathAuthorized(virtualPath))
+                return Path.GetFullPath(virtualPath);
             throw new InvalidDataException($"虚拟路径必须以 / 开头：{virtualPath}");
+        }
         if (normalized.Split('/').Any(seg => seg is ".."))
             throw new UnauthorizedAccessException($"路径包含非法越界段：{virtualPath}");
 
@@ -325,19 +332,19 @@ internal sealed class PluginHostApiDispatcher
             if (mount.IsDirectory)
             {
                 var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(mount.RealHostPath));
-                if (string.Equals(full, root, StringComparison.Ordinal) ||
-                    full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+                if (string.Equals(full, root, PlatformPath.Comparison) ||
+                    full.StartsWith(root + Path.DirectorySeparatorChar, PlatformPath.Comparison))
                     return true;
             }
-            else if (string.Equals(full, Path.GetFullPath(mount.RealHostPath), StringComparison.Ordinal))
+            else if (string.Equals(full, Path.GetFullPath(mount.RealHostPath), PlatformPath.Comparison))
             {
                 return true;
             }
         }
         foreach (var root in _transientAuthorizedRoots)
         {
-            if (string.Equals(full, root, StringComparison.Ordinal) ||
-                full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            if (string.Equals(full, root, PlatformPath.Comparison) ||
+                full.StartsWith(root + Path.DirectorySeparatorChar, PlatformPath.Comparison))
                 return true;
         }
         return _storage.IsPathWithinAuthorizedDirectories(_manifest.Id, full);
@@ -347,7 +354,7 @@ internal sealed class PluginHostApiDispatcher
     {
         var full = Path.GetFullPath(hostPath);
         var prefix = _workDirectory + Path.DirectorySeparatorChar;
-        if (!full.StartsWith(prefix, StringComparison.Ordinal))
+        if (!full.StartsWith(prefix, PlatformPath.Comparison))
             throw new UnauthorizedAccessException("输出路径超出工作目录。");
         return "/work/" + full[prefix.Length..].Replace(Path.DirectorySeparatorChar, '/');
     }
@@ -357,7 +364,7 @@ internal sealed class PluginHostApiDispatcher
         if (string.IsNullOrEmpty(relative)) return root;
         var rootSlash = root.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
         var combined = Path.GetFullPath(Path.Combine(rootSlash, relative));
-        if (!combined.StartsWith(rootSlash, StringComparison.Ordinal) && combined != root)
+        if (!combined.StartsWith(rootSlash, PlatformPath.Comparison) && !string.Equals(combined, root, PlatformPath.Comparison))
             throw new UnauthorizedAccessException("路径超出允许的沙盒目录范围。");
         return combined;
     }
@@ -446,7 +453,7 @@ internal sealed class PluginHostApiDispatcher
             if (cleaned.Split('/').Any(seg => seg is ".." or ""))
                 if (!entry.FullName.EndsWith('/')) continue;
             var target = Path.GetFullPath(Path.Combine(destPrefix, cleaned));
-            if (!target.StartsWith(destPrefix, StringComparison.Ordinal))
+            if (!target.StartsWith(destPrefix, PlatformPath.Comparison))
                 throw new InvalidDataException($"压缩包条目存在路径越界：{entry.FullName}");
             if (entry.FullName.EndsWith('/') || entry.FullName.EndsWith('\\'))
             {

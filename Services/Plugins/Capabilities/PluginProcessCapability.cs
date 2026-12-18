@@ -459,6 +459,16 @@ internal sealed class PluginProcessCapability
 
         foreach (var dir in dirs)
         {
+            if (OperatingSystem.IsWindows() && !Path.HasExtension(executable))
+            {
+                foreach (var ext in new[] { ".exe", ".cmd", ".bat" })
+                {
+                    var winCandidate = Path.Combine(dir, executable + ext);
+                    searched.Add(winCandidate);
+                    if (File.Exists(winCandidate))
+                        return winCandidate;
+                }
+            }
             var candidate = Path.Combine(dir, executable);
             searched.Add(candidate);
             if (File.Exists(candidate))
@@ -511,7 +521,21 @@ internal sealed class PluginProcessCapability
         if (!File.Exists(full)) return false;
         var baseName = Path.GetFileName(full);
         if (PluginPermissions.ForbiddenExecutables.Contains(baseName)) return false;
-        return string.Equals(baseName, expectedExecutable, StringComparison.OrdinalIgnoreCase);
+        if (string.Equals(baseName, expectedExecutable, StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (OperatingSystem.IsWindows())
+        {
+            var ext = Path.GetExtension(baseName);
+            if (ext.Equals(".exe", StringComparison.OrdinalIgnoreCase) ||
+                ext.Equals(".cmd", StringComparison.OrdinalIgnoreCase) ||
+                ext.Equals(".bat", StringComparison.OrdinalIgnoreCase))
+            {
+                var stem = Path.GetFileNameWithoutExtension(baseName);
+                if (PluginPermissions.ForbiddenExecutables.Contains(stem)) return false;
+                return string.Equals(stem, expectedExecutable, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+        return false;
     }
 
     private static async Task<(string Text, bool Truncated)> ReadBoundedAsync(StreamReader reader, int maxBytes, CancellationToken token)

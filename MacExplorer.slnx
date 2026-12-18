@@ -1,0 +1,13 @@
+<Solution>
+  <Project Path="MacExplorer.csproj" />
+  <Folder Name="/Plugins/">
+    <Project Path="Plugins/SDK/MacExplorer.PluginSdk.csproj" />
+    <Project Path="Plugins/FileConversion/MacExplorer.FileConversion.Plugin.csproj" />
+  </Folder>
+  <Folder Name="/ThirdParty/">
+    <Project Path="ThirdParty/Avalonia.TextShaping/MacExplorer.TextShaping.csproj" />
+  </Folder>
+  <Folder Name="/Tests/">
+    <Project Path="Tests/MacExplorer.UnitTests/MacExplorer.UnitTests.csproj" />
+  </Folder>
+</Solution>

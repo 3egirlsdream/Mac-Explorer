@@ -210,7 +210,7 @@ public class MacMetadataService : IMetadataService
         var props = ParseMdlsOutput(output);
         if (props.Count == 0) return null;
 
-        return BuildImageMetadata(props);
+        return BuildImageMetadata(props, MacExplorer.Services.Impl.ImageMetadataSourceDetector.DetectXmpOnlyFields(path));
     }
 
     private static Dictionary<string, string> ParseMdlsOutput(string output)
@@ -257,7 +257,7 @@ public class MacMetadataService : IMetadataService
         return props;
     }
 
-    private static ImageMetadata BuildImageMetadata(Dictionary<string, string> props)
+    private static ImageMetadata BuildImageMetadata(Dictionary<string, string> props, HashSet<string>? xmpOnlyFields = null)
     {
         return new ImageMetadata
         {
@@ -284,7 +284,8 @@ public class MacMetadataService : IMetadataService
             Longitude = GetDouble(props, "kMDItemLongitude"),
             Altitude = FormatAltitude(GetDouble(props, "kMDItemAltitude")),
             PhotoTakenDate = GetDateTime(props, "kMDItemContentCreationDate"),
-            AllProperties = props
+            AllProperties = props,
+            XmpOnlyFields = xmpOnlyFields ?? new HashSet<string>(StringComparer.Ordinal)
         };
     }
 

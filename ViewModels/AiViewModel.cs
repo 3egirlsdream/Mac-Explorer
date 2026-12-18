@@ -22,10 +22,12 @@ public partial class AiViewModel : ObservableObject
     private readonly Microsoft.Extensions.Logging.ILogger<AiViewModel>? _logger;
 
     private readonly PdfAnalysisService? _pdfAnalysisService;
+    private readonly bool _isAnalysisSupported;
     private readonly object _analysisLock = new();
     private CancellationTokenSource? _analysisCancellation;
 
     private const string SettingKeyAiEnabled = "ai_analysis_enabled";
+    internal static bool IsSupportedOnCurrentPlatform => !OperatingSystem.IsWindows();
 
     private string? _currentTextSearchQuery;
 
@@ -48,7 +50,7 @@ public partial class AiViewModel : ObservableObject
     private string? _currentAiContextLabel;
 
     [ObservableProperty]
-    private bool _isAiAnalysisEnabled = true;
+    private bool _isAiAnalysisEnabled = IsSupportedOnCurrentPlatform;
 
     public ObservableCollection<FaceCluster> FaceClusters { get; } = [];
     public ObservableCollection<AiCategory> AiCategories { get; } = [];
@@ -62,7 +64,8 @@ public partial class AiViewModel : ObservableObject
         IBackgroundTaskManager? taskManager = null,
         ISettingsService? settingsService = null,
         Microsoft.Extensions.Logging.ILogger<AiViewModel>? logger = null,
-        PdfAnalysisService? pdfAnalysisService = null)
+        PdfAnalysisService? pdfAnalysisService = null,
+        bool? isAnalysisSupported = null)
     {
         _aiTagService = aiTagService;
         _thumbnailService = thumbnailService;
@@ -72,13 +75,25 @@ public partial class AiViewModel : ObservableObject
         _settingsService = settingsService;
         _logger = logger;
         _pdfAnalysisService = pdfAnalysisService;
+        _isAnalysisSupported = isAnalysisSupported ?? IsSupportedOnCurrentPlatform;
 
-        // Load persisted AI analysis enabled state (default: true)
-        _isAiAnalysisEnabled = _settingsService?.Get(SettingKeyAiEnabled, true) ?? true;
+        // Load persisted AI analysis enabled state (disabled on unsupported platforms such as Windows)
+        _isAiAnalysisEnabled = _isAnalysisSupported && (_settingsService?.Get(SettingKeyAiEnabled, true) ?? true);
     }
 
     partial void OnIsAiAnalysisEnabledChanged(bool value)
     {
+        if (!_isAnalysisSupported)
+        {
+            if (value)
+            {
+                IsAiAnalysisEnabled = false;
+                return;
+            }
+            lock (_analysisLock) _analysisCancellation?.Cancel();
+            _pdfAnalysisService?.CancelPending();
+            return;
+        }
         _settingsService?.Set(SettingKeyAiEnabled, value);
         if (!value)
         {
@@ -371,7 +386,7 @@ public partial class AiViewModel : ObservableObject
     public Task TriggerImageAnalysisAsync(IReadOnlyList<FileSystemEntry> entries, string currentPath,
         CancellationToken cancellationToken = default)
     {
-        if (!FeatureAccess.CanUse(PremiumFeature.AiClassification)) return Task.CompletedTask;
+        if (!_isAnalysisSupported || !FeatureAccess.CanUse(PremiumFeature.AiClassification)) return Task.CompletedTask;
         return FeatureAccess.RunAcceptedAsync(PremiumFeature.AiClassification | PremiumFeature.ContentSearch, async () =>
             { await TriggerImageAnalysisCoreAsync(entries, currentPath, cancellationToken); return true; });
     }
@@ -419,7 +434,7 @@ public partial class AiViewModel : ObservableObject
         }
     }
 
-    private bool AnalysisEnabled => IsAiAnalysisEnabled && (_settingsService?.Get(SettingKeyAiEnabled, true) ?? true);
+    private bool AnalysisEnabled => _isAnalysisSupported && IsAiAnalysisEnabled && (_settingsService?.Get(SettingKeyAiEnabled, true) ?? true);
     internal bool UsesDocumentIndex { get; set; }
     private static bool IsPdf(string path) => Path.GetExtension(path).Equals(".pdf", StringComparison.OrdinalIgnoreCase);
 

@@ -21,6 +21,8 @@ public partial class RemoteConnectionDialog : DialogWindow
     private readonly Dictionary<RemoteServiceType, ServerDraft> _protocolDrafts = new();
     private RemoteServerInfo? _editingServer;
     private bool _connecting;
+    private double _initialAutoHeight;
+    private bool _heightPinnedByCaller;
     private sealed record ServerDraft(string Name, string Host, string Port, string Username,
         string Password, string KeyPath, string Passphrase, bool Remember, string Path, bool UseKey,
         RemoteServiceType Type, string Share, string Domain);
@@ -43,18 +45,50 @@ public partial class RemoteConnectionDialog : DialogWindow
         _connectionService = App.Services.GetRequiredService<IRemoteConnectionService>();
         _coordinator = App.Services.GetService<IServerConnectionCoordinator>();
         _initialServer = initialServer;
-        Height = initialServer?.ServiceType == RemoteServiceType.WebDav ? 400 : initialServer?.ServiceType == RemoteServiceType.Smb ? 540 : 520;
+        _initialAutoHeight = ComputeCompactHeight(
+            initialServer?.ServiceType ?? RemoteServiceType.Sftp,
+            initialServer?.AuthMethod == RemoteAuthMethod.PrivateKey);
+        Height = _initialAutoHeight;
         Loaded += OnLoaded;
         Closed += (_, _) => _connectionCancellation.Cancel();
     }
 
     private void OnLoaded(object? sender, RoutedEventArgs e)
     {
+        if (!double.IsNaN(Height) && Math.Abs(Height - _initialAutoHeight) > 1)
+            _heightPinnedByCaller = true;
         _editingServer = _initialServer;
         if (_initialServer != null) LoadDraft(DraftForServer(_initialServer));
         else UpdateProtocolVisibility();
         if (_connectionService.CredentialLoadError is { } error) AppToast.ShowError(this, error);
         HostBox.Focus();
+    }
+
+    private static double ComputeCompactHeight(RemoteServiceType type, bool usePrivateKey)
+    {
+        var chromeExtra = OperatingSystem.IsWindows() ? 28 : 0;
+        var baseHeight = type switch
+        {
+            RemoteServiceType.WebDav => 274,
+            RemoteServiceType.Smb => 430,
+            _ => usePrivateKey ? 460 : 390
+        };
+        return baseHeight + chromeExtra;
+    }
+
+    private void UpdateDialogHeight()
+    {
+        if (_heightPinnedByCaller) return;
+        var extra = StatusScroller.IsVisible ? 36 : 0;
+        if (SystemConnectButton.IsVisible) extra += 34;
+        Height = Math.Min(MaxHeight, ComputeCompactHeight(_activeType, _activeType == RemoteServiceType.Sftp && KeyRadio.IsChecked == true) + extra);
+    }
+
+    private void SetConnectionStatus(string? text)
+    {
+        ConnectionStatus.Text = text ?? "";
+        StatusScroller.IsVisible = !string.IsNullOrWhiteSpace(text);
+        UpdateDialogHeight();
     }
 
     private ServerDraft CaptureDraft() => new(NameBox.Text ?? "", HostBox.Text ?? "", PortBox.Text ?? "", UsernameBox.Text ?? "",
@@ -112,6 +146,9 @@ public partial class RemoteConnectionDialog : DialogWindow
         PasswordPanel.IsVisible = isPassword;
         KeyPanel.IsVisible = !isPassword;
         KeyPassphrasePanel.IsVisible = !isPassword;
+        PasswordPanel.Classes.Set("settings-divider", DefaultPathRow.IsVisible);
+        KeyPassphrasePanel.Classes.Set("settings-divider", DefaultPathRow.IsVisible);
+        UpdateDialogHeight();
     }
 
     private async void OnBrowseKeyFile(object? sender, RoutedEventArgs e)
@@ -124,7 +161,7 @@ public partial class RemoteConnectionDialog : DialogWindow
             Title = LocalizationText.Get("network.choose-key"),
             AllowMultiple = false,
             SuggestedStartLocation = await storage.TryGetFolderFromPathAsync(
-                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) + "/.ssh")
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".ssh"))
         });
 
         if (files.Count > 0)
@@ -146,6 +183,20 @@ public partial class RemoteConnectionDialog : DialogWindow
 
         try
         {
+#if WINDOWS
+            if (OperatingSystem.IsWindows() && server.ServiceType == RemoteServiceType.Smb && string.IsNullOrWhiteSpace(server.ShareName))
+            {
+                var selectedShare = await ResolveWindowsSmbShareAsync(server, _connectionCancellation.Token);
+                if (selectedShare == null)
+                {
+                    Connected = false;
+                    SetConnectionStatus(LocalizationText.Get("network.cancelled"));
+                    return;
+                }
+                server.ShareName = selectedShare;
+                ShareBox.Text = selectedShare;
+            }
+#endif
             if (_coordinator != null) NavigationPath = await _coordinator.ConnectAsync(server, _connectionCancellation.Token);
             else await _connectionService.ConnectAsync(server, _connectionCancellation.Token);
             _connectionCancellation.Token.ThrowIfCancellationRequested();
@@ -155,13 +206,14 @@ public partial class RemoteConnectionDialog : DialogWindow
             Connected = true;
             Close(server);
         }
-        catch (OperationCanceledException) { Connected = false; ConnectionStatus.Text = LocalizationText.Get("network.cancelled"); }
+        catch (OperationCanceledException) { Connected = false; SetConnectionStatus(LocalizationText.Get("network.cancelled")); }
         catch (Exception ex)
         {
             Connected = false;
             if (server.ServiceType == RemoteServiceType.Sftp) _connectionService.Disconnect(server.Id);
             AppToast.ShowError(this, LocalizationText.Get("network.connect-error", ex.Message));
-            SystemConnectButton.IsVisible = server.ServiceType != RemoteServiceType.Sftp;
+            SystemConnectButton.IsVisible = OperatingSystem.IsMacOS() && server.ServiceType != RemoteServiceType.Sftp;
+            UpdateDialogHeight();
         }
         finally
         {
@@ -189,7 +241,7 @@ public partial class RemoteConnectionDialog : DialogWindow
         var selectedId = _editingServer?.Id;
         _connectionService.RetryCredentialMigration();
         if (_connectionService.CredentialLoadError is { } error) AppToast.ShowError(this, error);
-        else ConnectionStatus.Text = LocalizationText.Get("network.credentials-reloaded");
+        else SetConnectionStatus(LocalizationText.Get("network.credentials-reloaded"));
         if (selectedId != null && _connectionService.GetSavedServers().FirstOrDefault(server => server.Id == selectedId) is { } reloaded)
         {
             PasswordBox.Text = reloaded.Password;
@@ -205,11 +257,11 @@ public partial class RemoteConnectionDialog : DialogWindow
         try
         {
             var key = _connectionService.GetTrustedHostKey(server.Host, server.Port);
-            if (key == null) { ConnectionStatus.Text = LocalizationText.Get("network.no-trust"); return; }
+            if (key == null) { SetConnectionStatus(LocalizationText.Get("network.no-trust")); return; }
             var confirm = new ConfirmDialog(MacExplorer.Services.Impl.LocalizationText.Get("撤销主机信任"),MacExplorer.Services.Impl.LocalizationText.Get("{0}:{1}\n{2}\n撤销后会断开此主机的连接，下一次连接需要重新核对身份。请先通过独立渠道核实密钥变更。", key.Host, key.Port, key.Fingerprint),MacExplorer.Services.Impl.LocalizationText.Get("撤销信任"));
             if (!await confirm.ShowDialog<bool>(this)) return;
             _connectionService.ForgetHostKey(server.Host, server.Port);
-            ConnectionStatus.Text = LocalizationText.Get("network.trust-revoked");
+            SetConnectionStatus(LocalizationText.Get("network.trust-revoked"));
         }
         catch (Exception ex) { AppToast.ShowError(this, ex.Message); }
     }
@@ -298,10 +350,12 @@ public partial class RemoteConnectionDialog : DialogWindow
         OnAuthMethodChanged(this, new RoutedEventArgs());
         UsernameBox.PlaceholderText = sftp ? "root" : ""; PortBox.PlaceholderText = smb ? "445" : "22";
         SystemConnectButton.IsVisible = false;
+        UpdateDialogHeight();
     }
 
     private async void OnSystemConnect(object? sender, RoutedEventArgs e)
     {
+        if (!OperatingSystem.IsMacOS()) return;
         if (!FeatureAccess.TryUse(PremiumFeature.Network)) return;
         using var operation = FeatureAccess.BeginOperation(PremiumFeature.Network);
         if (_connecting) return;
@@ -312,7 +366,7 @@ public partial class RemoteConnectionDialog : DialogWindow
         {
             if (!MacNetworkNative.Open(NetworkMountAddress.MountUri(server).AbsoluteUri))
             { AppToast.ShowError(this, LocalizationText.Get("network.system-error")); return; }
-            ConnectionStatus.Text = LocalizationText.Get("network.select-mount");
+            SetConnectionStatus(LocalizationText.Get("network.select-mount"));
             var folders = await StorageProvider.OpenAuthorizedFolderPickerAsync(new FolderPickerOpenOptions
                 { Title = LocalizationText.Get("network.select-mount"), AllowMultiple = false });
             if (folders.Count == 0) return;
@@ -330,5 +384,132 @@ public partial class RemoteConnectionDialog : DialogWindow
         finally { SetConnecting(false); }
     }
     public string? NavigationPath { get; private set; }
+
+#if WINDOWS
+    private async Task<string?> ResolveWindowsSmbShareAsync(RemoteServerInfo server, CancellationToken ct)
+    {
+        var shares = await Platforms.Windows.Native.WindowsNetworkNative.ListSharesAsync(
+            server.Host, server.Domain, server.Username, server.Password, ct);
+        ct.ThrowIfCancellationRequested();
+
+        if (shares.Count == 0)
+            throw new IOException(LocalizationText.Get("network.windows-smb-no-shares"));
+
+        if (shares.Count == 1)
+            return shares[0].Name;
+
+        var list = new ListBox
+        {
+            ItemsSource = shares.Select(s => string.IsNullOrWhiteSpace(s.Remark) ? s.Name : $"{s.Name}  —  {s.Remark}").ToArray(),
+            SelectedIndex = 0,
+            MinHeight = 120,
+            MaxHeight = 260,
+            Background = Avalonia.Media.Brushes.Transparent
+        };
+
+        string? chosen = null;
+        var picker = new DialogWindow
+        {
+            Title = LocalizationText.Get("network.select-share-title"),
+            Width = 380,
+            SizeToContent = SizeToContent.Height,
+            CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner
+        };
+        picker.Styles.Add(new Avalonia.Markup.Xaml.Styling.StyleInclude(new Uri("avares://MacExplorer/"))
+        {
+            Source = new Uri("avares://MacExplorer/Views/Dialogs/SettingsStyles.axaml")
+        });
+        picker.TitleBarContent = new TextBlock
+        {
+            Text = LocalizationText.Get("network.select-share-title"),
+            Classes = { "dialog-window-title", "centered" }
+        };
+
+        void ConfirmSelection()
+        {
+            if (list.SelectedIndex >= 0 && list.SelectedIndex < shares.Count)
+            {
+                chosen = shares[list.SelectedIndex].Name;
+                picker.Close(chosen);
+            }
+        }
+
+        list.DoubleTapped += (_, _) => ConfirmSelection();
+        list.KeyDown += (_, args) =>
+        {
+            if (args.Key == Avalonia.Input.Key.Enter)
+            {
+                args.Handled = true;
+                ConfirmSelection();
+            }
+        };
+
+        var cancelButton = new AppButton
+        {
+            Content = LocalizationText.Get("ui.094"),
+            Classes = { "secondary", "compact" }
+        };
+        cancelButton.Click += (_, _) => picker.Close(null);
+
+        var okButton = new AppButton
+        {
+            Content = LocalizationText.Get("ui.499"),
+            Classes = { "primary", "compact" }
+        };
+        okButton.Click += (_, _) => ConfirmSelection();
+
+        var footer = new StackPanel
+        {
+            Orientation = Avalonia.Layout.Orientation.Horizontal,
+            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right,
+            Spacing = 8,
+            Children = { cancelButton, okButton }
+        };
+
+        var group = new Border
+        {
+            Classes = { "settings-group" },
+            Padding = new Avalonia.Thickness(4),
+            Child = list
+        };
+
+        var body = new StackPanel
+        {
+            Spacing = 10,
+            Children =
+            {
+                new TextBlock
+                {
+                    Text = LocalizationText.Get("network.select-share-hint", server.Host),
+                    Classes = { "settings-description" },
+                    TextWrapping = Avalonia.Media.TextWrapping.Wrap
+                },
+                group,
+                footer
+            }
+        };
+
+        var surface = new Border
+        {
+            Padding = new Avalonia.Thickness(16, 12, 16, 16),
+            Child = body
+        };
+        surface.Bind(Border.BackgroundProperty, this.GetResourceObservable("DialogContentBrush"));
+        picker.Content = surface;
+        picker.Opened += (_, _) => list.Focus();
+        picker.KeyDown += (_, args) =>
+        {
+            if (args.Key == Avalonia.Input.Key.Escape)
+            {
+                args.Handled = true;
+                picker.Close(null);
+            }
+        };
+
+        using var cancelReg = ct.Register(() => Avalonia.Threading.Dispatcher.UIThread.Post(() => picker.Close(null)));
+        return await picker.ShowDialog<string?>(this);
+    }
+#endif
 
 }

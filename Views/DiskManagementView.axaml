@@ -103,8 +103,8 @@
                            Foreground="{DynamicResource TextMutedBrush}" Margin="0,16" TextWrapping="Wrap"/>
                 <TextBlock Grid.Row="1" Text="{controls:Loc disk.empty}" IsVisible="{Binding IsEmpty}"
                            Foreground="{DynamicResource TextMutedBrush}" Margin="0,16" TextWrapping="Wrap"/>
-                <ScrollViewer x:Name="DiskDetailsScroll" Grid.Row="2" IsVisible="{Binding HasDetails}" HorizontalScrollBarVisibility="Disabled" Margin="0,12,0,0">
-                    <StackPanel Spacing="12" Margin="6,6,6,12">
+                <ScrollViewer x:Name="DiskDetailsScroll" Grid.Row="2" IsVisible="{Binding HasDetails}" HorizontalScrollBarVisibility="Disabled" Margin="-8,4,-8,0">
+                    <StackPanel Spacing="12" Margin="8,8,8,12">
                         <StackPanel Spacing="8">
                             <TextBlock Text="{Binding CapacityText}" TextWrapping="Wrap"
                                        FontSize="{DynamicResource FontSizeBody}" Foreground="{DynamicResource TextPrimaryBrush}"/>

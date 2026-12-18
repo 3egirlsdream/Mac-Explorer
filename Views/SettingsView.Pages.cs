@@ -102,6 +102,7 @@ public partial class SettingsView
                         GetPageControl<Border>("sidebar", "SidebarApplicationsRow").IsVisible = false;
                         GetPageControl<TextBlock>("sidebar", "SidebarTrashLabel").Text = "回收站";
                     }
+                    SidebarAiSection.IsVisible = AiViewModel.IsSupportedOnCurrentPlatform;
                     foreach (var toggle in PanelSidebar.GetLogicalDescendants().OfType<ToggleSwitch>())
                     {
                         if (toggle.Tag is not string key) continue;

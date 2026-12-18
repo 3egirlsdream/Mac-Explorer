@@ -326,9 +326,20 @@ public sealed class DirectoryAccess : IDisposable
         catch { _backend.Close(scope); throw; }
     }
 
-    internal static bool IsWithin(string path, string root) => path == root
-        || path.StartsWith(Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar,
-            StringComparison.Ordinal);
+    internal static bool IsWithin(string path, string root)
+    {
+        if (string.IsNullOrEmpty(path) || string.IsNullOrEmpty(root))
+            return false;
+
+        var comparison = Platforms.Abstractions.PlatformPath.Comparison;
+        var normalizedPath = Path.TrimEndingDirectorySeparator(path);
+        var normalizedRoot = Path.TrimEndingDirectorySeparator(root);
+        if (string.Equals(normalizedPath, normalizedRoot, comparison))
+            return true;
+
+        var prefix = Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar;
+        return path.StartsWith(prefix, comparison);
+    }
 
     public void Dispose()
     {

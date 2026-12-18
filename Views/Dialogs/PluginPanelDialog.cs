@@ -28,7 +28,7 @@ public sealed class PluginPanelDialog : DialogWindow
     private readonly PluginInvocation _invocation;
     private readonly CancellationTokenSource _lifetime;
 
-    private readonly TextBlock _titleText = new() { FontSize = 14, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _titleText = new() { Classes = { "dialog-window-title" } };
     private readonly TextBlock _subtitleText = new() { Classes = { "settings-description" }, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly StackPanel _headerActions = new() { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
     private readonly Grid _panesHost = new() { ColumnSpacing = 14 };
@@ -64,23 +64,25 @@ public sealed class PluginPanelDialog : DialogWindow
         _current = initial;
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
 
+        Resources["TitleBarBackgroundBrush"] = Brushes.Transparent;
         Title = string.IsNullOrWhiteSpace(initial.Title) ? session.Manifest.Name : initial.Title;
         Width = Math.Clamp(initial.Width > 0 ? initial.Width : 900, 520, 1180);
         Height = Math.Clamp(initial.Height > 0 ? initial.Height : 620, 420, 820);
         MinWidth = 520;
         MinHeight = 420;
-        ShowTitleBarDivider = false;
+        CanResize = true;
+        ShowTitleBarDivider = true;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
         Styles.Add(new DialogSettingsStyles());
 
-        // Place title, subtitle and header action buttons right inside the native macOS TitleBar row.
+        // Place title, subtitle and header action buttons right inside the transparent TitleBar row.
         var titleBarGrid = new Grid
         {
             ColumnDefinitions = new ColumnDefinitions("*,Auto"),
             ColumnSpacing = 12,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 8, 0)
+            Margin = OperatingSystem.IsWindows() ? new Thickness(8, 0, 8, 0) : new Thickness(0, 0, 8, 0)
         };
         var titleStack = new Grid
         {
@@ -110,7 +112,7 @@ public sealed class PluginPanelDialog : DialogWindow
         var root = new Grid
         {
             RowDefinitions = new RowDefinitions("*,Auto"),
-            Margin = new Thickness(16, 4, 16, 14)
+            Margin = new Thickness(16, 12, 16, 14)
         };
         Grid.SetRow(_panesHost, 0);
         Grid.SetRow(_footerPanel, 1);
@@ -247,7 +249,12 @@ public sealed class PluginPanelDialog : DialogWindow
 
         if (!string.IsNullOrWhiteSpace(pane.SearchActionId))
         {
-            var searchGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 8 };
+            var searchGrid = new Grid
+            {
+                ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+                ColumnSpacing = 8,
+                Margin = new Thickness(0, 0, 4, 2)
+            };
             var input = new TextBox
             {
                 PlaceholderText = pane.SearchPlaceholder ?? LocalizationText.Get("搜索…"),
@@ -272,7 +279,7 @@ public sealed class PluginPanelDialog : DialogWindow
             outer.Children.Add(searchGrid);
         }
 
-        var itemsStack = new StackPanel { Spacing = 8 };
+        var itemsStack = new StackPanel { Spacing = 0, Margin = new Thickness(4, 2, 10, 4) };
         if (pane.Items is not { Length: > 0 })
         {
             if (!string.IsNullOrWhiteSpace(pane.EmptyText))
@@ -288,8 +295,8 @@ public sealed class PluginPanelDialog : DialogWindow
         }
         else
         {
-            foreach (var card in pane.Items)
-                itemsStack.Children.Add(BuildCard(card));
+            for (int i = 0; i < pane.Items.Length; i++)
+                itemsStack.Children.Add(BuildCard(pane.Items[i], showDivider: i < pane.Items.Length - 1));
         }
 
         if (pane.FooterAction != null)
@@ -342,7 +349,8 @@ public sealed class PluginPanelDialog : DialogWindow
         var cardContainer = new Border
         {
             Classes = { "settings-group" },
-            Padding = new Thickness(10),
+            Padding = new Thickness(4, 4, 2, 4),
+            Margin = new Thickness(0, 0, 0, 4),
             Child = scroll
         };
         Grid.SetRow(cardContainer, 2);
@@ -350,7 +358,7 @@ public sealed class PluginPanelDialog : DialogWindow
         return (outer, scroll);
     }
 
-    private Control BuildCard(PluginPanelCard card)
+    private Control BuildCard(PluginPanelCard card, bool showDivider)
     {
         var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 10 };
 
@@ -451,13 +459,14 @@ public sealed class PluginPanelDialog : DialogWindow
         Grid.SetColumn(actions, 2);
         row.Children.Add(actions);
 
-        return new Border
+        var border = new Border
         {
-            Padding = new Thickness(10, 8),
-            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(10, 10),
             Classes = { "settings-row" },
             Child = row
         };
+        if (showDivider) border.Classes.Add("settings-divider-row");
+        return border;
     }
 
     private AppButton CreateActionButton(PluginUiAction action, bool compact)

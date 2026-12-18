@@ -19,7 +19,7 @@ internal sealed class RemoteEditDialog : DialogWindow
 {
     private readonly IRemoteFileEditService _edits;
     private readonly Func<string, Task> _revealLocalCopy;
-    private readonly StackPanel _body = new() { Spacing = 18 };
+    private readonly StackPanel _body = new() { Spacing = 18, Margin = new Thickness(8) };
     private readonly Grid _root = new() { Margin = new Thickness(20, 18, 20, 18), RowDefinitions = new("*,Auto"), RowSpacing = 18 };
     private readonly Grid _footer = new() { RowDefinitions = new("Auto,Auto"), RowSpacing = 12 };
     private readonly StackPanel _sessionActions = new() { Orientation = Orientation.Horizontal, Spacing = 10 };
@@ -42,7 +42,7 @@ internal sealed class RemoteEditDialog : DialogWindow
         _revealLocalCopy = revealLocalCopy ?? (path => App.Services.GetRequiredService<IApplicationLauncherService>().RevealInFinderAsync(path));
         MinWidth = 400; CanResize = true;
         ToolTip.SetTip(TitleBarContent, Title);
-        _root.Children.Add(new ScrollViewer { Content = _body, MaxHeight = 580, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled });
+        _root.Children.Add(new ScrollViewer { Content = _body, Margin = new Thickness(-8), MaxHeight = 596, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled });
         _footer.Children.Add(Divider());
         Grid.SetRow(_sessionActions, 1); _footer.Children.Add(_sessionActions);
         Grid.SetRow(_footer, 1); _root.Children.Add(_footer); Content = _root;

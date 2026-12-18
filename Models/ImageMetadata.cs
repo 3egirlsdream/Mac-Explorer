@@ -35,4 +35,12 @@ public class ImageMetadata
 
     // All raw mdls properties for the "所有属性" expandable section
     public Dictionary<string, string> AllProperties { get; init; } = [];
+
+    /// <summary>
+    /// ImageMetadata property names (e.g. nameof(CameraMake)) whose values exist in XMP
+    /// metadata rather than standard EXIF tags.
+    /// </summary>
+    public HashSet<string> XmpOnlyFields { get; init; } = new(StringComparer.Ordinal);
+
+    public bool IsXmpOnly(string fieldName) => XmpOnlyFields.Contains(fieldName);
 }

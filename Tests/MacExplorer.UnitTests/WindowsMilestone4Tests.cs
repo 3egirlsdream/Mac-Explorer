@@ -7,7 +7,9 @@ using System.Text;
 using System.Threading.Tasks;
 using MacExplorer.Platforms.Windows.Native;
 using MacExplorer.Platforms.Windows.Services;
+using MacExplorer.Services;
 using MacExplorer.Services.Impl;
+using MacExplorer.Tests;
 using Microsoft.Win32;
 using SkiaSharp;
 using Xunit;
@@ -173,7 +175,8 @@ public sealed class WindowsMilestone4Tests
     {
         Assert.Equal(@"\\nas.local\media\photos", WindowsNetworkNative.ConvertUriToWindowsRemoteName("smb://nas.local/media/photos"));
         Assert.Equal(@"\\192.168.1.10\share", WindowsNetworkNative.ConvertUriToWindowsRemoteName(@"\\192.168.1.10\share\"));
-        Assert.Equal("https://dav.example.com/files", WindowsNetworkNative.ConvertUriToWindowsRemoteName("https://dav.example.com/files/"));
+        Assert.Equal(@"\\dav.example.com@SSL\DavWWWRoot\files", WindowsNetworkNative.ConvertUriToWindowsRemoteName("https://dav.example.com/files/"));
+        Assert.Equal(@"\\dav.example.com@8080\DavWWWRoot\files", WindowsNetworkNative.ConvertUriToWindowsRemoteName("http://dav.example.com:8080/files/"));
     }
 
     [Fact]
@@ -401,6 +404,76 @@ public sealed class WindowsMilestone4Tests
         {
             try { Directory.Delete(root, recursive: true); } catch { }
         }
+    }
+
+    [Fact]
+    public void WindowsDisablesAiAnalysisHidesAiSidebarAndUsesThisPcWording()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        Assert.False(ViewModels.AiViewModel.IsSupportedOnCurrentPlatform);
+
+        var settings = new InMemorySettingsService();
+        settings.Set("ai_analysis_enabled", true);
+        settings.Set("sidebar_show_ai_people", true);
+        settings.Set("sidebar_show_ai_categories", true);
+        settings.Set("sidebar_show_ai_locations", true);
+        settings.Set("sidebar_show_ai_dates", true);
+        settings.Set("sidebar_show_ai_text_search", true);
+
+        var ai = new ViewModels.AiViewModel(settingsService: settings);
+        Assert.False(ai.IsAiAnalysisEnabled);
+        ai.IsAiAnalysisEnabled = true;
+        Assert.False(ai.IsAiAnalysisEnabled);
+
+        Assert.Equal("此电脑", LocalizationCatalog.Get("ui.662.windows", LocalizationCatalog.GetPack(AppLanguage.ChineseSimplified)));
+        Assert.Equal("本機", LocalizationCatalog.Get("ui.662.windows", LocalizationCatalog.GetPack("zh-Hant")));
+        Assert.Equal("This PC", LocalizationCatalog.Get("ui.662.windows", LocalizationCatalog.GetPack(AppLanguage.English)));
+        Assert.Equal("Ce PC", LocalizationCatalog.Get("ui.662.windows", LocalizationCatalog.GetPack("fr")));
+    }
+
+    [Fact]
+    public void WindowsVolumeMonitorSeparatesLocalFixedDisksFromExternalMounts()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        Assert.True(WindowsDiskNative.IsExternalBusType(4));  // FireWire
+        Assert.True(WindowsDiskNative.IsExternalBusType(7));  // USB
+        Assert.True(WindowsDiskNative.IsExternalBusType(12)); // SD
+        Assert.True(WindowsDiskNative.IsExternalBusType(13)); // MMC
+        Assert.False(WindowsDiskNative.IsExternalBusType(1)); // SCSI
+        Assert.False(WindowsDiskNative.IsExternalBusType(3)); // ATA
+        Assert.False(WindowsDiskNative.IsExternalBusType(8)); // RAID
+        Assert.False(WindowsDiskNative.IsExternalBusType(11)); // SATA
+        Assert.False(WindowsDiskNative.IsExternalBusType(17)); // NVMe
+
+        using var monitor = new WindowsVolumeMonitorService();
+        var systemRoot = Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\";
+        var locals = monitor.LocalVolumes;
+        var externals = monitor.ExternalVolumes;
+
+        Assert.DoesNotContain(locals, v => string.Equals(v.Path, systemRoot, StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(externals, v => string.Equals(v.Path, systemRoot, StringComparison.OrdinalIgnoreCase));
+        Assert.All(locals, v =>
+        {
+            Assert.False(v.IsExternal);
+            Assert.False(v.IsNetwork);
+            Assert.False(v.IsRemovable);
+            Assert.DoesNotContain(externals, ext => string.Equals(ext.Path, v.Path, StringComparison.OrdinalIgnoreCase));
+        });
+
+        var expectedLocalFixed = DriveInfo.GetDrives()
+            .Where(d => d.IsReady
+                && d.DriveType is DriveType.Fixed or DriveType.Ram
+                && !string.Equals(d.RootDirectory.FullName, systemRoot, StringComparison.OrdinalIgnoreCase)
+                && !WindowsDiskNative.IsExternalDrive(d))
+            .Select(d => d.RootDirectory.FullName)
+            .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+        Assert.Equal(expectedLocalFixed, locals.Select(v => v.Path).ToArray());
     }
 }
 #endif

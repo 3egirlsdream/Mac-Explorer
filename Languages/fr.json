@@ -757,7 +757,18 @@
     "network.discovery-permission": "Autorisez l’accès au réseau local pour cette app dans Réglages Système, puis actualisez.",
     "network.invalid-address": "Saisissez une adresse SMB valide, sans identifiants ni paramètres de requête.",
     "network.mount-error": "Le système n’a pas pu monter le partage (erreur {0}). Vérifiez l’adresse, le compte et les autorisations réseau.",
-    "network.macos-only": "Le montage SMB système nécessite actuellement macOS.",
+    "network.macos-only": "Le montage SMB système prend actuellement en charge macOS et Windows.",
+    "network.windows-invalid-path": "Chemin réseau Windows non reconnu : {0}",
+    "network.windows-smb-port-unsupported": "Le montage SMB système sous Windows ne prend en charge que le port par défaut 445.",
+    "network.windows-smb-share-required": "Veuillez saisir le nom du partage SMB à connecter.",
+    "network.windows-smb-no-shares": "Aucun dossier partagé accessible n’a été trouvé sur l’hôte. Veuillez saisir le nom du partage manuellement.",
+    "network.windows-credential-conflict": "Windows n’autorise pas plusieurs connexions au même serveur avec des identifiants différents. Déconnectez la connexion existante puis réessayez.",
+    "network.windows-share-enum-failed": "Impossible de lister les dossiers partagés sur l’hôte : {0}. Vérifiez l’adresse et le compte, ou saisissez le nom du partage manuellement.",
+    "network.windows-mount-failed": "Échec de la connexion au partage réseau : {0} (Win32={1})",
+    "network.windows-webdav-service-error": "Échec de la connexion WebDAV : {0} (Win32={1}). Vérifiez que le service Windows WebClient est disponible ainsi que l’adresse et les identifiants.",
+    "network.windows-webdav-http-error": "Échec de la connexion WebDAV HTTP : {0} (Win32={1}). Windows bloque par défaut l’authentification basique sur HTTP non chiffré ; utilisez HTTPS ou vérifiez le service WebClient.",
+    "network.select-share-title": "Sélectionner un dossier partagé",
+    "network.select-share-hint": "Choisissez un dossier partagé à monter sur {0} :",
     "network.no-mount": "Le système n’a renvoyé aucun dossier de montage.",
     "network.disconnect": "Éjecter le partage",
     "network.disconnect-confirm": "Éjecter ce partage déconnectera aussi les autres apps qui l’utilisent. Continuer ?",
@@ -1456,6 +1467,7 @@
     "ui.660": "Maximum",
     "ui.661": "Dossier actuel",
     "ui.662": "Ce Mac",
+    "ui.662.windows": "Ce PC",
     "ui.663": "Emplacements personnalisés…",
     "ui.664": "Recherche : {0}",
     "ui.665": "Portée : {0} (sous-dossiers indexés inclus)",
@@ -2502,6 +2514,7 @@
     "plugins.perm_workspace_pick": "Sélectionner et accéder aux dossiers autorisés",
     "plugins.perm_host_navigation": "Ouvrir des dossiers et le Terminal",
     "plugins.menu.no_actions": "Aucune action disponible",
-    "plugins.page.title": "Page du plugin"
+    "plugins.page.title": "Page du plugin",
+    "info.xmp_only_tip": "Présent uniquement dans les métadonnées XMP, absent de l'EXIF standard"
   }
 }

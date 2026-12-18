@@ -44,8 +44,6 @@
     <Style Selector="TextBlock.dialog-window-title.centered">
         <Setter Property="TextAlignment" Value="Center"/>
         <Setter Property="FontSize" Value="{DynamicResource FontSizeHeading}"/>
-        <!-- Balance WindowTitleBar's 104px leading and 8px trailing insets. -->
-        <Setter Property="Margin" Value="0,0,96,0"/>
     </Style>
 
     <Style Selector="views|ExplorerWorkspaceView Border.workspace-surface">

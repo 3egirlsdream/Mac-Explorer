@@ -21,7 +21,7 @@ public partial class FileListViewModel
     private async Task IndexVisibleDocumentsAsync(IReadOnlyList<FileSystemEntry> entries, CancellationToken directoryToken)
     {
         CancelDocumentIndex();
-        if (_documentIndex == null || !_workspaceVisible || !IsAiAnalysisEnabled || IsSearchMode
+        if (!AiViewModel.IsSupportedOnCurrentPlatform || _documentIndex == null || !_workspaceVisible || !IsAiAnalysisEnabled || IsSearchMode
             || (_settingsService?.Get("ai_analysis_enabled", true) == false)) return;
         _documentIndexCts = CancellationTokenSource.CreateLinkedTokenSource(directoryToken);
         var token = _documentIndexCts.Token;

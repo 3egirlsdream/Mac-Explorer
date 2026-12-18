@@ -10,10 +10,12 @@ public partial class SettingsView
     private TextBlock DirectoryAccessStatus => GetPageControl<TextBlock>("general", "DirectoryAccessStatus");
     private StackPanel DirectoryAccessRows => GetPageControl<StackPanel>("general", "DirectoryAccessRows");
     private StackPanel DirectoryAccessGroup => GetPageControl<StackPanel>("general", "DirectoryAccessGroup");
+    private StackPanel PrivacySection => GetPageControl<StackPanel>("general", "PrivacySection");
     private TextBlock PhotoLocationStatus => GetPageControl<TextBlock>("general", "PhotoLocationStatus");
     private ToggleSwitch PhotoLocationToggle => GetPageControl<ToggleSwitch>("general", "PhotoLocationToggle");
     private TextBlock GeneralStatusText => GetPageControl<TextBlock>("general", "GeneralStatusText");
     private Border GeneralStatusBorder => GetPageControl<Border>("general", "GeneralStatusBorder");
+    private Border AiAnalysisRow => GetPageControl<Border>("general", "AiAnalysisRow");
     private ToggleSwitch AiAnalysisToggle => GetPageControl<ToggleSwitch>("general", "AiAnalysisToggle");
     private ToggleSwitch DefaultManagerToggle => GetPageControl<ToggleSwitch>("general", "DefaultManagerToggle");
     private TextBlock DefaultManagerDescription => GetPageControl<TextBlock>("general", "DefaultManagerDescription");
@@ -26,9 +28,11 @@ public partial class SettingsView
     private TextBlock QuickLookComponentStatus => GetPageControl<TextBlock>("general", "QuickLookComponentStatus");
     private Button QuickLookDownloadButton => GetPageControl<Button>("general", "QuickLookDownloadButton");
     private Button QuickLookRemoveButton => GetPageControl<Button>("general", "QuickLookRemoveButton");
+    private Border FfmpegComponentRow => GetPageControl<Border>("general", "FfmpegComponentRow");
     private TextBlock FfmpegComponentStatus => GetPageControl<TextBlock>("general", "FfmpegComponentStatus");
     private Button FfmpegDownloadButton => GetPageControl<Button>("general", "FfmpegDownloadButton");
     private Button FfmpegRemoveButton => GetPageControl<Button>("general", "FfmpegRemoveButton");
+    private Border OnnxComponentRow => GetPageControl<Border>("general", "OnnxComponentRow");
     private TextBlock OnnxComponentStatus => GetPageControl<TextBlock>("general", "OnnxComponentStatus");
     private Button OnnxDownloadButton => GetPageControl<Button>("general", "OnnxDownloadButton");
     private Button OnnxRemoveButton => GetPageControl<Button>("general", "OnnxRemoveButton");
@@ -67,6 +71,7 @@ public partial class SettingsView
     // sidebar
     private TextBlock UsernameSettingLabel => GetPageControl<TextBlock>("sidebar", "UsernameSettingLabel");
     private StackPanel PanelSidebar => GetPageControl<StackPanel>("sidebar", "PanelSidebar");
+    private StackPanel SidebarAiSection => GetPageControl<StackPanel>("sidebar", "SidebarAiSection");
 
     // files
     private ToggleSwitch DoubleClickEmptyAreaGoUpToggle => GetPageControl<ToggleSwitch>("files", "DoubleClickEmptyAreaGoUpToggle");

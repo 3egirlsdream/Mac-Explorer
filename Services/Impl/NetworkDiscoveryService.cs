@@ -167,15 +167,21 @@ public sealed class NetworkDiscoveryService : INetworkDiscoveryService, IDisposa
             {
                 var interfaces = NetworkInterface.GetAllNetworkInterfaces().Where(n => n.OperationalStatus == OperationalStatus.Up && n.SupportsMulticast && n.NetworkInterfaceType != NetworkInterfaceType.Loopback).ToArray();
                 var scans = new List<Task>();
+                var hadAdapterError = false;
                 foreach (var network in interfaces)
                 {
-                    var properties = network.GetIPProperties();
+                    IPInterfaceProperties properties;
+                    try { properties = network.GetIPProperties(); }
+                    catch (NetworkInformationException) { hadAdapterError = true; continue; }
+
                     foreach (var address in properties.UnicastAddresses.Where(a => a.Address.AddressFamily == AddressFamily.InterNetwork))
                         scans.Add(ProbeAsync(address.Address, 0, token));
-                    var index = properties.GetIPv6Properties()?.Index ?? 0;
+                    var index = TryGetIPv6InterfaceIndex(properties);
                     if (index > 0 && properties.UnicastAddresses.Any(a => a.Address.AddressFamily == AddressFamily.InterNetworkV6))
                         scans.Add(ProbeAsync(IPAddress.IPv6Any, index, token));
                 }
+                if (scans.Count == 0 && hadAdapterError)
+                    SetError(LocalizationText.Get("network.discovery-error"), token);
                 await Task.WhenAll(scans);
                 bool removed;
                 lock (_sync)
@@ -190,6 +196,11 @@ public sealed class NetworkDiscoveryService : INetworkDiscoveryService, IDisposa
             catch (OperationCanceledException) { break; }
             catch (NetworkInformationException) { SetError(LocalizationText.Get("network.discovery-error"), token); await DelayRetryAsync(token); }
         }
+    }
+    internal static int TryGetIPv6InterfaceIndex(IPInterfaceProperties properties)
+    {
+        try { return properties.GetIPv6Properties()?.Index ?? 0; }
+        catch (NetworkInformationException) { return 0; }
     }
     private static async Task DelayRetryAsync(CancellationToken token) { try { await Task.Delay(15000, token); } catch (OperationCanceledException) { } }
     private async Task ProbeAsync(IPAddress local, int index, CancellationToken token)

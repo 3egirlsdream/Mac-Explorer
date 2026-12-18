@@ -43,21 +43,12 @@ public sealed class NetworkMountService : INetworkMountService
     { _volumes = volumes; _mount = mount; _unmount = unmount; }
     private static async Task<string[]> MountNativeAsync(string uri, string user, string password, CancellationToken token)
     {
-#if WINDOWS
-        if (OperatingSystem.IsWindows())
+        if (!OperatingSystem.IsMacOS() && !OperatingSystem.IsWindows())
+            throw new PlatformNotSupportedException(LocalizationText.Get("network.macos-only"));
+
+        if (Uri.TryCreate(uri, UriKind.Absolute, out var parsed) && parsed.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase))
         {
-            using var winTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-            winTimeout.CancelAfter(TimeSpan.FromSeconds(60));
-            return await Platforms.Windows.Native.WindowsNetworkNative.MountAsync(uri, user, password, winTimeout.Token);
-        }
-#endif
-        if (!OperatingSystem.IsMacOS()) throw new PlatformNotSupportedException(LocalizationText.Get("network.macos-only"));
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        timeout.CancelAfter(TimeSpan.FromSeconds(60));
-        if (new Uri(uri).Scheme == "https")
-        {
-            // NetFS can leave an unusable provisional WebDAV volume while waiting on a bad TLS handshake.
-            // Validate with the system trust chain before asking it to mount; never send credentials here.
+            // Validate with the system trust chain before asking the OS to mount; never send credentials here.
             try
             {
                 using var request = new HttpRequestMessage(HttpMethod.Options, uri);
@@ -69,6 +60,17 @@ public sealed class NetworkMountService : INetworkMountService
             catch (OperationCanceledException ex) when (!token.IsCancellationRequested)
             { throw new IOException(LocalizationText.Get("network.webdav-tls-error"), ex); }
         }
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(60));
+#if WINDOWS
+        if (OperatingSystem.IsWindows())
+        {
+            try { return await Platforms.Windows.Native.WindowsNetworkNative.MountAsync(uri, user, password, timeout.Token); }
+            catch (OperationCanceledException ex) when (!token.IsCancellationRequested)
+            { throw new IOException(LocalizationText.Get("network.mount-timeout"), ex); }
+        }
+#endif
         try { return await MacNetworkNative.MountAsync(uri, user, password, timeout.Token); }
         catch (OperationCanceledException ex) when (!token.IsCancellationRequested)
         { throw new IOException(LocalizationText.Get("network.mount-timeout"), ex); }
@@ -89,8 +91,16 @@ public sealed class NetworkMountService : INetworkMountService
             var uri = address.AbsoluteUri;
             if (server.ServiceType == RemoteServiceType.Smb && !string.IsNullOrWhiteSpace(server.Domain))
             {
-                uri = "smb://" + Uri.EscapeDataString(server.Domain) + ";" + Uri.EscapeDataString(user) + "@" + uri[6..];
-                user = "";
+                if (OperatingSystem.IsWindows())
+                {
+                    if (!string.IsNullOrWhiteSpace(user) && !user.Contains('\\') && !user.Contains('@'))
+                        user = server.Domain.Trim() + "\\" + user.Trim();
+                }
+                else
+                {
+                    uri = "smb://" + Uri.EscapeDataString(server.Domain) + ";" + Uri.EscapeDataString(user) + "@" + uri[6..];
+                    user = "";
+                }
             }
             var paths = await _mount(uri, user, server.Password, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();

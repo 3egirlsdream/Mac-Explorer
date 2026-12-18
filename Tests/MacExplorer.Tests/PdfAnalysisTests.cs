@@ -154,7 +154,7 @@ public sealed class PdfAnalysisTests : IDisposable
             return new ImageAnalysisResult();
         });
         var vm = new AiViewModel(aiTagService: _tags, taskManager: _tasks, settingsService: _settings,
-            imageAnalysisService: images);
+            imageAnalysisService: images, isAnalysisSupported: true);
         var first = vm.TriggerImageAnalysisAsync([original], _root, TestToken);
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(5), TestToken);
         var refreshed = vm.TriggerImageAnalysisAsync([original, copy], _root, TestToken);
@@ -175,7 +175,7 @@ public sealed class PdfAnalysisTests : IDisposable
             entered.SetResult(); await Task.Delay(Timeout.Infinite, ct); return new ImageAnalysisResult();
         });
         var vm = new AiViewModel(aiTagService: _tags, taskManager: _tasks, settingsService: _settings,
-            imageAnalysisService: images);
+            imageAnalysisService: images, isAnalysisSupported: true);
         var running = vm.TriggerImageAnalysisAsync([entry], _root, TestToken);
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(5), TestToken);
         _tasks.CancelTask(Assert.Single(_tasks.Tasks).Id);
@@ -191,7 +191,7 @@ public sealed class PdfAnalysisTests : IDisposable
         var entry = FileEntry("timeout.png");
         var images = new ImageAnalyzer((_, _) => throw new TaskCanceledException("helper timed out"));
         var vm = new AiViewModel(aiTagService: _tags, taskManager: _tasks, settingsService: _settings,
-            imageAnalysisService: images);
+            imageAnalysisService: images, isAnalysisSupported: true);
         await vm.TriggerImageAnalysisAsync([entry], _root, TestToken);
         var task = Assert.Single(_tasks.Tasks);
         Assert.Equal(BackgroundTaskState.Failed, task.State);
@@ -356,7 +356,7 @@ public sealed class PdfAnalysisTests : IDisposable
         Assert.Throws<ArgumentException>(() => Process.GetProcessById(pid));
     }
 
-    private AiViewModel Vm(PdfAnalysisService service) => new(aiTagService: _tags, taskManager: _tasks, settingsService: _settings, pdfAnalysisService: service);
+    private AiViewModel Vm(PdfAnalysisService service) => new(aiTagService: _tags, taskManager: _tasks, settingsService: _settings, pdfAnalysisService: service, isAnalysisSupported: true);
     private FileSystemEntry FileEntry(string name) { var path = Path.Combine(_root, name); File.WriteAllText(path, "fixture"); return Entry(path); }
     private static FileSystemEntry Entry(string path) => new() { FullPath = path, Name = Path.GetFileName(path), Extension = Path.GetExtension(path), LastModified = File.GetLastWriteTime(path) };
     private static IReadOnlyList<RecognizedText> Texts(params string[] values) => values.Select(t => new RecognizedText { Text = t, Confidence = 1 }).ToList();

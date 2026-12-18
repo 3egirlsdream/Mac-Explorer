@@ -649,6 +649,285 @@ public sealed class WasmPluginSystemTests : IDisposable
         Assert.InRange(finalLen, 1, PluginIconOptimizer.MaxMenuIconBytes);
     }
 
+    [Fact]
+    [Trait("Kind", "Integration")]
+    public async Task PluginWorkerExecutesWasmWithHostCallsAndUnicodePathsOnCurrentPlatform()
+    {
+        var worker = WasmPluginSession.ResolveWorkerExecutable();
+        Assert.True(File.Exists(worker), $"Built-in WAMR worker not found at {worker}");
+
+        var unicodeRoot = Path.Combine(_root, "图片测试目录");
+        var pluginDir = Path.Combine(unicodeRoot, "插件包");
+        var workDir = Path.Combine(unicodeRoot, "工作区");
+        var dataDir = Path.Combine(unicodeRoot, "数据目录");
+        var inputDir = Path.Combine(unicodeRoot, "输入图片");
+        Directory.CreateDirectory(pluginDir);
+        Directory.CreateDirectory(workDir);
+        Directory.CreateDirectory(dataDir);
+        Directory.CreateDirectory(inputDir);
+
+        var inputFile = Path.Combine(inputDir, "测试照片.txt");
+        await File.WriteAllTextAsync(inputFile, "hello-wasm-windows", Token);
+
+        var wasmPath = Path.Combine(pluginDir, "probe.wasm");
+        await File.WriteAllBytesAsync(wasmPath, BuildMinimalHostCallProbeWasm(), Token);
+
+        var manifest = new PluginManifest
+        {
+            Id = "test.windows.probe",
+            Name = "Windows Probe",
+            Version = "1.0.0",
+            ApiVersion = 3,
+            Runtime = "wasm-wasip1",
+            Architecture = "wasm32",
+            Entry = "probe.wasm",
+            Permissions = [PluginPermissions.FilesRead, PluginPermissions.Storage, PluginPermissions.ToolsHash],
+            Commands = [new() { Id = "run", Title = "Run", Match = new() { AnyFile = true } }]
+        };
+        var descriptor = new StoredPluginDescriptor(manifest, pluginDir, wasmPath, dataDir, "local", "00", false, true);
+        var storage = new PluginStorageService(Path.Combine(unicodeRoot, "probe.db"));
+
+        var logs = new List<string>();
+        var progresses = new List<PluginProgress>();
+        var files = new[] { new PluginFile(inputFile) };
+
+        await using var session = new WasmPluginSession(
+            descriptor,
+            files,
+            workDir,
+            storage,
+            onProgress: p => progresses.Add(p),
+            onLog: l => logs.Add(l));
+
+        var inv = new PluginInvocation("inv-win-1", "run", files, workDir);
+        var result = await session.ExecuteAsync(inv, TimeSpan.FromSeconds(15), Token);
+
+        Assert.Contains("wasm-ok", result.Warnings);
+        Assert.Equal("pong", storage.GetKv(manifest.Id, "ping"));
+        Assert.Contains(logs, l => l.Contains("probe-log-中文", StringComparison.Ordinal));
+        Assert.Contains(progresses, p => p.Message == "probe-progress");
+
+        // Also verify PluginOutputCommitter handles nested work subdirectory paths on Windows (backslash relative paths).
+        var nestedWorkFile = Path.Combine(workDir, "sub", "out.txt");
+        Directory.CreateDirectory(Path.GetDirectoryName(nestedWorkFile)!);
+        await File.WriteAllTextAsync(nestedWorkFile, "committed-output", Token);
+        var committed = await PluginOutputCommitter.CommitAsync(
+            [new PluginOutput(nestedWorkFile, "测试输出.txt") { SourcePath = inputFile }],
+            files,
+            workDir,
+            Token);
+        var committedPath = Assert.Single(committed);
+        Assert.True(File.Exists(committedPath));
+        Assert.Equal("committed-output", await File.ReadAllTextAsync(committedPath, Token));
+    }
+
+    private static byte[] BuildMinimalHostCallProbeWasm()
+    {
+        static void WriteUleb(List<byte> buf, uint value)
+        {
+            do
+            {
+                byte b = (byte)(value & 0x7F);
+                value >>= 7;
+                if (value != 0) b |= 0x80;
+                buf.Add(b);
+            } while (value != 0);
+        }
+
+        static void WriteSleb(List<byte> buf, int value)
+        {
+            bool more = true;
+            while (more)
+            {
+                byte b = (byte)(value & 0x7F);
+                value >>= 7;
+                if ((value == 0 && (b & 0x40) == 0) || (value == -1 && (b & 0x40) != 0))
+                    more = false;
+                else
+                    b |= 0x80;
+                buf.Add(b);
+            }
+        }
+
+        static void WriteStr(List<byte> buf, string text)
+        {
+            var bytes = System.Text.Encoding.UTF8.GetBytes(text);
+            WriteUleb(buf, (uint)bytes.Length);
+            buf.AddRange(bytes);
+        }
+
+        static void WriteSection(List<byte> wasm, byte id, List<byte> payload)
+        {
+            wasm.Add(id);
+            WriteUleb(wasm, (uint)payload.Count);
+            wasm.AddRange(payload);
+        }
+
+        // Pack UTF-8 static strings into linear memory starting at offset 64.
+        var dataBlob = new List<byte>();
+        (int Ptr, int Len) AddData(string s)
+        {
+            int ptr = 64 + dataBlob.Count;
+            var bytes = System.Text.Encoding.UTF8.GetBytes(s);
+            dataBlob.AddRange(bytes);
+            return (ptr, bytes.Length);
+        }
+
+        var logMsg = AddData("probe-log-中文");
+        var progJson = AddData("""{"fraction":0.5,"message":"probe-progress"}""");
+        var opSet = AddData("storage.set");
+        var payloadSet = AddData("""{"key":"ping","value":"pong"}""");
+        var opHash = AddData("hash.file");
+        var payloadHash = AddData("""{"path":"/in/0/测试照片.txt","algorithm":"sha256"}""");
+        var respJson = AddData("""{"ok":true,"result":{"outputs":[],"warnings":["wasm-ok"]}}""");
+
+        var wasm = new List<byte> { 0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00 };
+
+        // Type section (6 types)
+        var types = new List<byte>();
+        WriteUleb(types, 6);
+        types.AddRange([0x60, 4, 0x7F, 0x7F, 0x7F, 0x7F, 1, 0x7F]); // 0: (i32,i32,i32,i32)->i32
+        types.AddRange([0x60, 2, 0x7F, 0x7F, 1, 0x7F]);             // 1: (i32,i32)->i32
+        types.AddRange([0x60, 2, 0x7F, 0x7F, 0]);                   // 2: (i32,i32)->()
+        types.AddRange([0x60, 3, 0x7F, 0x7F, 0x7F, 0]);             // 3: (i32,i32,i32)->()
+        types.AddRange([0x60, 1, 0x7F, 1, 0x7F]);                   // 4: (i32)->i32
+        types.AddRange([0x60, 4, 0x7F, 0x7F, 0x7F, 0x7F, 1, 0x7E]); // 5: (i32,i32,i32,i32)->i64
+        WriteSection(wasm, 1, types);
+
+        // Import section (4 host functions: idx 0..3)
+        var imports = new List<byte>();
+        WriteUleb(imports, 4);
+        void AddImport(string name, uint typeIdx)
+        {
+            WriteStr(imports, "macexplorer");
+            WriteStr(imports, name);
+            imports.Add(0x00); // func
+            WriteUleb(imports, typeIdx);
+        }
+        AddImport("host_call", 0);
+        AddImport("host_read_response", 1);
+        AddImport("host_progress", 2);
+        AddImport("host_log", 3);
+        WriteSection(wasm, 2, imports);
+
+        // Function section (3 defined functions: idx 4=mep_alloc, 5=mep_free, 6=mep_invoke)
+        WriteSection(wasm, 3, [3, 4, 2, 5]);
+
+        // Memory section: 1 memory, min 1 page
+        WriteSection(wasm, 5, [1, 0x00, 1]);
+
+        // Global section: 1 mutable i32 bump pointer initialized to 4096
+        var globals = new List<byte>();
+        WriteUleb(globals, 1);
+        globals.Add(0x7F); // i32
+        globals.Add(0x01); // mutable
+        globals.Add(0x41); WriteSleb(globals, 4096);
+        globals.Add(0x0B);
+        WriteSection(wasm, 6, globals);
+
+        // Export section
+        var exports = new List<byte>();
+        WriteUleb(exports, 4);
+        void AddExport(string name, byte kind, uint idx)
+        {
+            WriteStr(exports, name);
+            exports.Add(kind);
+            WriteUleb(exports, idx);
+        }
+        AddExport("memory", 0x02, 0);
+        AddExport("mep_alloc", 0x00, 4);
+        AddExport("mep_free", 0x00, 5);
+        AddExport("mep_invoke", 0x00, 6);
+        WriteSection(wasm, 7, exports);
+
+        // Code section
+        static byte[] WrapBody(List<byte> body)
+        {
+            var res = new List<byte>();
+            WriteUleb(res, (uint)body.Count);
+            res.AddRange(body);
+            return [.. res];
+        }
+
+        // Func 4: mep_alloc(size: i32) -> i32
+        var allocBody = new List<byte>();
+        allocBody.AddRange([1, 1, 0x7F]); // 1 local of i32 (local 1 = ptr)
+        allocBody.AddRange([0x23, 0]);    // global.get 0
+        allocBody.AddRange([0x22, 1]);    // local.tee 1
+        allocBody.AddRange([0x20, 0]);    // local.get 0
+        allocBody.Add(0x6A);              // i32.add
+        allocBody.AddRange([0x24, 0]);    // global.set 0
+        allocBody.AddRange([0x20, 1]);    // local.get 1
+        allocBody.Add(0x0B);              // end
+
+        // Func 5: mep_free(ptr: i32, size: i32)
+        var freeBody = new List<byte> { 0, 0x0B };
+
+        // Func 6: mep_invoke(a, alen, r, rlen) -> i64
+        var invokeBody = new List<byte>();
+        invokeBody.AddRange([1, 1, 0x7F]); // local 4: i32 (host_call result len)
+        // host_log(0, logMsg.Ptr, logMsg.Len)
+        invokeBody.Add(0x41); WriteSleb(invokeBody, 0);
+        invokeBody.Add(0x41); WriteSleb(invokeBody, logMsg.Ptr);
+        invokeBody.Add(0x41); WriteSleb(invokeBody, logMsg.Len);
+        invokeBody.AddRange([0x10, 3]);
+        // host_progress(progJson.Ptr, progJson.Len)
+        invokeBody.Add(0x41); WriteSleb(invokeBody, progJson.Ptr);
+        invokeBody.Add(0x41); WriteSleb(invokeBody, progJson.Len);
+        invokeBody.AddRange([0x10, 2]);
+        // host_call("storage.set", payloadSet)
+        invokeBody.Add(0x41); WriteSleb(invokeBody, opSet.Ptr);
+        invokeBody.Add(0x41); WriteSleb(invokeBody, opSet.Len);
+        invokeBody.Add(0x41); WriteSleb(invokeBody, payloadSet.Ptr);
+        invokeBody.Add(0x41); WriteSleb(invokeBody, payloadSet.Len);
+        invokeBody.AddRange([0x10, 0]);
+        invokeBody.Add(0x1A); // drop
+        // host_call("hash.file", payloadHash) -> local 4; host_read_response(2048, local 4)
+        invokeBody.Add(0x41); WriteSleb(invokeBody, opHash.Ptr);
+        invokeBody.Add(0x41); WriteSleb(invokeBody, opHash.Len);
+        invokeBody.Add(0x41); WriteSleb(invokeBody, payloadHash.Ptr);
+        invokeBody.Add(0x41); WriteSleb(invokeBody, payloadHash.Len);
+        invokeBody.AddRange([0x10, 0]);
+        invokeBody.AddRange([0x21, 4]); // local.set 4
+        invokeBody.Add(0x41); WriteSleb(invokeBody, 2048);
+        invokeBody.AddRange([0x20, 4]); // local.get 4
+        invokeBody.AddRange([0x10, 1]); // call host_read_response
+        invokeBody.Add(0x1A); // drop
+        // return ((i64)respJson.Ptr << 32) | (i64)respJson.Len
+        ulong packed = ((ulong)(uint)respJson.Ptr << 32) | (uint)respJson.Len;
+        invokeBody.Add(0x42); // i64.const (SLEB128)
+        long s = unchecked((long)packed);
+        bool more = true;
+        while (more)
+        {
+            byte b = (byte)(s & 0x7F);
+            s >>= 7;
+            if ((s == 0 && (b & 0x40) == 0) || (s == -1 && (b & 0x40) != 0)) more = false;
+            else b |= 0x80;
+            invokeBody.Add(b);
+        }
+        invokeBody.Add(0x0B);
+
+        var code = new List<byte>();
+        WriteUleb(code, 3);
+        code.AddRange(WrapBody(allocBody));
+        code.AddRange(WrapBody(freeBody));
+        code.AddRange(WrapBody(invokeBody));
+        WriteSection(wasm, 10, code);
+
+        // Data section: 1 active segment at offset 64
+        var data = new List<byte>();
+        WriteUleb(data, 1);
+        data.Add(0x00); // memory 0
+        data.Add(0x41); WriteSleb(data, 64);
+        data.Add(0x0B);
+        WriteUleb(data, (uint)dataBlob.Count);
+        data.AddRange(dataBlob);
+        WriteSection(wasm, 11, data);
+
+        return [.. wasm];
+    }
+
     private sealed class StubHttpHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)

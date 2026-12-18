@@ -514,18 +514,26 @@ public partial class ArchiveService : IArchiveService
 
     private static string ValidateExtractionPath(string directory, string entry, bool resolveLinks = true)
     {
-        var root = Path.GetFullPath(directory).TrimEnd('/') + "/";
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var root = EnsureDirectoryPrefix(Path.GetFullPath(directory));
         var target = Path.GetFullPath(Path.Combine(directory, entry));
-        if (Path.IsPathRooted(entry) || entry.Length > 1 && entry[1] == ':'
-            || !target.StartsWith(root, StringComparison.Ordinal))
+        var normalizedTarget = Path.TrimEndingDirectorySeparator(target);
+        if (string.IsNullOrEmpty(entry) || Path.IsPathRooted(entry) || entry.Length > 1 && entry[1] == ':'
+            || !normalizedTarget.StartsWith(root, comparison) || normalizedTarget.Length <= root.Length)
             throw new IOException(LocalizationText.Get("压缩包包含越界路径。"));
         if (!resolveLinks) return target;
-        var realRoot = OperatingSystem.IsMacOS() ? Platforms.MacOS.MacSandboxNative.RealPath(directory) : Path.GetFullPath(directory);
-        var realTarget = OperatingSystem.IsMacOS() ? Platforms.MacOS.MacSandboxNative.RealPath(target) : target;
-        if (!realTarget.StartsWith(realRoot.TrimEnd('/') + "/", StringComparison.Ordinal))
+        var realRoot = EnsureDirectoryPrefix(OperatingSystem.IsMacOS() ? Platforms.MacOS.MacSandboxNative.RealPath(directory) : Path.GetFullPath(directory));
+        var realTarget = Path.TrimEndingDirectorySeparator(OperatingSystem.IsMacOS() ? Platforms.MacOS.MacSandboxNative.RealPath(target) : target);
+        if (!realTarget.StartsWith(realRoot, comparison) || realTarget.Length <= realRoot.Length)
             throw new IOException(LocalizationText.Get("压缩包包含越界路径。"));
         DirectoryAccess.Current.EnsureAccess(target);
         return target;
+    }
+
+    private static string EnsureDirectoryPrefix(string path)
+    {
+        var trimmed = Path.TrimEndingDirectorySeparator(path);
+        return Path.EndsInDirectorySeparator(trimmed) ? trimmed : trimmed + Path.DirectorySeparatorChar;
     }
 
     private static string NormalizePath(string path)

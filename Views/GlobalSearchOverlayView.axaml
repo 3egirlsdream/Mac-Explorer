@@ -63,7 +63,7 @@
                               Width="150" Classes="compact" Margin="8,0,8,0"
                               SelectionChanged="OnScopeSelectionChanged">
                         <ComboBoxItem Tag="CurrentFolder" Content="{loc:Loc ui.661}"></ComboBoxItem>
-                        <ComboBoxItem Tag="ThisMac" Content="{loc:Loc ui.662}"></ComboBoxItem>
+                        <ComboBoxItem x:Name="GlobalSearchThisDeviceItem" Tag="ThisMac" Content="{loc:Loc ui.662}"></ComboBoxItem>
                         <ComboBoxItem Tag="CustomFolders" Content="{loc:Loc ui.663}"></ComboBoxItem>
                     </controls:AppComboBox>
                     <controls:AppButton AutomationProperties.Name="{loc:Loc ui.067}" Grid.Column="3" x:Name="GlobalSearchAddFolderButton"

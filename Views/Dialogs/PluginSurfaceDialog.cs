@@ -17,7 +17,7 @@ namespace MacExplorer.Views.Dialogs;
 public sealed class PluginSurfaceDialog : DialogWindow
 {
     private readonly PluginSurfaceView _surfaceView;
-    private readonly TextBlock _titleText = new() { FontSize = 14, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _titleText = new() { Classes = { "dialog-window-title" } };
     private readonly TextBlock _subtitleText = new() { Classes = { "settings-description" }, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
 
     public PluginSurfaceDialog(
@@ -28,6 +28,7 @@ public sealed class PluginSurfaceDialog : DialogWindow
         CancellationToken token,
         string[]? transientAuthorizedRoots = null)
     {
+        Resources["TitleBarBackgroundBrush"] = Brushes.Transparent;
         Title = string.IsNullOrWhiteSpace(initial.Title) ? session.Manifest.Name : initial.Title;
         Width = Math.Clamp(initial.Width > 0 ? initial.Width : 960, 480, 1400);
         Height = Math.Clamp(initial.Height > 0 ? initial.Height : 660, 380, 920);
@@ -62,7 +63,7 @@ public sealed class PluginSurfaceDialog : DialogWindow
             ColumnDefinitions = new ColumnDefinitions("*,Auto"),
             ColumnSpacing = 12,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 8, 0)
+            Margin = OperatingSystem.IsWindows() ? new Thickness(8, 0, 8, 0) : new Thickness(0, 0, 8, 0)
         };
         var titleStack = new Grid
         {

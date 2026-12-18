@@ -1,7 +1,11 @@
+using System.Globalization;
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Data.Converters;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using MacExplorer.Controls;
+using MacExplorer.Services.Impl;
 
 namespace MacExplorer.Views;
 
@@ -19,6 +23,20 @@ public partial class GlobalSearchOverlayView : UserControl
     public GlobalSearchOverlayView()
     {
         InitializeComponent();
+        if (OperatingSystem.IsWindows())
+        {
+            var language = LocalizationService.Current;
+            if (language is not null)
+            {
+                GlobalSearchThisDeviceItem.Bind(
+                    ContentControl.ContentProperty,
+                    LocExtension.ObserveCulture(language, new FuncValueConverter<CultureInfo, string>(_ => language["ui.662.windows"])));
+            }
+            else
+            {
+                GlobalSearchThisDeviceItem.Content = LocalizationCatalog.Get("ui.662.windows", CultureInfo.GetCultureInfo("zh-CN"));
+            }
+        }
     }
 
     internal Border Overlay => GlobalSearchOverlay;

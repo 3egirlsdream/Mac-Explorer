@@ -67,7 +67,7 @@ public sealed class ServerConnectionCoordinator : IServerConnectionCoordinator, 
     private static bool MatchesCachedMount((string Path, string Key, string? SourceUrl, string? MountId) cached, VolumeInfo volume)
         => cached.Path != null && !string.IsNullOrEmpty(cached.SourceUrl)
             && DirectoryAccess.IsWithin(cached.Path, volume.Path)
-            && string.Equals(cached.SourceUrl, volume.SourceUrl, StringComparison.Ordinal)
+            && string.Equals(cached.SourceUrl, volume.SourceUrl, Platforms.Abstractions.PlatformPath.Comparison)
             && string.Equals(cached.MountId, volume.MountId, StringComparison.Ordinal);
 
     public async Task<bool> DisconnectAsync(RemoteServerInfo server)

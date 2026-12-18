@@ -11,8 +11,8 @@
                    Text="{Binding Title, RelativeSource={RelativeSource AncestorType=controls:DialogWindow}}"/>
     </controls:DialogWindow.TitleBarContent>
     <Grid RowDefinitions="*,Auto,Auto" Margin="16,12,16,16">
-        <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-            <StackPanel x:Name="CommandRows" Spacing="10" Margin="0,0,8,0"/>
+        <ScrollViewer Margin="-8,-8,-8,-6" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+            <StackPanel x:Name="CommandRows" Spacing="10" Margin="8,8,12,6"/>
         </ScrollViewer>
         <TextBlock Grid.Row="1" x:Name="ErrorText" IsVisible="False" TextWrapping="Wrap"
                    Margin="0,8,0,0" Foreground="{DynamicResource DangerBrush}"/>

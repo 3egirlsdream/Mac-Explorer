@@ -2860,12 +2860,12 @@ public partial class MainWindow : AppWindow
 
     private string GetGlobalSearchScopeDisplay() => _globalSearchScopeService.Scope switch
     {
-        GlobalSearchScope.CurrentFolder => "当前文件夹",
+        GlobalSearchScope.CurrentFolder => MacExplorer.Services.Impl.LocalizationText.Get("ui.661"),
         GlobalSearchScope.UserFolder => "用户文件夹",
         GlobalSearchScope.CustomFolders => _globalSearchScopeService.CustomFolders.Count == 1
             ? $"自定义：{Path.GetFileName(_globalSearchScopeService.CustomFolders[0].TrimEnd(Path.DirectorySeparatorChar))}"
             : $"自定义位置（{_globalSearchScopeService.CustomFolders.Count} 个）",
-        _ => "这台 Mac"
+        _ => MacExplorer.Services.Impl.LocalizationText.Get(OperatingSystem.IsWindows() ? "ui.662.windows" : "ui.662")
     };
 
     private bool IsActiveGlobalSearchIndexing()

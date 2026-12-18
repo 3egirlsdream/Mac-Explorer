@@ -19,7 +19,10 @@ public sealed class PluginResultDialog : DialogWindow
 {
     public PluginResultDialog(PluginResultViewSchema schema)
     {
+        Resources["TitleBarBackgroundBrush"] = Brushes.Transparent;
         Title = string.IsNullOrWhiteSpace(schema.Title) ? LocalizationText.Get("处理结果") : schema.Title;
+        TitleBarContent = new TextBlock { Text = Title, Classes = { "dialog-window-title", "centered" } };
+        ToolTip.SetTip(TitleBarContent, Title);
         Width = 480;
         MinWidth = 380;
         MaxHeight = 640;
@@ -29,7 +32,7 @@ public sealed class PluginResultDialog : DialogWindow
 
         Styles.Add(new DialogSettingsStyles());
 
-        var body = new StackPanel { Spacing = 10 };
+        var body = new StackPanel { Spacing = 10, Margin = new Thickness(8, 6, 8, 6) };
 
         if (!string.IsNullOrWhiteSpace(schema.Summary))
         {
@@ -101,7 +104,7 @@ public sealed class PluginResultDialog : DialogWindow
             Orientation = Orientation.Horizontal,
             HorizontalAlignment = HorizontalAlignment.Right,
             Spacing = 8,
-            Margin = new Thickness(0, 6, 0, 0)
+            Margin = new Thickness(0, 12, 0, 0)
         };
 
         if (!string.IsNullOrWhiteSpace(schema.CopyAllText))
@@ -109,7 +112,7 @@ public sealed class PluginResultDialog : DialogWindow
             var copyAll = new AppButton
             {
                 Content = LocalizationText.Get("复制全部"),
-                Classes = { "secondary" }
+                Classes = { "secondary", "compact" }
             };
             copyAll.Click += async (_, _) =>
             {
@@ -125,7 +128,7 @@ public sealed class PluginResultDialog : DialogWindow
             var openBtn = new AppButton
             {
                 Content = string.IsNullOrWhiteSpace(schema.OpenUrlLabel) ? LocalizationText.Get("在浏览器中打开") : schema.OpenUrlLabel,
-                Classes = { "primary" }
+                Classes = { "primary", "compact" }
             };
             openBtn.Click += (_, _) =>
             {
@@ -134,12 +137,13 @@ public sealed class PluginResultDialog : DialogWindow
             actions.Children.Add(openBtn);
         }
 
-        var root = new Grid { RowDefinitions = new RowDefinitions("*,Auto"), Margin = new Thickness(16) };
+        var root = new Grid { RowDefinitions = new RowDefinitions("*,Auto"), Margin = new Thickness(16, 12, 16, 16) };
         var scroller = new ScrollViewer
         {
+            Margin = new Thickness(-8, -6, -8, -6),
             VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
-            MaxHeight = 500,
+            MaxHeight = 512,
             Content = body
         };
         Grid.SetRow(scroller, 0);

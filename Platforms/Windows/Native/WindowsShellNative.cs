@@ -479,7 +479,8 @@ internal static unsafe class WindowsShellNative
                     Latitude = latitude,
                     Longitude = longitude,
                     Altitude = altitude,
-                    AllProperties = allProps
+                    AllProperties = allProps,
+                    XmpOnlyFields = MacExplorer.Services.Impl.ImageMetadataSourceDetector.DetectXmpOnlyFields(path)
                 }
                 : null;
 

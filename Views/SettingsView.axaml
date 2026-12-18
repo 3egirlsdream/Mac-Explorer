@@ -58,7 +58,7 @@
                                                               VerticalAlignment="Center" IsCheckedChanged="OnDefaultManagerChanged"/>
                                             </Grid>
                                         </Border>
-                                        <Border Classes="settings-row">
+                                        <Border x:Name="AiAnalysisRow" Classes="settings-row">
                                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
                                                 <StackPanel Spacing="2" VerticalAlignment="Center">
                                                     <TextBlock Classes="settings-label" Text="{loc:Loc settings.ai_analysis}"/>
@@ -92,7 +92,7 @@
                                 </Border>
                             </StackPanel>
 
-                            <StackPanel Spacing="6">
+                            <StackPanel x:Name="PrivacySection" Spacing="6">
                                 <TextBlock Classes="settings-section-title" Text="{loc:Loc settings.privacy}"/>
                                 <Border Classes="settings-group">
                                     <Border Classes="settings-row">
@@ -145,7 +145,7 @@
                                                 </StackPanel>
                                             </Grid>
                                         </Border>
-                                        <Border Classes="settings-row settings-divider">
+                                        <Border x:Name="FfmpegComponentRow" Classes="settings-row settings-divider">
                                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
                                                 <StackPanel Spacing="2" VerticalAlignment="Center">
                                                     <TextBlock Classes="settings-label" Text="FFmpeg 音视频扩展"/>
@@ -158,7 +158,7 @@
                                                 </StackPanel>
                                             </Grid>
                                         </Border>
-                                        <Border Classes="settings-row">
+                                        <Border x:Name="OnnxComponentRow" Classes="settings-row">
                                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
                                                 <StackPanel Spacing="2" VerticalAlignment="Center">
                                                     <TextBlock Classes="settings-label" Text="AI 人脸与场景模型（ONNX DirectML）"/>
@@ -806,7 +806,7 @@
                                 </Border>
                             </StackPanel>
 
-                            <StackPanel Spacing="6">
+                            <StackPanel x:Name="SidebarAiSection" Spacing="6">
                                 <TextBlock Classes="settings-section-title" Text="{loc:Loc ui.131}"/>
                                 <Border Classes="settings-group">
                                     <StackPanel>

@@ -39,6 +39,16 @@ public sealed class ArchiveServiceTests
             var readme = Assert.Single(nestedEntries);
             Assert.False(readme.IsDirectory);
             Assert.Equal("readme.txt", readme.Name);
+
+            var previewPath = await service.ExtractEntryToTempAsync(path, "docs/readme.txt", null, TestContext.Current.CancellationToken);
+            try
+            {
+                Assert.Equal("super preview", await File.ReadAllTextAsync(previewPath, TestContext.Current.CancellationToken));
+            }
+            finally
+            {
+                Directory.Delete(Path.GetDirectoryName(previewPath)!, recursive: true);
+            }
         }
         finally
         {

@@ -69,7 +69,7 @@ public sealed class PluginDetailDialog : DialogWindow
         bool sameVersion = installed != null && string.Equals(installed.Manifest.Version, m.Version, StringComparison.Ordinal);
         bool hasUpdate = installed != null && !sameVersion;
 
-        var body = new StackPanel { Spacing = 14 };
+        var body = new StackPanel { Spacing = 14, Margin = new Thickness(16, 12, 16, 16) };
 
         // 1. Header summary card
         var headerGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 14 };
@@ -316,8 +316,7 @@ public sealed class PluginDetailDialog : DialogWindow
 
         Content = new ScrollViewer
         {
-            Margin = new Thickness(16),
-            MaxHeight = 580,
+            MaxHeight = 608,
             VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
             Content = body

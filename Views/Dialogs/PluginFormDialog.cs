@@ -63,7 +63,10 @@ public sealed class PluginFormDialog : DialogWindow
     public PluginFormDialog(PluginFormSchema schema)
     {
         _schema = schema;
+        Resources["TitleBarBackgroundBrush"] = Brushes.Transparent;
         Title = string.IsNullOrWhiteSpace(schema.Title) ? LocalizationText.Get("插件配置") : schema.Title;
+        TitleBarContent = new TextBlock { Text = Title, Classes = { "dialog-window-title", "centered" } };
+        ToolTip.SetTip(TitleBarContent, Title);
         Width = 460;
         MinWidth = 380;
         MaxHeight = 680;
@@ -73,7 +76,7 @@ public sealed class PluginFormDialog : DialogWindow
 
         Styles.Add(new DialogSettingsStyles());
 
-        var sectionsHost = new StackPanel { Spacing = 10 };
+        var sectionsHost = new StackPanel { Spacing = 10, Margin = new Thickness(8, 6, 8, 6) };
 
         if (!string.IsNullOrWhiteSpace(schema.Subtitle))
         {
@@ -109,9 +112,10 @@ public sealed class PluginFormDialog : DialogWindow
             {
                 var field = section.Fields[i];
                 var row = BuildFieldRow(field, schema.InitialValues);
+                var isMultiline = string.Equals(field.Type, "multiline", StringComparison.OrdinalIgnoreCase);
                 var rowBorder = new Border
                 {
-                    Classes = { "settings-row" },
+                    Classes = { isMultiline ? "settings-row" : "settings-compact-row" },
                     Child = row
                 };
                 if (i < section.Fields.Length - 1)
@@ -151,7 +155,7 @@ public sealed class PluginFormDialog : DialogWindow
         var cancelBtn = new AppButton
         {
             Content = string.IsNullOrWhiteSpace(schema.CancelLabel) ? LocalizationText.Get("取消") : schema.CancelLabel,
-            Classes = { "secondary" },
+            Classes = { "secondary", "compact" },
             IsCancel = true
         };
         cancelBtn.Click += (_, _) => Close(null);
@@ -159,7 +163,7 @@ public sealed class PluginFormDialog : DialogWindow
         var submitBtn = new AppButton
         {
             Content = string.IsNullOrWhiteSpace(schema.SubmitLabel) ? LocalizationText.Get("确定") : schema.SubmitLabel,
-            Classes = { "primary" },
+            Classes = { "primary", "compact" },
             IsDefault = true
         };
         submitBtn.Click += (_, _) => Submit();
@@ -169,21 +173,22 @@ public sealed class PluginFormDialog : DialogWindow
             Orientation = Orientation.Horizontal,
             HorizontalAlignment = HorizontalAlignment.Right,
             Spacing = 8,
-            Margin = new Thickness(0, 8, 0, 0),
+            Margin = new Thickness(0, 12, 0, 0),
             Children = { cancelBtn, submitBtn }
         };
 
         var root = new Grid
         {
             RowDefinitions = new RowDefinitions("*,Auto,Auto"),
-            Margin = new Thickness(16)
+            Margin = new Thickness(16, 12, 16, 16)
         };
 
         var scroller = new ScrollViewer
         {
+            Margin = new Thickness(-8, -6, -8, -6),
             VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
-            MaxHeight = 520,
+            MaxHeight = 532,
             Content = sectionsHost
         };
         Grid.SetRow(scroller, 0);

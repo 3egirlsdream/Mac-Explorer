@@ -23,7 +23,7 @@ namespace MacExplorer.Tests;
 public sealed class LocalSendServiceTests : IAsyncLifetime
 {
     private readonly string? _oldRoot = Environment.GetEnvironmentVariable(RuntimePaths.TestRootVariable);
-    private readonly string _root = Path.Combine("/private/tmp", "fk-localsend-" + Guid.NewGuid().ToString("N"));
+    private readonly string _root = Path.Combine(OperatingSystem.IsMacOS() ? "/private/tmp" : Path.GetTempPath(), "fk-localsend-" + Guid.NewGuid().ToString("N"));
     private readonly MemorySettings _settings = new();
     private readonly BackgroundTaskManager _tasks = new();
     private LocalSendService _service = null!;

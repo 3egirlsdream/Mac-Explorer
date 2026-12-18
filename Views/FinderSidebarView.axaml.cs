@@ -185,6 +185,7 @@ public partial class FinderSidebarView : UserControl
         if (_subscribedViewModel != null)
         {
             _subscribedViewModel.PinnedFolders.CollectionChanged -= OnSidebarTagChanged;
+            _subscribedViewModel.LocalVolumes.CollectionChanged -= OnSidebarTagChanged;
             _subscribedViewModel.ExternalVolumes.CollectionChanged -= OnSidebarTagChanged;
             _subscribedViewModel.PropertyChanged -= OnViewModelPropertyChanged;
         }
@@ -194,6 +195,7 @@ public partial class FinderSidebarView : UserControl
         {
             _subscribedViewModel = ViewModel;
             _subscribedViewModel.PinnedFolders.CollectionChanged += OnSidebarTagChanged;
+            _subscribedViewModel.LocalVolumes.CollectionChanged += OnSidebarTagChanged;
             _subscribedViewModel.ExternalVolumes.CollectionChanged += OnSidebarTagChanged;
             _subscribedViewModel.PropertyChanged += OnViewModelPropertyChanged;
             UpdateShowFolderTreeExpandButton();
@@ -392,7 +394,9 @@ public partial class FinderSidebarView : UserControl
             var active = border.Tag switch
             {
                 string path => string.Equals(ViewModel.CurrentPath, path, StringComparison.Ordinal),
-                VolumeInfo volume => string.Equals(ViewModel.CurrentPath, volume.Path, StringComparison.Ordinal),
+                VolumeInfo volume => Platforms.Abstractions.PlatformPath.PathsEqual(
+                    Platforms.Abstractions.PlatformPath.Normalize(ViewModel.CurrentPath),
+                    Platforms.Abstractions.PlatformPath.Normalize(volume.Path)),
                 NetworkLocationRow row => row.Server?.ServiceType == RemoteServiceType.Sftp
                     ? ViewModel.IsRemoteView && ViewModel.CurrentRemoteServerId == row.Server.Id
                     : row.Volume != null && DirectoryAccess.IsWithin(ViewModel.CurrentPath, row.Volume.Path),

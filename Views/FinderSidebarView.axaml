@@ -437,6 +437,30 @@
                             </StackPanel>
                         </Border>
 
+                        <!-- Additional local disks (e.g. Windows D:, E:) -->
+                        <ItemsControl x:Name="LocalVolumesControl"
+                                      Classes="sidebar-items"
+                                      ItemsSource="{Binding LocalVolumes}"
+                                      IsVisible="{Binding ShowAdditionalLocalVolumes}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="models:VolumeInfo">
+                                    <Border Classes="sidebar-item"
+                                            Tag="{Binding .}"
+                                            ToolTip.Tip="{Binding DisplayName}"
+                                            AutomationProperties.Name="{Binding DisplayName}"
+                                            PointerPressed="OnVolumePressed">
+                                        <StackPanel Orientation="Horizontal" Background="Transparent">
+                                            <PathIcon Data="{x:Static icons:Icons.ExternalDrive}"
+                                                      Classes="sidebar-icon sidebar-icon-volume"/>
+                                            <TextBlock Text="{Binding DisplayName}"
+                                                       Margin="8,0,0,0"
+                                                       VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
                         <Border x:Name="NetworkItem" Classes="sidebar-item" Tag="__network__"
                                 ToolTip.Tip="{loc:Loc network.title}" AutomationProperties.Name="{loc:Loc network.title}" PointerPressed="OnSidebarItemPressed">
                             <StackPanel Orientation="Horizontal" Background="Transparent">

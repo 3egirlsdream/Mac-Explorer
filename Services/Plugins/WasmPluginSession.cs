@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using MacExplorer.Platforms.Abstractions;
 using MacExplorer.PluginSdk;
 using MacExplorer.Services.Impl;
 using MacExplorer.Services.Plugins.Capabilities;
@@ -36,7 +37,7 @@ internal sealed class WasmPluginSession : IAsyncDisposable
 
     private readonly List<VirtualMountInfo> _mounts = [];
     private readonly Dictionary<string, string> _virtualToRealInput = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, string> _realToVirtualInput = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _realToVirtualInput = new(PlatformPath.Comparer);
     private readonly ConcurrentDictionary<int, TaskCompletionSource<JsonElement?>> _pendingHostRequests = new();
     private readonly SemaphoreSlim _stdinLock = new(1, 1);
     private readonly SemaphoreSlim _invokeLock = new(1, 1);
@@ -108,7 +109,10 @@ internal sealed class WasmPluginSession : IAsyncDisposable
 
     public static string ResolveWorkerExecutable()
     {
-        var candidate = Path.Combine(AppContext.BaseDirectory, "MacExplorer.PluginWorker");
+        var fileName = OperatingSystem.IsWindows()
+            ? "MacExplorer.PluginWorker.exe"
+            : "MacExplorer.PluginWorker";
+        var candidate = Path.Combine(AppContext.BaseDirectory, fileName);
         if (File.Exists(candidate)) return candidate;
         return candidate;
     }
@@ -358,7 +362,7 @@ internal sealed class WasmPluginSession : IAsyncDisposable
             if (string.IsNullOrEmpty(_descriptor.WasmEntryPath) || !File.Exists(_descriptor.WasmEntryPath))
                 throw new FileNotFoundException("找不到 Wasm 插件入口文件。", _descriptor.WasmEntryPath);
             if (!File.Exists(_workerExecutable))
-                throw new FileNotFoundException("找不到内置 WAMR 插件执行器 MacExplorer.PluginWorker。", _workerExecutable);
+                throw new FileNotFoundException($"找不到内置 WAMR 插件执行器 {Path.GetFileName(_workerExecutable)}。", _workerExecutable);
 
             Directory.CreateDirectory(_workDirectory);
             Directory.CreateDirectory(_descriptor.DataDirectory);
@@ -392,7 +396,7 @@ internal sealed class WasmPluginSession : IAsyncDisposable
             _configureHelper?.Invoke(startInfo);
 
             _process = Process.Start(startInfo)
-                ?? throw new InvalidOperationException("无法启动 MacExplorer.PluginWorker。");
+                ?? throw new InvalidOperationException($"无法启动 {Path.GetFileName(_workerExecutable)}。");
 
             _stdoutLoop = Task.Run(() => ReadStdoutLoopAsync(_process.StandardOutput, _sessionCts.Token), CancellationToken.None);
             _stderrLoop = Task.Run(() => ReadStderrLoopAsync(_process.StandardError, _sessionCts.Token), CancellationToken.None);

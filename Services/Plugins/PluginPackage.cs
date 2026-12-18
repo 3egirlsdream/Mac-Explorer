@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using MacExplorer.Platforms.Abstractions;
 using MacExplorer.PluginSdk;
 
 namespace MacExplorer.Services.Plugins;
@@ -219,7 +220,7 @@ internal static class PluginPackage
             throw new InvalidDataException("插件路径无效。");
         var root = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
         var path = Path.GetFullPath(Path.Combine(root, relative));
-        if (!path.StartsWith(root, StringComparison.Ordinal)) throw new InvalidDataException("插件路径超出允许目录。");
+        if (!path.StartsWith(root, PlatformPath.Comparison)) throw new InvalidDataException("插件路径超出允许目录。");
         return path;
     }
 }

@@ -4,6 +4,9 @@ namespace MacExplorer.Services;
 
 public interface IVolumeMonitorService : IDisposable
 {
+    /// <summary>Additional local fixed volumes beyond the primary system root (e.g. Windows D:, E:).</summary>
+    IReadOnlyList<VolumeInfo> LocalVolumes => [];
+
     /// <summary>Currently mounted external volumes.</summary>
     IReadOnlyList<VolumeInfo> ExternalVolumes { get; }
 

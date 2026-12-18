@@ -307,4 +307,43 @@ public sealed class AppWindowTests
         window.Close();
     }
 
+    [Fact]
+    public void TitleBarContentInsetsCenterSymmetricallyOnBothPlatforms()
+    {
+        // macOS: 104px traffic lights on the left
+        Assert.Equal(new Thickness(104, 0, 104, 0), WindowTitleBar.ComputeContentRowMargin(isWindows: false, showMinMax: false, isCentered: true));
+        Assert.Equal(new Thickness(104, 0, 104, 0), WindowTitleBar.ComputeContentRowMargin(isWindows: false, showMinMax: true, isCentered: true));
+        Assert.Equal(new Thickness(104, 0, 8, 0), WindowTitleBar.ComputeContentRowMargin(isWindows: false, showMinMax: true, isCentered: false));
+
+        // Windows: 52px close-only or 148px min/max/close on the right
+        Assert.Equal(new Thickness(52, 0, 52, 0), WindowTitleBar.ComputeContentRowMargin(isWindows: true, showMinMax: false, isCentered: true));
+        Assert.Equal(new Thickness(148, 0, 148, 0), WindowTitleBar.ComputeContentRowMargin(isWindows: true, showMinMax: true, isCentered: true));
+        Assert.Equal(new Thickness(8, 0, 52, 0), WindowTitleBar.ComputeContentRowMargin(isWindows: true, showMinMax: false, isCentered: false));
+        Assert.Equal(new Thickness(8, 0, 148, 0), WindowTitleBar.ComputeContentRowMargin(isWindows: true, showMinMax: true, isCentered: false));
+    }
+
+    [AvaloniaFact(Explicit = true)]
+    public void CenteredDialogTitleIsHorizontallyCenteredInWindow()
+    {
+        var title = new TextBlock { Text = "处理同名文件", Classes = { "dialog-window-title", "centered" } };
+        var window = new DialogWindow
+        {
+            Width = 616,
+            Height = 320,
+            Title = "处理同名文件",
+            TitleBarContent = title
+        };
+        try
+        {
+            window.Show();
+            window.UpdateLayout();
+            var origin = title.TranslatePoint(default, window);
+            Assert.NotNull(origin);
+            var titleCenterX = origin.Value.X + title.Bounds.Width / 2;
+            Assert.Equal(window.Bounds.Width / 2, titleCenterX, precision: 1);
+            Assert.Equal(default, title.Margin);
+        }
+        finally { window.Close(); }
+    }
+
 }

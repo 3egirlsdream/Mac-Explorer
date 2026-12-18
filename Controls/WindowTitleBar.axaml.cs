@@ -131,6 +131,32 @@ public partial class WindowTitleBar : UserControl
         TitleBarContentRow.IsVisible = hasContent;
         TitleText.IsVisible = !captionOnly && !hasContent && _ownerWindow?.ExtendContentToTop != true;
         TitleBarDivider.IsVisible = !captionOnly && ShowDivider && (hasContent || TitleText.IsVisible && !string.IsNullOrWhiteSpace(Title));
+        UpdateTitleBarInsets();
+    }
+
+    internal static Thickness ComputeContentRowMargin(bool isWindows, bool showMinMax, bool isCentered)
+    {
+        if (isWindows)
+        {
+            var rightReserve = showMinMax ? 148.0 : 52.0;
+            return isCentered
+                ? new Thickness(rightReserve, 0, rightReserve, 0)
+                : new Thickness(8, 0, rightReserve, 0);
+        }
+
+        return isCentered
+            ? new Thickness(104, 0, 104, 0)
+            : new Thickness(104, 0, 8, 0);
+    }
+
+    private void UpdateTitleBarInsets()
+    {
+        var showMinMax = _ownerWindow is { } window && (window.CanMinimize || window.CanMaximize);
+        var isCentered = TitleBarContent is { } content && content.Classes.Contains("centered");
+        var isWindows = OperatingSystem.IsWindows();
+        var titleReserve = isWindows ? (showMinMax ? 148.0 : 52.0) : 104.0;
+        TitleText.Margin = new Thickness(titleReserve, 0, titleReserve, 0);
+        TitleBarContentRow.Margin = ComputeContentRowMargin(isWindows, showMinMax, isCentered);
     }
 
     private void UpdateWindowControlState()
@@ -152,10 +178,9 @@ public partial class WindowTitleBar : UserControl
             var showMinMax = window.CanMinimize || window.CanMaximize;
             WinMinimizeButton.IsVisible = showMinMax;
             WinMaximizeButton.IsVisible = showMinMax;
-            var rightReserve = showMinMax ? 148.0 : 52.0;
-            TitleBarContentRow.Margin = new Thickness(8, 0, rightReserve, 0);
-            TitleText.Margin = new Thickness(rightReserve, 0, rightReserve, 0);
         }
+
+        UpdateTitleBarInsets();
 
         var isMaximized = window.WindowState == WindowState.Maximized;
         var maximizeLabel = isMaximized ? "还原窗口" : "最大化窗口";

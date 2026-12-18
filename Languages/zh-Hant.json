@@ -763,7 +763,18 @@
     "network.discovery-permission": "請在系統設定中允許本應用訪問本地網路，然後刷新。",
     "network.invalid-address": "請輸入有效的 SMB 地址，不要在地址中包含帳號、密碼或查詢參數。",
     "network.mount-error": "系統無法掛載共享（錯誤 {0}），請檢查地址、帳號及網路權限。",
-    "network.macos-only": "系統 SMB 掛載當前僅支持 macOS。",
+    "network.macos-only": "系統 SMB 掛載目前僅支援 macOS 與 Windows。",
+    "network.windows-invalid-path": "無法識別的 Windows 網路路徑：{0}",
+    "network.windows-smb-port-unsupported": "Windows 系統 SMB 掛載僅支援預設 445 連接埠。",
+    "network.windows-smb-share-required": "請填寫要連線的 SMB 共享名稱。",
+    "network.windows-smb-no-shares": "未在目標主機上發現可用的共享資料夾，請手動填寫共享名稱。",
+    "network.windows-credential-conflict": "Windows 不允許使用不同憑證同時連線同一伺服器，請先中斷現有連線後重試。",
+    "network.windows-share-enum-failed": "無法列出目標主機的共享資料夾：{0}。請檢查位址與帳號，或手動填寫共享名稱。",
+    "network.windows-mount-failed": "連線網路共享失敗：{0} (Win32={1})",
+    "network.windows-webdav-service-error": "連線 WebDAV 失敗：{0} (Win32={1})。請確認 Windows 的 WebClient 服務可用，且伺服器位址與帳號正確。",
+    "network.windows-webdav-http-error": "連線 HTTP WebDAV 失敗：{0} (Win32={1})。Windows 預設禁止透過非加密 HTTP 傳送基本驗證憑證，請改用 HTTPS 或檢查 WebClient 服務設定。",
+    "network.select-share-title": "選擇共享資料夾",
+    "network.select-share-hint": "選擇 {0} 上要掛載的共享資料夾：",
     "network.no-mount": "系統未返回掛載目錄。",
     "network.disconnect": "彈出共享",
     "network.disconnect-confirm": "彈出後，其他應用也將無法繼續訪問此共享。確定彈出嗎？",
@@ -1462,6 +1473,7 @@
     "ui.660": "最大",
     "ui.661": "當前資料夾",
     "ui.662": "這台 Mac",
+    "ui.662.windows": "本機",
     "ui.663": "自定義位置…",
     "ui.664": "搜尋：{0}",
     "ui.665": "範圍：{0}（包含已索引子資料夾）",
@@ -2508,6 +2520,7 @@
     "plugins.perm_workspace_pick": "選擇並存取授權資料夾",
     "plugins.perm_host_navigation": "開啟資料夾與終端機",
     "plugins.menu.no_actions": "沒有可用的操作",
-    "plugins.page.title": "外掛頁面"
+    "plugins.page.title": "外掛頁面",
+    "info.xmp_only_tip": "僅存在於 XMP 中繼資料，標準 EXIF 中不含此欄位"
   }
 }
