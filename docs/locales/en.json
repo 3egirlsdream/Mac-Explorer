@@ -1,18 +1,24 @@
 {
   "name": "English",
-  "title": "Mac Explorer — Open-source Mac File Manager for macOS",
-  "description": "Mac Explorer is an open-source Mac file manager with split panes, vertical tabs, tab groups, gallery and quick previews, PDF & OCR search, batch rename, Git actions, SFTP and LocalSend for Apple Silicon and Intel.",
+  "title": "Mac Explorer — Cross-Platform Open-Source File Manager for macOS & Windows",
+  "description": "Mac Explorer is a cross-platform open-source file manager for macOS and Windows (MExplorer on Windows) with split panes, vertical tabs, tab groups, gallery and quick previews, PDF & OCR search, batch rename, Git actions, SFTP and LocalSend.",
   "skip": "Skip to content",
   "features": "Features",
   "guidesNav": "Guides",
   "download": "Download",
-  "appStoreDownload": "Get it on the App Store",
+  "appStoreDownload": "Get for Mac on App Store",
+  "windowsDownload": "Download for Windows",
+  "windowsX64": "Windows x64 (Portable)",
+  "windowsX64Sub": "For most Intel / AMD PCs",
+  "windowsArm64": "Windows ARM64 (Portable)",
+  "windowsArm64Sub": "For ARM PCs & Apple Silicon VMs",
+  "allReleases": "macOS direct download & checksums",
   "otherInstallMethods": "Other ways to install",
   "docs": "Open Platform",
   "menu": "Navigation menu",
   "language": "Language",
-  "eyebrow": "MADE FOR macOS · FREE & OPEN SOURCE",
-  "platform": "macOS 14+ · Apple Silicon & Intel",
+  "eyebrow": "CROSS-PLATFORM · macOS & WINDOWS · FREE & OPEN SOURCE",
+  "platform": "macOS 14+ (Apple Silicon & Intel) · Windows 10/11 (x64 & ARM64 single-file)",
   "showcaseControls": "Background themes and appearance",
   "themeLight": "Light",
   "themeDark": "Dark",
@@ -27,36 +33,36 @@
   "faqs": [
     [
       "What is Mac Explorer?",
-      "Mac Explorer is an open-source Mac file manager for macOS. It brings split panes, vertical tabs, workspace groups, instant previews, content search and transfers into one window."
+      "Mac Explorer is a cross-platform open-source file manager for macOS and Windows (branded MExplorer on Windows). It brings split panes, vertical tabs, workspace groups, instant previews, content search and transfers into one window."
     ],
     [
-      "Will it affect Apple’s built-in Finder?",
-      "No. Mac Explorer runs as an independent app and never modifies or replaces Finder. You can use both side by side and uninstall anytime without touching your files."
+      "Will it affect my built-in system file manager?",
+      "No. It runs as an independent app and never modifies Finder or Windows File Explorer by default. On Windows you can optionally take over Win+E and “Open file location”, and restore the system default cleanly in one click."
     ],
     [
-      "Which Macs are supported?",
-      "Requires macOS 14 or later, on Apple Silicon or Intel."
+      "Which platforms and devices are supported?",
+      "Supports macOS 14 or later (Apple Silicon and Intel), and Windows 10/11 (single-file portable x64 and ARM64 executables with built-in auto-update)."
     ],
     [
       "How do the website and App Store editions differ?",
-      "The website edition is free and open source, with plugins, scripts and terminal actions. The App Store edition uses a subscription and system folder authorization. See its store listing for features and pricing."
+      "Both the macOS website edition and Windows single-file edition are free and open source, with plugins, scripts and terminal actions. The macOS App Store edition uses a subscription and system folder authorization."
     ],
     [
       "Are my files and search data uploaded?",
-      "File indexes, tags and image recognition results stay on your Mac. Optional location lookup, user-configured AI services and file transfers connect to the corresponding services or selected devices. See the privacy policy for details."
+      "File indexes, tags and image recognition results stay locally on your device. Optional location lookup, user-configured AI services and file transfers connect to the corresponding services or selected devices. See the privacy policy for details."
     ]
   ],
   "endTitle": "Help improve Mac Explorer",
   "endText": "Found a bug or have a feature in mind? Open an issue on GitHub. To build your own plugin, start with the SDK.",
-  "guideCtaTitle": "Try Mac Explorer on your Mac",
+  "guideCtaTitle": "Try Mac Explorer on macOS & Windows",
   "guideCtaText": "Split panes, batch rename previews and content search, all in one window.",
   "privacy": "Privacy policy",
   "feedback": "Feedback",
   "source": "Source code",
   "license": "Free & open source · GPL-3.0-or-later",
-  "footerLine": "A file manager made for macOS.",
+  "footerLine": "A cross-platform open-source file manager for macOS & Windows.",
   "tagline": "File management. Made effortless.",
-  "intro": "A file manager made for macOS. Browse, find, organize and share, all in one window.",
+  "intro": "A modern cross-platform file manager for macOS and Windows. Browse, find, organize and share, all in one window.",
   "browserAlt": "Mac Explorer file list and context menus: stacked windows with built-in background themes, project browsing, editing, moving, sharing and file conversion, including toolbar tags and the right-hand information panel",
   "capabilities": [
     {
@@ -131,12 +137,12 @@
         [
           "server",
           "SFTP, SMB, WebDAV and network discovery",
-          "Manage SFTP files with automatic upload on save. Mount SMB and WebDAV via macOS and discover local network servers automatically."
+          "Manage SFTP files with automatic upload on save. Mount SMB and WebDAV natively across macOS and Windows and discover local network servers automatically."
         ],
         [
           "share",
-          "LocalSend and AirDrop",
-          "Send files and folders from the context menu and confirm devices before receiving, or share selected items directly via AirDrop."
+          "LocalSend and cross-device sharing",
+          "Send files and folders across devices from the context menu and confirm before receiving, or share selected items directly via AirDrop on macOS."
         ]
       ]
     },
@@ -147,8 +153,8 @@
       "items": [
         [
           "folder",
-          "Menu bar delivery and file staging",
-          "Reach Downloads, Desktop and favorites from the menu bar. Drop scattered files into staging to preview and drag copies into other apps without moving originals."
+          "File delivery and quick staging",
+          "Reach Downloads, Desktop and favorites from the macOS menu bar or Windows tray and edge drop shelf. Drop scattered files into staging to preview and drag copies into other apps without moving originals."
         ],
         [
           "sparkle",

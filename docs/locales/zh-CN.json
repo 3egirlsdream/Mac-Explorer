@@ -1,18 +1,24 @@
 {
   "name": "简体中文",
-  "title": "Mac Explorer 官网｜Mac 文件资源管理器 · 多栏浏览与智能整理",
-  "description": "Mac Explorer 是为 macOS 打造的开源 Mac 文件资源管理器。支持多栏分屏、垂直页签与工作组、画廊与空格预览、PDF 与图片文字搜索、批量重命名、Git 集成、SFTP 和 LocalSend，兼容 Apple Silicon 与 Intel。",
+  "title": "Mac Explorer 官网｜跨平台文件资源管理器 · 支持 macOS 与 Windows",
+  "description": "Mac Explorer 是支持 macOS 与 Windows 的跨平台开源文件资源管理器（Windows 版名 MExplorer）。支持多栏分屏、垂直页签与工作组、画廊与空格预览、PDF 与图片文字搜索、批量重命名、Git 集成、SFTP 和 LocalSend，兼容 Apple Silicon、Intel 及 Windows x64 / ARM64。",
   "skip": "跳转到主要内容",
   "features": "功能",
   "guidesNav": "使用指南",
   "download": "下载",
-  "appStoreDownload": "去 App Store 获取应用",
+  "appStoreDownload": "去 App Store 获取 Mac 版",
+  "windowsDownload": "下载 Windows 版",
+  "windowsX64": "Windows x64 单文件版",
+  "windowsX64Sub": "适用于大多数 Intel / AMD 电脑",
+  "windowsArm64": "Windows ARM64 单文件版",
+  "windowsArm64Sub": "适用于骁龙 ARM 电脑及虚拟机",
+  "allReleases": "macOS 官网版与全部校验",
   "otherInstallMethods": "其他安装方式",
   "docs": "开放平台",
   "menu": "导航菜单",
   "language": "语言",
-  "eyebrow": "为 macOS 打造 · 免费开源",
-  "platform": "macOS 14+ · Apple Silicon 与 Intel",
+  "eyebrow": "跨平台 · macOS & Windows · 免费开源",
+  "platform": "支持 macOS 14+（Apple Silicon / Intel）与 Windows 10/11（x64 / ARM64 单文件版）",
   "showcaseControls": "背景主题与外观预览",
   "themeLight": "浅色",
   "themeDark": "深色",
@@ -27,19 +33,19 @@
   "faqs": [
     [
       "Mac Explorer 是什么？",
-      "Mac Explorer 是一款为 macOS 打造的开源 Mac 文件资源管理器，将多栏分屏、垂直页签与工作组、工作台收藏、即时预览、文字搜索和常用传输集中在一个窗口。"
+      "Mac Explorer 是一款跨平台开源文件资源管理器（Windows 端名 MExplorer），将多栏分屏、垂直页签与工作组、工作台收藏、即时预览、文字搜索和常用传输集中在一个窗口。"
     ],
     [
-      "会影响系统自带的 Finder 吗？",
-      "不会。Mac Explorer 是独立应用，不会修改或替换系统自带的 Finder。你可以和 Finder 同时使用，随时卸载也不会影响你的任何文件。"
+      "会影响系统自带的文件管理器吗？",
+      "不会。应用独立运行，默认不修改或替换系统自带的 Finder 或 Windows 资源管理器。在 Windows 上也支持按需一键接管 Win+E 与「打开文件所在位置」，关闭即可无损还原。"
     ],
     [
-      "支持哪些 Mac？",
-      "支持 macOS 14 或更新版本，适用于 Apple Silicon 和 Intel。"
+      "支持哪些系统和设备？",
+      "支持 macOS 14 或更新版本（Apple Silicon 与 Intel），以及 Windows 10/11（提供 x64 与 ARM64 单文件绿色版，无需安装，支持应用内自动更新）。"
     ],
     [
       "官网版和 App Store 版有什么区别？",
-      "官网版免费开源，支持插件、脚本与终端操作。App Store 版采用订阅，并使用系统目录授权；具体功能和价格以商店页面为准。"
+      "macOS 官网版与 Windows 单文件版均免费开源，支持插件、脚本与终端操作。macOS App Store 版采用订阅，并使用系统目录授权；具体功能和价格以商店页面为准。"
     ],
     [
       "文件与搜索数据会上传吗？",
@@ -48,15 +54,15 @@
   ],
   "endTitle": "一起改进 Mac Explorer",
   "endText": "发现了 Bug，或有想加的功能，就到 GitHub 提个 Issue。想自己写插件，可以从 SDK 开始。",
-  "guideCtaTitle": "在 Mac 上体验 Mac Explorer",
+  "guideCtaTitle": "在 macOS 与 Windows 上体验 Mac Explorer",
   "guideCtaText": "多栏浏览、批量重命名与文字搜索，在一个窗口里直接完成。",
   "privacy": "隐私政策",
   "feedback": "问题反馈",
   "source": "查看源码",
   "license": "免费开源 · GPL-3.0-or-later",
-  "footerLine": "为 macOS 打造的文件资源管理器。",
+  "footerLine": "跨平台开源文件资源管理器，支持 macOS 与 Windows。",
   "tagline": "文件管理，得心应手。",
-  "intro": "为 macOS 打造的文件资源管理器。浏览、查找、整理与分享，在一个窗口里完成。",
+  "intro": "跨平台现代文件资源管理器，支持 macOS 与 Windows。浏览、查找、整理与分享，在一个窗口里完成。",
   "browserAlt": "Mac Explorer 文件列表与右键菜单：预置背景主题层叠窗口，浏览项目文件，使用编辑、移动、分享与文件转换功能，含工具栏标签与右侧信息面板",
   "capabilities": [
     {
@@ -131,12 +137,12 @@
         [
           "server",
           "SFTP、SMB、WebDAV 与网络发现",
-          "管理 SFTP 远程文件，编辑保存后自动回传；通过 macOS 挂载 SMB 与 WebDAV，并自动发现局域网服务器。"
+          "管理 SFTP 远程文件，编辑保存后自动回传；通过系统原生能力挂载 SMB 与 WebDAV，并自动发现局域网服务器。"
         ],
         [
           "share",
-          "LocalSend 与 AirDrop",
-          "从右键菜单直接发送文件与文件夹，接收前确认设备和清单；也可随时调用 macOS AirDrop 分享选中项目。"
+          "LocalSend 与跨设备分享",
+          "从右键菜单直接向局域网设备发送文件与文件夹，接收前确认设备和清单；在 macOS 上也可随时调用 AirDrop 分享。"
         ]
       ]
     },
@@ -147,8 +153,8 @@
       "items": [
         [
           "folder",
-          "菜单栏文件速递与暂存区",
-          "点菜单栏就能直达下载、桌面与常用目录。把零散文件先拖进暂存区集中预览，随时拖到其他应用发送，不移动原文件。"
+          "文件速递与暂存区",
+          "macOS 菜单栏与 Windows 系统托盘／屏幕边缘拖放舱直达常用目录。把零散文件先拖进暂存区集中预览，随时拖到其他应用发送，不移动原文件。"
         ],
         [
           "sparkle",

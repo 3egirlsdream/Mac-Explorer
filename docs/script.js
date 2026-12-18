@@ -35,8 +35,9 @@
   }
 
   const popovers = [
-    document.querySelector(".language-picker"),
-    document.querySelector(".mobile-menu"),
+    ...document.querySelectorAll(".language-picker"),
+    ...document.querySelectorAll(".mobile-menu"),
+    ...document.querySelectorAll(".windows-download-picker"),
   ].filter(Boolean);
 
   document.addEventListener("click", (event) => {
@@ -53,6 +54,26 @@
       picker.querySelector("summary")?.focus();
     });
   });
+
+  // Dynamically refresh Windows single-file download links to always track the latest GitHub Release.
+  const winLinks = document.querySelectorAll("a[data-win-arch]");
+  if (winLinks.length > 0 && typeof fetch === "function") {
+    fetch("https://api.github.com/repos/3egirlsdream/Mac-Explorer/releases/latest", {
+      headers: { Accept: "application/vnd.github+json" },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((release) => {
+        if (!release || !Array.isArray(release.assets)) return;
+        const x64 = release.assets.find((a) => /^MExplorer-.*-win-x64\.exe$/i.test(a.name));
+        const arm64 = release.assets.find((a) => /^MExplorer-.*-win-arm64\.exe$/i.test(a.name));
+        winLinks.forEach((link) => {
+          const arch = link.dataset.winArch;
+          if (arch === "x64" && x64?.browser_download_url) link.href = x64.browser_download_url;
+          if (arch === "arm64" && arm64?.browser_download_url) link.href = arm64.browser_download_url;
+        });
+      })
+      .catch(() => {});
+  }
 
   const mobileMenu = document.querySelector(".mobile-menu");
   if (mobileMenu) {

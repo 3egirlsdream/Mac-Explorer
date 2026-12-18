@@ -10,6 +10,19 @@ DOCS = ROOT / 'docs'
 BASE = 'https://macexplorer.top/'
 REPO = 'https://github.com/3egirlsdream/Mac-Explorer'
 APP_STORE_URL = 'https://apps.apple.com/cn/app/id6820338798?mt=12'
+
+
+def read_app_version():
+    root = ET.parse(ROOT / 'MacExplorer.csproj').getroot()
+    for element in root.iter():
+        if element.tag.rsplit('}', 1)[-1] == 'Version' and element.text and element.text.strip():
+            return element.text.strip()
+    return '2.0.36'
+
+
+APP_VERSION = read_app_version()
+WIN_X64_URL = f'{REPO}/releases/download/v{APP_VERSION}/MExplorer-{APP_VERSION}-win-x64.exe'
+WIN_ARM64_URL = f'{REPO}/releases/download/v{APP_VERSION}/MExplorer-{APP_VERSION}-win-arm64.exe'
 ROUTES = {'zh-CN': '', 'zh-Hant': 'zh-Hant/', 'en': 'en/', 'fr': 'fr/'}
 GUIDE_IMAGES = {
     'finder-comparison': ('split-view.webp', 1200, 750, 'split'),
@@ -195,6 +208,22 @@ def language_picker(lang, routes, asset, icon):
     return f'<details class="language-picker"><summary aria-label="{escape(locale["language"])}: {escape(locale["name"])}">{icon("globe")}<span>{escape(locale["name"])}</span>{icon("chevron-down")}</summary><div>{links}</div></details>'
 
 
+def windows_download_picker(t, asset, icon):
+    return (
+        f'<details class="windows-download-picker">'
+        f'<summary class="button secondary button-windows">'
+        f'<img class="icon windows-icon" src="{asset}Assets/icons/windows.svg" alt="">'
+        f'<span>{escape(t["windowsDownload"])}</span>{icon("chevron-down")}'
+        f'</summary>'
+        f'<div class="windows-download-menu">'
+        f'<a href="{WIN_X64_URL}" data-win-arch="x64"><span><strong>{escape(t["windowsX64"])}</strong><small>{escape(t["windowsX64Sub"])}</small></span>{icon("arrow-download")}</a>'
+        f'<a href="{WIN_ARM64_URL}" data-win-arch="arm64"><span><strong>{escape(t["windowsArm64"])}</strong><small>{escape(t["windowsArm64Sub"])}</small></span>{icon("arrow-download")}</a>'
+        f'<hr>'
+        f'<a class="windows-download-all" href="{REPO}/releases/latest"><span>{escape(t["allReleases"])}</span>{icon("arrow-up-right")}</a>'
+        f'</div></details>'
+    )
+
+
 def mobile_menu(t, asset, icon, home_prefix=''):
     return (
         f'<details class="mobile-menu"><summary aria-label="{escape(t["menu"])}">{icon("menu")}</summary>'
@@ -203,7 +232,9 @@ def mobile_menu(t, asset, icon, home_prefix=''):
         f'<a href="{home_prefix}#guides">{escape(t["guidesNav"])}</a>'
         f'<a href="{asset}developers/">{escape(t["docs"])}</a>'
         f'<a href="{REPO}">GitHub {icon("arrow-up-right")}</a>'
-        f'<a class="mobile-menu-cta" href="{APP_STORE_URL}">{escape(t["download"])}</a>'
+        f'<a href="{WIN_X64_URL}" data-win-arch="x64">{escape(t["windowsDownload"])} (x64)</a>'
+        f'<a href="{WIN_ARM64_URL}" data-win-arch="arm64">{escape(t["windowsDownload"])} (ARM64)</a>'
+        f'<a class="mobile-menu-cta" href="{APP_STORE_URL}">{escape(t["appStoreDownload"])}</a>'
         '</div></details>'
     )
 
@@ -282,6 +313,7 @@ def render_guide(lang, slug):
         f'<p>{escape(t["guideCtaText"])}</p>'
         f'<div class="guide-cta-actions">'
         f'<a class="button primary" href="{APP_STORE_URL}"><img class="icon" src="{asset}Assets/icons/app-store.svg" alt="">{escape(t["appStoreDownload"])}</a>'
+        f'{windows_download_picker(t, asset, icon)}'
         f'<a class="button secondary" href="{REPO}/releases/latest">{escape(t["otherInstallMethods"])}{icon("arrow-up-right")}</a>'
         f'</div></section>'
     )
@@ -322,14 +354,14 @@ def render(lang, t):
     og_locale = {'zh-CN': 'zh_CN', 'zh-Hant': 'zh_TW', 'en': 'en_US', 'fr': 'fr_FR'}[lang]
     text = lambda key: escape(t[key])
     links = alternate_links(ROUTES)
-    schema = {'@context': 'https://schema.org', '@graph': [{'@type': 'WebSite', '@id': BASE + '#website', 'url': BASE, 'name': 'Mac Explorer', 'alternateName': ['Mac 文件资源管理器', 'Mac文件资源管理器', 'Mac file manager'], 'inLanguage': list(ROUTES)}, {'@type': 'SoftwareApplication', '@id': BASE + '#app', 'name': 'Mac Explorer', 'alternateName': 'Mac 文件资源管理器', 'url': url, 'description': t['description'], 'applicationCategory': 'UtilitiesApplication', 'operatingSystem': 'macOS 14.0 or later', 'downloadUrl': REPO + '/releases/latest', 'license': REPO + '/blob/main/LICENSE', 'image': BASE + 'Assets/social-preview.png', 'offers': {'@type': 'Offer', 'price': '0', 'priceCurrency': 'USD', 'url': REPO + '/releases/latest'}, 'featureList': [item[1] for group in t['capabilities'] for item in group['items']], 'inLanguage': list(ROUTES)}, {'@type': 'WebPage', '@id': url + '#webpage', 'url': url, 'name': t['title'], 'description': t['description'], 'inLanguage': lang, 'isPartOf': {'@id': BASE + '#website'}, 'about': {'@id': BASE + '#app'}}]}
+    schema = {'@context': 'https://schema.org', '@graph': [{'@type': 'WebSite', '@id': BASE + '#website', 'url': BASE, 'name': 'Mac Explorer', 'alternateName': ['MExplorer', 'Mac 文件资源管理器', 'Mac文件资源管理器', 'Cross-platform file manager'], 'inLanguage': list(ROUTES)}, {'@type': 'SoftwareApplication', '@id': BASE + '#app', 'name': 'Mac Explorer', 'alternateName': 'MExplorer', 'url': url, 'description': t['description'], 'applicationCategory': 'UtilitiesApplication', 'operatingSystem': 'macOS 14.0 or later, Windows 10/11 (x64 & ARM64)', 'downloadUrl': REPO + '/releases/latest', 'license': REPO + '/blob/main/LICENSE', 'image': BASE + 'Assets/social-preview.png', 'offers': {'@type': 'Offer', 'price': '0', 'priceCurrency': 'USD', 'url': REPO + '/releases/latest'}, 'featureList': [item[1] for group in t['capabilities'] for item in group['items']], 'inLanguage': list(ROUTES)}, {'@type': 'WebPage', '@id': url + '#webpage', 'url': url, 'name': t['title'], 'description': t['description'], 'inLanguage': lang, 'isPartOf': {'@id': BASE + '#website'}, 'about': {'@id': BASE + '#app'}}]}
     body_html = (
         f'<a class="skip-link" href="#main">{text("skip")}</a>'
-        + f'<header class="site-header site-header-home"><div class="site-header-inner wrap"><a class="brand" href="{asset or "./"}" aria-label="Mac Explorer"><img src="{asset}Assets/appicon.svg" alt="" width="32" height="32">Mac Explorer<span class="brand-label">FOR MAC</span></a>'
+        + f'<header class="site-header site-header-home"><div class="site-header-inner wrap"><a class="brand" href="{asset or "./"}" aria-label="Mac Explorer"><img src="{asset}Assets/appicon.svg" alt="" width="32" height="32">Mac Explorer<span class="brand-label">MAC · WIN</span></a>'
         + f'<nav aria-label="{text("menu")}"><a href="#features">{text("features")}</a><a href="#guides">{text("guidesNav")}</a><a href="{asset}developers/">{text("docs")}</a><a href="{REPO}">GitHub {icon("arrow-up-right")}</a></nav>'
-        + f'<div class="header-actions">{language_picker(lang, ROUTES, asset, icon)}<a class="button primary header-download" href="{APP_STORE_URL}">{text("download")}</a>{mobile_menu(t, asset, icon)}</div></div></header>'
+        + f'<div class="header-actions">{language_picker(lang, ROUTES, asset, icon)}<a class="button primary header-download" href="{REPO}/releases/latest">{text("download")}</a>{mobile_menu(t, asset, icon)}</div></div></header>'
         + f'<main id="main"><section class="hero wrap" aria-labelledby="hero-title"><div class="hero-copy"><p class="eyebrow">{text("eyebrow")}</p><h1 id="hero-title">Mac Explorer</h1><p class="hero-tagline">{text("tagline")}</p><p class="hero-intro">{text("intro")}</p>'
-        + f'<div class="hero-actions"><a class="button primary" href="{APP_STORE_URL}"><img class="icon" src="{asset}Assets/icons/app-store.svg" alt="">{text("appStoreDownload")}</a><a class="button secondary" href="{REPO}/releases/latest">{text("otherInstallMethods")}{icon("arrow-up-right")}</a></div>'
+        + f'<div class="hero-actions"><a class="button primary" href="{APP_STORE_URL}"><img class="icon" src="{asset}Assets/icons/app-store.svg" alt="">{text("appStoreDownload")}</a>{windows_download_picker(t, asset, icon)}<a class="button secondary" href="{REPO}/releases/latest">{text("otherInstallMethods")}{icon("arrow-up-right")}</a></div>'
         + f'<p class="hero-platform">{text("platform")}</p></div>'
         + f'{showcase(t, icons)}</section>'
         + f'<div class="features wrap" id="features">{feature_sections(lang, t, icon)}</div>'

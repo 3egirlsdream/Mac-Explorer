@@ -1,18 +1,24 @@
 {
   "name": "Français",
-  "title": "Mac Explorer — Gestionnaire de fichiers Mac libre pour macOS",
-  "description": "Mac Explorer est un gestionnaire de fichiers Mac libre : volets multiples, onglets verticaux, groupes d’onglets, galerie et aperçu rapide, recherche PDF/OCR, renommage par lots, Git, SFTP et LocalSend.",
+  "title": "Mac Explorer — Gestionnaire de fichiers multiplateforme libre pour macOS & Windows",
+  "description": "Mac Explorer est un gestionnaire de fichiers multiplateforme libre pour macOS et Windows (MExplorer sur Windows) : volets multiples, onglets verticaux, groupes d’onglets, galerie et aperçu rapide, recherche PDF/OCR, renommage par lots, Git, SFTP et LocalSend.",
   "skip": "Aller au contenu",
   "features": "Fonctions",
   "guidesNav": "Guides",
   "download": "Télécharger",
-  "appStoreDownload": "Obtenir sur l’App Store",
+  "appStoreDownload": "Obtenir sur l’App Store (Mac)",
+  "windowsDownload": "Télécharger pour Windows",
+  "windowsX64": "Windows x64 (Portable)",
+  "windowsX64Sub": "Pour la plupart des PC Intel / AMD",
+  "windowsArm64": "Windows ARM64 (Portable)",
+  "windowsArm64Sub": "Pour PC ARM et VM Apple Silicon",
+  "allReleases": "Version macOS et sommes de contrôle",
   "otherInstallMethods": "Autres modes d’installation",
   "docs": "Plateforme ouverte",
   "menu": "Menu de navigation",
   "language": "Langue",
-  "eyebrow": "POUR macOS · GRATUIT ET LIBRE",
-  "platform": "macOS 14+ · Apple Silicon et Intel",
+  "eyebrow": "MULTIPLATEFORME · macOS & WINDOWS · GRATUIT ET LIBRE",
+  "platform": "macOS 14+ (Apple Silicon & Intel) · Windows 10/11 (x64 & ARM64 portable)",
   "showcaseControls": "Thèmes de fond et apparence",
   "themeLight": "Clair",
   "themeDark": "Sombre",
@@ -27,36 +33,36 @@
   "faqs": [
     [
       "Qu’est-ce que Mac Explorer ?",
-      "Mac Explorer est un gestionnaire de fichiers Mac libre pour macOS. Il réunit volets multiples, onglets verticaux, groupes d’onglets, aperçus rapides, recherche et transferts dans une seule fenêtre."
+      "Mac Explorer est un gestionnaire de fichiers multiplateforme libre pour macOS et Windows (nommé MExplorer sur Windows). Il réunit volets multiples, onglets verticaux, groupes d’onglets, aperçus rapides, recherche et transferts dans une seule fenêtre."
     ],
     [
-      "Est-ce que cela modifie le Finder intégré ?",
-      "Non. Mac Explorer est une application indépendante qui ne modifie ni ne remplace le Finder. Vous pouvez utiliser les deux ensemble et désinstaller à tout moment sans toucher à vos fichiers."
+      "Est-ce que cela modifie le gestionnaire système ?",
+      "Non. L’application fonctionne de façon indépendante sans modifier ni remplacer le Finder ou l’Explorateur Windows par défaut. Sur Windows, vous pouvez aussi activer la prise en charge de Win+E et la restaurer en un clic."
     ],
     [
-      "Quels Mac sont compatibles ?",
-      "Compatible avec macOS 14 ou ultérieur, sur Apple Silicon et Intel."
+      "Quels systèmes sont compatibles ?",
+      "Compatible avec macOS 14 ou ultérieur (Apple Silicon et Intel) ainsi que Windows 10/11 (exécutable portable x64 et ARM64 avec mise à jour automatique)."
     ],
     [
       "Quelle différence avec l’édition App Store ?",
-      "L’édition du site est gratuite et libre, avec extensions, scripts et terminal. L’édition App Store utilise un abonnement et les autorisations système pour les dossiers. Consultez sa fiche pour les fonctions et tarifs."
+      "Les éditions macOS du site et Windows portable sont gratuites et libres, avec extensions, scripts et terminal. L’édition macOS App Store utilise un abonnement et les autorisations système pour les dossiers."
     ],
     [
       "Mes fichiers et données sont-ils envoyés ?",
-      "Les index, étiquettes et résultats de reconnaissance d’images restent sur votre Mac. La géolocalisation facultative, les services d’IA configurés et les transferts contactent les services ou appareils choisis. Consultez la politique de confidentialité."
+      "Les index, étiquettes et résultats de reconnaissance d’images restent localement sur votre appareil. La géolocalisation facultative, les services d’IA configurés et les transferts contactent les services ou appareils choisis. Consultez la politique de confidentialité."
     ]
   ],
   "endTitle": "Contribuer à Mac Explorer",
   "endText": "Un bug ou une idée de fonction ? Ouvrez une issue sur GitHub. Pour créer votre propre extension, commencez par le SDK.",
-  "guideCtaTitle": "Essayer Mac Explorer sur Mac",
+  "guideCtaTitle": "Essayer Mac Explorer sur macOS & Windows",
   "guideCtaText": "Volets scindés, renommage par lots et recherche de texte dans une seule fenêtre.",
   "privacy": "Confidentialité",
   "feedback": "Signaler un problème",
   "source": "Code source",
   "license": "Gratuit et libre · GPL-3.0-or-later",
-  "footerLine": "Un gestionnaire de fichiers conçu pour macOS.",
+  "footerLine": "Gestionnaire de fichiers multiplateforme libre pour macOS et Windows.",
   "tagline": "La gestion de fichiers, en toute simplicité.",
-  "intro": "Un gestionnaire de fichiers pour macOS. Explorer, trouver, organiser et partager dans une seule fenêtre.",
+  "intro": "Un gestionnaire de fichiers multiplateforme moderne pour macOS et Windows. Explorer, trouver, organiser et partager dans une seule fenêtre.",
   "browserAlt": "Liste de fichiers et menus contextuels de Mac Explorer : fenêtres superposées avec thèmes intégrés, navigation, édition, déplacement, partage et conversion de fichiers, avec étiquettes dans la barre d’outils et panneau d’informations à droite",
   "capabilities": [
     {
@@ -131,12 +137,12 @@
         [
           "server",
           "SFTP, SMB, WebDAV et découverte réseau",
-          "Gérez vos fichiers SFTP avec envoi automatique à l’enregistrement. Montez SMB et WebDAV via macOS et découvrez automatiquement les serveurs locaux."
+          "Gérez vos fichiers SFTP avec envoi automatique à l’enregistrement. Montez SMB et WebDAV nativement sur macOS et Windows et découvrez les serveurs locaux."
         ],
         [
           "share",
-          "LocalSend et AirDrop",
-          "Envoyez fichiers et dossiers depuis le menu contextuel avec confirmation avant réception, ou partagez directement via AirDrop."
+          "LocalSend et partage multi-appareils",
+          "Envoyez fichiers et dossiers sur le réseau local depuis le menu contextuel avec confirmation, ou partagez directement via AirDrop sur macOS."
         ]
       ]
     },
@@ -147,8 +153,8 @@
       "items": [
         [
           "folder",
-          "Fichiers et zone de dépôt dans la barre des menus",
-          "Accédez aux téléchargements, au bureau et aux favoris depuis la barre des menus. Déposez vos fichiers pour les prévisualiser et glisser des copies vers d’autres apps."
+          "Accès rapide et zone de dépôt",
+          "Accédez aux dossiers favoris depuis la barre des menus macOS ou la barre d’état et le tiroir flottant Windows. Déposez vos fichiers pour les prévisualiser et les partager sans déplacer les originaux."
         ],
         [
           "sparkle",

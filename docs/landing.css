@@ -355,7 +355,9 @@ p {
   gap: 10px;
   margin-top: 15px;
 }
-.hero-actions > .button {
+.hero-actions > .button,
+.hero-actions .windows-download-picker > summary.button,
+.guide-cta-actions .windows-download-picker > summary.button {
   min-height: 42px;
   padding: 9px 20px;
   border-radius: 999px;
@@ -364,6 +366,95 @@ p {
 }
 .hero-actions > .primary {
   box-shadow: 0 6px 18px rgba(36, 99, 212, 0.24);
+}
+.windows-download-picker {
+  position: relative;
+  display: inline-flex;
+}
+.windows-download-picker > summary {
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+}
+.windows-download-picker > summary::-webkit-details-marker {
+  display: none;
+}
+.windows-download-picker > summary .windows-icon {
+  width: 15px;
+  height: 15px;
+  color: #0078d4;
+}
+.windows-download-picker > summary .icon:last-child {
+  width: 12px;
+  height: 12px;
+  opacity: 0.72;
+  transition: transform 0.16s ease;
+}
+.windows-download-picker[open] > summary .icon:last-child {
+  transform: rotate(180deg);
+}
+.windows-download-menu {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  top: calc(100% + 8px);
+  z-index: 40;
+  min-width: 268px;
+  padding: 6px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid var(--line);
+  box-shadow: 0 14px 36px rgba(26, 38, 58, 0.14);
+  text-align: left;
+}
+.windows-download-menu a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  color: var(--ink);
+  text-decoration: none;
+  transition: background 0.14s ease;
+}
+.windows-download-menu a:hover {
+  background: rgba(36, 99, 212, 0.08);
+}
+.windows-download-menu a > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.windows-download-menu strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.windows-download-menu small {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.windows-download-menu .icon {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  color: var(--muted);
+}
+.windows-download-menu hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 5px 8px;
+}
+.windows-download-menu a.windows-download-all {
+  font-size: 12.5px;
+  color: var(--muted);
+  padding: 8px 12px;
+}
+.windows-download-menu a.windows-download-all:hover {
+  color: var(--ink);
 }
 .hero-platform {
   margin-top: 8px;
