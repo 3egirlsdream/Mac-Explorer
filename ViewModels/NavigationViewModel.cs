@@ -606,15 +606,8 @@ public partial class NavigationViewModel : ObservableObject, IMemoryDiagnosticSo
 
         else if (IsArchiveView && CurrentArchivePath != null)
         {
-            var archiveDir = Path.GetDirectoryName(CurrentArchivePath) ?? "/";
-            segments.Add(new BreadcrumbSegment { Name = "/", DisplayName = Localize("/", "/"), FullPath = "/", HasDropdown = true });
-            var dirParts = archiveDir.Split('/', StringSplitOptions.RemoveEmptyEntries);
-            var buildPath = "";
-            foreach (var part in dirParts)
-            {
-                buildPath += "/" + part;
-                segments.Add(new BreadcrumbSegment { Name = part, DisplayName = Localize(buildPath, part), FullPath = buildPath, HasDropdown = true });
-            }
+            var archiveDir = Path.GetDirectoryName(CurrentArchivePath) ?? _fileService.RootDirectory;
+            AppendLocalBreadcrumbs(segments, archiveDir, Localize);
             var archiveName = Path.GetFileName(CurrentArchivePath);
             segments.Add(new BreadcrumbSegment
             {
@@ -651,24 +644,14 @@ public partial class NavigationViewModel : ObservableObject, IMemoryDiagnosticSo
             UpdateBreadcrumbsForRemote(remotePath);
             return;
         }
-        else if (path == _fileService.TrashDirectory)
+        else if (string.Equals(path, _fileService.TrashDirectory, Platforms.Abstractions.PlatformPath.Comparison))
         {
-            segments.Add(new BreadcrumbSegment { Name = "废纸篓", DisplayName = Localize(Path.Combine(_fileService.HomeDirectory, ".Trash"), "废纸篓"), FullPath = path, HasDropdown = false });
-        }
-        else if (path == "/")
-        {
-            segments.Add(new BreadcrumbSegment { Name = "/", DisplayName = Localize("/", "/"), FullPath = "/", HasDropdown = true });
+            var trashFallback = OperatingSystem.IsWindows() ? "回收站" : "废纸篓";
+            segments.Add(new BreadcrumbSegment { Name = trashFallback, DisplayName = Localize(_fileService.TrashDirectory, trashFallback), FullPath = path, HasDropdown = false });
         }
         else
         {
-            segments.Add(new BreadcrumbSegment { Name = "/", DisplayName = Localize("/", "/"), FullPath = "/", HasDropdown = true });
-            var parts = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
-            var buildPath = "";
-            for (int i = 0; i < parts.Length; i++)
-            {
-                buildPath += "/" + parts[i];
-                segments.Add(new BreadcrumbSegment { Name = parts[i], DisplayName = Localize(buildPath, parts[i]), FullPath = buildPath, HasDropdown = true });
-            }
+            AppendLocalBreadcrumbs(segments, path, Localize);
         }
         Breadcrumbs = new ObservableCollection<BreadcrumbSegment>(segments);
         _ = LocalizeBreadcrumbsAsync(Breadcrumbs);
@@ -814,15 +797,55 @@ public partial class NavigationViewModel : ObservableObject, IMemoryDiagnosticSo
             _fsEventsWatcher?.WatchDirectory(_watchedDirectory);
     }
 
+    private static void AppendLocalBreadcrumbs(List<BreadcrumbSegment> segments, string localPath, Func<string, string, string> localize)
+    {
+        if (string.IsNullOrWhiteSpace(localPath))
+            return;
+
+        if (!OperatingSystem.IsWindows() && localPath.StartsWith('/'))
+        {
+            segments.Add(new BreadcrumbSegment { Name = "/", DisplayName = localize("/", "/"), FullPath = "/", HasDropdown = true });
+            if (localPath == "/")
+                return;
+
+            var parts = localPath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            var buildPath = "";
+            foreach (var part in parts)
+            {
+                buildPath += "/" + part;
+                segments.Add(new BreadcrumbSegment { Name = part, DisplayName = localize(buildPath, part), FullPath = buildPath, HasDropdown = true });
+            }
+            return;
+        }
+
+        var normalized = Platforms.Abstractions.PlatformPath.Normalize(localPath);
+        var root = Path.GetPathRoot(normalized);
+        if (string.IsNullOrEmpty(root))
+        {
+            segments.Add(new BreadcrumbSegment { Name = normalized, DisplayName = localize(normalized, normalized), FullPath = normalized, HasDropdown = true });
+            return;
+        }
+
+        var rootName = root.Length > 1 ? root.TrimEnd('\\', '/') : root;
+        segments.Add(new BreadcrumbSegment { Name = rootName, DisplayName = localize(root, rootName), FullPath = root, HasDropdown = true });
+
+        var remainder = normalized.Length > root.Length ? normalized[root.Length..] : string.Empty;
+        var restParts = remainder.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
+        var current = root;
+        foreach (var part in restParts)
+        {
+            current = Path.Combine(current, part);
+            segments.Add(new BreadcrumbSegment { Name = part, DisplayName = localize(current, part), FullPath = current, HasDropdown = true });
+        }
+    }
+
     private static string? NormalizeWatchPath(string? path)
     {
         if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path))
             return null;
 
-        return path == "/"
-            ? path
-            : path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        return Platforms.Abstractions.PlatformPath.Normalize(path);
     }
 
-    public bool IsInTrash => CurrentPath == _fileService.TrashDirectory;
+    public bool IsInTrash => string.Equals(CurrentPath, _fileService.TrashDirectory, Platforms.Abstractions.PlatformPath.Comparison);
 }

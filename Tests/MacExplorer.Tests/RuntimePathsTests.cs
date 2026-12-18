@@ -19,17 +19,19 @@ public sealed class RuntimePathsTests : IDisposable
     public void TestProfileOverridesInheritedDatabaseAndKeepsSettingsSeparate()
     {
         var ordinaryDatabase = Path.Combine(_root, "ordinary", "index.db");
-        using (var index = new SqliteFileIndex(ordinaryDatabase)) { }
-        using (var settings = new SettingsService(new DatabaseConnectionFactory(ordinaryDatabase)))
+        var ordinaryFactory = new DatabaseConnectionFactory(ordinaryDatabase);
+        SqliteSchema.EnsureInitialized(ordinaryFactory);
+        using (var settings = new SettingsService(ordinaryFactory))
             settings.Set("LastDirectory", "/Users/example/Documents");
         Environment.SetEnvironmentVariable("MACEXPLORER_DB_PATH", ordinaryDatabase);
 
         var config = new IndexConfiguration();
         Assert.Equal(Path.Combine(_root, ".macexplorer", "index.db"), config.DatabasePath);
-        using (var index = new SqliteFileIndex(config.DatabasePath)) { }
-        using (var settings = new SettingsService(new DatabaseConnectionFactory(config.DatabasePath)))
+        var testFactory = new DatabaseConnectionFactory(config.DatabasePath);
+        SqliteSchema.EnsureInitialized(testFactory);
+        using (var settings = new SettingsService(testFactory))
             Assert.Null(settings.Get("LastDirectory"));
-        using (var settings = new SettingsService(new DatabaseConnectionFactory(ordinaryDatabase)))
+        using (var settings = new SettingsService(ordinaryFactory))
             Assert.Equal("/Users/example/Documents", settings.Get("LastDirectory"));
     }
 

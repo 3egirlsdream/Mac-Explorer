@@ -7,7 +7,8 @@ namespace MacExplorer.Services.Impl;
 
 public sealed class FileTagService : IFileTagService, IDisposable
 {
-    private readonly SqliteConnection _connectionInstance;
+    private readonly DatabaseConnectionFactory _connectionFactory;
+    private SqliteConnection? _connectionInstance;
     private readonly IFinderTagQueryService? _finderTagQueryService;
     private readonly IFileTagStore? _store;
     private readonly IBackgroundTaskManager? _tasks;
@@ -28,6 +29,13 @@ public sealed class FileTagService : IFileTagService, IDisposable
         get
         {
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed), this);
+            if (_connectionInstance == null)
+            {
+                var conn = _connectionFactory.GetConnection();
+                try { FileTagSchema.Ensure(conn); }
+                catch { conn.Dispose(); throw; }
+                _connectionInstance = conn;
+            }
             return _connectionInstance;
         }
     }
@@ -36,12 +44,11 @@ public sealed class FileTagService : IFileTagService, IDisposable
         IFinderTagQueryService? finderTagQueryService = null, ILogger<FileTagService>? logger = null,
         IFileTagStore? store = null, IBackgroundTaskManager? tasks = null)
     {
-        _connectionInstance = connectionFactory.GetConnection();
+        _connectionFactory = connectionFactory;
         _finderTagQueryService = finderTagQueryService;
         _logger = logger;
         _store = store;
         _tasks = tasks;
-        FileTagSchema.Ensure(_connectionInstance);
     }
 
     public event EventHandler? TagsChanged;
@@ -934,10 +941,11 @@ public sealed class FileTagService : IFileTagService, IDisposable
             {
                 if (Volatile.Read(ref _disposed)) return;
                 Volatile.Write(ref _disposed, true);
-                if (connectionAcquired)
+                if (connectionAcquired && _connectionInstance != null)
                 {
                     _connectionInstance.Close();
                     _connectionInstance.Dispose();
+                    _connectionInstance = null;
                 }
             }
             finally

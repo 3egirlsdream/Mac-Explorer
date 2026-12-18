@@ -11,20 +11,20 @@ Mac Explorer 2.0+ 主程序采用 NativeAOT 编译，插件系统全面升级为
 
 ## 1. 准备环境
 
-- [下载完整 SDK](developers/sdk.html)（最新 `MacExplorer-PluginSDK-2.1.1.zip`），解压后保留整个目录。
+- [下载完整 SDK](developers/sdk.html)（最新 `MacExplorer-PluginSDK-2.2.0.zip`），解压后保留整个目录。
 - **官方示例仓库**：所有示例插件已统一维护在 [github.com/3egirlsdream/Mac-Explorer-Plugins](https://github.com/3egirlsdream/Mac-Explorer-Plugins)（不再打包进 SDK 压缩包）。
 - 安装 **Rust 工具链** 并添加 WASI 目标（也可使用 Go / TinyGo / C / C++ 等任意支持 `wasm32-wasip1` 的语言）：
   ```sh
   rustup target add wasm32-wasip1
   ```
 - **免安装 .NET**：SDK 已内置 macOS 全架构 NativeAOT 原生打包校验工具 `tools/mexplug-pack`（同时支持 Apple Silicon 与 Intel Mac），解压即用。
-- 使用 **Mac Explorer 2.0.34** 或更新版本安装与调试插件。
+- 使用 **Mac Explorer 2.0.35** 或更新版本安装与调试插件；使用 `process.spawn` 等托管后台进程能力需搭配最新宿主与 SDK v2.2.0+。
 
 SDK 目录结构：
 
 | 目录或文件 | 用途 |
 | :--- | :--- |
-| `sdk/rust/` | Rust Guest SDK Crate（`macexplorer_plugin_sdk` v3.4.0，含 `export_plugin!`、`host::*`、`ui::*`、`SurfacePatch` 与 `mock_host`） |
+| `sdk/rust/` | Rust Guest SDK Crate（`macexplorer_plugin_sdk` v3.5.0，含 `export_plugin!`、`host::*`、托管后台进程、`ui::*`、`SurfacePatch` 与 `mock_host`） |
 | `tools/mexplug-pack` | 免 .NET 依赖的 NativeAOT 原生打包校验工具（macOS Universal） |
 | `src/SDK/`、`src/PackTool/` | 宿主契约与打包工具源码（供宿主集成或跨平台自行编译） |
 | `API.md`、`README.md`、`CHANGELOG.md` | 完整协议说明与版本记录 |
@@ -41,13 +41,14 @@ git clone https://github.com/3egirlsdream/Mac-Explorer-Plugins.git
 cd Mac-Explorer-Plugins
 ./scripts/setup-sdk.sh
 cargo test --workspace
-./scripts/build-plugin.sh wasm-simple-plugin image-compare svn-workspace
+./scripts/build-plugin.sh wasm-simple-plugin image-compare svn-workspace dev-launcher
 ```
 
 产物位于 `artifacts/<slug>/<slug>-<version>.mexplug`。打开 Mac Explorer **「设置 → 插件 → 导入插件 (.mexplug)…」** 确认权限后安装：
 - `wasm-simple-plugin`：体验声明式配置表单、SHA-256 校验与文件夹 ZIP 打包；
 - `image-compare`：选中任意两张图片体验 A2UI 独立弹窗与零延迟拉帘/叠图对比；
-- `svn-workspace`：体验侧栏「插件」分组、文件状态徽标、动态右键菜单、三栏工作区与受控 `svn` 命令行。
+- `svn-workspace`：体验侧栏「插件」分组、文件状态徽标、动态右键菜单、三栏工作区与受控 `svn` 命令行；
+- `dev-launcher`：体验多语言开发项目扫描、依赖体检、多项目并行托管后台启动（`process.spawn` / `stop` / `list` / `readLogs`）与实时日志。
 
 ---
 
@@ -113,8 +114,8 @@ cargo test --workspace
 - `developer`：仅作本地导入展示参考；上传到 **MacExplorer开放平台** 后由服务端强制绑定账号身份（官方账号统一展示为带认证盾牌的 `MacExplorer社区`）。
 - `iconFile`：可选自定义插件图标文件路径（相对路径，如 `"icon.png"`），支持 **PNG / WebP / JPEG** 且文件大小严格 **低于 50 KB**（推荐 `128×128` 或 `256×256` 正方形）。发布到开放平台时会自动提取并托管到 CDN，客户端与网页市场优先展示，未设置时回退内置 `icon` 矢量图标。
 - `icon`：内置 Fluent 图标键名，支持 `convert`、`document`、`image`、`pdf`、`table`、`code`、`video`、`audio`、`compress`、`options`、`apps`、`compare`、`svn`。
-- `allowedCommands`：声明 `process:exec` 权限时必填，仅允许列出纯命令名白名单（如 `["svn"]`），禁止包含路径分隔符或通用 Shell / 提权解释器（`sh`、`bash`、`zsh`、`osascript`、`python`、`sudo` 等）。
-- `contributions`：可选宿主扩展点声明（`sidebarItems`、`fileDecorations`、`contextMenus`）；当声明了扩展点入口时允许 `"commands": []`。
+- `allowedCommands`：声明 `process:exec` 权限时必填，最多 32 项，仅允许列出纯命令名白名单（如 `["svn"]`、`["dotnet", "cargo"]`），禁止包含路径分隔符或通用 Shell / 提权解释器（`sh`、`bash`、`zsh`、`osascript`、`python`、`sudo` 等）。
+- `contributions`：可选宿主扩展点声明（`sidebarItems` 最多 8 项、`fileDecorations`、`contextMenus` 最多 12 项）；当声明了扩展点入口时允许 `"commands": []`。其中 `requiresMarkers` / `markerDirectories` / `markerFiles` **各自最多 16 项**（仅允许单级文件名或目录名，禁止 `/`、`\`、`.`、`..`），`fileDecorations.ttlSeconds` 范围 1–60 秒。
 - `match.target`：
   - `"files"`（默认）：匹配本地普通文件；支持 `extensions`、`fileNames`、`textFiles` 或 `"anyFile": true`；
   - `"directories"`：匹配本地文件夹；
@@ -141,7 +142,7 @@ cargo test --workspace
 | `tools:document` | 原生文档与表格/结构化文本转换 |
 | `tools:media` | 原生音视频转码、提音频、GIF 与抽帧 |
 | `tools:canvas` | 原生 Skia 2D 声明式画布合成与文字测量 |
-| `process:exec` | 受控调用 `allowedCommands` 白名单内的本机命令行工具（无 Shell，参数数组直调，禁止通用 Shell/提权解释器） |
+| `process:exec` | 受控调用 `allowedCommands` 白名单内的本机命令行工具，支持短命令执行（`process.exec`）与托管后台进程（`process.spawn` / `stop` / `list` / `readLogs`）；无 Shell、参数数组直调、禁止通用 Shell/提权解释器 |
 | `workspace:pick` | 调起宿主文件夹选择器并持久化授权目录访问权 |
 | `host:navigation` | 请求主程序打开已授权目录（新页签）或在终端中打开 |
 
@@ -164,9 +165,14 @@ export_plugin!(handle);
 
 fn handle(action: &str, req_bytes: &[u8]) -> Result<Vec<u8>, String> {
     match action {
-        "prepare" => { /* 返回 PluginPreparation（可选 form / panel） */ }
+        "prepare" => { /* 返回 PluginPreparation（可选 form / panel / surface） */ }
         "execute" => { /* 执行处理并返回 PluginResult */ }
-        "ui_action" => { /* 响应交互式面板按钮/搜索/滚动加载并返回最新 PluginPanelSchema */ }
+        "ui_action" => { /* 响应旧版交互式面板事件并返回最新 PluginPanelSchema */ }
+        "open_surface" => { /* 侧栏/页签直达打开 A2UI Surface，返回 PluginSurfaceSchema */ }
+        "surface_event" => { /* 响应 A2UI 事件，返回 SurfacePatch / PluginSurfaceUpdate */ }
+        "sidebar_badge" => { /* 返回侧栏角标计数 PluginSidebarBadgeResponse */ }
+        "decorate_directory" => { /* 命中标记目录时返回文件状态徽标 */ }
+        "load_menu" | "invoke_menu" => { /* 动态右键菜单加载与执行 */ }
         "check_access" => { /* 付费插件授权与试用检查，返回 PluginAccessResult */ }
         _ => Err(format!("Unsupported action: {action}")),
     }
@@ -186,7 +192,7 @@ fn handle(action: &str, req_bytes: &[u8]) -> Result<Vec<u8>, String> {
 
 ## 5. 原生工具箱（Host API 速查）
 
-所有接受路径的参数均使用虚拟路径（`/in/...`、`/work/...`、`/data/...`），大文件在宿主侧零拷贝流式执行：
+所有接受文件工具路径的参数均使用虚拟路径（`/in/...`、`/work/...`、`/data/...`），大文件在宿主侧零拷贝流式执行；`process.*` 与 `host.*` 使用已授权的本机目录路径：
 
 | 操作名 (`op`) | 核心参数 | 返回示例 |
 | :--- | :--- | :--- |
@@ -197,6 +203,13 @@ fn handle(action: &str, req_bytes: &[u8]) -> Result<Vec<u8>, String> {
 | `canvas.render` / `canvas.measureText` | `width`, `height`, `backgroundColor`, `format`, `quality`, `output`, `crop`, `layers[]` | `{ "width", "height", "bytes" }` / `{ "width", "height" }` |
 | `pdf.fromImages` / `pdf.merge` / `pdf.toImages` / `pdf.toText` / `pdf.compress` | `inputs[]` 或 `input`, `format`, `options` | `{ "outputPath", "outputSubdirectory", "outputFiles", "warnings" }` |
 | `document.convert` / `media.convert` | `input`, `format`, `options` | `{ "outputPath", "outputSubdirectory", "outputFiles", "warnings" }` |
+| `process.exec` | `executable`, `args[]`, `cwd`, `timeoutSeconds`（1–300，默认 30）, `maxOutputBytes`, `executableSettingKey` | `{ "notFound": false, "executable", "resolvedPath", "exitCode": 0, "stdout", "stderr", "truncated": false, "timedOut": false }` |
+| `process.spawn` | `executable`, `args[]`, `cwd`, `label`, `executableSettingKey`, `startupWaitMs`（0–2500）, `maxLogBytes`（默认 512 KB，上限 2 MB） | `{ "notFound": false, "jobId", "pid", "executable", "resolvedPath", "cwd", "label", "running": true, "exitCode", "output", "stderr", "startedAt", "exitedAt", "logLength" }` |
+| `process.stop` | `jobId` | `{ "jobId", "stopped": true, "running": false, "exitCode", "output" }` |
+| `process.list` | `includeExited`（默认 `true`） | `{ "jobs": [{ "jobId", "pid", "executable", "resolvedPath", "cwd", "label", "running", "exitCode", "startedAt", "exitedAt", "logLength" }] }` |
+| `process.readLogs` | `jobId`, `offset`, `maxBytes`（可选） | `{ "jobId", "running", "exitCode", "offset", "nextOffset", "text", "truncated" }` |
+| `host.pickDirectory` / `listAuthorizedDirectories` / `revokeAuthorizedDirectory` | `title`, `initialPath` / `path` | `{ "cancelled": false, "path": "..." }` / `{ "directories": [...] }`（需 `workspace:pick`） |
+| `host.openFolder` / `host.openTerminal` | `path` | `{ "ok": true }`（需 `host:navigation`） |
 | `clipboard.readText` / `clipboard.writeText` | `text` | `{ "text": "..." }` / `{ "ok": true }` |
 | `http.request` | `url`, `method`, `headers`, `body` / `bodyBase64`, `contentType`, `responseBase64`, `timeoutSeconds`（1–180，响应上限 20 MB） | `{ "status": 200, "ok": true, "headers": {...}, "body": "..." }`（或 `bodyBase64`） |
 | `http.download` | `url`, `output`（虚拟路径）, `headers`, `timeoutSeconds`（1–300） | `{ "status": 200, "bytes": 102400 }` |
@@ -240,11 +253,12 @@ fn handle(action: &str, req_bytes: &[u8]) -> Result<Vec<u8>, String> {
 
 > 返回对象包含 `outputPath`（主输出虚拟路径）、`outputFiles[]`（多文件输出时包含 `{ path, suggestedName, subdirectory }`）与 `warnings[]`。
 
-### 5.3 Rust SDK（`macexplorer_plugin_sdk` 3.3+）便捷封装
+### 5.3 Rust SDK（`macexplorer_plugin_sdk` 3.5.0）便捷封装
 
-- `host::*` 完整覆盖全部 Host API：`hash_file` / `hash_bytes` / `hash_bytes_base64`、`zip_list` / `zip_extract` / `zip_create`、`image_info` / `image_info_typed` / `image_convert`、`exif_read` / `exif_read_typed`、`canvas_render` / `canvas_measure_text`、`pdf_op` / `document_op` / `media_convert`、`clipboard_read_text` / `clipboard_write_text`、`http_request` / `http_download` / `http_upload_file`、`storage_get` / `storage_set` / `storage_delete` / `storage_list_keys` / `setting_get`、`secret_get` / `secret_set` / `secret_delete`、`fs_stat` / `fs_list`、`process_exec`、`pick_directory` / `list_authorized_directories` / `revoke_authorized_directory`、`open_folder` / `open_terminal`。
+- `host::*` 完整覆盖全部 Host API：`hash_file` / `hash_bytes` / `hash_bytes_base64`、`zip_list` / `zip_extract` / `zip_create`、`image_info` / `image_info_typed` / `image_convert`、`exif_read` / `exif_read_typed`、`canvas_render` / `canvas_measure_text`、`pdf_op` / `document_op` / `media_convert`、`clipboard_read_text` / `clipboard_write_text`、`http_request` / `http_download` / `http_upload_file`、`storage_get` / `storage_set` / `storage_delete` / `storage_list_keys` / `setting_get`、`secret_get` / `secret_set` / `secret_delete`、`fs_stat` / `fs_list`、`process_exec`、**托管后台进程四件套**（`process_spawn` / `process_stop` / `process_list` / `process_read_logs`，配套强类型结果 `ProcessSpawnResult` / `ProcessStopResult` / `ManagedProcessInfo` / `ProcessLogsResult`）、`pick_directory` / `list_authorized_directories` / `revoke_authorized_directory`、`open_folder` / `open_terminal`。
+- **工具路径自动解析与托管进程约束（SDK 2.2+）**：宿主自动扫描 `PATH`、Homebrew 及 macOS 常见开发工具目录（`~/.dotnet`、`/usr/local/share/dotnet`、`~/.cargo/bin`、`~/.local/bin`、`~/.volta/bin`、`~/.docker/bin`、`/usr/local/go/bin`、`/opt/homebrew/opt/openjdk*/bin`、`/Applications/Docker.app/Contents/Resources/bin` 等），并支持 `executableSettingKey`（自动展开 `~/` 并前置注入子进程 `PATH`）。托管后台进程按插件隔离，单插件最多并发运行 16 个、保留 32 条记录，停用/卸载/主程序退出时自动清理进程树。
 - `ui::*` 强类型 A2UI 组件构造器（`ui::row` / `column` / `grid` / `split_pane` / `overlay` / `card` / `image` / `zoom_viewport` / `compare_slider` / `diff_viewer` / `list` / `slider` / `segmented` / `toggle` / `text_input` / `banner` 等）与 `SurfacePatch` 增量更新构包器，配合 `PluginPreparation::with_surface(...)` 与 `PluginHostAction::open_plugin_settings()` 消除手写弱类型键名错误。
-- `mock_host::with_mock(|op, req| ..., || ...)`：在非 `wasm32` 目标上提供线程局部 Mock 拦截器，可直接用 `cargo test` 零依赖完成含 `process_exec` / `image_info` / `storage_get` 的全链路事件流单测。
+- `mock_host::with_mock(|op, req| ..., || ...)`：在非 `wasm32` 目标上提供线程局部 Mock 拦截器，可直接用 `cargo test` 零依赖完成含 `process.exec` / `process.spawn` / `process.readLogs` / `image.info` / `storage.get` 的全链路事件流单测。
 
 ---
 
@@ -255,6 +269,7 @@ fn handle(action: &str, req_bytes: &[u8]) -> Result<Vec<u8>, String> {
 3. **A2UI 积木式声明界面（`PluginPreparation.surface` / `open_surface` + `surface_event`）**：
    - 支持以独立弹窗（`presentation: "dialog"`）或**主窗口新页签**（`presentation: "tab"`，路由 `__plugin:<pluginId>:<surfaceId>`）呈现。
    - **响应式 DataModel 本地绑定**：界面树与数据模型分离，滑块、拉帘分割线、分段切换、缩放平移等高频交互直接在宿主 UI 线程 60/120fps 实时刷新，零 Wasm 往返延迟；交互事件返回 `PluginSurfaceUpdate`（支持 `patchData` 局部更新、`replaceRoot`、`confirmModal`、`formModal`、`childSurface` 与 `hostActions`）。含列表或大字段的界面应在 Surface Schema 中声明 `sendDataKeys`，仅回传当前交互需要的顶层键；省略时会回传全部键，单次事件回传超过 1 MiB 会被拒绝，DataModel 总量限制为 1,024 项、单值 2 MiB、总计 8 MiB。
+   - **紧凑加载态与运行稳定性（SDK 2.2+）**：异步执行 `surface_event` 时，宿主在状态栏圆点槽位或标题栏右侧原地淡入 12×12 紧凑加载环（160ms 防闪烁延迟，不挤压任何布局）；`refreshIntervalSeconds` 定时轮询全程静默执行。单次 `surface_event` 超时上限提升至 180 秒，Wasm Worker 异常退出时宿主会在下次交互自动重建会话。
    - **协议与日志上限**：宿主与 Worker 的 JSON-RPC 单行消息上限为 8 MiB，单条插件日志保留最多 2,048 字符、每个插件日志总量最多 256 KiB；超限响应会返回明确错误，超长 stderr 日志会截断。
    - **内置通用积木目录（18+）**：
      - 布局：`row`、`column`、`grid`、`split_pane`（支持 `GridSplitter` 多栏可调宽）、`overlay`（层叠）、`card`、`scroll`、`divider`、`spacer`、`empty_state`
@@ -266,7 +281,7 @@ fn handle(action: &str, req_bytes: &[u8]) -> Result<Vec<u8>, String> {
    - `contextMenus`：声明文件选区与空白处动态右键菜单（支持 `requiresMarkers` 剪枝、`load_menu` 懒加载与 `invoke_menu` 执行）。
 5. **纯动作与结果摘要（`PluginResult`）**：`outputs` 允许为空数组 `[]`；可单独返回 `clipboardText`、`notification`、`modifiedPaths` 或 `resultView`。
 
-> 完整示例已全部维护在 [Mac-Explorer-Plugins](https://github.com/3egirlsdream/Mac-Explorer-Plugins)（含 `plugins/image-compare`、`plugins/svn-workspace`、`plugins/wasm-simple-plugin` 及 16 款实战插件），实战开发反馈与改进路线详见 [sdk-v32-findings.md](sdk-v32-findings.md)。
+> 完整示例已全部维护在 [Mac-Explorer-Plugins](https://github.com/3egirlsdream/Mac-Explorer-Plugins)（含 `plugins/image-compare`、`plugins/svn-workspace`、`plugins/dev-launcher`、`plugins/wasm-simple-plugin` 及 16 款实战插件），实战开发反馈与改进路线详见 [sdk-v32-findings.md](sdk-v32-findings.md)。
 
 ---
 

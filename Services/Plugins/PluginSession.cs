@@ -1,5 +1,6 @@
 using MacExplorer.FileConversion.Plugin;
 using MacExplorer.PluginSdk;
+using MacExplorer.Services.Plugins.Capabilities;
 
 namespace MacExplorer.Services.Plugins;
 
@@ -10,7 +11,7 @@ public sealed class PluginSession : IAsyncDisposable
     private static readonly TimeSpan ReleaseCallbackTimeout = TimeSpan.FromSeconds(1);
     private readonly ConversionPlugin? _builtInFallback;
     private readonly WasmPluginSession? _wasm;
-    private readonly Func<Task> _onDisposed;
+    private Func<Task> _onDisposed;
     private readonly CancellationTokenSource _cancel = new();
     private readonly object _lifetimeGate = new();
     private readonly TaskCompletionSource _callsDrained = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -22,6 +23,7 @@ public sealed class PluginSession : IAsyncDisposable
     public string WorkDirectory { get; }
     public string DataDirectory { get; }
     public bool IsWasm => _wasm != null;
+    internal bool IsWasmInitialized => _wasm?.IsInitialized == true;
     public bool IsDisposed => _disposed;
     internal bool HasActiveCalls
     {
@@ -43,7 +45,8 @@ public sealed class PluginSession : IAsyncDisposable
         string? workerExecutable = null,
         Func<CancellationToken, Task<string>>? clipboardRead = null,
         Func<string, CancellationToken, Task>? clipboardWrite = null,
-        PluginHostUiBridge? uiBridge = null)
+        PluginHostUiBridge? uiBridge = null,
+        PluginManagedProcessRegistry? managedProcesses = null)
     {
         Manifest = descriptor.Manifest;
         WorkDirectory = workDirectory;
@@ -60,12 +63,29 @@ public sealed class PluginSession : IAsyncDisposable
                 workerExecutable,
                 clipboardRead: clipboardRead,
                 clipboardWrite: clipboardWrite,
-                uiBridge: uiBridge);
+                uiBridge: uiBridge,
+                managedProcesses: managedProcesses);
         }
         else
         {
             _builtInFallback = new ConversionPlugin(start => DirectoryAccess.Current.ConfigureHelper(start));
         }
+    }
+
+    internal void RebindOnDisposed(Func<Task> onDisposed)
+    {
+        lock (_lifetimeGate)
+            _onDisposed = onDisposed;
+    }
+
+    internal Task WarmUpAsync(CancellationToken token)
+    {
+        if (_wasm == null) return Task.CompletedTask;
+        return RunWasmAsync(TimeSpan.FromSeconds(15), token, async ct =>
+        {
+            await _wasm.WarmUpAsync(ct).ConfigureAwait(false);
+            return true;
+        });
     }
 
     public string? ResolveUiImagePath(string? virtualPath) => _wasm?.ResolveUiImagePath(virtualPath);
@@ -254,7 +274,9 @@ public sealed class PluginSession : IAsyncDisposable
         finally
         {
             _cancel.Dispose();
-            try { await _onDisposed().WaitAsync(ReleaseCallbackTimeout).ConfigureAwait(false); }
+            Func<Task> onDisposed;
+            lock (_lifetimeGate) onDisposed = _onDisposed;
+            try { await onDisposed().WaitAsync(ReleaseCallbackTimeout).ConfigureAwait(false); }
             catch (TimeoutException)
             {
                 System.Diagnostics.Debug.WriteLine("Plugin session release callback exceeded its timeout.");

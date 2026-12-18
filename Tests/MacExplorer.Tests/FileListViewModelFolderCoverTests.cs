@@ -36,8 +36,9 @@ public sealed class FileListViewModelFolderCoverViewModelTests : FileListViewMod
         try
         {
             var databasePath = Path.Combine(root, "index.db");
-            using var index = new SqliteFileIndex(databasePath);
-            using (var settings = new SettingsService(new DatabaseConnectionFactory(databasePath)))
+            var factory = new DatabaseConnectionFactory(databasePath);
+            SqliteSchema.EnsureInitialized(factory);
+            using (var settings = new SettingsService(factory))
             {
                 var files = new FakeFileService(root);
                 using var first = CreateViewModel(files, settingsService: settings,

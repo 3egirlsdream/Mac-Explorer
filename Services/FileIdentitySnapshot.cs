@@ -11,8 +11,15 @@ internal sealed record FileIdentitySnapshot(string Identity, string Signature)
         if (!File.Exists(path) && !Directory.Exists(path) && new FileInfo(path).LinkTarget == null) return null;
         var info = (File.GetAttributes(path) & FileAttributes.Directory) != 0
             ? (FileSystemInfo)new DirectoryInfo(path) : new FileInfo(path);
-        var identity = OperatingSystem.IsMacOS() ? Platforms.MacOS.MacSandboxNative.FileIdentity(path)
-            : info.CreationTimeUtc.Ticks.ToString();
+        string? identity;
+        if (OperatingSystem.IsMacOS())
+            identity = Platforms.MacOS.MacSandboxNative.FileIdentity(path);
+#if WINDOWS
+        else if (OperatingSystem.IsWindows())
+            identity = Platforms.Windows.Native.WindowsFileSystemNative.GetFileIdentity(path) ?? info.CreationTimeUtc.Ticks.ToString();
+#endif
+        else
+            identity = info.CreationTimeUtc.Ticks.ToString();
         if (identity == null) return null;
         if (!content) return new(identity, "");
         using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);

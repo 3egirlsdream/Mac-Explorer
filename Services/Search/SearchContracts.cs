@@ -56,7 +56,7 @@ public sealed record SearchEntry(string Path, string Name, string ParentPath, st
         IsDirectory = IsDirectory, IsHidden = IsHidden, IsSymbolicLink = IsSymbolicLink,
         Created = new DateTime(CreatedTicks, DateTimeKind.Utc).ToLocalTime(),
         LastModified = new DateTime(ModifiedTicks, DateTimeKind.Utc).ToLocalTime(),
-        IconKey = IsDirectory ? MacExplorer.Indexing.SqliteFileIndex.ResolveBundleIconKey(Extension)
-            : MacExplorer.Indexing.SqliteFileIndex.ResolveIconKey(Extension)
+        IconKey = IsDirectory ? MacExplorer.Services.Impl.FileIconResolver.ResolveBundleIconKey(Extension)
+            : MacExplorer.Services.Impl.FileIconResolver.ResolveIconKey(Extension)
     };
 }

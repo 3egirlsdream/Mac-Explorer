@@ -7,7 +7,6 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.VisualTree;
-using LiquidGlassAvaloniaUI;
 using MacExplorer.Models;
 
 namespace MacExplorer.Controls;
@@ -79,8 +78,7 @@ public sealed class HomeFolderCard : UserControl, IDisposable
         _grid = new UniformGrid();
         Grid.SetRow(_grid, 1); content.Children.Add(_grid);
         _surface = new Border { Classes = { "home-folder" }, Child = content };
-        var glass = new LiquidGlassSurface { Classes = { "home-glass" }, IsHitTestVisible = false };
-        LiquidGlassBackdrop.SetIsExcludedFromCapture(root, true);
+        var glass = new BackdropGlassSurface { Classes = { "home-glass" }, IsHitTestVisible = false };
         root.Children.Add(glass);
         root.Children.Add(_surface);
         Tapped += (_, e) =>

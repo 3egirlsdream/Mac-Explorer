@@ -27,7 +27,7 @@ public sealed class DirectoryPreferencesPathTests
     {
         var original = new DirectoryPreferences(
             SortField.Name, true, SortPriority.Folders,
-            FileListFilterState.Empty, [260, 140, 96, 180],
+            [260, 140, 96, 180],
             false, false, false,
             ViewMode: ViewMode.Grid,
             GridLayoutStyle: GridLayoutStyle.Waterfall,
@@ -41,7 +41,7 @@ public sealed class DirectoryPreferencesPathTests
 
         var legacy = new DirectoryPreferences(
             SortField.Name, true, SortPriority.Folders,
-            FileListFilterState.Empty, [260, 140, 96, 180],
+            [260, 140, 96, 180],
             false, false, false,
             ViewMode: ViewMode.Grid);
         var legacyJson = JsonSerializer.Serialize(legacy, AppJsonContext.Default.DirectoryPreferences);
@@ -51,6 +51,15 @@ public sealed class DirectoryPreferencesPathTests
         Assert.NotNull(restoredLegacy);
         Assert.Null(restoredLegacy!.GridLayoutStyle);
         Assert.Null(restoredLegacy.GridDensity);
+
+        const string legacyWithFiltersJson = """{"Sort":2,"Ascending":false,"Priority":1,"Filters":{"FileName":"invoice","Columns":{"Name":["A\u2013D"]}},"Columns":[300,160,100,230],"PreviewPane":true,"MetadataPanel":false,"InfoPanel":true}""";
+        var restoredFromFilters = JsonSerializer.Deserialize(legacyWithFiltersJson, AppJsonContext.Default.DirectoryPreferences);
+        Assert.NotNull(restoredFromFilters);
+        Assert.Equal(SortField.Size, restoredFromFilters!.Sort);
+        Assert.False(restoredFromFilters.Ascending);
+        Assert.True(restoredFromFilters.PreviewPane);
+        Assert.True(restoredFromFilters.InfoPanel);
+        Assert.Equal([300d, 160d, 100d, 230d], restoredFromFilters.Columns);
     }
 
     [Fact]

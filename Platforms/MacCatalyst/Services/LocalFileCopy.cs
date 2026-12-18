@@ -72,7 +72,7 @@ internal static class LocalFileCopy
         {
             var realSource = ResolveDirectory(sourcePath);
             var realDestination = ResolveDirectory(destinationDirectory);
-            if (realDestination == realSource || realDestination.StartsWith(realSource.TrimEnd('/') + "/", StringComparison.Ordinal))
+            if (Platforms.Abstractions.PlatformPath.IsSameOrChild(realDestination, realSource))
                 throw new IOException("不能将文件夹复制到它自身或其子文件夹中。");
         }
 
@@ -333,6 +333,37 @@ internal static class LocalFileCopy
         Action<long> onBytesCopied, CancellationToken ct)
     {
         var workingPath = state.WorkingPath;
+#if WINDOWS
+        if (OperatingSystem.IsWindows() && !state.Created && state.Offset == 0 && entry.Length >= LargeFileThreshold)
+        {
+            if (Platforms.Windows.Native.WindowsFileSystemNative.TryCopyFile2(
+                entry.Path, workingPath, entry.Length, bytes =>
+                {
+                    state.Offset = bytes;
+                    onBytesCopied(bytes);
+                }, ct))
+            {
+                state.Created = true;
+                state.Offset = entry.Length;
+                state.Identity = FileIdentitySnapshot.Capture(workingPath, false)?.Identity;
+                if (ReadEntry(entry.Path) != entry)
+                {
+                    DeleteIfOwned(workingPath, state.Identity);
+                    throw new IOException(LocalizationText.Get("源项目已变化，请重新创建任务。"));
+                }
+                FileTaskContext.Checkpoint();
+                if (state.DirectDestination)
+                {
+                    state.Committed = true;
+                    return;
+                }
+                PublishStagedFile(state.Temporary, destination, destCaps.DeviceId, ct);
+                state.Committed = true;
+                DeleteIfOwned(state.Temporary, state.Identity);
+                return;
+            }
+        }
+#endif
         using var input = OperatingSystem.IsMacOS()
             ? new FileStream(MacSandboxNative.OpenCopyInput(entry.Path), FileAccess.Read, bufferSize: 0)
             : new FileStream(entry.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, bufferSize: 0);

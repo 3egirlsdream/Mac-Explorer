@@ -3,26 +3,34 @@
              xmlns:loc="using:MacExplorer.Controls"
              xmlns:controls="using:MacExplorer.Controls"
              xmlns:icons="using:MacExplorer.Assets"
-             xmlns:glass="clr-namespace:LiquidGlassAvaloniaUI;assembly=LiquidGlassAvaloniaUI"
              x:Class="MacExplorer.Views.TaskOverlayPanelView"
              HorizontalAlignment="Stretch"
              VerticalAlignment="Stretch">
+    <UserControl.Styles>
+        <Style Selector="Border.task-overlay-surface">
+            <Setter Property="Background" Value="{DynamicResource GlassMenuBg}"/>
+        </Style>
+        <Style Selector=":is(controls|AppWindow).background-themed Border.task-overlay-surface">
+            <Setter Property="controls:BackdropGlassSurface.IsCardEnabled" Value="True"/>
+            <Setter Property="Background" Value="Transparent"/>
+        </Style>
+    </UserControl.Styles>
     <Grid>
         <Border x:Name="TaskOverlayPanel"
                 IsVisible="False"
-                glass:LiquidGlassBackdrop.IsExcludedFromCapture="True"
                 HorizontalAlignment="Right" VerticalAlignment="Bottom"
                 Width="360" MaxHeight="340"
                 Margin="0,0,6,34">
             <Grid Margin="10">
-                <Border Background="{DynamicResource GlassMenuBg}"
+                <Border Classes="task-overlay-surface"
                         CornerRadius="{DynamicResource RadiusLg}"
-                        BoxShadow="{DynamicResource TaskPanelShadow}"/>
-                <Border Background="{DynamicResource GlassMenuBg}"
-                        BorderBrush="Transparent"
-                        BorderThickness="0"
-                        CornerRadius="{DynamicResource RadiusLg}"
-                        ClipToBounds="True">
+                        BoxShadow="{DynamicResource TaskPanelShadow}"
+                        ClipToBounds="False">
+                    <Border Background="Transparent"
+                            BorderBrush="Transparent"
+                            BorderThickness="0"
+                            CornerRadius="{DynamicResource RadiusLg}"
+                            ClipToBounds="True">
                     <Grid RowDefinitions="Auto,*">
                         <Border Grid.Row="0" BorderBrush="{DynamicResource WorkspaceDividerBrush}" BorderThickness="0,0,0,1"
                                 Padding="12,7,8,7">
@@ -58,11 +66,11 @@
                             <StackPanel x:Name="TaskItemsPanel"/>
                         </ScrollViewer>
                     </Grid>
+                    </Border>
                 </Border>
             </Grid>
         </Border>
         <Border x:Name="TaskPanelMotionHost"
-                IsHitTestVisible="False"
-                glass:LiquidGlassBackdrop.IsExcludedFromCapture="True"/>
+                IsHitTestVisible="False"/>
     </Grid>
 </UserControl>

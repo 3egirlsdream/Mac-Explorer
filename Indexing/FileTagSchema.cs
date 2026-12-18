@@ -7,6 +7,9 @@ internal static class FileTagSchema
 {
     internal static void Ensure(SqliteConnection connection, SqliteTransaction? transaction = null)
     {
+        if (transaction == null && IsUpToDate(connection))
+            return;
+
         using var ownedTransaction = transaction == null ? connection.BeginTransaction() : null;
         transaction ??= ownedTransaction;
         Execute(connection, transaction, """
@@ -88,6 +91,42 @@ internal static class FileTagSchema
                 """);
         }
         ownedTransaction?.Commit();
+    }
+
+    private static bool IsUpToDate(SqliteConnection connection)
+    {
+        try
+        {
+            using var check = connection.CreateCommand();
+            check.CommandText = """
+                SELECT
+                    (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('file_tags', 'tag_definitions', 'pending_tag_changes')),
+                    (SELECT COUNT(*) FROM pragma_table_info('tag_definitions') WHERE name IN ('parent_name', 'display_name_override')),
+                    (SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_tag_definitions_parent'),
+                    (SELECT COUNT(*) FROM tag_definitions WHERE name IN ('红色', '橙色', '黄色', '绿色', '蓝色', '紫色', '灰色'))
+                """;
+            using var reader = check.ExecuteReader();
+            if (!reader.Read()
+                || reader.GetInt32(0) != 3
+                || reader.GetInt32(1) != 2
+                || reader.GetInt32(2) != 1
+                || reader.GetInt32(3) != FileTagCatalog.FinderColors.Count)
+                return false;
+
+            using var tags = connection.CreateCommand();
+            tags.CommandText = """
+                SELECT DISTINCT f.tag
+                FROM file_tags f
+                LEFT JOIN tag_definitions d ON d.name = f.tag COLLATE BINARY
+                WHERE d.name IS NULL
+                LIMIT 1
+                """;
+            return tags.ExecuteScalar() == null;
+        }
+        catch (SqliteException)
+        {
+            return false;
+        }
     }
 
     internal static void MigrateCollections(SqliteConnection connection, SqliteTransaction transaction)

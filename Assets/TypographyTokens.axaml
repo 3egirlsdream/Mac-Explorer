@@ -6,14 +6,14 @@
         The standard typography preset. Runtime presets are derived from these
         values, so this dictionary remains the only source of raw text metrics.
     -->
-    <!-- macOS system font (SF Pro, cached via MacFontLifetime) for Latin/digits, PingFang SC for CJK. -->
-    <FontFamily x:Key="FontFamilyUi">System Font, PingFang SC, Apple Color Emoji, Segoe UI, Helvetica Neue, Arial</FontFamily>
+    <!-- System UI font stack: SF Pro + PingFang SC on macOS; Segoe UI + Microsoft YaHei UI on Windows. -->
+    <FontFamily x:Key="FontFamilyUi">System Font, PingFang SC, Apple Color Emoji, Segoe UI, Microsoft YaHei UI, Segoe UI Emoji, Helvetica Neue, Arial</FontFamily>
     <!-- Buttons share the same native system font stack so SemiBold uses real weights without synthetic emboldening. -->
-    <FontFamily x:Key="FontFamilyButton">System Font, PingFang SC, Segoe UI, Helvetica Neue, Arial</FontFamily>
-    <FontFamily x:Key="FontFamilySidebar">System Font, PingFang SC</FontFamily>
-    <FontFamily x:Key="FontFamilyMono">Menlo, Monaco, monospace</FontFamily>
-    <!-- Keep macOS key symbols in one typeface instead of UI/button fallback fonts. -->
-    <FontFamily x:Key="FontFamilyShortcut">Menlo, Monaco, DejaVu Sans Mono, Segoe UI Symbol, monospace</FontFamily>
+    <FontFamily x:Key="FontFamilyButton">System Font, PingFang SC, Segoe UI, Microsoft YaHei UI, Helvetica Neue, Arial</FontFamily>
+    <FontFamily x:Key="FontFamilySidebar">System Font, PingFang SC, Segoe UI, Microsoft YaHei UI</FontFamily>
+    <FontFamily x:Key="FontFamilyMono">Menlo, Monaco, Cascadia Mono, Consolas, monospace</FontFamily>
+    <!-- Keep key symbols in a clean monospace/symbol stack on both macOS and Windows. -->
+    <FontFamily x:Key="FontFamilyShortcut">Menlo, Monaco, Segoe UI, Microsoft YaHei UI, DejaVu Sans Mono, Segoe UI Symbol, monospace</FontFamily>
     <media:FontWeight x:Key="FontWeightRegular">Normal</media:FontWeight>
     <media:FontWeight x:Key="FontWeightMedium">Medium</media:FontWeight>
     <media:FontWeight x:Key="FontWeightSemibold">SemiBold</media:FontWeight>

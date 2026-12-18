@@ -16,7 +16,7 @@ namespace MacExplorer.Tests;
 public sealed class MacAvaloniaLifetimeTests
 {
     [AvaloniaFact(Explicit = true)]
-    public void NativeAutomationWrapperDropsClosedWindowAndDisposesItsNode()
+    public void ClosedNativeWindowDetachesAccessibilityWrappers()
     {
         Assert.SkipUnless(OperatingSystem.IsMacOS(), "Requires Avalonia's macOS implementation.");
         var window = new Window();
@@ -24,39 +24,14 @@ public sealed class MacAvaloniaLifetimeTests
         var wrapperType = typeof(AvaloniaNativePlatformOptions).Assembly.GetType("Avalonia.Native.AvnAutomationPeer")!;
         var wrap = wrapperType.GetMethod("Wrap")!;
         var wrapper = wrap.Invoke(null, [peer])!;
-        var nodeProperty = wrapperType.GetProperty("Node")!;
-        var node = (AutomationNodeProxy)DispatchProxy.Create(nodeProperty.PropertyType, typeof(AutomationNodeProxy));
-        wrapperType.GetMethod("SetNode")!.Invoke(wrapper, [node]);
-
-        EventHandler keep = (_, _) => { };
-        peer.ChildrenChanged += keep;
-
-        MacAutomationLifetime.Release(window);
-
-        Assert.Equal(1, node.DisposeCalls);
-        Assert.Null(nodeProperty.GetValue(wrapper));
-        Assert.NotSame(peer, wrapperType.GetField("_inner", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(wrapper));
-        var childrenChanged = typeof(AutomationPeer).GetField("ChildrenChanged", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        Assert.Equal(keep, childrenChanged.GetValue(peer));
-
-        var replacement = wrap.Invoke(null, [peer]);
-        try { Assert.NotSame(wrapper, replacement); }
-        finally
+        try
         {
-            MacAutomationLifetime.Release(window);
-            window.Close();
-        }
-    }
+            MacWindowLifetime.ReleaseAccessibility(window);
 
-    public class AutomationNodeProxy : DispatchProxy
-    {
-        public int DisposeCalls { get; private set; }
-
-        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
-        {
-            if (targetMethod?.Name == nameof(IDisposable.Dispose)) DisposeCalls++;
-            return null;
+            Assert.NotSame(peer, wrapperType.GetField("_inner", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(wrapper));
+            Assert.NotSame(wrapper, wrap.Invoke(null, [peer]));
         }
+        finally { window.Close(); }
     }
 
     [AvaloniaFact(Explicit = true)]
@@ -83,7 +58,7 @@ public sealed class MacAvaloniaLifetimeTests
             positionChanged.SetValue(platform, (Action<PixelPoint>)(_ => { }));
             closing.SetValue(platform, (Func<WindowCloseReason, bool>)(_ => true));
 
-            MacAutomationLifetime.ReleaseClosedCallbacks(platform);
+            MacWindowLifetime.ReleaseClosedCallbacks(platform);
 
             Assert.Null(inputRoot.GetValue(platform));
             Assert.Null(closed.GetValue(platform));

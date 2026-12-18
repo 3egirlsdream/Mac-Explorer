@@ -1,4 +1,5 @@
 using MacExplorer.Models;
+using MacExplorer.Platforms.Abstractions;
 using MacExplorer.Services;
 using MacExplorer.ViewModels;
 
@@ -120,7 +121,7 @@ public class MacDragDropBridge : IDragDropService, IDragDropBridge
         var isRemoteTarget = VirtualPath.IsRemotePath(targetDirectory);
         if (!isRemoteTarget && !Directory.Exists(targetDirectory)) return false;
 
-        var paths = sourcePaths.Distinct(StringComparer.Ordinal).ToArray();
+        var paths = sourcePaths.Distinct(PlatformPath.Comparer).ToArray();
         // Remote drag-and-drop copies the selection regardless of the local move modifier.
         var shouldCopy = forceCopy || isRemoteTarget || paths.Any(VirtualPath.IsRemotePath)
             || (!forceMove && !IsSameVolume(paths[0], targetDirectory));

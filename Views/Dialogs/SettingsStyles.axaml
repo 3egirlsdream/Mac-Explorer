@@ -194,6 +194,10 @@
         <Setter Property="BoxShadow" Value="{DynamicResource SettingsSurfaceShadow}"/>
         <Setter Property="ClipToBounds" Value="False"/>
     </Style>
+    <Style Selector=":is(loc|AppWindow).background-themed TabControl.settings-shell.in-tab /template/ Border#PART_NavRail, :is(loc|AppWindow).background-themed TabControl.settings-shell.in-tab Border.settings-group, :is(loc|AppWindow).background-themed Border#DiskListPane">
+        <Setter Property="loc:BackdropGlassSurface.IsCardEnabled" Value="True"/>
+        <Setter Property="Background" Value="Transparent"/>
+    </Style>
 
     <Style Selector="Border.settings-row">
         <Setter Property="Padding" Value="16,12"/>

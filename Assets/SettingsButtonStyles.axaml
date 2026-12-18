@@ -1,0 +1,127 @@
+<Styles xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:controls="using:MacExplorer.Controls" xmlns:loc="using:MacExplorer.Controls" xmlns:views="using:MacExplorer.Views" xmlns:icons="using:MacExplorer.Assets" x:Class="MacExplorer.Assets.SettingsButtonStyles">
+    <Style Selector="controls|ShortcutSettingsView Button.shortcut-binding, controls|ShortcutSettingsView Button.shortcut-modifier">
+        <Setter Property="FontFamily" Value="{DynamicResource FontFamilyShortcut}"/>
+        <Setter Property="FontSize" Value="{DynamicResource FontSizeBody}"/>
+        <Setter Property="FontWeight" Value="{DynamicResource FontWeightRegular}"/>
+        <Setter Property="ContentTemplate">
+            <DataTemplate>
+                <controls:ShortcutText Text="{Binding}" Classes="shortcut-symbol"/>
+            </DataTemplate>
+        </Setter>
+    </Style>
+    <Style Selector="controls|ShortcutSettingsView Button.shortcut-binding">
+        <Setter Property="MinWidth" Value="96"/>
+        <Setter Property="Height" Value="30"/>
+        <Setter Property="HorizontalContentAlignment" Value="Center"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="controls|ShortcutSettingsView Button.shortcut-binding.recording">
+        <Setter Property="Background" Value="{DynamicResource InteractionSelectedBrush}"/>
+    </Style>
+    <Style Selector="controls|ShortcutSettingsView Button.shortcut-binding.shortcut-main-key">
+        <Setter Property="MinWidth" Value="52"/>
+    </Style>
+    <Style Selector="controls|ShortcutSettingsView Button.shortcut-modifier, controls|ShortcutSettingsView Border.shortcut-fixed-key">
+        <Setter Property="MinWidth" Value="30"/>
+        <Setter Property="Height" Value="30"/>
+    </Style>
+    <Style Selector="controls|ShortcutSettingsView Button.shortcut-modifier">
+        <Setter Property="Padding" Value="8,0"/>
+        <Setter Property="HorizontalContentAlignment" Value="Center"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="Opacity" Value="0.45"/>
+    </Style>
+    <Style Selector="controls|ShortcutSettingsView Button.shortcut-modifier.active">
+        <Setter Property="Opacity" Value="1"/>
+        <Setter Property="Background" Value="{DynamicResource InteractionSelectedBrush}"/>
+    </Style>
+    <Style Selector="controls|BackgroundThemeSettingsView Button.theme-swatch">
+        <Setter Property="Padding" Value="2"/>
+        <Setter Property="MinHeight" Value="0"/>
+        <Setter Property="Height" Value="66"/>
+        <Setter Property="Margin" Value="3"/>
+        <Setter Property="CornerRadius" Value="{DynamicResource RadiusSm}"/>
+        <Setter Property="BorderThickness" Value="2"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
+        <Setter Property="HorizontalAlignment" Value="Stretch"/>
+        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        <Setter Property="VerticalContentAlignment" Value="Stretch"/>
+    </Style>
+    <Style Selector="controls|BackgroundThemeSettingsView Button.theme-swatch.active">
+        <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+    </Style>
+    <Style Selector="views|SettingsView Button.interaction-token-row">
+        <Setter Property="Theme" Value="{DynamicResource ShadowButtonTheme}"/>
+        <Setter Property="Height" Value="NaN"/>
+        <Setter Property="MinHeight" Value="48"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
+        <Setter Property="Background" Value="{DynamicResource SurfaceElevatedBrush}"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="Padding" Value="10,0"/>
+        <Setter Property="HorizontalAlignment" Value="Stretch"/>
+        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+    </Style>
+    <Style Selector="Button.openwith-delete">
+        <Setter Property="Width" Value="28"/>
+        <Setter Property="Height" Value="28"/>
+        <Setter Property="Padding" Value="7"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="CornerRadius" Value="{DynamicResource InteractionCornerRadius}"/>
+    </Style>
+    <Style Selector="Button.openwith-delete:pointerover">
+        <Setter Property="Background" Value="{DynamicResource InteractionHoverBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource DangerBrush}"/>
+    </Style>
+    <Style Selector="views|SettingsView Button.interaction-token-row:pointerover">
+        <Setter Property="Background" Value="{DynamicResource InteractionHoverBrush}"/>
+    </Style>
+    <Style Selector="views|SettingsView Button.interaction-token-row.selected">
+        <Setter Property="Background" Value="{DynamicResource InteractionSelectedBrush}"/>
+    </Style>
+    <Style Selector="views|SettingsView Button.settings-location-action">
+        <Setter Property="Width" Value="32"/>
+        <Setter Property="Height" Value="32"/>
+        <Setter Property="Padding" Value="7"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="CornerRadius" Value="8"/>
+        <Setter Property="HorizontalContentAlignment" Value="Center"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="views|SettingsView Button.settings-location-action:pointerover">
+        <Setter Property="Background" Value="{DynamicResource InteractionHoverBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+    </Style>
+    <Style Selector="views|SettingsView Button.settings-location-action PathIcon">
+        <Setter Property="Width" Value="16"/>
+        <Setter Property="Height" Value="16"/>
+    </Style>
+    <Style Selector="views|SettingsView Button.settings-expand-header">
+        <Setter Property="Theme" Value="{DynamicResource SurfaceButtonTheme}"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="Height" Value="NaN"/>
+        <Setter Property="MinHeight" Value="56"/>
+        <Setter Property="Padding" Value="16,12"/>
+        <Setter Property="HorizontalAlignment" Value="Stretch"/>
+        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="CornerRadius" Value="{DynamicResource RadiusLg}"/>
+        <Setter Property="FocusAdorner" Value="{DynamicResource KeyboardFocusAdorner}"/>
+    </Style>
+    <Style Selector="views|SettingsView Button.settings-expand-header.expanded">
+        <Setter Property="CornerRadius" Value="10,10,0,0"/>
+    </Style>
+    <Style Selector="views|SettingsView Button.settings-expand-header:pointerover">
+        <Setter Property="Background" Value="{DynamicResource InteractionHoverBrush}"/>
+    </Style>
+    <Style Selector="views|SettingsView Button.settings-expand-header:pressed">
+        <Setter Property="RenderTransform" Value="none"/>
+        <Setter Property="Background" Value="{DynamicResource InteractionHoverBrush}"/>
+    </Style>
+    <Style Selector=":is(loc|AppWindow).background-themed Button.settings-expand-header:pointerover, :is(loc|AppWindow).background-themed Button.settings-expand-header:pressed">
+        <Setter Property="Background" Value="{DynamicResource SettingsCardHoverBrush}"/>
+    </Style>
+</Styles>

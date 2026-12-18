@@ -136,13 +136,38 @@ public class OpenWithAppService : IOpenWithAppService, IDisposable, IIdleMemoryC
     {
         try
         {
-            var list = ReadAll(EnsureConnectionLocked());
+            var connection = EnsureConnectionLocked();
+            if (OperatingSystem.IsWindows())
+                MigrateWindowsBuiltInEntries(connection);
+            var list = ReadAll(connection);
             lock (_lock) { _cache = list; }
             Volatile.Write(ref _loaded, true);
         }
         catch (Exception ex)
         {
             _logger?.LogError(ex, "Failed to load open_with_apps in {Method}", nameof(LoadAll));
+        }
+    }
+
+    private static void MigrateWindowsBuiltInEntries(SqliteConnection connection)
+    {
+        try
+        {
+            using var deleteFinder = connection.CreateCommand();
+            deleteFinder.CommandText = "DELETE FROM open_with_apps WHERE bundle_id = @bundleId";
+            deleteFinder.Parameters.AddWithValue("@bundleId", BuiltInOpenWithActions.RevealInFinderBundleId);
+            deleteFinder.ExecuteNonQuery();
+
+            using var updateTerminal = connection.CreateCommand();
+            updateTerminal.CommandText = "UPDATE open_with_apps SET label = @newLabel WHERE bundle_id = @bundleId AND label = @oldLabel";
+            updateTerminal.Parameters.AddWithValue("@newLabel", BuiltInOpenWithActions.WindowsTerminalLabel);
+            updateTerminal.Parameters.AddWithValue("@bundleId", BuiltInOpenWithActions.OpenInTerminalBundleId);
+            updateTerminal.Parameters.AddWithValue("@oldLabel", BuiltInOpenWithActions.OpenInTerminalLabel);
+            updateTerminal.ExecuteNonQuery();
+        }
+        catch
+        {
+            // ReadAll also guards built-in filtering and display labels in memory.
         }
     }
 
@@ -178,14 +203,23 @@ public class OpenWithAppService : IOpenWithAppService, IDisposable, IIdleMemoryC
         using var reader = cmd.ExecuteReader();
         while (reader.Read())
         {
+            var bundleId = reader.GetString(1);
+            if (OperatingSystem.IsWindows() && BuiltInOpenWithActions.IsRevealInFinder(bundleId))
+                continue;
+
+            var iconBase64 = reader.IsDBNull(5) ? null : reader.GetString(5);
+#if WINDOWS
+            if (OperatingSystem.IsWindows() && BuiltInOpenWithActions.IsOpenInTerminal(bundleId) && string.IsNullOrEmpty(iconBase64))
+                iconBase64 = Platforms.Windows.Native.WindowsShellNative.TryExtractWindowsTerminalIconBase64(64);
+#endif
             list.Add(new OpenWithApp
             {
                 Id = reader.GetInt32(0),
-                BundleId = reader.GetString(1),
+                BundleId = bundleId,
                 Label = reader.GetString(2),
                 IsTopLevel = reader.GetInt32(3) != 0,
                 SortOrder = reader.GetInt32(4),
-                IconBase64 = reader.IsDBNull(5) ? null : reader.GetString(5),
+                IconBase64 = iconBase64,
             });
         }
         return list;
@@ -264,9 +298,30 @@ public class OpenWithAppService : IOpenWithAppService, IDisposable, IIdleMemoryC
     public Task<string?> GetAppIconBase64Async(string bundleId)
     {
         if (BuiltInOpenWithActions.IsRevealInFinder(bundleId))
-            return GetAppIconBase64ByPathAsync(BuiltInOpenWithActions.FinderAppPath);
+            return OperatingSystem.IsWindows()
+                ? Task.FromResult<string?>(null)
+                : GetAppIconBase64ByPathAsync(BuiltInOpenWithActions.FinderAppPath);
         if (BuiltInOpenWithActions.IsOpenInTerminal(bundleId))
+        {
+#if WINDOWS
+            if (OperatingSystem.IsWindows())
+            {
+                if (TryGetCachedIcon(bundleId, out var cachedWinTerm))
+                    return Task.FromResult(cachedWinTerm);
+                return _iconLoads.GetOrAdd(bundleId, id => Task.Run<string?>(() =>
+                {
+                    try
+                    {
+                        var icon = ReadBuiltInIconBase64(id);
+                        if (!string.IsNullOrEmpty(icon)) CacheIcon(id, icon);
+                        return icon;
+                    }
+                    finally { _iconLoads.TryRemove(id, out _); }
+                }));
+            }
+#endif
             return GetAppIconBase64Async(BuiltInOpenWithActions.TerminalBundleId);
+        }
 
         if (TryGetCachedIcon(bundleId, out var cachedIcon))
             return Task.FromResult(cachedIcon);
@@ -467,10 +522,14 @@ public class OpenWithAppService : IOpenWithAppService, IDisposable, IIdleMemoryC
                 || (_installedApps.IsCompleted && DateTimeOffset.UtcNow >= _installedAppsExpires))
             {
                 _installedAppsExpires = DateTimeOffset.UtcNow.AddMinutes(1);
+#if WINDOWS
+                _installedApps = Task.Run(DiscoverWindowsInstalledApps);
+#else
                 _installedApps = Task.Run(() => DiscoverInstalledApps([
                     "/Applications", "/System/Applications",
                     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Applications")
                 ]));
+#endif
             }
             pending = _installedApps;
         }
@@ -535,6 +594,11 @@ public class OpenWithAppService : IOpenWithAppService, IDisposable, IIdleMemoryC
 
     private static ApplicationAvailability GetApplicationAvailability(string bundleId)
     {
+#if WINDOWS
+        return Platforms.Windows.Services.WindowsContextMenuService.ResolveExecutablePath(bundleId) != null
+            ? ApplicationAvailability.Installed
+            : ApplicationAvailability.NotInstalled;
+#else
         if (DistributionChannel.IsAppStore)
             return Platforms.MacOS.MacSandboxNative.ApplicationPath(bundleId) == null
                 ? ApplicationAvailability.NotInstalled : ApplicationAvailability.Installed;
@@ -579,6 +643,7 @@ public class OpenWithAppService : IOpenWithAppService, IDisposable, IIdleMemoryC
         {
             return ApplicationAvailability.Unknown;
         }
+#endif
     }
 
     private static string EscapeJavaScript(string value) =>
@@ -592,15 +657,33 @@ public class OpenWithAppService : IOpenWithAppService, IDisposable, IIdleMemoryC
     }
 
     private static string? ExtractIconBase64(string appPath)
-        => Platforms.MacOS.MacSandboxNative.ApplicationIcon(appPath, 64);
+    {
+#if WINDOWS
+        return Platforms.Windows.Native.WindowsShellNative.TryExtractIconBase64(appPath, 64);
+#else
+        return Platforms.MacOS.MacSandboxNative.ApplicationIcon(appPath, 64);
+#endif
+    }
 
     private string? ReadBuiltInIconBase64(string bundleId)
-        => BuiltInOpenWithActions.IsRevealInFinder(bundleId)
+    {
+#if WINDOWS
+        if (BuiltInOpenWithActions.IsRevealInFinder(bundleId))
+            return null;
+        return Platforms.Windows.Native.WindowsShellNative.TryExtractWindowsTerminalIconBase64(64);
+#else
+        return BuiltInOpenWithActions.IsRevealInFinder(bundleId)
             ? ExtractIconBase64(BuiltInOpenWithActions.FinderAppPath)
             : ReadAppIconBase64(BuiltInOpenWithActions.TerminalBundleId);
+#endif
+    }
 
     private string? ReadAppIconBase64(string bundleId)
     {
+#if WINDOWS
+        var exe = Platforms.Windows.Services.WindowsContextMenuService.ResolveExecutablePath(bundleId);
+        return exe == null ? null : ExtractIconBase64(exe);
+#else
         if (DistributionChannel.IsAppStore)
         {
             var application = Platforms.MacOS.MacSandboxNative.ApplicationPath(bundleId);
@@ -663,7 +746,59 @@ public class OpenWithAppService : IOpenWithAppService, IDisposable, IIdleMemoryC
         }
         System.Diagnostics.Debug.WriteLine($"[ReadAppIconBase64] {bundleId} -> NOT FOUND");
         return null;
+#endif
     }
+
+#if WINDOWS
+    private static List<AppListItem> DiscoverWindowsInstalledApps()
+    {
+        var apps = new List<AppListItem>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var hive in new[] { Microsoft.Win32.Registry.CurrentUser, Microsoft.Win32.Registry.LocalMachine })
+        {
+            try
+            {
+                using var appPaths = hive.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths");
+                if (appPaths == null) continue;
+                foreach (var subKeyName in appPaths.GetSubKeyNames())
+                {
+                    try
+                    {
+                        using var sub = appPaths.OpenSubKey(subKeyName);
+                        var rawPath = sub?.GetValue(null) as string;
+                        if (string.IsNullOrWhiteSpace(rawPath)) continue;
+                        var exePath = Environment.ExpandEnvironmentVariables(rawPath.Trim().Trim('"'));
+                        if (!File.Exists(exePath) || !seen.Add(exePath)) continue;
+
+                        var displayName = Path.GetFileNameWithoutExtension(exePath);
+                        try
+                        {
+                            var info = FileVersionInfo.GetVersionInfo(exePath);
+                            if (!string.IsNullOrWhiteSpace(info.FileDescription))
+                                displayName = info.FileDescription.Trim();
+                            else if (!string.IsNullOrWhiteSpace(info.ProductName))
+                                displayName = info.ProductName.Trim();
+                        }
+                        catch { }
+
+                        apps.Add(new AppListItem
+                        {
+                            Name = displayName,
+                            Names = [displayName, Path.GetFileNameWithoutExtension(exePath)],
+                            BundleId = exePath,
+                            AppPath = exePath
+                        });
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+        }
+
+        return apps.OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+    }
+#endif
 
     public void Dispose()
     {

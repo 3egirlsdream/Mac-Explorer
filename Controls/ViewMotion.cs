@@ -7,7 +7,6 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Rendering.Composition;
 using Avalonia.VisualTree;
-using LiquidGlassAvaloniaUI;
 using MacExplorer.Platforms.MacOS;
 
 namespace MacExplorer.Controls;
@@ -22,7 +21,18 @@ internal static class ViewMotion
     internal static bool? ForceReducedMotionForTesting { get; set; }
 
     internal static bool PrefersReducedMotion
-        => ForceReducedMotionForTesting ?? MacWindowChrome.PrefersReducedMotion;
+        => ForceReducedMotionForTesting
+           ?? (App.Services?.GetService(typeof(Platforms.Abstractions.IWindowChromeAdapter)) is Platforms.Abstractions.IWindowChromeAdapter chrome
+               ? chrome.PrefersReducedMotion
+               : MacWindowChrome.PrefersReducedMotion);
+
+    internal static int GetDisplayRefreshRate(Window? window, int maxFps = 1000)
+    {
+        var hz = App.Services?.GetService(typeof(Platforms.Abstractions.IWindowChromeAdapter)) is Platforms.Abstractions.IWindowChromeAdapter chrome
+            ? (int)Math.Round(chrome.GetDisplayRefreshRate(window))
+            : MacWindowChrome.GetDisplayRefreshRate(window, maxFps: maxFps);
+        return Math.Clamp(hz, 30, maxFps);
+    }
 
     internal static bool ShouldAnimate(Visual? visual)
         => !PrefersReducedMotion
@@ -252,7 +262,6 @@ internal static class ViewMotion
             Margin = new Thickness(origin.Value.X, origin.Value.Y, 0, 0),
             RenderTransformOrigin = RelativePoint.Center
         };
-        LiquidGlassBackdrop.SetIsExcludedFromCapture(ghost, true);
         host.Children.Add(ghost);
 
         return new GhostAnimation(host, topLevel, ghost, bitmap, toX, toY, toScale, durationMs);

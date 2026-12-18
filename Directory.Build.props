@@ -5,13 +5,32 @@
     <PrivacyPolicyUrl Condition="'$(PrivacyPolicyUrl)' == ''">https://macexplorer.top/privacy/</PrivacyPolicyUrl>
     <MacOSMinimumVersion>14.0</MacOSMinimumVersion>
     <DefineConstants Condition="'$(DistributionChannel)' == 'AppStore'">$(DefineConstants);MAC_APP_STORE</DefineConstants>
+
+    <DefaultRuntimeIdentifier Condition="$([MSBuild]::IsOSPlatform('osx'))">osx-arm64</DefaultRuntimeIdentifier>
+    <DefaultRuntimeIdentifier Condition="$([MSBuild]::IsOSPlatform('windows')) and '$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'Arm64'">win-arm64</DefaultRuntimeIdentifier>
+    <DefaultRuntimeIdentifier Condition="$([MSBuild]::IsOSPlatform('windows')) and '$(DefaultRuntimeIdentifier)' == ''">win-x64</DefaultRuntimeIdentifier>
+    <DefaultRuntimeIdentifier Condition="'$(DefaultRuntimeIdentifier)' == ''">linux-x64</DefaultRuntimeIdentifier>
+
+    <_EffectiveRuntimeIdentifier Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</_EffectiveRuntimeIdentifier>
+    <_EffectiveRuntimeIdentifier Condition="'$(_EffectiveRuntimeIdentifier)' == ''">$(DefaultRuntimeIdentifier)</_EffectiveRuntimeIdentifier>
+    <IsWindowsTarget Condition="$(_EffectiveRuntimeIdentifier.StartsWith('win'))">true</IsWindowsTarget>
+    <IsWindowsTarget Condition="'$(IsWindowsTarget)' == ''">false</IsWindowsTarget>
+    <IsMacOSTarget Condition="$(_EffectiveRuntimeIdentifier.StartsWith('osx'))">true</IsMacOSTarget>
+    <IsMacOSTarget Condition="'$(IsMacOSTarget)' == ''">false</IsMacOSTarget>
+
+    <AppTargetFramework Condition="'$(IsWindowsTarget)' == 'true'">net10.0-windows10.0.19041.0</AppTargetFramework>
+    <AppTargetFramework Condition="'$(AppTargetFramework)' == ''">net10.0</AppTargetFramework>
+
+    <PythonExecutable Condition="'$(PythonExecutable)' == '' and $([MSBuild]::IsOSPlatform('windows'))">python</PythonExecutable>
+    <PythonExecutable Condition="'$(PythonExecutable)' == ''">python3</PythonExecutable>
+
     <_NativeArchitecture Condition="'$(RuntimeIdentifier)' != 'osx-x64'">arm64</_NativeArchitecture>
     <_NativeArchitecture Condition="'$(RuntimeIdentifier)' == 'osx-x64'">x86_64</_NativeArchitecture>
   </PropertyGroup>
   <Target Name="ValidateDistributionChannel" BeforeTargets="PrepareForBuild">
     <Error Condition="'$(DistributionChannel)' != 'Website' and '$(DistributionChannel)' != 'AppStore'" Text="DistributionChannel must be Website or AppStore." />
   </Target>
-  <Target Name="PrepareMacOSNativeOptions">
+  <Target Name="PrepareMacOSNativeOptions" Condition="$([MSBuild]::IsOSPlatform('osx'))">
     <WriteLinesToFile File="$(IntermediateOutputPath)macos-native-options.txt"
                       Lines="$(_NativeArchitecture);$(MacOSMinimumVersion);$(DistributionChannel)"
                       Overwrite="true" WriteOnlyWhenDifferent="true" />

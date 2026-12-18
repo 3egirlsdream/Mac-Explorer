@@ -21,8 +21,9 @@ public partial class SuperPreviewView
     private FileSystemEntry? _galleryVideoEntry;
 
     internal bool CanPlayGalleryVideo => _isGalleryPreview && _galleryVideoPath != null && _videoPreview == null
-        && OperatingSystem.IsMacOS()
-        && TopLevel.GetTopLevel(this)?.TryGetPlatformHandle() is IMacOSTopLevelPlatformHandle;
+        && ((OperatingSystem.IsMacOS()
+            && TopLevel.GetTopLevel(this)?.TryGetPlatformHandle() is IMacOSTopLevelPlatformHandle)
+            || OperatingSystem.IsWindows());
 
     internal void StartGalleryVideoPlayback()
     {
@@ -45,8 +46,11 @@ public partial class SuperPreviewView
             // Stay fast with static thumbnail until the user explicitly clicks Play.
             return false;
         }
-        if (_isCompactPreview || !OperatingSystem.IsMacOS()
-            || TopLevel.GetTopLevel(this)?.TryGetPlatformHandle() is not IMacOSTopLevelPlatformHandle) return false;
+        if (_isCompactPreview) return false;
+        var supportedPlatform = (OperatingSystem.IsMacOS()
+            && TopLevel.GetTopLevel(this)?.TryGetPlatformHandle() is IMacOSTopLevelPlatformHandle)
+            || OperatingSystem.IsWindows();
+        if (!supportedPlatform) return false;
 
         return MountVideoPreviewHost(path, autoPlay: false, token, version);
     }

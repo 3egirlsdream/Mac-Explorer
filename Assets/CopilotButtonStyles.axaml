@@ -1,0 +1,70 @@
+<Styles xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:controls="using:MacExplorer.Controls" xmlns:loc="using:MacExplorer.Controls" xmlns:views="using:MacExplorer.Views" xmlns:icons="using:MacExplorer.Assets" x:Class="MacExplorer.Assets.CopilotButtonStyles">
+    <Style Selector="views|CopilotPanelView Button.copilot-history-title">
+        <Setter Property="MinWidth" Value="0"/>
+        <Setter Property="Height" Value="32"/>
+        <Setter Property="Padding" Value="9,4"/>
+        <Setter Property="FontSize" Value="{DynamicResource FontSizeLabel}"/>
+        <Setter Property="Background" Value="Transparent"/>
+    </Style>
+    <Style Selector="views|CopilotPanelView Button.copilot-history-title:pointerover, views|CopilotPanelView Button.copilot-history-title:focus, views|CopilotPanelView Button.copilot-history-more:pointerover, views|CopilotPanelView Button.copilot-history-more:focus">
+        <Setter Property="Background" Value="Transparent"/>
+    </Style>
+    <Style Selector="views|CopilotPanelView Button.copilot-history-more, views|CopilotPanelView Button.copilot-history-toggle">
+        <Setter Property="Width" Value="28"/>
+        <Setter Property="Height" Value="28"/>
+        <Setter Property="MinWidth" Value="28"/>
+        <Setter Property="MinHeight" Value="28"/>
+        <Setter Property="Padding" Value="5"/>
+    </Style>
+    <Style Selector="views|CopilotPanelView Button.copilot-history-more">
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+        <Setter Property="Opacity" Value="0"/>
+    </Style>
+    <Style Selector="views|CopilotPanelView Button.compact.copilot-close">
+        <Setter Property="Width" Value="28"/>
+        <Setter Property="Height" Value="28"/>
+        <Setter Property="MinWidth" Value="28"/>
+        <Setter Property="Padding" Value="0"/>
+        <Setter Property="HorizontalContentAlignment" Value="Center"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="views|CopilotPanelView Border.copilot-history-row:pointerover Button.copilot-history-more, views|CopilotPanelView Border.copilot-history-row:focus-within Button.copilot-history-more, views|CopilotPanelView Border.copilot-history-row.active Button.copilot-history-more">
+        <Setter Property="Opacity" Value="1"/>
+    </Style>
+    <Style Selector="views|CopilotPanelView Button.copilot-attachment-remove">
+        <Setter Property="Width" Value="13"/>
+        <Setter Property="Height" Value="13"/>
+        <Setter Property="MinWidth" Value="13"/>
+        <Setter Property="MinHeight" Value="13"/>
+        <Setter Property="Padding" Value="0"/>
+        <Setter Property="CornerRadius" Value="{DynamicResource RadiusFull}"/>
+        <Setter Property="Background" Value="{DynamicResource DangerBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource ButtonPrimaryForegroundBrush}"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="HorizontalContentAlignment" Value="Center"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="Opacity" Value="0"/>
+    </Style>
+    <Style Selector="views|CopilotPanelView Grid.copilot-attachment-tag:pointerover Button.copilot-attachment-remove, views|CopilotPanelView Grid.copilot-attachment-tag:focus-within Button.copilot-attachment-remove">
+        <Setter Property="Opacity" Value="1"/>
+    </Style>
+    <Style Selector="views|CopilotPanelView Button.copilot-attachment-remove:pointerover, views|CopilotPanelView Button.copilot-attachment-remove:pressed, views|CopilotPanelView Button.copilot-attachment-remove:focus-visible">
+        <Setter Property="Background" Value="{DynamicResource DangerBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource ButtonPrimaryForegroundBrush}"/>
+    </Style>
+    <Style Selector="views|CopilotPanelView Button.copilot-send">
+        <Setter Property="Width" Value="28"/>
+        <Setter Property="Height" Value="28"/>
+        <Setter Property="MinWidth" Value="28"/>
+        <Setter Property="MinHeight" Value="28"/>
+        <Setter Property="Padding" Value="5"/>
+        <Setter Property="CornerRadius" Value="{DynamicResource RadiusFull}"/>
+    </Style>
+    <Style Selector="Button.copilot-tool-toggle">
+        <Setter Property="Padding" Value="5,2"/>
+        <Setter Property="MinHeight" Value="24"/>
+        <Setter Property="MinWidth" Value="0"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+    </Style>
+</Styles>

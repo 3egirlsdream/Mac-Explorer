@@ -1,4 +1,3 @@
-using MacExplorer.Indexing;
 using MacExplorer.Models;
 using MacExplorer.Platforms.MacOS;
 using MacExplorer.Services;
@@ -11,7 +10,7 @@ internal static class MacDirectoryPackages
     private static string? CandidateIcon(FileSystemEntry entry)
     {
         if (!OperatingSystem.IsMacOS() || !Path.IsPathFullyQualified(entry.FullPath)) return null;
-        var iconKey = SqliteFileIndex.ResolveBundleIconKey(entry.Extension);
+        var iconKey = FileIconResolver.ResolveBundleIconKey(entry.Extension);
         if (iconKey != "folder") return iconKey;
         if (entry.Name.StartsWith("Photo Booth", StringComparison.OrdinalIgnoreCase)) return "app-bundle";
         return entry.Extension.Length != 0 && FileKindNames.GetPackageIconKey(entry.Extension.ToLowerInvariant()) != null

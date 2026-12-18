@@ -1,11 +1,12 @@
 using MacExplorer.Models;
+using MacExplorer.Services.Impl;
 using Microsoft.Data.Sqlite;
 
 namespace MacExplorer.Indexing;
 
 public static class SqliteSchema
 {
-    public const int CurrentVersion = 17;
+    public const int CurrentVersion = 18;
 
     /// <summary>
     /// Historical application-owned tables explicitly retired from the schema.
@@ -21,7 +22,11 @@ public static class SqliteSchema
         "search_packages",
         "search_type_policy",
         "saved_searches",
-        "face_corrections"
+        "face_corrections",
+        "files_fts",
+        "files",
+        "directories",
+        "icon_cache"
     ];
 
     /// <summary>
@@ -29,87 +34,18 @@ public static class SqliteSchema
     /// </summary>
     public static bool IsFts5Available { get; private set; }
 
+    public static void EnsureInitialized(DatabaseConnectionFactory factory)
+    {
+        using var connection = factory.GetConnection();
+        Initialize(connection);
+    }
+
     public static void Initialize(SqliteConnection connection)
     {
+        if (TryCheckUpToDate(connection))
+            return;
+
         using var transaction = connection.BeginTransaction();
-
-        // Create files table
-        ExecuteNonQuery(connection, """
-            CREATE TABLE IF NOT EXISTS files (
-                path TEXT PRIMARY KEY,
-                name TEXT NOT NULL,
-                extension TEXT,
-                parent_path TEXT NOT NULL,
-                size INTEGER NOT NULL DEFAULT 0,
-                is_directory INTEGER NOT NULL DEFAULT 0,
-                created_at INTEGER NOT NULL DEFAULT 0,
-                modified_at INTEGER NOT NULL DEFAULT 0,
-                content_type TEXT,
-                is_hidden INTEGER NOT NULL DEFAULT 0,
-                indexed_at INTEGER NOT NULL DEFAULT 0
-            )
-            """, transaction);
-
-        // Create indexes
-        ExecuteNonQuery(connection, """
-            CREATE INDEX IF NOT EXISTS idx_files_parent_path ON files(parent_path)
-            """, transaction);
-
-        ExecuteNonQuery(connection, """
-            CREATE INDEX IF NOT EXISTS idx_files_name ON files(name)
-            """, transaction);
-
-        ExecuteNonQuery(connection, """
-            CREATE INDEX IF NOT EXISTS idx_files_is_directory ON files(is_directory)
-            """, transaction);
-
-        // Create FTS5 virtual table — best-effort with tokenizer fallback
-        IsFts5Available = TryCreateFts5(connection, transaction);
-
-        if (IsFts5Available)
-        {
-            // Create triggers to keep FTS in sync with files table
-            ExecuteNonQuery(connection, """
-                CREATE TRIGGER IF NOT EXISTS files_ai AFTER INSERT ON files BEGIN
-                    INSERT INTO files_fts(rowid, name, path) VALUES (new.rowid, new.name, new.path);
-                END
-                """, transaction);
-
-            ExecuteNonQuery(connection, """
-                CREATE TRIGGER IF NOT EXISTS files_ad AFTER DELETE ON files BEGIN
-                    INSERT INTO files_fts(files_fts, rowid, name, path) VALUES ('delete', old.rowid, old.name, old.path);
-                END
-                """, transaction);
-
-            ExecuteNonQuery(connection, """
-                CREATE TRIGGER IF NOT EXISTS files_au AFTER UPDATE OF name, path ON files
-                WHEN old.name IS NOT new.name OR old.path IS NOT new.path
-                BEGIN
-                    INSERT INTO files_fts(files_fts, rowid, name, path) VALUES ('delete', old.rowid, old.name, old.path);
-                    INSERT INTO files_fts(rowid, name, path) VALUES (new.rowid, new.name, new.path);
-                END
-                """, transaction);
-        }
-
-        // Create directories table
-        ExecuteNonQuery(connection, """
-            CREATE TABLE IF NOT EXISTS directories (
-                path TEXT PRIMARY KEY,
-                file_count INTEGER NOT NULL DEFAULT 0,
-                total_size INTEGER NOT NULL DEFAULT 0,
-                last_scanned INTEGER NOT NULL DEFAULT 0,
-                scan_status TEXT NOT NULL DEFAULT 'pending'
-            )
-            """, transaction);
-
-        // Create icon cache table for .app icons
-        ExecuteNonQuery(connection, """
-            CREATE TABLE IF NOT EXISTS icon_cache (
-                app_path TEXT PRIMARY KEY,
-                icon_base64 TEXT NOT NULL,
-                modified_at INTEGER NOT NULL DEFAULT 0
-            )
-            """, transaction);
 
         // Create schema_version table
         ExecuteNonQuery(connection, """
@@ -117,6 +53,8 @@ public static class SqliteSchema
                 version INTEGER PRIMARY KEY
             )
             """, transaction);
+
+        IsFts5Available = DetectFts5Available(connection, transaction);
 
         // Run migrations based on current stored version
         var storedVersion = GetStoredVersion(connection, transaction);
@@ -139,9 +77,6 @@ public static class SqliteSchema
         if (storedVersion < 9)
             MigrateToV9(connection, transaction);
 
-        if (storedVersion < 10 && IsFts5Available)
-            MigrateToV10(connection, transaction);
-
         if (storedVersion < 11)
             FileTagSchema.Ensure(connection, transaction);
 
@@ -151,9 +86,11 @@ public static class SqliteSchema
         if (storedVersion < 15)
             ExecuteNonQuery(connection, "CREATE INDEX IF NOT EXISTS idx_pf_folder_path ON pinned_folders(folder_path)", transaction);
         if (storedVersion < 16)
-            MigrateToV16(connection, transaction);
+            DropRetiredTables(connection, transaction);
         if (storedVersion < 17)
             MigrateToV17(connection, transaction);
+        if (storedVersion < 18)
+            DropRetiredTables(connection, transaction);
 
         // Record current version
         ExecuteNonQuery(connection, """
@@ -177,8 +114,13 @@ public static class SqliteSchema
             """, transaction);
     }
 
-    private static void MigrateToV16(SqliteConnection connection, SqliteTransaction transaction)
+    private static void DropRetiredTables(SqliteConnection connection, SqliteTransaction transaction)
     {
+        ExecuteNonQuery(connection, """
+            DROP TRIGGER IF EXISTS files_ai;
+            DROP TRIGGER IF EXISTS files_ad;
+            DROP TRIGGER IF EXISTS files_au;
+            """, transaction);
         foreach (var table in RetiredTables)
             ExecuteNonQuery(connection, $"DROP TABLE IF EXISTS \"{table}\"", transaction);
     }
@@ -210,19 +152,6 @@ public static class SqliteSchema
                 SELECT id, folder_path, display_name, sort_order, pinned_at FROM pinned_folders_legacy;
             DROP TABLE pinned_folders_legacy;
             CREATE INDEX idx_pf_sort_order ON pinned_folders(group_id, sort_order);
-            """, transaction);
-    }
-
-    private static void MigrateToV10(SqliteConnection connection, SqliteTransaction transaction)
-    {
-        ExecuteNonQuery(connection, "DROP TRIGGER IF EXISTS files_au", transaction);
-        ExecuteNonQuery(connection, """
-            CREATE TRIGGER files_au AFTER UPDATE OF name, path ON files
-            WHEN old.name IS NOT new.name OR old.path IS NOT new.path
-            BEGIN
-                INSERT INTO files_fts(files_fts, rowid, name, path) VALUES ('delete', old.rowid, old.name, old.path);
-                INSERT INTO files_fts(rowid, name, path) VALUES (new.rowid, new.name, new.path);
-            END
             """, transaction);
     }
 
@@ -450,20 +379,23 @@ public static class SqliteSchema
 
         ExecuteNonQuery(connection, "UPDATE open_with_apps SET sort_order = sort_order + 2", transaction);
 
-        ExecuteNonQuery(connection, """
-            INSERT OR IGNORE INTO open_with_apps (bundle_id, label, is_top_level, sort_order)
-            VALUES (@bundleId, @label, 1, @sortOrder)
-            """, transaction,
-            ("@bundleId", BuiltInOpenWithActions.RevealInFinderBundleId),
-            ("@label", BuiltInOpenWithActions.RevealInFinderLabel),
-            ("@sortOrder", 0));
+        if (!OperatingSystem.IsWindows())
+        {
+            ExecuteNonQuery(connection, """
+                INSERT OR IGNORE INTO open_with_apps (bundle_id, label, is_top_level, sort_order)
+                VALUES (@bundleId, @label, 1, @sortOrder)
+                """, transaction,
+                ("@bundleId", BuiltInOpenWithActions.RevealInFinderBundleId),
+                ("@label", BuiltInOpenWithActions.RevealInFinderLabel),
+                ("@sortOrder", 0));
+        }
 
         ExecuteNonQuery(connection, """
             INSERT OR IGNORE INTO open_with_apps (bundle_id, label, is_top_level, sort_order)
             VALUES (@bundleId, @label, 1, @sortOrder)
             """, transaction,
             ("@bundleId", BuiltInOpenWithActions.OpenInTerminalBundleId),
-            ("@label", BuiltInOpenWithActions.OpenInTerminalLabel),
+            ("@label", OperatingSystem.IsWindows() ? BuiltInOpenWithActions.WindowsTerminalLabel : BuiltInOpenWithActions.OpenInTerminalLabel),
             ("@sortOrder", 1));
 
         System.Diagnostics.Debug.WriteLine("Schema migrated to v9: built-in open-with actions");
@@ -546,70 +478,40 @@ public static class SqliteSchema
             """, transaction);
     }
 
-    /// <summary>
-    /// Attempt to create FTS5 virtual table with progressive tokenizer fallback.
-    /// Returns true if FTS5 is available (either already existed or was just created).
-    /// </summary>
-    private static bool TryCreateFts5(SqliteConnection connection, SqliteTransaction transaction)
+    private static bool TryCheckUpToDate(SqliteConnection connection)
     {
-        // Check if already exists
         try
         {
-            using var check = connection.CreateCommand();
-            check.Transaction = transaction;
-            check.CommandText = "SELECT 1 FROM files_fts LIMIT 0";
-            check.ExecuteNonQuery();
-            return true; // Already exists
-        }
-        catch { /* Doesn't exist yet, try to create */ }
-
-        // Try tokenizers from most capable to most basic
-        string[] tokenizers =
-        [
-            "tokenize='unicode61 categories L* N* Co'",  // Best: Unicode-aware with categories
-            "tokenize='unicode61'",                       // Good: Unicode-aware
-            "tokenize='ascii'"                            // Basic: ASCII only
-        ];
-
-        foreach (var tokenizer in tokenizers)
-        {
-            try
-            {
-                ExecuteNonQuery(connection, $"""
-                    CREATE VIRTUAL TABLE IF NOT EXISTS files_fts USING fts5(
-                        name,
-                        path,
-                        content='files',
-                        content_rowid='rowid',
-                        {tokenizer}
-                    )
-                    """, transaction);
-                System.Diagnostics.Debug.WriteLine($"FTS5 created with {tokenizer}");
-                return true;
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"FTS5 with {tokenizer} failed: {ex.Message}");
-            }
-        }
-
-        // Last resort: FTS5 without any tokenize option
-        try
-        {
-            ExecuteNonQuery(connection, """
-                CREATE VIRTUAL TABLE IF NOT EXISTS files_fts USING fts5(
-                    name,
-                    path,
-                    content='files',
-                    content_rowid='rowid'
-                )
-                """, transaction);
-            System.Diagnostics.Debug.WriteLine("FTS5 created with default tokenizer");
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = """
+                SELECT
+                    (SELECT COALESCE(MAX(version), 0) FROM schema_version),
+                    (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('directory_preferences', 'document_index', 'document_segments')),
+                    (SELECT COUNT(*) FROM pragma_table_info('document_index') WHERE name='retry_after')
+                """;
+            using var reader = cmd.ExecuteReader();
+            if (!reader.Read() || reader.GetInt32(0) != CurrentVersion || reader.GetInt32(1) != 3 || reader.GetInt32(2) == 0)
+                return false;
+            IsFts5Available = DetectFts5Available(connection, null);
             return true;
         }
-        catch (Exception ex)
+        catch (SqliteException)
         {
-            System.Diagnostics.Debug.WriteLine($"FTS5 completely unavailable: {ex.Message}");
+            return false;
+        }
+    }
+
+    private static bool DetectFts5Available(SqliteConnection connection, SqliteTransaction? transaction)
+    {
+        try
+        {
+            using var cmd = connection.CreateCommand();
+            cmd.Transaction = transaction;
+            cmd.CommandText = "SELECT sqlite_compileoption_used('ENABLE_FTS5')";
+            return Convert.ToInt32(cmd.ExecuteScalar()) == 1;
+        }
+        catch
+        {
             return false;
         }
     }

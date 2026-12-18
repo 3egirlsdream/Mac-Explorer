@@ -60,7 +60,7 @@ public sealed class PluginContributionCoordinator : IDisposable, IIdleMemoryCach
 {
     private const int MaxDecorationCacheEntries = 512;
     private const long MaxDecorationCacheBytes = 32L * 1024 * 1024;
-    private static readonly TimeSpan BadgeWarmDelay = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan BadgeWarmDelay = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan MinSidebarBadgeRefreshInterval = TimeSpan.FromSeconds(15);
 
     private sealed class DecorationCacheEntry(
@@ -86,6 +86,7 @@ public sealed class PluginContributionCoordinator : IDisposable, IIdleMemoryCach
     private Task? _badgeRefreshTask;
     private DateTime _lastSidebarBadgeRefreshUtc = DateTime.MinValue;
     private long _decorationBytes;
+    private string _lastDecorationSignature = "";
     private volatile bool _disposed;
 
     internal int DecorationCacheCount
@@ -116,6 +117,7 @@ public sealed class PluginContributionCoordinator : IDisposable, IIdleMemoryCach
         _maxDecorationCacheBytes = Math.Max(1, maxDecorationCacheBytes);
         _manager.Changed += OnPluginsChanged;
         MemoryCacheMaintenance.Register(this);
+        _lastDecorationSignature = BuildDecorationSignature();
         RebuildSidebarItems();
     }
 
@@ -208,7 +210,16 @@ public sealed class PluginContributionCoordinator : IDisposable, IIdleMemoryCach
         var items = GetSidebarItems();
         foreach (var item in items)
         {
-            if (string.IsNullOrWhiteSpace(item.BadgeAction)) continue;
+            if (string.IsNullOrWhiteSpace(item.BadgeAction))
+            {
+                try
+                {
+                    await _manager.PrewarmServiceSessionAsync(item.PluginId, token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) { throw; }
+                catch { }
+                continue;
+            }
             try
             {
                 var culture = LocalizationService.Current?.Culture.Name ?? "zh-CN";
@@ -654,17 +665,43 @@ public sealed class PluginContributionCoordinator : IDisposable, IIdleMemoryCach
     private void OnPluginsChanged()
     {
         if (_disposed) return;
-        ClearDecorationCache();
-        RebuildSidebarItems();
-        SidebarItemsChanged?.Invoke();
+        var nextDecorationSig = BuildDecorationSignature();
+        if (!string.Equals(_lastDecorationSignature, nextDecorationSig, StringComparison.Ordinal))
+        {
+            _lastDecorationSignature = nextDecorationSig;
+            ClearDecorationCache();
+        }
+        if (RebuildSidebarItems())
+            SidebarItemsChanged?.Invoke();
     }
 
-    private void RebuildSidebarItems()
+    private string BuildDecorationSignature()
+    {
+        var sb = new System.Text.StringBuilder();
+        foreach (var plugin in _manager.Plugins)
+        {
+            if (!plugin.Enabled || plugin.Manifest.Contributions?.FileDecorations is not { } dec)
+                continue;
+            sb.Append(plugin.Manifest.Id).Append('@').Append(plugin.Manifest.Version)
+              .Append('|').Append(dec.Action).Append('|').Append(dec.TtlSeconds).Append('|');
+            if (dec.MarkerDirectories != null)
+                sb.Append(string.Join(",", dec.MarkerDirectories));
+            sb.Append('|');
+            if (dec.MarkerFiles != null)
+                sb.Append(string.Join(",", dec.MarkerFiles));
+            sb.Append(';');
+        }
+        return sb.ToString();
+    }
+
+    private bool RebuildSidebarItems()
     {
         lock (_sidebarGate)
         {
-            var oldCounts = _sidebarItems.ToDictionary(i => $"{i.PluginId}:{i.SidebarId}", i => (i.BadgeCount, i.BadgeTooltip), StringComparer.Ordinal);
-            _sidebarItems.Clear();
+            var existingByKey = _sidebarItems.ToDictionary(
+                i => $"{i.PluginId}:{i.SidebarId}",
+                StringComparer.Ordinal);
+            var next = new List<PluginSidebarItemModel>();
             foreach (var plugin in _manager.Plugins)
             {
                 if (!plugin.Enabled || plugin.Manifest.Contributions?.SidebarItems is not { Length: > 0 } items)
@@ -672,20 +709,39 @@ public sealed class PluginContributionCoordinator : IDisposable, IIdleMemoryCach
                 foreach (var item in items)
                 {
                     var key = $"{plugin.Manifest.Id}:{item.Id}";
-                    oldCounts.TryGetValue(key, out var prev);
-                    _sidebarItems.Add(new PluginSidebarItemModel
+                    var iconData = PluginIconCatalog.Resolve(item.Icon);
+                    if (existingByKey.TryGetValue(key, out var existing) &&
+                        string.Equals(existing.SurfaceId, item.SurfaceId, StringComparison.Ordinal) &&
+                        string.Equals(existing.Title, item.Title, StringComparison.Ordinal) &&
+                        string.Equals(existing.IconData, iconData, StringComparison.Ordinal) &&
+                        string.Equals(existing.BadgeAction, item.BadgeAction, StringComparison.Ordinal))
+                    {
+                        next.Add(existing);
+                        continue;
+                    }
+                    next.Add(new PluginSidebarItemModel
                     {
                         PluginId = plugin.Manifest.Id,
                         SidebarId = item.Id,
                         SurfaceId = item.SurfaceId,
                         Title = item.Title,
-                        IconData = PluginIconCatalog.Resolve(item.Icon),
+                        IconData = iconData,
                         BadgeAction = item.BadgeAction,
-                        BadgeCount = prev.BadgeCount,
-                        BadgeTooltip = prev.BadgeTooltip
+                        BadgeCount = existing?.BadgeCount ?? 0,
+                        BadgeTooltip = existing?.BadgeTooltip
                     });
                 }
             }
+
+            if (_sidebarItems.Count == next.Count &&
+                !next.Where((item, i) => !ReferenceEquals(_sidebarItems[i], item)).Any())
+            {
+                return false;
+            }
+
+            _sidebarItems.Clear();
+            _sidebarItems.AddRange(next);
+            return true;
         }
     }
 

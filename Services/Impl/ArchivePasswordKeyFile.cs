@@ -14,6 +14,10 @@ internal static class ArchivePasswordKeyFile
 
     internal static byte[]? Read(string directory, bool create)
     {
+#if WINDOWS
+        if (OperatingSystem.IsWindows())
+            return ReadWindowsDpapiKey(directory, create);
+#endif
         if (OperatingSystem.IsWindows()) return null;
         if (!Directory.Exists(directory))
         {
@@ -62,4 +66,50 @@ internal static class ArchivePasswordKeyFile
             if (ownsTemporary) File.Delete(temporary);
         }
     }
+
+#if WINDOWS
+    private static readonly byte[] WindowsVaultEntropy = "MExplorer.ArchiveVault.v1"u8.ToArray();
+
+    private static byte[]? ReadWindowsDpapiKey(string directory, bool create)
+    {
+        try
+        {
+            if (!Directory.Exists(directory))
+            {
+                if (!create) return null;
+                Directory.CreateDirectory(directory);
+            }
+
+            var path = Path.Combine(directory, "key-v1.dpapi");
+            if (!File.Exists(path))
+            {
+                if (!create) return null;
+                var key = RandomNumberGenerator.GetBytes(32);
+                try
+                {
+                    var protectedBytes = Platforms.Windows.Native.WindowsDpapiNative.Protect(key, WindowsVaultEntropy);
+                    var tmp = path + "." + Guid.NewGuid().ToString("N");
+                    File.WriteAllBytes(tmp, protectedBytes);
+                    try { File.Move(tmp, path, overwrite: false); }
+                    catch (IOException) when (File.Exists(path)) { File.Delete(tmp); }
+                }
+                finally
+                {
+                    CryptographicOperations.ZeroMemory(key);
+                }
+            }
+
+            if (!File.Exists(path))
+                return null;
+
+            var blob = File.ReadAllBytes(path);
+            var decrypted = Platforms.Windows.Native.WindowsDpapiNative.TryUnprotect(blob, WindowsVaultEntropy);
+            return decrypted is { Length: 32 } ? decrypted : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+#endif
 }

@@ -47,7 +47,8 @@ internal sealed class PluginHostApiDispatcher
         Action<System.Diagnostics.ProcessStartInfo>? configureHelper = null,
         Func<CancellationToken, Task<string>>? clipboardReadOverride = null,
         Func<string, CancellationToken, Task>? clipboardWriteOverride = null,
-        PluginHostUiBridge? uiBridge = null)
+        PluginHostUiBridge? uiBridge = null,
+        PluginManagedProcessRegistry? managedProcesses = null)
     {
         _manifest = manifest;
         _permissions = new HashSet<string>(manifest.Permissions ?? [], StringComparer.Ordinal);
@@ -61,7 +62,8 @@ internal sealed class PluginHostApiDispatcher
             manifest,
             storage,
             ResolveAuthorizedDirectory,
-            _uiBridge.ExecutableResolverOverride);
+            _uiBridge.ExecutableResolverOverride,
+            managedProcesses);
         _clipboardReadOverride = clipboardReadOverride;
         _clipboardWriteOverride = clipboardWriteOverride;
     }
@@ -196,6 +198,18 @@ internal sealed class PluginHostApiDispatcher
             case "process.exec":
                 RequirePermission(PluginPermissions.ProcessExec);
                 return await _process.ExecuteAsync(payload, token).ConfigureAwait(false);
+            case "process.spawn":
+                RequirePermission(PluginPermissions.ProcessExec);
+                return await _process.SpawnAsync(payload, token).ConfigureAwait(false);
+            case "process.stop":
+                RequirePermission(PluginPermissions.ProcessExec);
+                return await _process.StopAsync(payload, token).ConfigureAwait(false);
+            case "process.list":
+                RequirePermission(PluginPermissions.ProcessExec);
+                return _process.ListJobs(payload);
+            case "process.readLogs":
+                RequirePermission(PluginPermissions.ProcessExec);
+                return _process.ReadLogs(payload);
 
             case "host.pickDirectory":
                 RequirePermission(PluginPermissions.WorkspacePick);

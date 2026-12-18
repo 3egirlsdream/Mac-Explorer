@@ -1,28 +1,17 @@
-<Styles xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:sys="clr-namespace:System;assembly=System.Runtime" xmlns:glass="clr-namespace:LiquidGlassAvaloniaUI;assembly=LiquidGlassAvaloniaUI" x:Class="MacExplorer.Assets.HomeStyles">
-    <!-- Preserved legacy glass styles for compatibility and appearance tests -->
-    <Style Selector="glass|LiquidGlassSurface.home-glass">
+<Styles xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:sys="clr-namespace:System;assembly=System.Runtime" xmlns:controls="using:MacExplorer.Controls" x:Class="MacExplorer.Assets.HomeStyles">
+    <!-- GPU backdrop glass styles for home folder cards and expansion sheet -->
+    <Style Selector="controls|BackdropGlassSurface.home-glass">
         <Setter Property="SurfaceColor" Value="{DynamicResource HomeGlassColor}"/>
-        <Setter Property="TintColor" Value="Transparent"/>
-        <!-- Dark values match SidebarAppearance: matte glass without a bright rim. -->
-        <Setter Property="BackdropOpacity" Value="{DynamicResource HomeGlassBackdrop}"/>
-        <Setter Property="DepthEffect" Value="{DynamicResource HomeGlassDepth}"/>
-        <Setter Property="ShadowEnabled" Value="{DynamicResource HomeGlassShadow}"/>
-        <Setter Property="InnerShadowEnabled" Value="False"/>
         <Setter Property="BlurRadius" Value="{DynamicResource HomeGlassBlur}"/>
-        <Setter Property="RefractionAmount" Value="{DynamicResource HomeGlassRefraction}"/>
-        <Setter Property="RefractionHeight" Value="{DynamicResource HomeGlassRefractionHeight}"/>
-        <Setter Property="ChromaticAberration" Value="False"/>
-        <Setter Property="HighlightOpacity" Value="{DynamicResource HomeGlassHighlight}"/>
-        <Setter Property="ShadowRadius" Value="5"/>
-        <Setter Property="ShadowColor" Value="#10000000"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource HomeGlassRimBrush}"/>
+        <Setter Property="BorderThickness" Value="{DynamicResource HomeGlassRimThickness}"/>
+        <Setter Property="BoxShadow" Value="{DynamicResource HomeGlassBoxShadow}"/>
         <Setter Property="CornerRadius" Value="{StaticResource RadiusLg}"/>
         <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
         <Setter Property="VerticalContentAlignment" Value="Stretch"/>
     </Style>
-    <Style Selector="glass|LiquidGlassSurface.home-expanded-glass">
-        <Setter Property="BackdropOpacity" Value="{DynamicResource HomeExpandedGlassBackdrop}"/>
+    <Style Selector="controls|BackdropGlassSurface.home-expanded-glass">
         <Setter Property="BlurRadius" Value="{DynamicResource HomeExpandedGlassBlur}"/>
-        <Setter Property="HighlightOpacity" Value="{DynamicResource HomeExpandedGlassHighlight}"/>
     </Style>
 
     <!-- Redesigned Home Workspace Surfaces -->
@@ -62,6 +51,10 @@
     <Style Selector="Border.home-card-surface.drop-target">
         <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
         <Setter Property="BorderThickness" Value="1"/>
+    </Style>
+    <Style Selector=":is(controls|AppWindow).background-themed Border.home-search-box, :is(controls|AppWindow).background-themed Border.home-card-surface">
+        <Setter Property="controls:BackdropGlassSurface.IsCardEnabled" Value="True"/>
+        <Setter Property="Background" Value="Transparent"/>
     </Style>
 
     <Style Selector="Border.home-card-toolbar">

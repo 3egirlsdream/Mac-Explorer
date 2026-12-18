@@ -26,11 +26,14 @@ internal static class RuntimePaths
         : OperatingSystem.IsMacOS() ? Platforms.MacOS.MacSandboxNative.StoragePath(false)
         : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
 
-    public static string DataDirectory => Path.Combine(LocalApplicationData, "MacExplorer");
+    private static string StorageFolderName => OperatingSystem.IsWindows() ? "MExplorer" : "MacExplorer";
+
+    public static string DataDirectory => Path.Combine(LocalApplicationData, StorageFolderName);
     public static string CacheDirectory => TestRoot is { } root
         ? Path.Combine(root, ".macexplorer", "Caches")
-        : Path.Combine(OperatingSystem.IsMacOS() ? Platforms.MacOS.MacSandboxNative.StoragePath(true)
-            : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MacExplorer");
+        : OperatingSystem.IsMacOS()
+            ? Path.Combine(Platforms.MacOS.MacSandboxNative.StoragePath(true), "MacExplorer")
+            : Path.Combine(DataDirectory, "Cache");
     public static string BundleExecutableDirectory => AppContext.BaseDirectory;
     private static DirectoryInfo? BundleContentsDirectory
     {
@@ -61,7 +64,8 @@ internal static class RuntimePaths
     public static IReadOnlyList<string> StartupIndexRoots => TestRoot is { } root
         ? [root]
         : DistributionChannel.IsAppStore ? Services.DirectoryAccess.Current.AuthorizedRoots
-        : ["/Applications", "/System/Applications", HomeDirectory];
+        : OperatingSystem.IsMacOS() ? ["/Applications", "/System/Applications", HomeDirectory]
+        : [HomeDirectory];
 
     public static void PrepareTestRoot()
     {
@@ -86,7 +90,6 @@ internal static class RuntimePaths
         throw new ArgumentException("Test searches must stay inside MACEXPLORER_TEST_ROOT.", nameof(directory));
     }
 
-    private static bool IsWithin(string path, string root) => path == root
-        || path.StartsWith(Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar,
-            StringComparison.Ordinal);
+    private static bool IsWithin(string path, string root)
+        => Platforms.Abstractions.PlatformPath.IsSameOrChild(path, root);
 }

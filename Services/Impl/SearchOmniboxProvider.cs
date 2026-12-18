@@ -1,25 +1,21 @@
 using MacExplorer.Models;
-using MacExplorer.Indexing;
 using MacExplorer.ViewModels;
 using AppIcons = MacExplorer.Assets.Icons;
 
 namespace MacExplorer.Services.Impl;
 
-/// <summary>Provides file search results from the FTS5 index.</summary>
+/// <summary>Provides file search results from the search index.</summary>
 public class SearchOmniboxProvider : IOmniboxProvider
 {
     private const int MaxSearchSuggestions = 40;
-    private readonly IFileIndex? _fileIndex;
     private readonly IGlobalSearchScopeService? _scopeService;
     private readonly ISearchService? _searchService;
     private readonly IGlobalSearchService? _globalSearchService;
 
     public SearchOmniboxProvider(
-        IFileIndex? fileIndex = null,
         IGlobalSearchScopeService? scopeService = null,
         ISearchService? searchService = null)
     {
-        _fileIndex = fileIndex;
         _scopeService = scopeService;
         _searchService = searchService;
         _globalSearchService = searchService as IGlobalSearchService;
@@ -34,7 +30,7 @@ public class SearchOmniboxProvider : IOmniboxProvider
         CancellationToken cancellationToken)
     {
         var value = input?.Trim() ?? string.Empty;
-        if (value.Length == 0)
+        if (value.Length == 0 || PathOmniboxProvider.IsExplicitPathInput(value))
             return [];
 
         // Unlike an in-folder Finder search, global quick search deliberately
@@ -42,8 +38,6 @@ public class SearchOmniboxProvider : IOmniboxProvider
         // Mac Explorer was permitted to read and has already indexed.
         var results = _searchService != null
             ? await SearchWithMacExplorerLogicAsync(viewModel, value, cancellationToken)
-            : _fileIndex != null
-                ? await SearchIndexForScopeAsync(viewModel, value, cancellationToken)
             : await viewModel.GetSearchSuggestionsAsync(value, MaxSearchSuggestions, cancellationToken);
 
         var suggestions = new List<OmniboxSuggestion>();
@@ -123,38 +117,5 @@ public class SearchOmniboxProvider : IOmniboxProvider
         }
 
         return results;
-    }
-
-    private async Task<IReadOnlyList<FileSystemEntry>> SearchIndexForScopeAsync(
-        FileListViewModel viewModel,
-        string query,
-        CancellationToken cancellationToken)
-    {
-        // Query a larger candidate set before applying scope. Otherwise unrelated
-        // matches at the top of the global index could hide valid local results.
-        var candidates = await _fileIndex!.SearchByNameAsync(query, MaxSearchSuggestions * 8);
-        cancellationToken.ThrowIfCancellationRequested();
-
-        var scope = _scopeService?.Scope ?? GlobalSearchScope.ThisMac;
-        var root = scope switch
-        {
-            GlobalSearchScope.CurrentFolder => viewModel.CurrentPath,
-            GlobalSearchScope.UserFolder => viewModel.HomeDirectory,
-            _ => null
-        };
-
-        return string.IsNullOrWhiteSpace(root) || !Path.IsPathFullyQualified(root)
-            ? candidates.Take(MaxSearchSuggestions).ToArray()
-            : candidates.Where(entry => IsWithin(root, entry.FullPath))
-                .Take(MaxSearchSuggestions)
-                .ToArray();
-    }
-
-    private static bool IsWithin(string root, string path)
-    {
-        var normalizedRoot = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        return string.Equals(path, normalizedRoot, StringComparison.Ordinal)
-               || path.StartsWith(normalizedRoot + Path.DirectorySeparatorChar,
-                   StringComparison.Ordinal);
     }
 }

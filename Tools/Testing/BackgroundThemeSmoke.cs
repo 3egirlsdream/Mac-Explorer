@@ -278,36 +278,9 @@ internal static class BackgroundThemeSmoke
 
             void AssertPopup(Control root, string name)
             {
-                var glass = root.GetVisualDescendants().OfType<LiquidGlassAvaloniaUI.LiquidGlassSurface>().Single();
-                if (glass.SurfaceColor.A is 0 or > 240 || glass.BlurRadius != 8 || !glass.CaptureForeground)
-                    throw new InvalidOperationException("Popup did not keep its translucent foreground glass material.");
-                var provider = typeof(LiquidGlassAvaloniaUI.LiquidGlassSurface).Assembly.GetType("LiquidGlassAvaloniaUI.LiquidGlassBackdropProvider")!;
-                var snapshot = provider.GetMethod("TryGetSnapshot")!.Invoke(null, [glass])
-                    ?? throw new InvalidOperationException($"Popup has no page backdrop: root={provider.GetMethod("GetBackdropRoot", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!.Invoke(null, [glass])}, visible={glass.IsEffectivelyVisible}, bounds={glass.Bounds}, screen={glass.PointToScreen(default)}, owner={owner.PointToScreen(default)}, size={owner.ClientSize}, transformed={glass.GetTransformedBounds()}");
-                var type = snapshot.GetType();
-                if (!(bool)type.GetMethod("TryAddLease")!.Invoke(snapshot, null)!)
-                    throw new InvalidOperationException("Popup page backdrop was already released.");
-                try
-                {
-                    var image = (SKImage)type.GetProperty("Image")!.GetValue(snapshot)!;
-                    using var pixels = SKBitmap.FromImage(image);
-                    double red = 0, green = 0, blue = 0;
-                    var count = 0;
-                    for (var y = 0; y < pixels.Height; y += 8)
-                        for (var x = 0; x < pixels.Width; x += 8)
-                        {
-                            var color = pixels.GetPixel(x, y);
-                            if (color.Alpha < 230) continue;
-                            red += color.Red; green += color.Green; blue += color.Blue; count++;
-                        }
-                    if (count < pixels.Width * pixels.Height / 256 ||
-                        Math.Max(red, Math.Max(green, blue)) - Math.Min(red, Math.Min(green, blue)) < count * 4)
-                        throw new InvalidOperationException("Popup sampled an empty or neutral region instead of the colored page.");
-                    using var encoded = image.Encode(SKEncodedImageFormat.Png, 90);
-                    File.WriteAllBytes(Path.Combine(output, prefix + "-" + name + "-backdrop.png"), encoded.ToArray());
-                }
-                finally { type.GetMethod("ReleaseLease")!.Invoke(snapshot, null); }
-
+                var glass = root.GetVisualDescendants().OfType<BackdropGlassSurface>().Single();
+                if (glass.SurfaceColor.A is 0 or > 240 || glass.BlurRadius <= 0 || glass.BackdropLayer?.BackdropEffect is not BlurEffect)
+                    throw new InvalidOperationException($"Popup '{name}' did not keep its translucent GPU backdrop blur material.");
             }
         }
 
@@ -365,27 +338,14 @@ internal static class BackgroundThemeSmoke
             foreach (var separator in toolbar.GetVisualDescendants().OfType<Separator>().Where(v => v.Classes.Contains("toolbar-separator")))
                 AssertDivider(separator.Background, "Toolbar");
 
-            var backdrop = (BackgroundThemeSurface)owner.BackgroundContent!;
-            backdrop.Frosted = true;
-            try
-            {
-                await Task.Delay(60);
-                await backgroundVisual.Compositor.RequestCommitAsync();
-                using var frosted = await backgroundVisual.Compositor.CreateCompositionVisualSnapshot(backgroundVisual, 1);
-                AssertMatches(frosted, toolbar.TranslatePoint(new Point(toolbar.Bounds.Width / 2, 3), owner)!.Value, "Toolbar frost");
-                foreach (var y in new[] { 50d, 300d, 500d })
-                    AssertMatches(frosted, info.TranslatePoint(new Point(8, y), owner)!.Value, "Info frost");
-                var preview = infoView.FindControl<Border>("PreviewImageArea")!;
-                var location = preview.TranslatePoint(new Point(preview.Bounds.Width / 2, 20), owner)!.Value;
-                var under = Sample(frosted, location.X / frosted.Size.Width, location.Y / frosted.Size.Height);
-                if (preview.Background is not ISolidColorBrush { Color.A: > 0 and < 255 } surface)
-                    throw new InvalidOperationException("Information preview is not translucent.");
-                var alpha = surface.Color.A / 255f;
-                AssertColorAt(location, new SKColor((byte)(under.Red * (1 - alpha) + surface.Color.R * alpha),
-                    (byte)(under.Green * (1 - alpha) + surface.Color.G * alpha),
-                    (byte)(under.Blue * (1 - alpha) + surface.Color.B * alpha)), "Information preview surface");
-            }
-            finally { backdrop.Frosted = false; }
+            var toolbarFrost = toolbar.GetVisualDescendants().OfType<BackgroundThemeSurface>().Single(v => v.Frosted);
+            if (toolbarFrost.BackdropEffect is not BlurEffect { Radius: > 0 })
+                throw new InvalidOperationException("Toolbar frosted surface does not have an active GPU BackdropEffect.");
+            if (info.BackdropEffect is not BlurEffect { Radius: > 0 })
+                throw new InvalidOperationException("Info panel frosted surface does not have an active GPU BackdropEffect.");
+            var preview = infoView.FindControl<Border>("PreviewImageArea")!;
+            if (preview.Background is not ISolidColorBrush { Color.A: > 0 and < 255 })
+                throw new InvalidOperationException("Information preview is not translucent.");
 
             void AssertOriginalAt(Point location, string label)
                 => AssertMatches(background, location, label);

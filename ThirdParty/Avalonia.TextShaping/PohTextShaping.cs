@@ -12,8 +12,8 @@ public static class PohTextShaping
     public static bool TryInstall()
     {
         if (IsActive) return true;
-        if (typeof(GlyphTypeface).Assembly.GetName().Version != new Version(12, 0, 4, 0)
-            || typeof(HarfBuzzTextShaper).Assembly.GetName().Version != new Version(12, 0, 4, 0)
+        if (typeof(GlyphTypeface).Assembly.GetName().Version != new Version(12, 2, 2, 0)
+            || typeof(HarfBuzzTextShaper).Assembly.GetName().Version != new Version(12, 2, 2, 0)
             || AvaloniaLocator.Current.GetService<ITextShaperImpl>()?.GetType() != typeof(HarfBuzzTextShaper))
             return false;
         AvaloniaLocator.CurrentMutable.Bind<ITextShaperImpl>().ToConstant(new PohHarfBuzzTextShaper());

@@ -47,6 +47,48 @@ public sealed class MacSearchChangeSource : IDiagnosticSearchChangeSource
         path == watchedRoot ? requestedRoot : SearchPath.IsWithin(path, watchedRoot)
             ? SearchPath.Prefix(requestedRoot) + path[SearchPath.Prefix(watchedRoot).Length..] : path;
 
+    // Apple FSEvents enforces kFSEventStreamMaxExclusionPaths = 8 per stream.
+    internal const int MaxExclusionPaths = 8;
+
+    internal static IReadOnlyList<string> BuildExclusionPaths(
+        string watchedRoot,
+        string requestedRoot,
+        string userLibrary,
+        string? dataDirectory = null)
+    {
+        var exclusions = new List<string>(MaxExclusionPaths);
+        void TryAdd(string? candidate)
+        {
+            if (exclusions.Count >= MaxExclusionPaths || string.IsNullOrWhiteSpace(candidate))
+                return;
+            var normalized = SearchPath.Normalize(candidate);
+            if (normalized == watchedRoot || !SearchPath.IsWithin(normalized, watchedRoot))
+                return;
+            if (!exclusions.Contains(normalized, StringComparer.Ordinal))
+                exclusions.Add(normalized);
+        }
+
+        if (watchedRoot == "/")
+        {
+            TryAdd("/private/var");
+            TryAdd("/private/tmp");
+            TryAdd("/private/etc");
+            TryAdd("/System");
+            TryAdd("/Library");
+            TryAdd("/usr");
+            TryAdd("/dev");
+            if (SearchPath.ExcludesUserLibrary(requestedRoot, userLibrary))
+                TryAdd(userLibrary);
+            return exclusions;
+        }
+
+        if (SearchPath.ExcludesUserLibrary(requestedRoot, userLibrary))
+            TryAdd(userLibrary);
+        if (!string.IsNullOrWhiteSpace(dataDirectory))
+            TryAdd(dataDirectory);
+        return exclusions;
+    }
+
     private sealed class Subscription : ISearchWatchHandle
     {
         private readonly string _root;
@@ -84,10 +126,56 @@ public sealed class MacSearchChangeSource : IDiagnosticSearchChangeSource
                 // WatchRoot | NoDefer | FileEvents. Do NOT ignore our own file operations.
                 _stream = FSEventStreamCreate(IntPtr.Zero, _callback, IntPtr.Zero, _paths, resolvedStart.Since, 0.35, 0x4 | 0x2 | 0x10);
                 if (_stream == IntPtr.Zero) throw new IOException("Unable to create search event stream.");
+                ApplyExclusionPaths(_stream, _watchedRoot, _root);
                 FSEventStreamSetDispatchQueue(_stream, _queue);
                 if (!FSEventStreamStart(_stream)) throw new IOException("Unable to start search event stream.");
             }
             catch { Dispose(); throw; }
+        }
+
+        private static void ApplyExclusionPaths(IntPtr stream, string watchedRoot, string requestedRoot)
+        {
+            var candidates = BuildExclusionPaths(
+                watchedRoot,
+                requestedRoot,
+                TryResolveRealPath(SearchPath.UserLibrary),
+                TryResolveRealPath(RuntimePaths.DataDirectory));
+            if (candidates.Count == 0)
+                return;
+
+            var cfStrings = new List<IntPtr>(candidates.Count);
+            var cfArray = IntPtr.Zero;
+            try
+            {
+                foreach (var exclusion in candidates)
+                {
+                    var str = CFStringCreateWithCString(IntPtr.Zero, exclusion, 0x08000100);
+                    if (str != IntPtr.Zero)
+                        cfStrings.Add(str);
+                }
+                if (cfStrings.Count == 0)
+                    return;
+
+                cfArray = CFArrayCreate(IntPtr.Zero, cfStrings.ToArray(), cfStrings.Count, IntPtr.Zero);
+                if (cfArray != IntPtr.Zero)
+                    FSEventStreamSetExclusionPaths(stream, cfArray);
+            }
+            finally
+            {
+                if (cfArray != IntPtr.Zero) CFRelease(cfArray);
+                foreach (var str in cfStrings) CFRelease(str);
+            }
+        }
+
+        private static string TryResolveRealPath(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+                return path;
+            var resolved = realpath(path, IntPtr.Zero);
+            if (resolved == IntPtr.Zero)
+                return path;
+            try { return SearchPath.Normalize(Marshal.PtrToStringUTF8(resolved)!); }
+            finally { free(resolved); }
         }
 
         private void OnEvents(IntPtr stream, IntPtr context, nint count, IntPtr paths, IntPtr flags, IntPtr ids)
@@ -156,6 +244,7 @@ public sealed class MacSearchChangeSource : IDiagnosticSearchChangeSource
         IntPtr context, IntPtr paths, ulong since, double latency, uint flags);
     [DllImport(CoreServices)] private static extern ulong FSEventsGetCurrentEventId();
     [DllImport(CoreServices)] private static extern void FSEventStreamSetDispatchQueue(IntPtr stream, IntPtr queue);
+    [DllImport(CoreServices)] [return: MarshalAs(UnmanagedType.U1)] private static extern bool FSEventStreamSetExclusionPaths(IntPtr stream, IntPtr pathsToExclude);
     [DllImport(CoreServices)] [return: MarshalAs(UnmanagedType.U1)] private static extern bool FSEventStreamStart(IntPtr stream);
     [DllImport(CoreServices)] private static extern void FSEventStreamStop(IntPtr stream);
     [DllImport(CoreServices)] private static extern void FSEventStreamInvalidate(IntPtr stream);

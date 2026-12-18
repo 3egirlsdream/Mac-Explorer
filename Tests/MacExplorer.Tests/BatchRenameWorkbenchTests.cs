@@ -272,7 +272,7 @@ public sealed class BatchRenameWorkbenchTests(ITestOutputHelper output)
     public async Task IndexSyncFailuresDoNotReclassifySuccessfulRenamesAsRetryableFailures()
     {
         using var env = new RenameFixture(); var a = await env.File("a.txt", "A");
-        var service = new BatchRenameService(env.Files, fileIndexWriter: new RenameIndex { Fail = true });
+        var service = new BatchRenameService(env.Files, ratings: new RenameSyncRatings { Fail = true });
         var plan = await service.GeneratePreviewAsync(new() { Entries = [a], Rules = [new() { Type = BatchRenameRuleType.AddPrefix, PrefixText = "new-" }] });
         var result = await service.ExecuteAsync(plan);
         Assert.Equal(1, result.SuccessCount); Assert.Equal(0, result.FailedCount); Assert.Empty(result.FailedItems);
@@ -285,13 +285,13 @@ public sealed class BatchRenameWorkbenchTests(ITestOutputHelper output)
     public async Task IndexRecordsUseTemporaryLogicalPathsDuringNameExchange()
     {
         using var env = new RenameFixture(); var a = await env.File("a.txt", "A"); var b = await env.File("b.txt", "B");
-        var index = new RenameIndex(); index.Records[a.FullPath] = "A tags"; index.Records[b.FullPath] = "B tags";
-        var service = new BatchRenameService(env.Files, fileIndexWriter: index);
+        var sync = new RenameSyncRatings(); sync.Records[a.FullPath] = "A tags"; sync.Records[b.FullPath] = "B tags";
+        var service = new BatchRenameService(env.Files, ratings: sync);
         var plan = await service.GeneratePreviewAsync(new() { Entries = [a, b], ManualNames = new Dictionary<string, string> { [a.FullPath] = "b.txt", [b.FullPath] = "a.txt" } });
         using var cts = new CancellationTokenSource(); env.Files.AfterRename = () => cts.Cancel();
         var result = await service.ExecuteAsync(plan, cancellationToken: cts.Token);
         Assert.Equal(2, result.SuccessCount); Assert.True(result.WasCancelled); Assert.Empty(result.Warnings);
-        Assert.Equal("B tags", index.Records[a.FullPath]); Assert.Equal("A tags", index.Records[b.FullPath]);
+        Assert.Equal("B tags", sync.Records[a.FullPath]); Assert.Equal("A tags", sync.Records[b.FullPath]);
         Assert.Equal(2, Directory.GetFiles(env.Root).Length);
     }
 
@@ -352,17 +352,14 @@ public sealed class BatchRenameWorkbenchTests(ITestOutputHelper output)
         var aPath = Path.Combine(env.Root, "a"); var bPath = Path.Combine(env.Root, "b");
         var a = (await env.Files.GetEntryAsync(aPath))!; var b = (await env.Files.GetEntryAsync(bPath))!;
         var factory = new DatabaseConnectionFactory(Path.Combine(env.Root, "index.db"));
-        using var index = new SqliteFileIndex(Path.Combine(env.Root, "index.db"), factory);
+        SqliteSchema.EnsureInitialized(factory);
         using var tags = new FileTagService(factory); using var ai = new AiTagService(factory); using var pins = new PinnedFolderService(factory);
-        await index.AddEntryAsync(a); await index.AddEntryAsync(b); await index.AddEntryAsync(neighbor);
-        await index.UpdateDirectoryAsync(Path.GetDirectoryName(aPhoto.FullPath)!, [aPhoto], TestContext.Current.CancellationToken);
-        await index.UpdateDirectoryAsync(Path.GetDirectoryName(bPhoto.FullPath)!, [bPhoto], TestContext.Current.CancellationToken);
         await tags.ReplaceFileTagsAsync(aPhoto.FullPath, ["标签A"], TestContext.Current.CancellationToken);
         await tags.ReplaceFileTagsAsync(bPhoto.FullPath, ["标签B"], TestContext.Current.CancellationToken);
         await ai.SaveAnalysisResultAsync(aPhoto.FullPath, aPhoto.LastModified.Ticks, new() { RecognizedTexts = [new() { Text = "A", Confidence = 1 }] }, TestContext.Current.CancellationToken);
         await ai.SaveAnalysisResultAsync(bPhoto.FullPath, bPhoto.LastModified.Ticks, new() { RecognizedTexts = [new() { Text = "B", Confidence = 1 }] }, TestContext.Current.CancellationToken);
         await pins.PinAsync(aPath, "a"); await pins.PinAsync(Path.GetDirectoryName(aPhoto.FullPath)!, "A子目录");
-        var rename = new BatchRenameService(env.Files, index, ai, pins, fileTagService: tags);
+        var rename = new BatchRenameService(env.Files, ai, pins, fileTagService: tags);
         var history = new FileOperationHistoryService(env.Files, batchRename: rename);
         var plan = await rename.GeneratePreviewAsync(new() { Entries = [a, b], ManualNames = new Dictionary<string, string> { [aPath] = "b", [bPath] = "a" } });
         var result = await new BatchRenameOperationService(rename, history, new BackgroundTaskManager(null)).ExecuteAsync(plan);
@@ -370,9 +367,8 @@ public sealed class BatchRenameWorkbenchTests(ITestOutputHelper output)
         Assert.Equal("A", File.ReadAllText(bPhoto.FullPath));
         Assert.Equal("标签A", Assert.Single(await tags.GetFileTagsAsync(bPhoto.FullPath, TestContext.Current.CancellationToken)).Name);
         Assert.True(await ai.IsFileAnalyzedAsync(bPhoto.FullPath, aPhoto.LastModified.Ticks));
-        Assert.Equal(bPhoto.FullPath, Assert.Single(await index.GetDirectoryContentsAsync(Path.GetDirectoryName(bPhoto.FullPath)!)).FullPath);
         Assert.Contains(await pins.GetAllAsync(), pin => pin.FolderPath == Path.Combine(bPath, "sub") && pin.DisplayName == "A子目录");
-        Assert.Single(await index.GetDirectoryContentsAsync(Path.GetDirectoryName(neighbor.FullPath)!));
+        Assert.True(File.Exists(neighbor.FullPath));
         Assert.True(await history.UndoBatchAsync(result.HistoryBatchId!.Value));
         Assert.Equal("A", File.ReadAllText(aPhoto.FullPath));
         Assert.Equal("标签A", Assert.Single(await tags.GetFileTagsAsync(aPhoto.FullPath, TestContext.Current.CancellationToken)).Name);
@@ -483,20 +479,19 @@ public sealed class BatchRenameWorkbenchTests(ITestOutputHelper output)
         { await Task.Delay(20, TestContext.Current.CancellationToken); Dispatcher.UIThread.RunJobs(); }
         Assert.True(condition());
     }
-    private sealed class RenameIndex : IFileIndexWriter
+    private sealed class RenameSyncRatings : IRatingService
     {
         public bool Fail { get; init; }
         public Dictionary<string, string> Records { get; } = new();
-        public Task RenameEntryAsync(string oldPath, string newPath, string newName)
+        public Task TransferPathAsync(string oldPath, string newPath, bool move)
         {
             if (Fail) throw new IOException("injected sync failure");
             if (Records.Remove(oldPath, out var data)) Records[newPath] = data;
             return Task.CompletedTask;
         }
-        public Task UpdateDirectoryAsync(string path, IReadOnlyList<FileSystemEntry> entries, CancellationToken token = default) => Task.CompletedTask;
-        public Task InvalidateDirectoriesAsync(IEnumerable<string> paths) => Task.CompletedTask;
-        public Task RemoveEntryAsync(string path) => Task.CompletedTask;
-        public Task AddEntryAsync(FileSystemEntry entry) => Task.CompletedTask;
+        public int GetRatingCached(string filePath) => 0;
+        public Task SetRatingAsync(string filePath, int rating) => Task.CompletedTask;
+        public Task BatchLoadRatingsAsync(IEnumerable<string> filePaths) => Task.CompletedTask;
     }
 
     private sealed class PhotoMetadata(string knownPath) : IMetadataService

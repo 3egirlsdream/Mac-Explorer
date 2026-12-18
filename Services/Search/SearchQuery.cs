@@ -124,17 +124,21 @@ public sealed record SearchOptions(bool HideSystemFiles = true, bool HideDotFile
         // the original string instead of allocating a substring and segment array.
         if (!path.StartsWith(root, StringComparison.Ordinal)) return true;
         var start = root.Length;
-        var separator = Path.DirectorySeparatorChar;
-        if (!root.EndsWith(separator))
+        static bool IsSeparator(char c) => c == '/' || c == '\\';
+        if (root.Length == 0 || !IsSeparator(root[^1]))
         {
-            if (start >= path.Length || path[start] != separator) return true;
+            if (start >= path.Length || !IsSeparator(path[start])) return true;
             start++;
         }
-        var end = isDirectory ? path.Length : path.LastIndexOf(separator);
+        var end = isDirectory ? path.Length : Math.Max(path.LastIndexOf('/'), path.LastIndexOf('\\'));
         while (start < end)
         {
             if (path[start] == '.') return false;
-            var next = path.IndexOf(separator, start, end - start);
+            var next = -1;
+            for (var i = start; i < end; i++)
+            {
+                if (IsSeparator(path[i])) { next = i; break; }
+            }
             if (next < 0) break;
             start = next + 1;
         }

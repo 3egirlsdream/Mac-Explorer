@@ -173,7 +173,6 @@ internal static class TabGroupsSmoke
                 fileList.GroupField = (GroupField)(i % 4);
                 fileList.SetSort((SortField)(i % 4), i % 2 == 0);
                 fileList.SortPriority = (SortPriority)(i % 3);
-                fileList.FileNameFilter = "Example";
                 fileList.IsPreviewPaneVisible = i % 2 == 0;
                 fileList.IsMetadataPanelVisible = i % 3 == 0;
                 fileList.IsInfoPanelVisible = i % 2 != 0;

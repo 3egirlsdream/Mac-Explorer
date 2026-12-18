@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Runtime.CompilerServices;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -9,6 +10,15 @@ namespace MacExplorer.ViewModels;
 
 public partial class PinnedFoldersViewModel : ObservableObject, IDisposable
 {
+    private sealed class CachedSidebarSnapshot
+    {
+        public required PinnedFolder[] Pins { get; init; }
+        public required PinnedFolderGroup[] Groups { get; init; }
+        public required Dictionary<string, bool> CanExpandByPath { get; init; }
+    }
+
+    private static readonly ConditionalWeakTable<IPinnedFolderService, CachedSidebarSnapshot> ServiceSnapshots = new();
+
     private readonly IPinnedFolderService? _pinnedFolderService;
     private readonly IRatingService? _ratingService;
     private readonly ISettingsService? _settingsService;
@@ -26,8 +36,42 @@ public partial class PinnedFoldersViewModel : ObservableObject, IDisposable
         _pinnedFolderService = pinnedFolderService;
         _ratingService = ratingService;
         _settingsService = settingsService;
+        SeedFromSnapshot();
         if (_settingsService != null) _settingsService.SettingChanged += OnCollapseSettingChanged;
         if (_pinnedFolderService != null) _pinnedFolderService.Changed += OnPinsChanged;
+    }
+
+    private void SeedFromSnapshot()
+    {
+        if (_pinnedFolderService == null || !ServiceSnapshots.TryGetValue(_pinnedFolderService, out var snapshot))
+            return;
+        var clonedPins = new List<PinnedFolder>(snapshot.Pins.Length);
+        foreach (var pin in snapshot.Pins)
+        {
+            var copy = new PinnedFolder
+            {
+                Id = pin.Id,
+                GroupId = pin.GroupId,
+                FolderPath = pin.FolderPath,
+                DisplayName = pin.DisplayName,
+                SortOrder = pin.SortOrder,
+                PinnedAt = pin.PinnedAt
+            };
+            if (snapshot.CanExpandByPath.TryGetValue(pin.FolderPath, out var canExpand))
+                copy.CanExpand = canExpand;
+            clonedPins.Add(copy);
+        }
+
+        AllPinnedFolders = clonedPins;
+        PinnedFolders = new ObservableCollection<PinnedFolder>(clonedPins.Where(pin => pin.GroupId == 0));
+        CustomGroups = snapshot.Groups.Select(group => new PinnedFolderGroup
+        {
+            Id = group.Id,
+            Name = group.Name,
+            SortOrder = group.SortOrder,
+            Folders = clonedPins.Where(pin => pin.GroupId == group.Id).ToArray(),
+            IsCollapsed = _settingsService?.Get(CollapsedSettingPrefix + group.Id, false) ?? group.IsCollapsed
+        }).ToArray();
     }
 
     // ── Pinned Folders ──────────────────────────────────────────────
@@ -63,9 +107,14 @@ public partial class PinnedFoldersViewModel : ObservableObject, IDisposable
                 resolvedPins.Add(pin);
             }
             AllPinnedFolders = resolvedPins;
-            PinnedFolders = new ObservableCollection<PinnedFolder>(resolvedPins.Where(pin => pin.GroupId == 0));
+            var nextRootPins = resolvedPins.Where(pin => pin.GroupId == 0).ToList();
+            if (PinnedFolders.Count != nextRootPins.Count ||
+                nextRootPins.Where((pin, i) => !ReferenceEquals(PinnedFolders[i], pin)).Any())
+            {
+                PinnedFolders = new ObservableCollection<PinnedFolder>(nextRootPins);
+            }
             var previous = CustomGroups.ToDictionary(group => group.Id);
-            CustomGroups = groups.Select(group => new PinnedFolderGroup
+            var nextGroups = groups.Select(group => new PinnedFolderGroup
             {
                 Id = group.Id,
                 Name = group.Name,
@@ -74,6 +123,8 @@ public partial class PinnedFoldersViewModel : ObservableObject, IDisposable
                 IsCollapsed = _settingsService?.Get(CollapsedSettingPrefix + group.Id, false)
                     ?? previous.GetValueOrDefault(group.Id)?.IsCollapsed ?? false
             }).ToArray();
+            if (!CustomGroupsEqual(CustomGroups, nextGroups))
+                CustomGroups = nextGroups;
             LoadError = null;
         });
 
@@ -85,6 +136,12 @@ public partial class PinnedFoldersViewModel : ObservableObject, IDisposable
             path => path.StartsWith("/Volumes/", StringComparison.Ordinal)
                 || SidebarFolderTreeNode.HasAnySubdirectory(path, hideDotFolders),
             StringComparer.Ordinal));
+        ServiceSnapshots.AddOrUpdate(_pinnedFolderService, new CachedSidebarSnapshot
+        {
+            Pins = pins.ToArray(),
+            Groups = groups.ToArray(),
+            CanExpandByPath = canExpandByPath
+        });
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
             if (_disposed || version != Volatile.Read(ref _loadVersion)) return;
@@ -95,6 +152,28 @@ public partial class PinnedFoldersViewModel : ObservableObject, IDisposable
                     pin.CanExpand = canExpand;
             }
         });
+    }
+
+    private static bool CustomGroupsEqual(IReadOnlyList<PinnedFolderGroup> a, IReadOnlyList<PinnedFolderGroup> b)
+    {
+        if (a.Count != b.Count) return false;
+        for (int i = 0; i < a.Count; i++)
+        {
+            var ga = a[i];
+            var gb = b[i];
+            if (ga.Id != gb.Id ||
+                ga.SortOrder != gb.SortOrder ||
+                ga.IsCollapsed != gb.IsCollapsed ||
+                !string.Equals(ga.Name, gb.Name, StringComparison.Ordinal) ||
+                ga.Folders.Count != gb.Folders.Count)
+                return false;
+            for (int j = 0; j < ga.Folders.Count; j++)
+            {
+                if (!ReferenceEquals(ga.Folders[j], gb.Folders[j]))
+                    return false;
+            }
+        }
+        return true;
     }
 
     public void ToggleGroupCollapsed(int groupId)

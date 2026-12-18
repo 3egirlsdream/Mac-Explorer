@@ -12,7 +12,6 @@ using Avalonia.Media.Imaging;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
-using LiquidGlassAvaloniaUI;
 using MacExplorer.Controls;
 using MacExplorer.Indexing;
 using MacExplorer.Models;
@@ -52,18 +51,14 @@ public sealed class StartupMemoryOptimizationTests : FileListViewModelTestBase, 
 
     [AvaloniaFact]
     [Trait("Kind", "UI")]
-    public void EmptyLiquidGlassSurfaceSkipsBackdropCaptureAndFilterSurface()
+    public void BackdropGlassSurfaceSkipsBackdropEffectWhenBlurRadiusIsZero()
     {
-        var surface = new LiquidGlassInteractiveSurface
+        var surface = new BackdropGlassSurface
         {
             Width = 80,
             Height = 28,
-            BackdropOpacity = 0,
-            TintColor = Colors.Transparent,
-            SurfaceColor = Colors.Transparent,
-            HighlightOpacity = 0,
-            ShadowEnabled = false,
-            InnerShadowEnabled = false
+            BlurRadius = 0,
+            SurfaceColor = Colors.Transparent
         };
         var window = new Window
         {
@@ -80,85 +75,21 @@ public sealed class StartupMemoryOptimizationTests : FileListViewModelTestBase, 
         {
             window.Show();
             Dispatcher.UIThread.RunJobs();
-            var before = LiquidGlassDiagnostics.Snapshot;
+            Assert.NotNull(surface.BackdropLayer);
+            Assert.Null(surface.BackdropLayer!.BackdropEffect);
 
-            using var rtb = new RenderTargetBitmap(new PixelSize(200, 120), new Vector(96, 96));
-            rtb.Render(window);
+            surface.BlurRadius = 16;
             Dispatcher.UIThread.RunJobs();
+            var blur = Assert.IsType<BlurEffect>(surface.BackdropLayer.BackdropEffect);
+            Assert.Equal(16, blur.Radius);
 
-            var after = LiquidGlassDiagnostics.Snapshot;
-            var lgAsm = typeof(LiquidGlassSurface).Assembly;
-            var tryGetSnapshot = lgAsm
-                .GetType("LiquidGlassAvaloniaUI.LiquidGlassBackdropProvider")!
-                .GetMethod("TryGetSnapshot", BindingFlags.Public | BindingFlags.Static)!;
-
-            Assert.Null(tryGetSnapshot.Invoke(null, [surface]));
-            Assert.Equal(before.FilterCpuSurfaces, after.FilterCpuSurfaces);
-            Assert.Equal(before.FilterGpuSurfaces, after.FilterGpuSurfaces);
-
-            // Enabling opacity activates normal snapshot capture and rendering.
-            surface.BackdropOpacity = 0.85;
-            rtb.Render(window);
+            surface.BlurRadius = 0;
             Dispatcher.UIThread.RunJobs();
-            Assert.NotNull(tryGetSnapshot.Invoke(null, [surface]));
+            Assert.Null(surface.BackdropLayer.BackdropEffect);
         }
         finally
         {
             window.Close();
-        }
-    }
-
-    [Fact]
-    [Trait("Kind", "Unit")]
-    public void LiquidGlassDrawOperationShortCircuitsZeroOpacityWithoutAllocatingSurface()
-    {
-        var lgAsm = typeof(LiquidGlassSurface).Assembly;
-        var snapshotType = lgAsm.GetType("LiquidGlassAvaloniaUI.LiquidGlassBackdropSnapshot")!;
-        var drawParamsType = lgAsm.GetType("LiquidGlassAvaloniaUI.LiquidGlassDrawParameters")!;
-        var drawOpType = lgAsm.GetType("LiquidGlassAvaloniaUI.LiquidGlassDrawOperation")!;
-
-        var info = new SKImageInfo(64, 64, SKColorType.Bgra8888, SKAlphaType.Premul);
-        using var srcSurface = SKSurface.Create(info);
-        srcSurface.Canvas.Clear(SKColors.CornflowerBlue);
-        using var srcImage = srcSurface.Snapshot();
-        var snapshot = Activator.CreateInstance(
-            snapshotType,
-            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance,
-            null,
-            [srcImage, default(PixelPoint), new PixelSize(64, 64), 1.0],
-            null)!;
-
-        try
-        {
-            var method = drawOpType.GetMethod("GetOrCreateFilteredBackdrop", BindingFlags.NonPublic | BindingFlags.Static)!;
-
-            var before = LiquidGlassDiagnostics.Snapshot;
-            var parameters = Activator.CreateInstance(drawParamsType)!;
-            drawParamsType.GetProperty("BackdropOpacity")!.SetValue(parameters, 0.0);
-            drawParamsType.GetProperty("BlurRadius")!.SetValue(parameters, 12.0);
-            drawParamsType.GetProperty("CornerRadius")!.SetValue(parameters, new CornerRadius(8));
-
-            var result = method.Invoke(
-                null,
-                [snapshot, parameters, null, SKMatrix.Identity, new SKSize(64, 64)])!;
-
-            var after = LiquidGlassDiagnostics.Snapshot;
-            var resultImage = (SKImage)result.GetType().GetProperty("Image")!.GetValue(result)!;
-            Assert.NotNull(resultImage);
-            Assert.Equal(1, resultImage.Width);
-            Assert.Equal(1, resultImage.Height);
-            Assert.Equal(before.FilterCpuSurfaces, after.FilterCpuSurfaces);
-            Assert.Equal(before.FilterGpuSurfaces, after.FilterGpuSurfaces);
-            Assert.Null(snapshotType.GetField("_filtered", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(snapshot));
-
-            var maxConst = (int)snapshotType
-                .GetField("MaxFilteredEntries", BindingFlags.NonPublic | BindingFlags.Static)!
-                .GetRawConstantValue()!;
-            Assert.Equal(8, maxConst);
-        }
-        finally
-        {
-            (snapshot as IDisposable)?.Dispose();
         }
     }
 
@@ -241,13 +172,6 @@ public sealed class StartupMemoryOptimizationTests : FileListViewModelTestBase, 
             await rating.SetRatingAsync("/tmp/rating-test.txt", 4);
             Assert.NotNull(typeof(RatingService).GetField("_connection", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(rating));
         }
-
-        var indexDbPath = Path.Combine(_root, "index.db");
-        using var index = new SqliteFileIndex(indexDbPath, factory);
-        var writeConnField = typeof(SqliteFileIndex).GetField("_writeConnection", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        Assert.Null(writeConnField.GetValue(index));
-        await index.AddEntryAsync(new FileSystemEntry { FullPath = Path.Combine(_root, "f.txt"), Name = "f.txt" });
-        Assert.NotNull(writeConnField.GetValue(index));
     }
 
     [Fact]
@@ -793,20 +717,6 @@ public sealed class StartupMemoryOptimizationTests : FileListViewModelTestBase, 
         {
             window.Close();
         }
-    }
-
-    [Fact]
-    public async Task SqliteFileIndexReadMethodsThrowObjectDisposedAfterDispose()
-    {
-        var dbPath = Path.Combine(_root, "disposed-index.db");
-        var index = new SqliteFileIndex(dbPath);
-        index.Dispose();
-
-        await Assert.ThrowsAsync<ObjectDisposedException>(() => index.GetDirectoryContentsAsync("/tmp"));
-        await Assert.ThrowsAsync<ObjectDisposedException>(() => index.GetEntryAsync("/tmp/a.txt"));
-        await Assert.ThrowsAsync<ObjectDisposedException>(() => index.SearchByNameAsync("test"));
-        await Assert.ThrowsAsync<ObjectDisposedException>(() => index.IsDirectoryFreshAsync("/tmp", TimeSpan.FromMinutes(1)));
-        Assert.Throws<ObjectDisposedException>(() => index.GetCachedIcon("/Applications/Finder.app"));
     }
 
     [Fact]

@@ -4,6 +4,7 @@ using Avalonia.Input.Platform;
 using Avalonia.Threading;
 using MacExplorer.Models;
 using MacExplorer.PluginSdk;
+using MacExplorer.Services.Impl;
 using MacExplorer.ViewModels;
 using MacExplorer.Views.Dialogs;
 
@@ -22,7 +23,7 @@ public sealed record PluginExecutionHost(
 /// <summary>The one authorization, configuration, interactive-panel, execution and output-commit path for plugin commands.</summary>
 public sealed class PluginCommandExecutor(
     PluginManager manager, IBackgroundTaskManager? tasks,
-    IDirectoryChangeNotifier? changes)
+    IDirectoryChangeNotifier? changes, HomeWorkspaceService? homeWorkspace = null)
 {
     private static TimeSpan ExecuteTimeout(int count) => TimeSpan.FromSeconds(120 + 30 * Math.Max(0, count - 1));
 
@@ -33,6 +34,7 @@ public sealed class PluginCommandExecutor(
         CancellationTokenRegistration taskCancel = default;
         var committedOutputs = new List<string>();
         var outputsNotified = false;
+        var homeOutputsRecorded = false;
         using var run = CancellationTokenSource.CreateLinkedTokenSource(host.Lifetime);
         var sessionTransferred = false;
         PluginSession? session = null;
@@ -213,6 +215,16 @@ public sealed class PluginCommandExecutor(
                     if (Path.GetDirectoryName(p) is { } d) touchedDirs.Add(d);
             }
 
+            if (outputs.Length > 0 || result.ModifiedPaths is { Length: > 0 })
+            {
+                if (homeWorkspace != null)
+                {
+                    var changedFiles = outputs.Concat(result.ModifiedPaths ?? []);
+                    await homeWorkspace.RecordFilesModifiedAsync(changedFiles);
+                    homeOutputsRecorded = true;
+                }
+            }
+
             if (touchedDirs.Count > 0)
             {
                 var directories = touchedDirs.ToArray();
@@ -280,6 +292,8 @@ public sealed class PluginCommandExecutor(
             if (!outputsNotified && committedOutputs.Count > 0)
                 changes?.NotifyChanged(committedOutputs.Select(Path.GetDirectoryName)
                     .OfType<string>().Distinct(StringComparer.Ordinal).ToArray(), null);
+            if (!homeOutputsRecorded && committedOutputs.Count > 0 && homeWorkspace != null)
+                await homeWorkspace.RecordFilesModifiedAsync(committedOutputs);
         }
     }
 }

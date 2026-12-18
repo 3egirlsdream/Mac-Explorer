@@ -24,6 +24,12 @@ namespace MacExplorer;
 public partial class App : Application
 {
     public static IServiceProvider Services { get; internal set; } = null!;
+    private static readonly Platforms.Abstractions.IPlatformServicesModule PlatformModule =
+#if WINDOWS
+        new Platforms.Windows.WindowsPlatformModule();
+#else
+        new Platforms.MacOS.MacPlatformModule();
+#endif
     private static IClassicDesktopStyleApplicationLifetime? _desktop;
     internal static bool IsShuttingDown { get; private set; }
     private static WeakReference<MainWindow>? _lastActiveMainWindow;
@@ -44,8 +50,7 @@ public partial class App : Application
         FeatureAccess.UpgradeRequested += ShowFeatureUpgrade;
         var language = Services.GetRequiredService<ILocalizationService>();
         Name = AppBranding.Name;
-        if (OperatingSystem.IsMacOS())
-            NativeMenu.SetMenu(this, Platforms.MacOS.ApplicationMenu.Create(language, ShowAbout, () => ShowMainWindow()));
+        PlatformModule.OnApplicationInitialized(this);
         Services.GetRequiredService<IThemeService>().Initialize();
         Services.GetRequiredService<IInteractionStyleService>().Initialize();
         Services.GetRequiredService<ITypographyService>().Initialize();
@@ -85,7 +90,7 @@ public partial class App : Application
         // Defer DI resolution of heavy index/DB services until the user opens omnibox search.
         OmniboxService.RegisterProvider(new OmniboxService.LazyOmniboxProvider(
             "Search", 10, () => new SearchOmniboxProvider(
-                Services.GetService<IFileIndex>(), Services.GetService<IGlobalSearchScopeService>(),
+                Services.GetService<IGlobalSearchScopeService>(),
                 Services.GetRequiredService<ISearchService>())));
         OmniboxService.RegisterProvider(new OmniboxService.LazyOmniboxProvider(
             "Pinned folders", 12, () => new PinnedFolderOmniboxProvider(Services.GetService<IPinnedFolderService>())));
@@ -118,7 +123,9 @@ public partial class App : Application
             }
 
             _desktop = desktop;
-            desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            desktop.ShutdownMode = OperatingSystem.IsMacOS()
+                ? ShutdownMode.OnExplicitShutdown
+                : ShutdownMode.OnLastWindowClose;
             var startupPath = RuntimePaths.TestRoot
                 ?? desktop.Args?.FirstOrDefault(path => Directory.Exists(path) || File.Exists(path));
 #if DEBUG
@@ -350,13 +357,7 @@ public partial class App : Application
         }
 #endif
 
-        if (OperatingSystem.IsMacOS())
-        {
-            Services.GetRequiredService<FileDeliveryController>().Initialize();
-            DispatcherTimer.RunOnce(
-                () => Services.GetRequiredService<Platforms.MacCatalyst.Services.MacDockMenuService>().Register(),
-                TimeSpan.FromSeconds(1));
-        }
+        PlatformModule.OnFrameworkInitializationCompleted(this);
 #if DEMO_AUTOMATION
         if (mainWindow != null) Tools.DemoRecord.DemoAutomation.Start(mainWindow);
 #endif
@@ -371,6 +372,8 @@ public partial class App : Application
     private static Window? LocalSendOwner()
         => _desktop?.Windows.OfType<MainWindow>().LastOrDefault(window => window.IsActive && window.IsVisible)
            ?? _desktop?.Windows.OfType<MainWindow>().LastOrDefault(window => window.IsVisible);
+
+    internal static void ShowAboutWindow() => ShowAbout();
 
     private static void ShowAbout()
     {
@@ -481,10 +484,11 @@ public partial class App : Application
             var delay = RuntimePaths.TestRoot != null ? TimeSpan.FromSeconds(2) : TimeSpan.FromSeconds(30);
             await Task.Delay(delay, ct).ConfigureAwait(false);
             var indexer = Services.GetRequiredService<SearchIndexer>();
+            var includeHiddenFolders = !(Services.GetService<ISettingsService>()?.Get("HideDotFolders", true) ?? true);
             foreach (var root in RuntimePaths.StartupIndexRoots)
             {
                 ct.ThrowIfCancellationRequested();
-                indexer.EnsureRoot(root);
+                indexer.EnsureRoot(root, includeHiddenFolders);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
@@ -721,7 +725,6 @@ public partial class App : Application
         if (Services == null) return;
         Type[] databaseServices =
         [
-            typeof(SqliteFileIndex),
             typeof(ISettingsService),
             typeof(IFileTagService),
             typeof(IAiTagService),
@@ -744,9 +747,7 @@ public partial class App : Application
         ApplicationDataMigration.Prepare();
         _ = DirectoryAccess.Current;
         var services = new ServiceCollection();
-        if (DistributionChannel.IsAppStore)
-            services.AddSingleton(sp => new Services.Subscriptions.SubscriptionService(new Platforms.MacOS.StoreKitBridge(), true,
-                logger: sp.GetService<ILogger<Services.Subscriptions.SubscriptionService>>()));
+        PlatformModule.RegisterPlatformServices(services);
 #if DEBUG
         if (Tools.Testing.FeatureAccessSmoke.Enabled)
             services.AddSingleton(_ => new SubscriptionService(Tools.Testing.FeatureAccessSmoke.Store, true, Tools.Testing.FeatureAccessSmoke.Clock));
@@ -754,11 +755,12 @@ public partial class App : Application
         var indexConfig = new IndexConfiguration();
         services.AddSingleton(indexConfig);
         services.AddSingleton(_ => new ApplicationStorageMaintenance());
-        services.AddSingleton(sp => new DatabaseConnectionFactory(indexConfig.DatabasePath));
-        services.AddSingleton<SqliteFileIndex>(sp => new SqliteFileIndex(indexConfig.DatabasePath, sp.GetRequiredService<DatabaseConnectionFactory>()));
-        services.AddSingleton<IFileIndex>(sp => sp.GetRequiredService<SqliteFileIndex>());
-        services.AddSingleton<IFileIndexWriter>(sp => sp.GetRequiredService<SqliteFileIndex>());
-        services.AddSingleton<Platforms.MacCatalyst.Services.MacFileService>(sp => new Platforms.MacCatalyst.Services.MacFileService(sp.GetRequiredService<SqliteFileIndex>()));
+        services.AddSingleton(sp =>
+        {
+            var factory = new DatabaseConnectionFactory(indexConfig.DatabasePath);
+            SqliteSchema.EnsureInitialized(factory);
+            return factory;
+        });
         services.AddSingleton<IRemoteConnectionService>(sp => new Services.Impl.RemoteConnectionService(
             sp.GetService<ILogger<Services.Impl.RemoteConnectionService>>())
             { ConfirmHostKeyAsync = Views.Dialogs.SftpHostKeyConsent.ConfirmAsync,
@@ -772,26 +774,17 @@ public partial class App : Application
         services.AddSingleton<IRemoteFileEditService, Services.Impl.RemoteFileEditService>();
         services.AddSingleton<IFileConflictResolver, UiFileConflictResolver>();
         services.AddSingleton<IFileService>(sp => new CompositeFileService(
-            sp.GetRequiredService<Platforms.MacCatalyst.Services.MacFileService>(),
+            sp.GetRequiredKeyedService<IFileService>("local"),
             sp.GetRequiredService<IRemoteFileService>(),
             sp.GetService<IBackgroundTaskManager>(), sp.GetRequiredService<IRemoteConnectionService>(),
             () => sp.GetRequiredService<IFileOperationHistoryService>(), sp.GetRequiredService<IRatingService>(),
-            sp.GetRequiredService<IFileConflictResolver>(), sp.GetService<IFileTagService>(), sp.GetService<IAiTagService>()));
-        services.AddSingleton<IApplicationLauncherService, Platforms.MacCatalyst.Services.MacApplicationLauncherService>();
-        services.AddSingleton<IContextMenuService, Platforms.MacCatalyst.Services.MacContextMenuService>();
+            sp.GetRequiredService<IFileConflictResolver>(), sp.GetService<IFileTagService>(), sp.GetService<IAiTagService>(),
+            sp.GetService<HomeWorkspaceService>()));
         services.AddSingleton<IOpenWithAppService>(sp => new OpenWithAppService(sp.GetRequiredService<DatabaseConnectionFactory>(), sp.GetService<ILogger<OpenWithAppService>>()));
         services.AddSingleton<ApplicationOpenCommandService>();
-        services.AddSingleton<IMetadataService, Platforms.MacCatalyst.Services.MacMetadataService>();
-        services.AddSingleton<INativeContextMenuService, Platforms.MacCatalyst.Services.MacNativeContextMenuService>();
-        services.AddSingleton<IQuickLookService, Platforms.MacCatalyst.Services.MacQuickLookService>();
         services.AddSingleton<Services.Plugins.PluginManager>();
         services.AddSingleton<Services.Plugins.PluginContributionCoordinator>();
-        services.AddSingleton<IThumbnailService, Platforms.MacCatalyst.Services.MacThumbnailService>();
-        services.AddSingleton<IClipboardService, Platforms.MacCatalyst.Services.MacClipboardService>();
-        services.AddSingleton<IDragDropService, Platforms.MacCatalyst.Services.MacDragDropBridge>();
         services.AddSingleton<SearchCatalog>();
-        services.AddSingleton<IPinyinInitials, Platforms.MacCatalyst.Services.MacPinyinInitials>();
-        services.AddSingleton<ISearchChangeSource, Platforms.MacCatalyst.Services.MacSearchChangeSource>();
         services.AddSingleton<SearchIndexer>();
         services.AddSingleton<Platforms.MacCatalyst.Services.MacSearchService>();
         services.AddSingleton<ISearchService>(sp => sp.GetRequiredService<Platforms.MacCatalyst.Services.MacSearchService>());
@@ -803,7 +796,6 @@ public partial class App : Application
         services.AddSingleton<ILocalizationService, Services.Impl.LocalizationService>();
         services.AddSingleton<IShortcutService, ShortcutService>();
         services.AddSingleton<ILocalSendService, Services.Impl.LocalSendService>();
-        services.AddSingleton<IAirDropService, Platforms.MacOS.MacAirDropService>();
         services.AddSingleton<Copilot.CopilotSettings>();
         services.AddSingleton<Copilot.CopilotCredentialStore>();
         services.AddSingleton<Copilot.CopilotStore>();
@@ -829,8 +821,6 @@ public partial class App : Application
         services.AddSingleton<IDirectoryPreferencesService, DirectoryPreferencesService>();
         services.AddSingleton<WindowPlacementService>();
         services.AddSingleton<IRatingService, Services.Impl.RatingService>();
-        services.AddSingleton<IFinderTagQueryService, Platforms.MacCatalyst.Services.MacFinderTagQueryService>();
-        services.AddSingleton<IFileTagStore, Platforms.MacCatalyst.Services.MacFileTagStore>();
         services.AddSingleton<IFileTagService, Services.Impl.FileTagService>();
         services.AddSingleton<IFrequentFolderService>(sp => new Services.Impl.FrequentFolderService(sp.GetRequiredService<DatabaseConnectionFactory>(), RuntimePaths.HomeDirectory));
         services.AddSingleton<IGitStatusService>(sp => new Services.Impl.GitStatusService(sp.GetService<ILoggerFactory>()));
@@ -844,32 +834,27 @@ public partial class App : Application
         services.AddSingleton<IBackgroundTaskManager>(sp => new Services.Impl.BackgroundTaskManager(sp.GetService<ILoggerFactory>(), sp.GetRequiredService<ISettingsService>()));
         services.AddSingleton<IBatchRenameService>(sp => new Services.Impl.BatchRenameService(
             sp.GetRequiredService<IFileService>(),
-            sp.GetService<IFileIndexWriter>(),
             sp.GetService<IAiTagService>(),
             sp.GetService<IPinnedFolderService>(),
             sp.GetService<IDirectoryChangeNotifier>(),
             sp.GetService<IFileTagService>(),
-            sp.GetService<ILogger<Services.Impl.BatchRenameService>>(), sp.GetService<IMetadataService>(), sp.GetRequiredService<IRatingService>()));
+            sp.GetService<ILogger<Services.Impl.BatchRenameService>>(), sp.GetService<IMetadataService>(), sp.GetRequiredService<IRatingService>(),
+            sp.GetService<HomeWorkspaceService>()));
         services.AddSingleton<IFileOperationHistoryService>(sp => new Services.Impl.FileOperationHistoryService(
             sp.GetRequiredService<IFileService>(),
             sp.GetService<IDirectoryChangeNotifier>(),
             sp.GetService<IFileTagService>(),
             sp.GetService<ILogger<Services.Impl.FileOperationHistoryService>>(), sp.GetRequiredService<IBatchRenameService>(), sp.GetRequiredService<IBackgroundTaskManager>(),
             sp.GetService<IAiTagService>(), sp.GetService<IPinnedFolderService>(), sp.GetRequiredService<IRatingService>(),
-            sp.GetService<IFileIndexWriter>()));
+            sp.GetService<HomeWorkspaceService>()));
         services.AddSingleton<BatchRenameOperationService>();
         services.AddSingleton<IAiTagService>(sp => new Services.Impl.AiTagService(sp.GetRequiredService<DatabaseConnectionFactory>(), sp.GetService<ILoggerFactory>()));
         services.AddSingleton<Services.Impl.PhotoLocationConsent>();
-        services.AddSingleton<IImageAnalysisService, Platforms.MacCatalyst.Services.MacImageAnalysisService>();
-        services.AddSingleton<IPdfTextExtractionService, Platforms.MacCatalyst.Services.MacPdfTextExtractionService>();
         services.AddSingleton<PdfAnalysisService>();
         services.AddSingleton<DocumentContentExtractor>();
         services.AddSingleton<DocumentIndexService>();
-        services.AddSingleton<IDefaultAppService, Platforms.MacCatalyst.Services.MacDefaultAppService>();
-        services.AddSingleton<IThemeService, Platforms.MacCatalyst.Services.MacThemeService>();
         services.AddSingleton<IInteractionStyleService, Services.Impl.InteractionStyleService>();
         services.AddSingleton<ITypographyService, Services.Impl.TypographyService>();
-        services.AddSingleton<IDisplayNameService, Platforms.MacCatalyst.Services.MacDisplayNameService>();
         services.AddSingleton<HttpClient>(_ => new HttpClient(new SocketsHttpHandler { ConnectTimeout = TimeSpan.FromSeconds(30), PooledConnectionLifetime = TimeSpan.FromMinutes(5) }) { Timeout = TimeSpan.FromMinutes(10) });
         services.AddSingleton<IAppUpdateService>(sp => AppUpdateService.Create(sp.GetRequiredService<HttpClient>()));
         services.AddSingleton(sp => new AppUpdateMonitor(
@@ -878,16 +863,7 @@ public partial class App : Application
                 : StartupUpdateChecker.CheckAsync(ct),
             logger: sp.GetService<ILogger<AppUpdateMonitor>>()));
         services.AddSingleton<IDirectoryChangeNotifier, Services.Impl.DirectoryChangeNotifier>();
-        services.AddSingleton<IFSEventsWatcher>(sp => new Platforms.MacCatalyst.Services.MacFSEventsWatcher(sp.GetRequiredService<IDirectoryChangeNotifier>()));
-        services.AddSingleton<IDragDropBridge>(sp => new Platforms.MacCatalyst.Services.MacDragDropBridge(
-            sp.GetRequiredService<IFileService>(),
-            sp.GetRequiredService<IDirectoryChangeNotifier>(),
-            sp.GetService<IRemoteFileEditService>(),
-            sp.GetService<IRemoteConnectionService>(),
-            sp.GetRequiredService<IFileTagService>()));
-        services.AddSingleton<IVolumeMonitorService>(sp => new Platforms.MacCatalyst.Services.MacVolumeMonitorService(sp.GetRequiredService<IAiTagService>(), sp.GetService<ILoggerFactory>()?.CreateLogger<Platforms.MacCatalyst.Services.MacVolumeMonitorService>()));
         services.AddSingleton<IDiskInformationService, DiskInformationService>();
-        services.AddSingleton<Platforms.MacCatalyst.Services.MacDockMenuService>();
         services.AddScoped<NavigationViewModel>(sp =>
         {
             var navigation = ActivatorUtilities.CreateInstance<NavigationViewModel>(sp);
@@ -897,7 +873,7 @@ public partial class App : Application
         services.AddScoped<FileOpsViewModel>();
         services.AddScoped<SearchViewModel>();
         services.AddScoped<ArchiveViewModel>();
-        services.AddScoped<AiViewModel>(sp => new AiViewModel(sp.GetService<IAiTagService>(), sp.GetService<IThumbnailService>(), sp.GetService<IFileIndex>(), sp.GetService<IImageAnalysisService>(), sp.GetService<IBackgroundTaskManager>(), sp.GetService<ISettingsService>(), sp.GetService<ILogger<AiViewModel>>(), sp.GetService<PdfAnalysisService>()));
+        services.AddScoped<AiViewModel>(sp => new AiViewModel(sp.GetService<IAiTagService>(), sp.GetService<IThumbnailService>(), sp.GetService<IFileService>(), sp.GetService<IImageAnalysisService>(), sp.GetService<IBackgroundTaskManager>(), sp.GetService<ISettingsService>(), sp.GetService<ILogger<AiViewModel>>(), sp.GetService<PdfAnalysisService>()));
         services.AddScoped<PinnedFoldersViewModel>();
         services.AddScoped<SortFilterViewModel>();
         services.AddScoped<FileListViewModel>(sp =>
@@ -907,8 +883,7 @@ public partial class App : Application
                 sp.GetRequiredService<SearchViewModel>(), sp.GetRequiredService<ArchiveViewModel>(),
                 sp.GetRequiredService<AiViewModel>(), sp.GetRequiredService<PinnedFoldersViewModel>(),
                 sp.GetRequiredService<SortFilterViewModel>(), sp.GetRequiredService<IFileService>(),
-                sp.GetRequiredService<IFileIndex>(), sp.GetRequiredService<IFileIndexWriter>(),
-                sp.GetRequiredService<IndexConfiguration>(), sp.GetService<IContextMenuService>(),
+                sp.GetService<IContextMenuService>(),
                 sp.GetService<IMetadataService>(), sp.GetService<IThumbnailService>(),
                 sp.GetService<IQuickLookService>(), sp.GetService<INativeContextMenuService>(),
                 sp.GetService<IClipboardService>(), sp.GetService<IApplicationLauncherService>(),

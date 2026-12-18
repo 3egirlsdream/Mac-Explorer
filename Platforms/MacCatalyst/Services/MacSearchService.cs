@@ -67,10 +67,14 @@ public sealed class MacSearchService : ISearchService, IGlobalSearchService, ISe
         {
             cancellationToken.ThrowIfCancellationRequested();
             var root = SearchPath.Normalize(RuntimePaths.ResolveSearchRoot(authorizedRoots?[i] ?? directory));
+            var hasExistingEntries = await _catalog.HasAnyEntriesAsync(root, cancellationToken).ConfigureAwait(false);
             var coverageChanged = await Task.Run(() => _indexer.EnsureRoot(root, includeHiddenFolders: !options.HideDotFolders),
                 cancellationToken).ConfigureAwait(false);
-            while (coverageChanged && _indexer.Observe(root) is var observation && observation.Status.IsBusy)
-                await observation.Changed.WaitAsync(cancellationToken).ConfigureAwait(false);
+            if (!hasExistingEntries)
+            {
+                while (coverageChanged && _indexer.Observe(root) is var observation && observation.Status.IsBusy)
+                    await observation.Changed.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
             var entries = await _catalog.SearchAsync(root, query, options, remaining,
                 FeatureAccess.CanUse(PremiumFeature.ContentSearch) && (_settings?.Get("SearchIncludeAiTags", true) ?? true),
                 cancellationToken).ConfigureAwait(false);

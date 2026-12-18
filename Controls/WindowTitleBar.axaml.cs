@@ -58,6 +58,21 @@ public partial class WindowTitleBar : UserControl
                 window.WindowState = WindowState.Minimized;
         };
         FullScreenButton.Click += (_, _) => _ownerWindow?.ToggleFullScreen();
+        WinCloseButton.Click += (_, _) =>
+        {
+            if (_ownerWindow is { IsModalInteractionBlocked: false } window)
+                window.Close();
+        };
+        WinMinimizeButton.Click += (_, _) =>
+        {
+            if (_ownerWindow is { CanMinimize: true, IsModalInteractionBlocked: false } window)
+                window.WindowState = WindowState.Minimized;
+        };
+        WinMaximizeButton.Click += (_, _) =>
+        {
+            if (_ownerWindow is { CanMaximize: true, IsModalInteractionBlocked: false } window)
+                window.ToggleMaximize("caption-button");
+        };
     }
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
@@ -127,10 +142,30 @@ public partial class WindowTitleBar : UserControl
         MinimizeButton.IsEnabled = window.CanMinimize && !blocked;
         FullScreenButton.IsEnabled = window.CanMaximize && !blocked;
 
+        WinCloseButton.IsEnabled = !blocked;
+        WinMinimizeButton.IsEnabled = window.CanMinimize && !blocked;
+        WinMaximizeButton.IsEnabled = window.CanMaximize && !blocked;
+
+        if (OperatingSystem.IsWindows())
+        {
+            var showMinMax = window.CanMinimize || window.CanMaximize;
+            WinMinimizeButton.IsVisible = showMinMax;
+            WinMaximizeButton.IsVisible = showMinMax;
+            var rightReserve = showMinMax ? 148.0 : 52.0;
+            TitleBarContentRow.Margin = new Thickness(8, 0, rightReserve, 0);
+            TitleText.Margin = new Thickness(rightReserve, 0, rightReserve, 0);
+        }
+
+        var isMaximized = window.WindowState == WindowState.Maximized;
+        var maximizeLabel = isMaximized ? "还原窗口" : "最大化窗口";
+        ToolTip.SetTip(WinMaximizeButton, maximizeLabel);
+        AutomationProperties.SetName(WinMaximizeButton, maximizeLabel);
+
         var isFullScreen = window.WindowState == WindowState.FullScreen;
         var fullScreenLabel = isFullScreen ? "退出全屏" : "进入全屏";
         ToolTip.SetTip(FullScreenButton, fullScreenLabel);
         AutomationProperties.SetName(FullScreenButton, fullScreenLabel);
+        PseudoClasses.Set(":maximized", isMaximized);
         PseudoClasses.Set(":fullscreen", isFullScreen);
         PseudoClasses.Set(":inactive", !window.IsActive);
         PseudoClasses.Set(":modal-blocked", blocked);

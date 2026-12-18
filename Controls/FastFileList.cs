@@ -10,7 +10,6 @@ using Avalonia.Media.Imaging;
 using Avalonia.Media.TextFormatting;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
-using LiquidGlassAvaloniaUI;
 using Icons = MacExplorer.Assets.Icons;
 using MacExplorer.Models;
 using MacExplorer.Performance;
@@ -149,7 +148,6 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
     private string? _editingPath;
     private bool _folderCoversEnabled;
     private bool _isSizing;
-    private IDisposable? _sizingGlassSuppression;
     private Dictionary<string, MorphStart>? _morphStarts;
     private bool _morphFromGrid;
     private bool _morphFromCardGrid;
@@ -161,8 +159,6 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
     private bool _morphDeferredClearGridNames;
     private bool _morphDeferredClearListTexts;
     private bool _morphDeferredVisibleUpdate;
-    private IDisposable? _morphGlassSuppression;
-    private IDisposable? _pendingGlassSuppressionRelease;
     private readonly List<MorphDrawItem> _morphItems = new(64);
     private readonly List<MorphAppearItem> _morphAppearItems = new(64);
     internal double PendingMorphStartOffsetY { get; set; }
@@ -388,8 +384,6 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
         if (!_isSizing)
         {
             _isSizing = true;
-            _sizingGlassSuppression?.Dispose();
-            _sizingGlassSuppression = LiquidGlassBackdrop.BeginExcludedSceneSuppression(this);
             RenderOptions.SetBitmapInterpolationMode(this, BitmapInterpolationMode.LowQuality);
         }
         CancelLayoutMorph();
@@ -402,8 +396,6 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
     {
         if (!_isSizing) return;
         _isSizing = false;
-        _sizingGlassSuppression?.Dispose();
-        _sizingGlassSuppression = null;
         if (IsGrid && !IsLayoutMorphActive)
             RenderOptions.SetBitmapInterpolationMode(this, BitmapInterpolationMode.HighQuality);
         ScheduleVisibleUpdate();
@@ -707,8 +699,6 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
         CancelWaterfallRatioRead();
         _imageInvalidateTimer?.Stop();
         _imageInvalidatePending = false;
-        _sizingGlassSuppression?.Dispose();
-        _sizingGlassSuppression = null;
         _isSizing = false;
         ResetPortfolioHover();
         _attached = false;
@@ -1301,9 +1291,6 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
         _morphProgress = 0;
         _morphTicked = false;
         _morphStartTimestamp = Stopwatch.GetTimestamp();
-        ReleasePendingGlassSuppression();
-        _morphGlassSuppression?.Dispose();
-        _morphGlassSuppression = LiquidGlassBackdrop.BeginExcludedSceneSuppression(this);
         RenderOptions.SetBitmapInterpolationMode(this, BitmapInterpolationMode.LowQuality);
         var generation = ++_morphGeneration;
         if (_topLevel is { } topLevel)
@@ -1326,7 +1313,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
         _morphProgress = Math.Clamp(elapsed / ViewMotion.MorphDurationMs, 0, 1);
         if (_morphProgress >= 1)
         {
-            FinishLayoutMorph(deferGlassRelease: true);
+            FinishLayoutMorph();
             return;
         }
         InvalidateVisual();
@@ -1336,35 +1323,9 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
             CancelLayoutMorph();
     }
 
-    private void ReleasePendingGlassSuppression()
-    {
-        _pendingGlassSuppressionRelease?.Dispose();
-        _pendingGlassSuppressionRelease = null;
-    }
-
-    private void FinishLayoutMorph(bool deferGlassRelease = false)
+    private void FinishLayoutMorph()
     {
         ReleaseMorphStarts();
-        var glassSuppression = _morphGlassSuppression;
-        _morphGlassSuppression = null;
-        if (deferGlassRelease && _attached && glassSuppression != null)
-        {
-            ReleasePendingGlassSuppression();
-            _pendingGlassSuppressionRelease = glassSuppression;
-            Dispatcher.UIThread.Post(() =>
-            {
-                if (ReferenceEquals(_pendingGlassSuppressionRelease, glassSuppression))
-                {
-                    _pendingGlassSuppressionRelease = null;
-                    glassSuppression.Dispose();
-                }
-            }, DispatcherPriority.Background);
-        }
-        else
-        {
-            ReleasePendingGlassSuppression();
-            glassSuppression?.Dispose();
-        }
         _morphTicked = false;
         _morphProgress = 1;
         var generation = _morphGeneration;
@@ -1411,13 +1372,8 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
     {
         _morphGeneration++;
         if (_morphStarts == null && _morphProgress >= 1)
-        {
-            ReleasePendingGlassSuppression();
-            _morphGlassSuppression?.Dispose();
-            _morphGlassSuppression = null;
             return;
-        }
-        FinishLayoutMorph(deferGlassRelease: false);
+        FinishLayoutMorph();
     }
 
     private void RenderMorphEntries(DrawingContext context, int first, int end, int hover)

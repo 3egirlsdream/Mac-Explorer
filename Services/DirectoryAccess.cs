@@ -50,6 +50,7 @@ public sealed class DirectoryAccess : IDisposable
     }
     public IReadOnlyList<string> UnavailableRoots { get; private set; } = [];
     public IReadOnlyList<string> AuthorizedRoots { get { lock (_gate) return _grants.Keys.ToArray(); } }
+    internal bool IsRestricted => _restricted;
     public event Action? GrantsChanged;
 
     internal DirectoryAccess(string store, bool restricted, IBookmarkAccess? backend = null, IReadOnlyList<string>? internalRoots = null)

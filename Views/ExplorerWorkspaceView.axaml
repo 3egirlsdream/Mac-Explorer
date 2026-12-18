@@ -5,7 +5,6 @@
              xmlns:local="using:MacExplorer.Views"
              xmlns:controls="using:MacExplorer.Controls"
              xmlns:icons="using:MacExplorer.Assets"
-             xmlns:glass="clr-namespace:LiquidGlassAvaloniaUI;assembly=LiquidGlassAvaloniaUI"
              x:Class="MacExplorer.Views.ExplorerWorkspaceView"
              x:DataType="vm:ExplorerTabViewModel"
              Focusable="True"
@@ -99,12 +98,11 @@
                     <Border CornerRadius="{StaticResource RadiusLg}" ClipToBounds="True" IsHitTestVisible="False">
                         <controls:SidebarBackdrop x:Name="SidebarBackdropControl"/>
                     </Border>
-                    <glass:LiquidGlassSurface x:Name="SidebarSurface"
-                        glass:LiquidGlassBackdrop.IsExcludedFromCapture="True"
+                    <controls:BackdropGlassSurface x:Name="SidebarSurface"
                         CornerRadius="{StaticResource RadiusLg}"
                         HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
                         <local:FinderSidebarView x:Name="SidebarControl" DataContext="{Binding FileList}"/>
-                    </glass:LiquidGlassSurface>
+                    </controls:BackdropGlassSurface>
                 </Grid>
                 <Border x:Name="SidebarResizeHandle" Width="10" HorizontalAlignment="Right"
                         Background="Transparent" Cursor="SizeWestEast"
@@ -117,9 +115,7 @@
             </SplitView.Pane>
 
             <SplitView.Content>
-                <!-- Capture only the sidebar material, even while a cached compact layout is expanding. -->
-                <Grid x:Name="PageSurface" RowDefinitions="Auto,*"
-                      glass:LiquidGlassBackdrop.IsExcludedFromCapture="True">
+                <Grid x:Name="PageSurface" RowDefinitions="Auto,*">
                     <Border x:Name="ToolbarMaterialHost" Classes="workspace-toolbar-material"
                             IsVisible="{Binding FileList.IsCustomWorkspacePage, Converter={StaticResource BoolNotConverter}}">
                         <Grid RowDefinitions="Auto,Auto">
@@ -260,8 +256,7 @@
                                                             HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
                                             <ContentControl x:Name="GitWorkspaceViewHost" IsVisible="False"
                                                             HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
-                                            <ContentControl x:Name="PluginPageHost" IsVisible="False"
-                                                            HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+                                            <Grid x:Name="PluginPageHost" IsVisible="False"/>
                                             <ContentControl x:Name="AiViewHost" DataContext="{Binding FileList}" IsVisible="False"
                                                             HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
                                         </Grid>
@@ -441,10 +436,8 @@
             </SplitView.Content>
         </SplitView>
         <ContentControl x:Name="SettingsViewHost" DataContext="{Binding FileList}" IsVisible="False"
-                        HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
-                        glass:LiquidGlassBackdrop.IsExcludedFromCapture="True"/>
-        <Border Classes="workspace-inactive-overlay" IsHitTestVisible="False"
-                glass:LiquidGlassBackdrop.IsExcludedFromCapture="True"/>
+                        HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+        <Border Classes="workspace-inactive-overlay" IsHitTestVisible="False"/>
         </Grid>
         </Border>
         </Grid>

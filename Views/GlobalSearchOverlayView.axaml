@@ -4,7 +4,6 @@
              xmlns:models="using:MacExplorer.Models"
              xmlns:controls="using:MacExplorer.Controls"
              xmlns:icons="using:MacExplorer.Assets"
-             xmlns:glass="clr-namespace:LiquidGlassAvaloniaUI;assembly=LiquidGlassAvaloniaUI"
              x:Class="MacExplorer.Views.GlobalSearchOverlayView"
              HorizontalAlignment="Stretch"
              VerticalAlignment="Stretch">
@@ -12,6 +11,11 @@
         <Style Selector="Border.global-search-panel">
             <Setter Property="Background" Value="{DynamicResource GlassMenuBg}"/>
             <Setter Property="BoxShadow" Value="{DynamicResource WindowShadow}"/>
+            <Setter Property="ClipToBounds" Value="False"/>
+        </Style>
+        <Style Selector=":is(controls|AppWindow).background-themed Border.global-search-panel">
+            <Setter Property="controls:BackdropGlassSurface.IsCardEnabled" Value="True"/>
+            <Setter Property="Background" Value="Transparent"/>
         </Style>
         <Style Selector="ListBox.global-search-results">
             <Setter Property="Background" Value="Transparent"/>
@@ -35,7 +39,6 @@
     <Border x:Name="GlobalSearchOverlay"
             IsVisible="False"
             Background="{DynamicResource OverlayBrush}"
-            glass:LiquidGlassBackdrop.IsExcludedFromCapture="True"
             PointerPressed="OnBackdropPointerPressed">
         <Border x:Name="GlobalSearchPanel"
                 Classes="global-search-panel"
@@ -69,7 +72,7 @@
                             Click="OnAddFolderClick"/>
                 </Grid>
                 <Border Grid.Row="1" CornerRadius="10" Padding="10,7"
-                        Background="{DynamicResource SurfaceElevatedBrush}"
+                        Background="{DynamicResource OverlayPanelSurfaceBrush}"
                         BorderBrush="Transparent" BorderThickness="0"
                         BoxShadow="{DynamicResource SettingsSurfaceShadow}"
                         ClipToBounds="False">
@@ -127,7 +130,7 @@
                     </Grid>
                     <Border Grid.Column="1" x:Name="GlobalSearchPreviewPanel"
                             CornerRadius="{DynamicResource RadiusLg}"
-                            Background="{DynamicResource SurfaceElevatedBrush}"
+                            Background="{DynamicResource OverlayPanelSurfaceBrush}"
                             BorderBrush="Transparent" BorderThickness="0"
                             BoxShadow="{DynamicResource SettingsSurfaceShadow}"
                             ClipToBounds="False">

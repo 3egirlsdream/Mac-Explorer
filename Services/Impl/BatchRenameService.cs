@@ -1,6 +1,5 @@
 using MacExplorer.Services.Subscriptions;
 using System.Collections.Concurrent;
-using MacExplorer.Indexing;
 using MacExplorer.Models;
 using Microsoft.Extensions.Logging;
 
@@ -9,7 +8,6 @@ namespace MacExplorer.Services.Impl;
 public class BatchRenameService : IBatchRenameService
 {
     private readonly IFileService _fileService;
-    private readonly IFileIndexWriter? _fileIndexWriter;
     private readonly IAiTagService? _aiTagService;
     private readonly IPinnedFolderService? _pinnedFolderService;
     private readonly IDirectoryChangeNotifier? _directoryChangeNotifier;
@@ -17,17 +15,20 @@ public class BatchRenameService : IBatchRenameService
     private readonly ILogger<BatchRenameService>? _logger;
     private readonly IMetadataService? _metadata;
     private readonly IRatingService? _ratings;
+    private readonly HomeWorkspaceService? _homeWorkspace;
     private readonly ConcurrentDictionary<(string, DateTime), DateTime?> _photoDates = new();
     private readonly SemaphoreSlim _execution = new(1, 1);
 
-    public BatchRenameService(IFileService fileService, IFileIndexWriter? fileIndexWriter = null,
+    public BatchRenameService(IFileService fileService,
         IAiTagService? aiTagService = null, IPinnedFolderService? pinnedFolderService = null,
         IDirectoryChangeNotifier? directoryChangeNotifier = null, IFileTagService? fileTagService = null,
-        ILogger<BatchRenameService>? logger = null, IMetadataService? metadata = null, IRatingService? ratings = null)
+        ILogger<BatchRenameService>? logger = null, IMetadataService? metadata = null, IRatingService? ratings = null,
+        HomeWorkspaceService? homeWorkspace = null)
     {
-        _fileService = fileService; _fileIndexWriter = fileIndexWriter; _aiTagService = aiTagService;
+        _fileService = fileService; _aiTagService = aiTagService;
         _pinnedFolderService = pinnedFolderService; _directoryChangeNotifier = directoryChangeNotifier;
         _fileTagService = fileTagService; _logger = logger; _metadata = metadata; _ratings = ratings;
+        _homeWorkspace = homeWorkspace;
     }
 
     public List<BatchRenamePreviewItem> GeneratePreview(IReadOnlyList<FileSystemEntry> entries,
@@ -273,6 +274,11 @@ public class BatchRenameService : IBatchRenameService
         }
         result.WasCancelled = token.IsCancellationRequested;
         result.SkippedCount += candidates.Length - result.SuccessCount - result.FailedCount;
+        if (result.SuccessfulItems.Count > 0 && _homeWorkspace != null)
+        {
+            await _homeWorkspace.RecordPathsMovedAsync(
+                result.SuccessfulItems.Select(item => (item.OriginalPath, item.NewPath)));
+        }
         if (affected.Count > 0)
         {
             try { _directoryChangeNotifier?.NotifyChanged(affected.ToArray(), null); }
@@ -303,7 +309,6 @@ public class BatchRenameService : IBatchRenameService
             catch (Exception ex) { warnings.Add($"{Path.GetFileName(newPath)}：文件已改名，信息同步失败：{ex.Message}"); }
         }
         if (_ratings != null) await Sync(() => _ratings.TransferPathAsync(oldPath, newPath, true));
-        if (_fileIndexWriter != null) await Sync(() => _fileIndexWriter.RenameEntryAsync(oldPath, newPath, Path.GetFileName(newPath)));
         if (_aiTagService != null) await Sync(() => _aiTagService.UpdateFilePathAsync(oldPath, newPath));
         if (_fileTagService != null) await Sync(() => _fileTagService.UpdatePathAsync(oldPath, newPath));
         if (isDirectory && _pinnedFolderService != null) await Sync(() => _pinnedFolderService.UpdateFolderPathAsync(oldPath, newPath, Path.GetFileName(newPath)));

@@ -6,7 +6,6 @@
         xmlns:models="using:MacExplorer.Models"
         xmlns:local="using:MacExplorer.Views"
         xmlns:controls="using:MacExplorer.Controls"
-        xmlns:glass="clr-namespace:LiquidGlassAvaloniaUI;assembly=LiquidGlassAvaloniaUI"
         xmlns:chrome="using:Avalonia.Controls.Chrome"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
@@ -161,6 +160,7 @@
                         </ListBox>
                     </ScrollViewer>
                     <controls:AppButton Grid.Column="1" x:Name="NewTabButton" Classes="title-nav-button tab-add"
+                            chrome:WindowDecorationProperties.ElementRole="User"
                             Click="AddTab"
                             controls:ShortcutTip.Command="tab.new"
                             AutomationProperties.Name="{loc:Loc ui.066}">
@@ -169,18 +169,21 @@
                 </Grid>
             </Grid>
                     <controls:AppButton Grid.Column="1" x:Name="GroupPresetsButton" Classes="title-nav-button"
+                            chrome:WindowDecorationProperties.ElementRole="User"
                             Click="ShowGroupPresets"
                             ToolTip.Tip="{loc:Loc tabs.preset.title}"
                             AutomationProperties.Name="{loc:Loc tabs.preset.title}">
                         <PathIcon Data="{x:Static icons:Icons.SquareMultiple}"/>
                     </controls:AppButton>
                     <controls:AppButton Grid.Column="2" x:Name="PaneLayoutButton" Classes="title-nav-button"
+                            chrome:WindowDecorationProperties.ElementRole="User"
                             Click="TogglePaneLayoutPopup"
                             ToolTip.Tip="{loc:Loc ui.071}"
                             AutomationProperties.Name="{loc:Loc ui.071}">
                         <PathIcon Data="{x:Static icons:Icons.SplitVertical}"/>
                     </controls:AppButton>
                     <controls:AppButton Grid.Column="3" x:Name="CopilotStatusButton" IsVisible="False" Classes="title-nav-button"
+                            chrome:WindowDecorationProperties.ElementRole="User"
                             Click="ToggleCopilot"
                             ToolTip.Tip="Copilot" AutomationProperties.Name="{loc:Loc ui.060}">
                         <PathIcon Data="{x:Static icons:Icons.Copilot}"/>
@@ -222,34 +225,26 @@
                     VerticalAlignment="Stretch"
                     IsVisible="False"
                     HorizontalContentAlignment="Stretch"
-                    VerticalContentAlignment="Stretch"
-                    glass:LiquidGlassBackdrop.IsExcludedFromCapture="True"/>
+                    VerticalContentAlignment="Stretch"/>
     <ContentControl x:Name="PaneLayoutPopupHost" IsVisible="False"/>
-    <Grid x:Name="HomeFolderOverlayHost" IsVisible="False" Background="Transparent"
-          glass:LiquidGlassBackdrop.IsExcludedFromCapture="True"/>
+    <Grid x:Name="HomeFolderOverlayHost" IsVisible="False" Background="Transparent"/>
     <ContentControl x:Name="CopilotPanelHost"
                     IsVisible="False"
                     HorizontalAlignment="Right" VerticalAlignment="Bottom"
-                    HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
-                    glass:LiquidGlassBackdrop.IsExcludedFromCapture="True"/>
+                    HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
     <ContentControl x:Name="TaskOverlayHost"
                     IsVisible="False"
-                    HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
-                    glass:LiquidGlassBackdrop.IsExcludedFromCapture="True"/>
+                    HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
     <ContentControl x:Name="GlobalSearchHost"
                     IsVisible="False"
-                    HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
-                    glass:LiquidGlassBackdrop.IsExcludedFromCapture="True"/>
+                    HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
     <ContentControl x:Name="SuperPreviewHost"
                     IsVisible="False"
-                    HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
-                    glass:LiquidGlassBackdrop.IsExcludedFromCapture="True"/>
+                    HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
 	    <Border x:Name="ModalInteractionOverlay"
 	            IsVisible="False"
 	            Background="{DynamicResource OverlayBrush}"
-	            glass:LiquidGlassBackdrop.IsExcludedFromCapture="True"
 	            IsHitTestVisible="True"/>
-	    <controls:DialogHost x:Name="DialogHost"
-	                         glass:LiquidGlassBackdrop.IsExcludedFromCapture="True"/>
+	    <controls:DialogHost x:Name="DialogHost"/>
 	    </Grid>
 	</controls:AppWindow>

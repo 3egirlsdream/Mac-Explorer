@@ -24,7 +24,6 @@ GitHub 版运行日志位于 `~/Library/Application Support/MacExplorer/Logs/mem
 | `search.history_trimmed` / `search.history_reloaded` | 结果快照淘汰与返回搜索时的重新查询 |
 | `task.finished` / `task.retry_state_released` | 失败类型、断点状态容量、重试状态淘汰 |
 | `task.create_failed` / `task.failed` | 新建／其他任务失败的任务 ID、任务种类、操作名称、目标目录、当前文件、异常类型、HResult、可用的原生错误码及错误正文／堆栈；成功和取消不记录 |
-| `lifetime.native_nodes_released` | 永久关闭页面／窗口后的原生无障碍节点释放 |
 
 `task.create_failed` 和 `task.failed` 写入操作事件文件 `memory-<时间>-<PID>-*.jsonl`，在任务返回失败前入队。`operation` 最多 128 字符，`targetDirectory` 最多 1024，`currentFile` 最多 512，异常类型最多 256，`message` 最多 1024，`detail` 最多 4096；较长详细错误通过 `detailTruncated=true` 标记。`detail` 包含异常堆栈和内部异常，`nativeErrorCode` 在底层保留 Win32Exception（包括 macOS errno）时可用，否则为 null；任务只设置错误消息而未抛出异常时，异常类型与错误码也可为空。排队任务、旧式后台任务及重试失败都按同一规则记录，不增加自动上传。任务面板及独立任务窗口的失败悬停提示仅显示本地化状态，不展示错误正文、异常类型或堆栈。
 

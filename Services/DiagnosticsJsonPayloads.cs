@@ -3,7 +3,6 @@ using System.Text.Json.Serialization;
 
 namespace MacExplorer.Services;
 
-internal sealed record NativeNodesReleased(int Count, bool DetachedOnly);
 internal sealed record FontTableAllocator(bool Installed, string Allocator, string AvaloniaVersion);
 internal sealed record VolumeEjectFailure(bool Success, string Exception,
     [property: JsonPropertyName("HResult")] int HResult, double ElapsedMs);
@@ -53,7 +52,7 @@ internal sealed record MemorySample(long SampleId, long RssBytes, long? Physical
 internal sealed record DiagnosticHealth(int Queued, int EventQueueCapacity, long RateLimited, long QueueFull,
     long Oversized, long SerializationFailed, long SourcesEvicted, long DeletedLogs, long DeletionFailures);
 internal sealed record MemoryUiSample(long SampleId, double DispatcherDelayMs, int? Windows, int? Tabs,
-    bool NativeAccessibilityFix, bool FontTablesPoh, MemoryDiagnosticState[] Sources);
+    bool FontTablesPoh, MemoryDiagnosticState[] Sources);
 internal sealed record MemoryObserverSample(long SampleId, double WorkerMs, double UiMs);
 internal sealed record MemorySourceFailure(string Source, string Exception);
 internal sealed record DiagnosticSessionStop(long DroppedEvents);

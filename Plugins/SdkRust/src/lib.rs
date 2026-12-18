@@ -848,6 +848,65 @@ pub mod host {
         serde_json::from_value(res).map_err(|e| format!("Invalid process.exec response: {e}"))
     }
 
+    /// Spawns a managed background CLI process without blocking the Wasm UI (`process:exec`).
+    pub fn process_spawn(
+        executable: &str,
+        args: &[&str],
+        cwd: Option<&str>,
+        label: Option<&str>,
+        executable_setting_key: Option<&str>,
+        startup_wait_ms: Option<i32>,
+    ) -> Result<ProcessSpawnResult, String> {
+        let mut obj = json!({
+            "executable": executable,
+            "args": args
+        });
+        if let Some(dir) = cwd {
+            obj["cwd"] = json!(dir);
+        }
+        if let Some(lbl) = label {
+            obj["label"] = json!(lbl);
+        }
+        if let Some(key) = executable_setting_key {
+            obj["executableSettingKey"] = json!(key);
+        }
+        if let Some(ms) = startup_wait_ms {
+            obj["startupWaitMs"] = json!(ms);
+        }
+        let res = call_host("process.spawn", &obj)?;
+        serde_json::from_value(res).map_err(|e| format!("Invalid process.spawn response: {e}"))
+    }
+
+    /// Stops a managed background process previously created with `process_spawn`.
+    pub fn process_stop(job_id: &str) -> Result<ProcessStopResult, String> {
+        let res = call_host("process.stop", &json!({ "jobId": job_id }))?;
+        serde_json::from_value(res).map_err(|e| format!("Invalid process.stop response: {e}"))
+    }
+
+    /// Lists managed background processes owned by the current plugin.
+    pub fn process_list(include_exited: bool) -> Result<Vec<ManagedProcessInfo>, String> {
+        let res = call_host("process.list", &json!({ "includeExited": include_exited }))?;
+        let jobs = res.get("jobs").cloned().unwrap_or(Value::Array(Vec::new()));
+        serde_json::from_value(jobs).map_err(|e| format!("Invalid process.list response: {e}"))
+    }
+
+    /// Reads buffered stdout/stderr output from a managed background process.
+    pub fn process_read_logs(
+        job_id: &str,
+        offset: usize,
+        max_bytes: Option<usize>,
+    ) -> Result<ProcessLogsResult, String> {
+        let mut obj = json!({
+            "jobId": job_id,
+            "offset": offset
+        });
+        if let Some(max) = max_bytes {
+            obj["maxBytes"] = json!(max);
+        }
+        let res = call_host("process.readLogs", &obj)?;
+        serde_json::from_value(res).map_err(|e| format!("Invalid process.readLogs response: {e}"))
+    }
+
     /// Opens the host folder picker and persists read/CLI authorization for the selected directory (`workspace:pick`).
     pub fn pick_directory(title: Option<&str>) -> Result<Option<String>, String> {
         let payload = match title {

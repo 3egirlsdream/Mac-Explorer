@@ -22,7 +22,9 @@ public sealed partial class WindowBackgroundTheme : AvaloniaObject, IDisposable,
     private static readonly string[] ChromeResources = ["TitleBarBackgroundBrush", "ViewModeToggleBg", "ViewModeToggleHoverBg",
         "ViewModeToggleSelectedBg", "WorkspacePreviewBrush", "WorkspaceControlHoverBrush", "WorkspaceControlPressedBrush", "WorkspaceControlSelectedBrush",
         "WorkspaceControlBorderBrush", "WorkspaceDividerBrush", "WorkspaceInfoTagBrush", "WorkspacePreviewBadgeBrush", "WorkspacePreviewActionBrush",
-        "HomeCardBrush", "HomeCardSubtleBrush", "HomeCardBorderBrush", "HomeMiniSegBgBrush",
+        "HomeCardBrush", "HomeCardSubtleBrush", "HomeCardBorderBrush", "HomeRowHoverBrush", "HomeMiniSegBgBrush",
+        "MorePanelTileBrush", "MorePanelTileHoverBrush", "MorePanelTilePressedBrush", "MorePanelIconBadgeBrush",
+        "OverlayBrush", "OverlayPanelSurfaceBrush",
         "DialogGroupBrush", "DialogDividerBrush", "SettingsCardHoverBrush", "SettingsInsetBrush",
         "TextSecondaryBrush", "TextMutedBrush", "TextSubtleBrush"];
     private readonly HashSet<string> _surfaceResources = [];
@@ -64,9 +66,8 @@ public sealed partial class WindowBackgroundTheme : AvaloniaObject, IDisposable,
             _ = service.InitializeAsync();
     }
 
-    MemoryDiagnosticState IMemoryDiagnosticSource.GetMemoryState() => new("background-frame", Frame == null ? 0 : 2,
-        Frame is { } frame ? ((long)frame.Image.PixelSize.Width * frame.Image.PixelSize.Height
-            + (long)frame.Frosted.PixelSize.Width * frame.Frosted.PixelSize.Height) * 4 : 0, IsRendering ? 1 : 0);
+    MemoryDiagnosticState IMemoryDiagnosticSource.GetMemoryState() => new("background-frame", Frame == null ? 0 : 1,
+        Frame is { } frame ? (long)frame.Image.PixelSize.Width * frame.Image.PixelSize.Height * 4 : 0, IsRendering ? 1 : 0);
 
     private void OnClosed(object? sender, EventArgs e) => Dispose();
 
@@ -186,8 +187,6 @@ public sealed partial class WindowBackgroundTheme : AvaloniaObject, IDisposable,
         {
             _window.Classes.Remove("background-themed");
             foreach (var key in ClearSurfaces) _window.Resources.Remove(key);
-            _window.Resources.Remove("WorkspaceSidebarRefraction");
-            _window.Resources.Remove("WorkspaceSidebarRefractionHeight");
             _window.Resources.Remove("WorkspaceTabBrush");
             _window.Resources.Remove("WorkspaceStripeBrush");
             foreach (var key in ChromeResources) _window.Resources.Remove(key);
@@ -197,8 +196,6 @@ public sealed partial class WindowBackgroundTheme : AvaloniaObject, IDisposable,
         }
         foreach (var key in ClearSurfaces)
             _window.Resources[key] = Brushes.Transparent;
-        _window.Resources["WorkspaceSidebarRefraction"] = _window.ActualThemeVariant == ThemeVariant.Dark ? 24d : 36d;
-        _window.Resources["WorkspaceSidebarRefractionHeight"] = 24d;
         _window.Resources["WorkspaceTabBrush"] = Brushes.Transparent;
         if (_window.TryFindResource("ThemedWorkspaceStripeBrush", _window.ActualThemeVariant, out var stripe))
             _window.Resources["WorkspaceStripeBrush"] = stripe;
@@ -233,11 +230,18 @@ public sealed partial class WindowBackgroundTheme : AvaloniaObject, IDisposable,
         SetBrush("WorkspaceControlBorderBrush", dark ? "#24FFFFFF" : "#18000000");
         SetBrush("WorkspaceDividerBrush", dark ? "#24FFFFFF" : "#18000000");
         SetBrush("WorkspaceInfoTagBrush", dark ? "#281B1D21" : "#30FFFFFF");
-        SetBrush("HomeCardBrush", dark ? "#CC20232A" : "#CCFFFFFF");
-        SetBrush("HomeCardSubtleBrush", dark ? "#D62B303A" : "#E8FFFFFF");
-        SetBrush("HomeCardBorderBrush", dark ? "#28FFFFFF" : "#66FFFFFF");
-        SetBrush("HomeMiniSegBgBrush", dark ? "#99242830" : "#99FFFFFF");
-        SetBrush("DialogGroupBrush", dark ? "#CC20232A" : "#CCFFFFFF");
+        SetBrush("HomeCardBrush", dark ? "#B824272E" : "#3DFFFFFF");
+        SetBrush("HomeCardSubtleBrush", dark ? "#522B303A" : "#66FFFFFF");
+        SetBrush("HomeCardBorderBrush", dark ? "#28FFFFFF" : "#80FFFFFF");
+        SetBrush("HomeRowHoverBrush", dark ? "#30FFFFFF" : "#52FFFFFF");
+        SetBrush("HomeMiniSegBgBrush", dark ? "#66242830" : "#55FFFFFF");
+        SetBrush("MorePanelTileBrush", dark ? "#16FFFFFF" : "#3DFFFFFF");
+        SetBrush("MorePanelTileHoverBrush", dark ? "#24FFFFFF" : "#60FFFFFF");
+        SetBrush("MorePanelTilePressedBrush", dark ? "#30FFFFFF" : "#7AFFFFFF");
+        SetBrush("MorePanelIconBadgeBrush", dark ? "#1EFFFFFF" : "#52FFFFFF");
+        SetBrush("OverlayBrush", dark ? "#52000000" : "#18000000");
+        SetBrush("OverlayPanelSurfaceBrush", dark ? "#442B303A" : "#48FFFFFF");
+        SetBrush("DialogGroupBrush", dark ? "#B824272E" : "#3DFFFFFF");
         SetBrush("DialogDividerBrush", dark ? "#24FFFFFF" : "#18000000");
         SetBrush("SettingsCardHoverBrush", dark ? "#24FFFFFF" : "#12000000");
         SetBrush("SettingsInsetBrush", dark ? "#3814161A" : "#10000000");

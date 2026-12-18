@@ -116,21 +116,26 @@ public class AppWindow : Window
         _subscription = subscription;
         WindowDecorations = WindowDecorations.BorderOnly;
         ExtendClientAreaToDecorationsHint = true;
-        ExtendClientAreaTitleBarHeightHint = 40;
+        ExtendClientAreaTitleBarHeightHint = OperatingSystem.IsWindows() ? 44 : 40;
         Focusable = true;
         Background = Brushes.Transparent;
-        TransparencyLevelHint = [WindowTransparencyLevel.Transparent];
+        TransparencyLevelHint = OperatingSystem.IsWindows()
+            ? [WindowTransparencyLevel.None]
+            : [WindowTransparencyLevel.Transparent];
         AppTypography.ApplyTextOptions(this);
         TransparencyBackgroundFallback = Brushes.Transparent;
 
         // WindowOpenedEvent runs before the initial layout and native Show, including ShowDialog.
-        AddHandler(WindowOpenedEvent, (_, _) => MacWindowChrome.PrepareToShow(this));
+        AddHandler(WindowOpenedEvent, (_, _) =>
+        {
+            if (OperatingSystem.IsMacOS())
+                MacWindowChrome.PrepareToShow(this);
+        });
 
         Opened += (_, _) =>
         {
             _memoryLifetime?.SetState(DiagnosticObjectState.Attached);
             MemoryDiagnostics.Operation(DiagnosticAction.WindowOpened, DiagnosticId);
-            MacAutomationLifetime.Prepare();
             MacNativeFileDrop.Enable(this);
             _nativeLifetime = PlatformImpl;
             _subscription ??= FeatureAccess.Current?.Subscription ?? SubscriptionAccess.Current;
@@ -152,13 +157,12 @@ public class AppWindow : Window
             MacNativeFileDrag.DetachWindow(this);
             DetachSubscriptionChanged();
             _shortcutHints?.Dispose(); _shortcutHints = null; MacWindowChrome.RemoveVibrancy(this);
-            MacAutomationLifetime.Release(this);
+            MacWindowLifetime.ReleaseAccessibility(this);
             var closedPlatform = _nativeLifetime;
             _nativeLifetime = null;
             Dispatcher.UIThread.Post(() =>
             {
-                MacAutomationLifetime.ReleaseClosedCallbacks(closedPlatform);
-                MacAutomationLifetime.ReleaseDetached();
+                MacWindowLifetime.ReleaseClosedCallbacks(closedPlatform);
             }, DispatcherPriority.Background);
         };
         Activated += (_, _) => { RequestNativeWindowChrome(); UpdateWindowPseudoClasses(); if (_subscription != null) _ = _subscription.RefreshAsync(); };
@@ -255,7 +259,14 @@ public class AppWindow : Window
     public void ApplyNativeWindowChrome()
     {
         _nativeChromeRefreshPending = false;
-        MacWindowChrome.MakeTransparent(this);
+        if (App.Services?.GetService(typeof(Platforms.Abstractions.IWindowChromeAdapter)) is Platforms.Abstractions.IWindowChromeAdapter chrome)
+        {
+            chrome.ApplyChrome(this);
+        }
+        else if (OperatingSystem.IsMacOS())
+        {
+            MacWindowChrome.MakeTransparent(this);
+        }
     }
 
     private void RequestNativeWindowChrome()
@@ -346,6 +357,7 @@ public class AppWindow : Window
 
     private void UpdateWindowPseudoClasses()
     {
+        PseudoClasses.Set(":windows", OperatingSystem.IsWindows());
         PseudoClasses.Set(":titlebar-hidden", !ShowTitleBar);
         PseudoClasses.Set(":extended-content", ExtendContentToTop);
         PseudoClasses.Set(":full-height-content", FullHeightContent);

@@ -1,6 +1,5 @@
 using Avalonia.Controls;
 using Avalonia.Layout;
-using LiquidGlassAvaloniaUI;
 using MacExplorer.Services;
 using MacExplorer.Services.Impl;
 using MacExplorer.Services.Markdown;
@@ -45,7 +44,6 @@ public partial class MainWindow
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Stretch
         };
-        LiquidGlassBackdrop.SetIsExcludedFromCapture(editor, true);
         _markdownEditor = editor;
         editor.RequestClose += OnMarkdownEditorClosed;
         host.Children.Insert(host.Children.IndexOf(SuperPreviewHost) + 1, editor);

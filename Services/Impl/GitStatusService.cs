@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Text;
 using MacExplorer.Models;
+using MacExplorer.Platforms.Abstractions;
 using Microsoft.Extensions.Logging;
 
 namespace MacExplorer.Services.Impl;
@@ -39,9 +41,66 @@ public partial class GitStatusService : IGitStatusService, IDisposable, IIdleMem
         "/usr/local/bin/git"
     ];
     private const string SystemGit = "/usr/bin/git";
+    private static string? _cachedWindowsGit;
     private static volatile Lazy<(string Path, string Version)?> _storeGit = new(FindStoreGit);
     internal static string? CurrentStoreGitPath => DistributionChannel.IsAppStore ? _storeGit.Value?.Path : null;
-    private readonly ConcurrentDictionary<string, GitRepoStatus> _cache = new(StringComparer.Ordinal);
+    internal static string NullDevicePath => OperatingSystem.IsWindows() ? "NUL" : "/dev/null";
+    private readonly ConcurrentDictionary<string, GitRepoStatus> _cache = new(PlatformPath.Comparer);
+
+    internal static string? ResolveSystemGit()
+    {
+        if (!OperatingSystem.IsWindows())
+            return SystemGit;
+
+        var cached = _cachedWindowsGit;
+        if (cached != null && File.Exists(cached))
+            return cached;
+
+        var found = FindWindowsGit();
+        if (found != null)
+            _cachedWindowsGit = found;
+        return found;
+    }
+
+    private static string? FindWindowsGit()
+    {
+        var pathEnv = Environment.GetEnvironmentVariable("PATH");
+        if (!string.IsNullOrEmpty(pathEnv))
+        {
+            foreach (var rawDir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var dir = rawDir.Trim().Trim('"');
+                if (dir.Length == 0) continue;
+                try
+                {
+                    var candidate = Path.Combine(dir, "git.exe");
+                    if (File.Exists(candidate))
+                        return candidate;
+                }
+                catch { }
+            }
+        }
+
+        string[] fallbackCandidates =
+        [
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Git", "cmd", "git.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Git", "bin", "git.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Git", "cmd", "git.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Git", "cmd", "git.exe")
+        ];
+
+        foreach (var candidate in fallbackCandidates)
+        {
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(candidate) && File.Exists(candidate))
+                    return candidate;
+            }
+            catch { }
+        }
+
+        return null;
+    }
     private readonly ILogger<GitStatusService>? _logger;
     private FileSystemWatcher? _watcher;
     private string? _watchedRepo;
@@ -167,6 +226,12 @@ public partial class GitStatusService : IGitStatusService, IDisposable, IIdleMem
 
     internal static Task<string?> CheckAvailabilityAsync() => Task.Run(() =>
     {
+        if (OperatingSystem.IsWindows())
+        {
+            var winGit = ResolveSystemGit();
+            return winGit == null ? null : FindAvailableGit([winGit], path => RunGitProcess(path, null, "version"))?.Version;
+        }
+
         if (DistributionChannel.IsAppStore)
         {
             var installation = FindStoreGit();
@@ -217,7 +282,7 @@ public partial class GitStatusService : IGitStatusService, IDisposable, IIdleMem
         {
             if (DistributionChannel.IsAppStore &&
                 (!DirectoryAccess.Current.CanAccess(repoRoot) || !DirectoryAccess.Current.CanAccess(Path.Combine(repoRoot, ".git")))) return null;
-            var executable = DistributionChannel.IsAppStore ? _storeGit.Value?.Path : SystemGit;
+            var executable = DistributionChannel.IsAppStore ? _storeGit.Value?.Path : ResolveSystemGit();
             // Filters and partial clones may start external programs or fetch
             // missing objects. They cannot supply a passive Store decoration.
             if (DistributionChannel.IsAppStore && executable != null && operation == "status"
@@ -267,6 +332,8 @@ public partial class GitStatusService : IGitStatusService, IDisposable, IIdleMem
     {
         start.RedirectStandardOutput = true;
         start.RedirectStandardError = true;
+        start.StandardOutputEncoding = Encoding.UTF8;
+        start.StandardErrorEncoding = Encoding.UTF8;
         start.UseShellExecute = false;
         start.CreateNoWindow = true;
         try
@@ -378,8 +445,11 @@ public partial class GitStatusService : IGitStatusService, IDisposable, IIdleMem
         catch (Exception ex) { _logger?.LogWarning(ex, "Failed to watch repo for {Repo}", repoRoot); }
     }
 
-    private static bool IsInsideGitDir(string fullPath) =>
-        fullPath.Contains("/.git/", StringComparison.Ordinal) || fullPath.EndsWith("/.git", StringComparison.Ordinal);
+    internal static bool IsInsideGitDir(string fullPath) =>
+        fullPath.Contains("/.git/", StringComparison.Ordinal)
+        || fullPath.EndsWith("/.git", StringComparison.Ordinal)
+        || (OperatingSystem.IsWindows() && (fullPath.Contains(@"\.git\", StringComparison.OrdinalIgnoreCase)
+            || fullPath.EndsWith(@"\.git", StringComparison.OrdinalIgnoreCase)));
 
     public void Dispose() { lock (_cacheSync) { _disposed = true; _watcher?.Dispose(); _cache.Clear(); } }
 }

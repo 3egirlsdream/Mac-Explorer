@@ -28,7 +28,7 @@ public class MacVolumeMonitorService : IVolumeMonitorService, IDisposable
     {
         _aiTagService = aiTagService;
         _logger = logger;
-        RefreshVolumes();
+        _ = Task.Run(RefreshVolumes);
         _pollTimer = new Timer(_ => RefreshVolumes(), null, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5));
     }
 

@@ -56,21 +56,18 @@ public sealed class DistributionCommonTests : IDisposable
         Assert.Empty(Directory.GetFiles(_root, "*.migration-*"));
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [Fact]
     [Trait("Kind", "Unit")]
-    public void SchemaInitializationFailureCannotResetExistingUserState(bool useFactory)
+    public void SchemaInitializationFailureCannotResetExistingUserState()
     {
         var path = Path.Combine(_root, "existing-profile.db");
         using (var existing = new SqliteConnection($"Data Source={path};Pooling=False"))
         {
             existing.Open(); using var command = existing.CreateCommand();
-            command.CommandText = "CREATE TABLE files (incompatible TEXT); CREATE TABLE profile_fixture (value TEXT); INSERT INTO profile_fixture VALUES ('favorites-settings-history');";
+            command.CommandText = "CREATE TABLE open_with_apps (incompatible TEXT); CREATE TABLE profile_fixture (value TEXT); INSERT INTO profile_fixture VALUES ('favorites-settings-history');";
             command.ExecuteNonQuery();
         }
-        Assert.Throws<SqliteException>(() => useFactory
-            ? new SqliteFileIndex(path, new DatabaseConnectionFactory(path)) : new SqliteFileIndex(path));
+        Assert.Throws<SqliteException>(() => SqliteSchema.EnsureInitialized(new DatabaseConnectionFactory(path)));
         using var verify = new SqliteConnection($"Data Source={path};Pooling=False");
         verify.Open(); using var read = verify.CreateCommand();
         read.CommandText = "SELECT value FROM profile_fixture";

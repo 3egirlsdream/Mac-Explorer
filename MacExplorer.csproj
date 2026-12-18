@@ -5,22 +5,23 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>$(AppTargetFramework)</TargetFramework>
     <RootNamespace>MacExplorer</RootNamespace>
+    <Product Condition="'$(IsWindowsTarget)' == 'true'">MExplorer</Product>
+    <AssemblyTitle Condition="'$(IsWindowsTarget)' == 'true'">MExplorer</AssemblyTitle>
     <ApplicationId Condition="'$(DistributionChannel)' == 'Website'">com.thankful.top.macexplorer</ApplicationId>
     <AppStoreBundleId Condition="'$(AppStoreBundleId)' == ''">com.thankful.top.macexplorer.store</AppStoreBundleId>
     <AppStoreSubscriptionProductId Condition="'$(DistributionChannel)' == 'AppStore' and '$(AppStoreSubscriptionProductId)' == ''">001</AppStoreSubscriptionProductId>
     <ApplicationId Condition="'$(DistributionChannel)' == 'AppStore'">$(AppStoreBundleId)</ApplicationId>
-    <Version>2.0.34</Version>
+    <Version>2.0.35</Version>
     <MacOSBuildNumber Condition="'$(MacOSBuildNumber)' == ''">$(Version)</MacOSBuildNumber>
     <Nullable>enable</Nullable>
-    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">osx-arm64</RuntimeIdentifier>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">$(DefaultRuntimeIdentifier)</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
-    <PublishAot Condition="'$(_IsPublishing)' == 'true'">true</PublishAot>
-    <TrimMode>full</TrimMode>
+    <PublishAot Condition="'$(_IsPublishing)' == 'true' and '$(PublishAot)' == ''">true</PublishAot>
+    <TrimMode Condition="'$(PublishAot)' == 'true'">full</TrimMode>
     <InvariantGlobalization>false</InvariantGlobalization>
-    <OptimizationPreference>Speed</OptimizationPreference>
-    <AppleMinOSVersion>$(MacOSMinimumVersion)</AppleMinOSVersion>
+    <AppleMinOSVersion Condition="'$(IsMacOSTarget)' == 'true'">$(MacOSMinimumVersion)</AppleMinOSVersion>
     <TrimmerSingleWarn>false</TrimmerSingleWarn>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationManifest>app.manifest</ApplicationManifest>
@@ -28,6 +29,21 @@
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
     <DefineConstants Condition="'$(EnableDemoAutomation)' == 'true'">$(DefineConstants);DEMO_AUTOMATION</DefineConstants>
     <ApplicationId Condition="'$(EnableDemoAutomation)' == 'true'">com.macexplorer.demo</ApplicationId>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(PublishAot)' == 'true'">
+    <DebuggerSupport>false</DebuggerSupport>
+    <EventSourceSupport>false</EventSourceSupport>
+    <HttpActivityPropagationSupport>false</HttpActivityPropagationSupport>
+    <MetricsSupport>false</MetricsSupport>
+    <MetadataUpdaterSupport>false</MetadataUpdaterSupport>
+    <EnableUnsafeBinaryFormatterSerialization>false</EnableUnsafeBinaryFormatterSerialization>
+    <StackTraceSupport>true</StackTraceSupport>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <_ExcludedAvaloniaAssets>Assets\*.cs;Assets\*.axaml;Assets\FolderArtwork\*.png;Assets\**\*.md;Assets\mac-explorer-*.png;Assets\appicon.svg;Assets\appicon.icns;Assets\PrivacyPolicy.txt;Assets\ConversionNotices.txt;Assets\localsend-*.txt</_ExcludedAvaloniaAssets>
+    <_ExcludedAvaloniaAssets Condition="'$(DistributionChannel)' == 'Website' and '$(PublishAot)' == 'true'">$(_ExcludedAvaloniaAssets);Assets\Subscriptions\**</_ExcludedAvaloniaAssets>
   </PropertyGroup>
 
   <ItemGroup>
@@ -41,7 +57,7 @@
     <EmbeddedResource Include="Tools/Distribution/website-signing.requirement" LogicalName="MacExplorer.WebsiteSigningRequirement" />
     <AssemblyMetadata Include="PrivacyPolicyUrl" Value="$(PrivacyPolicyUrl)" />
     <AssemblyMetadata Include="AppStoreSubscriptionProductId" Value="$(AppStoreSubscriptionProductId)" Condition="'$(DistributionChannel)' == 'AppStore'" />
-    <AvaloniaResource Include="Assets\**" Exclude="Assets\*.cs;Assets\*.axaml;Assets\FolderArtwork\*.png;Assets\**\*.md;Assets\mac-explorer-*.png;Assets\appicon.svg;Assets\appicon.icns;Assets\PrivacyPolicy.txt;Assets\ConversionNotices.txt;Assets\localsend-*.txt" />
+    <AvaloniaResource Include="Assets\**" Exclude="$(_ExcludedAvaloniaAssets)" />
     <EmbeddedResource Include="Assets/FolderArtwork/*.png" LogicalName="MacExplorer.FolderArtwork.%(Filename)%(Extension)" />
     <Compile Remove="Plugins/**/*.cs" />
     <Compile Remove="Tests/**/*.cs" />
@@ -51,20 +67,20 @@
     <Compile Remove="Tools/DemoRecord/**/*.cs" Condition="'$(EnableDemoAutomation)' != 'true'" />
     <Compile Remove="ThirdParty/**/*.cs" />
     <Compile Remove="outputs/**/*.cs" />
+    <Compile Remove="Platforms/Windows/**/*.cs" Condition="'$(IsWindowsTarget)' != 'true'" />
   </ItemGroup>
 
   <ItemGroup>
-    <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="Plugins/SDK/MacExplorer.PluginSdk.csproj" />
     <ProjectReference Include="Plugins/FileConversion/MacExplorer.FileConversion.Plugin.csproj" ReferenceOutputAssembly="true" />
-    <ProjectReference Include="ThirdParty/LiquidGlassAvaloniaUI/LiquidGlassAvaloniaUI.csproj" />
     <ProjectReference Include="ThirdParty/Avalonia.TextShaping/MacExplorer.TextShaping.csproj" />
-    <None Update="ThirdParty/LiquidGlassAvaloniaUI/LICENSE" TargetPath="LiquidGlassAvaloniaUI.LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Update="ThirdParty/Vex/LICENSE" TargetPath="Markdown/Vex.LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Update="ThirdParty/Vex/NOTICE.md" TargetPath="Markdown/NOTICE.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Update="ThirdParty/Vex/FluentIcons.LICENSE.txt" TargetPath="Markdown/FluentIcons.LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <None Include="ThirdParty/LibRaw/$(RuntimeIdentifier)/libraw.dylib" TargetPath="libraw.dylib" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="ThirdParty/LibRaw/$(RuntimeIdentifier)/libraw.dylib" TargetPath="libraw.dylib" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="$([MSBuild]::IsOSPlatform('osx'))" />
     <None Include="ThirdParty/LibZip/$(RuntimeIdentifier)/libzip.dylib" TargetPath="libzip.dylib" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="$([MSBuild]::IsOSPlatform('osx'))" />
+    <None Include="ThirdParty/LibRaw/$(RuntimeIdentifier)/libraw.dll" TargetPath="libraw.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="'$(IsWindowsTarget)' == 'true' and Exists('ThirdParty/LibRaw/$(RuntimeIdentifier)/libraw.dll')" />
+    <None Include="ThirdParty/LibZip/$(RuntimeIdentifier)/zip.dll" TargetPath="zip.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="'$(IsWindowsTarget)' == 'true' and Exists('ThirdParty/LibZip/$(RuntimeIdentifier)/zip.dll')" />
     <None Update="Plugins/FileConversion/plugin.json" TargetPath="BuiltInConversion/plugin.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="Plugins/FileConversionWasm/dist/plugin.json" TargetPath="BuiltInPlugins/com.macexplorer.file-conversion/plugin.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="Plugins/FileConversionWasm/dist/file_conversion.wasm" TargetPath="BuiltInPlugins/com.macexplorer.file-conversion/file_conversion.wasm" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
@@ -84,10 +100,10 @@
   </Target>
 
   <ItemGroup>
-    <PackageReference Include="Avalonia" Version="12.0.4" />
-    <PackageReference Include="Avalonia.Desktop" Version="12.0.4" />
-    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.0.4" />
-    <!-- Vex editor core, pinned to the host's Avalonia 12.0.4 line. -->
+    <PackageReference Include="Avalonia" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.2" />
+    <!-- Vex editor core, pinned to the host's Avalonia 12 line. -->
     <PackageReference Include="Avalonia.AvaloniaEdit" Version="12.0.0" />
     <PackageReference Include="CodeWF.Markdown" Version="12.0.4.3" />
     <PackageReference Include="CodeWF.Markdown.Themes" Version="12.0.4.3" />
@@ -101,10 +117,13 @@
     <PackageReference Include="Microsoft.Agents.AI" Version="1.22.0" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.0" />
     <PackageReference Include="Microsoft.Extensions.AI.OpenAI" Version="10.10.0" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="10.0.0" />
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.2" />
     <PackageReference Include="SharpCompress" Version="0.49.1" />
     <PackageReference Include="Svg.Skia" Version="5.0.0" />
     <PackageReference Include="SSH.NET" Version="2026.0.0" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3179.45" Condition="'$(IsWindowsTarget)' == 'true'" />
   </ItemGroup>
 
   <!-- Language files are discovered at build time. Runtime lookups never read or parse files. -->
@@ -112,7 +131,7 @@
     <PropertyGroup>
       <_LocalizationCatalog>$(IntermediateOutputPath)LocalizationCatalog.g.cs</_LocalizationCatalog>
     </PropertyGroup>
-    <Exec Command="python3 &quot;$(MSBuildProjectDirectory)/Tools/Localization/generate_catalog.py&quot; &quot;$(MSBuildProjectDirectory)/Languages&quot; &quot;$(_LocalizationCatalog)&quot;" />
+    <Exec Command="$(PythonExecutable) &quot;$(MSBuildProjectDirectory)/Tools/Localization/generate_catalog.py&quot; &quot;$(MSBuildProjectDirectory)/Languages&quot; &quot;$(_LocalizationCatalog)&quot;" />
     <ItemGroup>
       <Compile Include="$(_LocalizationCatalog)" />
       <FileWrites Include="$(_LocalizationCatalog)" />
@@ -124,6 +143,7 @@
   </ItemGroup>
 
   <Target Name="CompileStoreStartup"
+          Condition="$([MSBuild]::IsOSPlatform('osx'))"
           Inputs="Platforms/MacOS/StoreLauncher.mm;MacExplorer.csproj;Directory.Build.props;$(IntermediateOutputPath)macos-native-options.txt"
           Outputs="$(IntermediateOutputPath)StoreLauncher.o">
     <Exec Command="clang++ -fobjc-arc -arch $(_NativeArchitecture) -mmacosx-version-min=$(MacOSMinimumVersion) -c Platforms/MacOS/StoreLauncher.mm -o '$(IntermediateOutputPath)StoreLauncher.o'" />
@@ -152,8 +172,8 @@
     <Exec Command="bash Tools/Distribution/build-helper.sh 'Platforms/MacOS/ImageAnalysisHelper.swift' '$(OutputPath)MacExplorer.ImageAnalysis' '$(_NativeArchitecture)-apple-macosx$(MacOSMinimumVersion)' -framework Vision -framework CoreLocation -framework PDFKit -framework AppKit -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker 'Platforms/MacOS/ImageAnalysisHelper.plist'" />
   </Target>
 
-  <Target Name="BuildMacOSNativeDragHelper" DependsOnTargets="PrepareMacOSNativeOptions" AfterTargets="Build" BeforeTargets="CreateMacOSBundle" Condition="$([MSBuild]::IsOSPlatform('osx'))" Inputs="Platforms/MacOS/AirDropBridge.mm;Platforms/MacOS/NativeFileDrag.mm;Platforms/MacOS/FileDropBridge.mm;Platforms/MacOS/FileDeliveryStatusItem.mm;Platforms/MacOS/KeyboardMonitor.mm;Platforms/MacOS/FolderIcon.mm;Platforms/MacOS/SandboxAccess.mm;Platforms/MacOS/DocumentPreview.mm;Platforms/MacOS/DocumentPreviewScrollbars.mm;Platforms/MacOS/DocumentPreviewScrollbars.h;Platforms/MacOS/VideoPreview.mm;Platforms/MacOS/NetworkBridge.mm;Platforms/MacOS/DiskInformation.mm;Platforms/MacOS/WindowShadow.mm;Platforms/MacOS/AutomationLifetime.mm;Platforms/MacOS/MemoryDiagnostics.mm;MacExplorer.csproj;Directory.Build.props;$(IntermediateOutputPath)macos-native-options.txt" Outputs="$(OutputPath)libMacExplorerNativeDrag.dylib">
-    <Exec Command="clang++ -fobjc-arc -dynamiclib -arch $(_NativeArchitecture) -mmacosx-version-min=$(MacOSMinimumVersion) 'Platforms/MacOS/AirDropBridge.mm' 'Platforms/MacOS/NativeFileDrag.mm' 'Platforms/MacOS/FileDropBridge.mm' 'Platforms/MacOS/FileDeliveryStatusItem.mm' 'Platforms/MacOS/KeyboardMonitor.mm' 'Platforms/MacOS/FolderIcon.mm' 'Platforms/MacOS/SandboxAccess.mm' 'Platforms/MacOS/DocumentPreview.mm' 'Platforms/MacOS/DocumentPreviewScrollbars.mm' 'Platforms/MacOS/VideoPreview.mm' 'Platforms/MacOS/NetworkBridge.mm' 'Platforms/MacOS/DiskInformation.mm' 'Platforms/MacOS/WindowShadow.mm' 'Platforms/MacOS/AutomationLifetime.mm' 'Platforms/MacOS/MemoryDiagnostics.mm' -framework DiskArbitration -framework Network -framework NetFS -framework AppKit -framework Foundation -framework Security -framework Quartz -framework WebKit -framework AVKit -framework AVFoundation -framework CoreMedia -framework CoreServices -install_name @rpath/libMacExplorerNativeDrag.dylib -o '$(OutputPath)libMacExplorerNativeDrag.dylib'" />
+  <Target Name="BuildMacOSNativeDragHelper" DependsOnTargets="PrepareMacOSNativeOptions" AfterTargets="Build" BeforeTargets="CreateMacOSBundle" Condition="$([MSBuild]::IsOSPlatform('osx'))" Inputs="Platforms/MacOS/AirDropBridge.mm;Platforms/MacOS/NativeFileDrag.mm;Platforms/MacOS/FileDropBridge.mm;Platforms/MacOS/FileDeliveryStatusItem.mm;Platforms/MacOS/KeyboardMonitor.mm;Platforms/MacOS/FolderIcon.mm;Platforms/MacOS/SandboxAccess.mm;Platforms/MacOS/DocumentPreview.mm;Platforms/MacOS/DocumentPreviewScrollbars.mm;Platforms/MacOS/DocumentPreviewScrollbars.h;Platforms/MacOS/VideoPreview.mm;Platforms/MacOS/NetworkBridge.mm;Platforms/MacOS/DiskInformation.mm;Platforms/MacOS/WindowShadow.mm;Platforms/MacOS/MemoryDiagnostics.mm;MacExplorer.csproj;Directory.Build.props;$(IntermediateOutputPath)macos-native-options.txt" Outputs="$(OutputPath)libMacExplorerNativeDrag.dylib">
+    <Exec Command="clang++ -fobjc-arc -dynamiclib -arch $(_NativeArchitecture) -mmacosx-version-min=$(MacOSMinimumVersion) 'Platforms/MacOS/AirDropBridge.mm' 'Platforms/MacOS/NativeFileDrag.mm' 'Platforms/MacOS/FileDropBridge.mm' 'Platforms/MacOS/FileDeliveryStatusItem.mm' 'Platforms/MacOS/KeyboardMonitor.mm' 'Platforms/MacOS/FolderIcon.mm' 'Platforms/MacOS/SandboxAccess.mm' 'Platforms/MacOS/DocumentPreview.mm' 'Platforms/MacOS/DocumentPreviewScrollbars.mm' 'Platforms/MacOS/VideoPreview.mm' 'Platforms/MacOS/NetworkBridge.mm' 'Platforms/MacOS/DiskInformation.mm' 'Platforms/MacOS/WindowShadow.mm' 'Platforms/MacOS/MemoryDiagnostics.mm' -framework DiskArbitration -framework Network -framework NetFS -framework AppKit -framework Foundation -framework Security -framework Quartz -framework WebKit -framework AVKit -framework AVFoundation -framework CoreMedia -framework CoreServices -install_name @rpath/libMacExplorerNativeDrag.dylib -o '$(OutputPath)libMacExplorerNativeDrag.dylib'" />
   </Target>
 
   <Target Name="CopyBuiltInConversionHelper" AfterTargets="Build" BeforeTargets="CreateMacOSBundle"
@@ -227,7 +247,6 @@
     <Copy SourceFiles="@(_LegalNotices)" DestinationFiles="@(_LegalNotices->'$(_ResourcesDir)/Notices/%(RecursiveDir)%(Filename)%(Extension)')" />
     <Copy SourceFiles="LICENSE" DestinationFiles="$(_ResourcesDir)/Notices/Project.LICENSE.txt" />
     <Copy SourceFiles="Assets/localsend-logo.png;Assets/localsend-LICENSE.txt;Assets/localsend-ATTRIBUTION.txt" DestinationFolder="$(_ResourcesDir)/LocalSend" />
-    <Copy SourceFiles="ThirdParty/LiquidGlassAvaloniaUI/LICENSE" DestinationFiles="$(_ResourcesDir)/LiquidGlassAvaloniaUI.LICENSE.txt" />
     <Copy SourceFiles="ThirdParty/Avalonia.TextShaping/LICENSE;ThirdParty/Avalonia.TextShaping/NOTICE.md" DestinationFolder="$(_ResourcesDir)/TextShaping" />
     <Copy SourceFiles="ThirdParty/Vex/LICENSE;ThirdParty/Vex/NOTICE.md;ThirdParty/Vex/FluentIcons.LICENSE.txt" DestinationFolder="$(_ResourcesDir)/Markdown" />
     <Copy SourceFiles="ThirdParty/LibRaw/COPYRIGHT;ThirdParty/LibRaw/LICENSE.LGPL;ThirdParty/LibRaw/LICENSE.CDDL;ThirdParty/LibRaw/SOURCE.md" DestinationFolder="$(_ResourcesDir)/LibRaw" />

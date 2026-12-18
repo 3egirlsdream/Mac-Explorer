@@ -19,7 +19,6 @@ public partial class FileListViewModel
         global.SortField,
         global.SortAscending,
         global.SortPriority,
-        Models.FileListFilterState.Empty,
         [FileListColumnLayoutService.Defaults.Name, FileListColumnLayoutService.Defaults.Modified,
          FileListColumnLayoutService.Defaults.Size, FileListColumnLayoutService.Defaults.Type],
         false, false, false,
@@ -85,7 +84,7 @@ public partial class FileListViewModel
             && global.GridDensity == Models.GridDensity.UltraCompact
             ? (Models.GridDensity?)null
             : GridDensity;
-        return new(SortField, SortAscending, SortPriority, ColumnFilters,
+        return new(SortField, SortAscending, SortPriority,
             [widths.Name, widths.Modified, widths.Size, widths.Type], IsPreviewPaneVisible, IsMetadataPanelVisible, IsInfoPanelVisible,
             _columnLayoutService.HiddenColumns, _columnLayoutService.ResizedColumnsOverride, ViewMode, GroupField,
             saveGridLayout, saveGridDensity);
@@ -347,10 +346,8 @@ public partial class FileListViewModel
             _gridLayoutStyle = Enum.IsDefined(targetGridLayout) ? targetGridLayout : Models.GridLayoutStyle.Standard;
             var targetGridDensity = state.GridDensity ?? _directoryDefaults?.GridDensity ?? Models.GridDensity.UltraCompact;
             _gridDensity = Enum.IsDefined(targetGridDensity) ? targetGridDensity : Models.GridDensity.UltraCompact;
-            _sortFilter.ColumnFilters = state.Filters ?? Models.FileListFilterState.Empty;
             _columnLayoutService.Restore(state.Columns ?? _directoryDefaults?.Columns ?? [], state.HiddenColumns, state.ResizedColumns);
             IsPreviewPaneVisible = state.PreviewPane; IsMetadataPanelVisible = state.MetadataPanel; IsInfoPanelVisible = state.InfoPanel;
-            OnPropertyChanged(nameof(ColumnFilters)); OnPropertyChanged(nameof(FileNameFilter)); OnPropertyChanged(nameof(HasFileListFilters));
         }
         finally
         {

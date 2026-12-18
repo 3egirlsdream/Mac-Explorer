@@ -734,6 +734,189 @@ public sealed class PluginLifecycleMemoryTests : IDisposable
         Assert.Null(PluginVisualImage.ComputeDifferencePixels(oversized, small, 3, Token));
     }
 
+    [Fact]
+    public async Task OpenSurfaceSessionReusesIdleWarmServiceWorkerAndReclaimsOnDispose()
+    {
+        using var env = new PluginTestEnvironment();
+        var pkg = Path.Combine(PluginTestEnvironment.Repository,
+            "Tests", "MacExplorer.Tests", "Fixtures", "Plugins", "com.macexplorer.image-compare.mexplug");
+        Assert.SkipWhen(!File.Exists(pkg), $"Missing fixture: {pkg}");
+        const string pluginId = "com.macexplorer.image-compare";
+
+        await env.Manager.InstallAsync(pkg, "market", Token);
+        await env.Manager.PrewarmServiceSessionAsync(pluginId, Token);
+        Assert.Equal(1, env.Manager.ServiceSessionCount);
+        Assert.Equal(0, env.Manager.SurfaceSessionCount);
+
+        await using (var surfaceSession = await env.Manager.OpenSurfaceSessionAsync(pluginId, [], Token))
+        {
+            Assert.True(surfaceSession.IsWasmInitialized);
+            Assert.Equal(0, env.Manager.ServiceSessionCount);
+            Assert.Equal(1, env.Manager.SurfaceSessionCount);
+        }
+
+        Assert.Equal(0, env.Manager.SurfaceSessionCount);
+        await env.Manager.InstallAsync(pkg, "market", Token);
+    }
+
+    [Fact]
+    public async Task OpeningOrPrewarmingPluginSessionDoesNotRebuildSidebarItems()
+    {
+        using var env = new PluginTestEnvironment();
+        var pkg = Path.Combine(PluginTestEnvironment.Repository,
+            "Tests", "MacExplorer.Tests", "Fixtures", "Plugins", "com.macexplorer.svn-workspace.mexplug");
+        Assert.SkipWhen(!File.Exists(pkg), $"Missing fixture: {pkg}");
+        const string pluginId = "com.macexplorer.svn-workspace";
+
+        await env.Manager.InstallAsync(pkg, "local", Token);
+        using var coordinator = new PluginContributionCoordinator(env.Manager);
+        var initialItems = coordinator.GetSidebarItems();
+        var initialSvn = Assert.Single(initialItems);
+
+        int sidebarChangedCount = 0;
+        coordinator.SidebarItemsChanged += () => Interlocked.Increment(ref sidebarChangedCount);
+
+        // Pre-warming and opening/closing a surface session flips BackgroundRunning,
+        // which must NOT clear/rebuild sidebar items or fire SidebarItemsChanged.
+        await env.Manager.PrewarmServiceSessionAsync(pluginId, Token);
+        await using (var session = await env.Manager.OpenSurfaceSessionAsync(pluginId, [], Token))
+        {
+            Assert.Equal(0, sidebarChangedCount);
+            Assert.Same(initialSvn, Assert.Single(coordinator.GetSidebarItems()));
+        }
+
+        Assert.Equal(0, sidebarChangedCount);
+        Assert.Same(initialSvn, Assert.Single(coordinator.GetSidebarItems()));
+
+        // Disabling the plugin DOES change sidebar contributions and must notify.
+        await env.Manager.SetEnabledAsync(pluginId, false, Token);
+        Assert.Equal(1, sidebarChangedCount);
+        Assert.Empty(coordinator.GetSidebarItems());
+    }
+
+    [Fact]
+    public void SurfaceSnapshotCacheValidatesSha256SizeCapAndInvalidatesOnCleanup()
+    {
+        var storage = new PluginStorageService(Path.Combine(_root, "snapshots.db"));
+        var cache = new PluginSurfaceSnapshotCache(storage, maxMemoryEntries: 4, maxSnapshotBytes: 8 * 1024);
+
+        var schema = new PluginSurfaceSchema
+        {
+            SurfaceId = "workspace",
+            Title = "SVN 工作区",
+            Root = new PluginUiNode
+            {
+                Type = "text",
+                Props = new() { ["text"] = JsonSerializer.SerializeToElement("ok", PluginJsonContext.Default.String) }
+            },
+            DataModel = new()
+            {
+                ["status"] = JsonSerializer.SerializeToElement("clean", PluginJsonContext.Default.String)
+            }
+        };
+
+        Assert.True(cache.Save("com.test.svn", "workspace", "zh-CN", "sha-v1", schema));
+        Assert.True(cache.TryGet("com.test.svn", "workspace", "zh-CN", "sha-v1", out var fromMemory));
+        Assert.Equal("SVN 工作区", fromMemory!.Title);
+
+        // Reload through a fresh cache instance backed by the same SQLite store (simulating app restart).
+        var freshCache = new PluginSurfaceSnapshotCache(storage, maxMemoryEntries: 4, maxSnapshotBytes: 8 * 1024);
+        Assert.True(freshCache.TryGet("com.test.svn", "workspace", "zh-CN", "sha-v1", out var fromDisk));
+        Assert.Equal("clean", fromDisk!.DataModel!["status"].GetString());
+
+        // Mismatched plugin SHA-256 invalidates stale snapshot automatically.
+        Assert.False(freshCache.TryGet("com.test.svn", "workspace", "zh-CN", "sha-v2", out _));
+        Assert.False(freshCache.TryGet("com.test.svn", "workspace", "zh-CN", "sha-v1", out _));
+
+        // Oversized schema is rejected cleanly.
+        var hugeSchema = schema with
+        {
+            DataModel = new()
+            {
+                ["blob"] = JsonSerializer.SerializeToElement(new string('x', 16 * 1024), PluginJsonContext.Default.String)
+            }
+        };
+        Assert.False(freshCache.Save("com.test.svn", "workspace", "zh-CN", "sha-v2", hugeSchema));
+
+        // Explicit plugin invalidation clears both memory and disk.
+        Assert.True(freshCache.Save("com.test.svn", "workspace", "zh-CN", "sha-v2", schema));
+        freshCache.InvalidatePlugin("com.test.svn");
+        Assert.Equal(0, freshCache.MemoryEntryCount);
+        Assert.False(freshCache.TryGet("com.test.svn", "workspace", "zh-CN", "sha-v2", out _));
+    }
+
+    [AvaloniaFact]
+    public async Task PluginSurfaceViewHydratesInPlaceWithoutRebuildingUnchangedRoot()
+    {
+        var storage = new PluginStorageService(Path.Combine(_root, "hydrate.db"));
+        var descriptor = new StoredPluginDescriptor(
+            new PluginManifest { Id = "com.test.hydrate", Name = "Hydrate Plugin" },
+            _root,
+            null,
+            _root,
+            "local",
+            "sha-1",
+            IsBuiltIn: false,
+            Enabled: true);
+        await using var session = new PluginSession(
+            descriptor,
+            [],
+            Path.Combine(_root, "hydrate-work"),
+            storage,
+            () => Task.CompletedTask);
+        var rootNode = new PluginUiNode
+        {
+            Type = "text",
+            Bindings = new() { ["text"] = new PluginUiBinding { Path = "label" } }
+        };
+        var snapshot = new PluginSurfaceSchema
+        {
+            SurfaceId = "workspace",
+            Title = "Cached Title",
+            Root = rootNode,
+            DataModel = new()
+            {
+                ["label"] = JsonSerializer.SerializeToElement("stale", PluginJsonContext.Default.String),
+                ["oldKey"] = JsonSerializer.SerializeToElement("drop-me", PluginJsonContext.Default.String)
+            }
+        };
+
+        using var view = PluginSurfaceView.CreateHydrating(
+            "com.test.hydrate", "Hydrate Plugin", null, snapshot, showEmbeddedHeader: true, Token);
+        Assert.True(view.IsHydrating);
+        Assert.False(view.HasLiveSession);
+        Assert.Equal(1, view.RootRebuildCount);
+
+        var liveSchemaSameRoot = new PluginSurfaceSchema
+        {
+            SurfaceId = "workspace",
+            Title = "Live Title",
+            Root = rootNode,
+            DataModel = new()
+            {
+                ["label"] = JsonSerializer.SerializeToElement("fresh", PluginJsonContext.Default.String)
+            }
+        };
+        var invocation = new PluginInvocation("inv-1", "workspace", [], session.WorkDirectory);
+        view.AttachLiveSession(session, invocation, liveSchemaSameRoot, ownsSession: false);
+
+        Assert.False(view.IsHydrating);
+        Assert.True(view.HasLiveSession);
+        Assert.Equal("Live Title", view.CurrentTitle);
+        Assert.Equal(1, view.RootRebuildCount); // Unchanged Root must NOT tear down & rebuild the visual tree!
+
+        var liveSchemaDifferentRoot = liveSchemaSameRoot with
+        {
+            Root = new PluginUiNode
+            {
+                Type = "column",
+                Children = [rootNode]
+            }
+        };
+        view.AttachLiveSession(session, invocation, liveSchemaDifferentRoot, ownsSession: false);
+        Assert.Equal(2, view.RootRebuildCount);
+    }
+
     private static bool BuiltInBackgroundRunning(PluginManager manager)
         => Assert.Single(manager.Plugins, p => p.Manifest.Id == PluginManager.BuiltInId).BackgroundRunning;
 

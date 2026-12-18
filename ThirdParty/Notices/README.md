@@ -8,11 +8,11 @@ Packages with byte-identical notices share one file through the inventory. The p
 
 The osx-x64 .NET / ASP.NET runtime records reuse the corresponding arm64 notice files: both license and third-party-notice bytes were compared against the cached upstream 10.0.5 packages and are identical. This preserves the existing website release inventory without implying Intel build or runtime verification.
 
-The resource inventory separately checks project license, Fluent icons, LiquidGlass, adapted Vex code, LocalSend logo, conversion/Highlight.js resources and LibRaw's licenses, provenance and corresponding source download instructions. Additional embedded grammar/font notices are listed in the inventory where applicable.
+The resource inventory separately checks project license, Fluent icons, adapted Vex code, LocalSend logo, conversion/Highlight.js resources and LibRaw's licenses, provenance and corresponding source download instructions. Additional embedded grammar/font notices are listed in the inventory where applicable.
 
 SharpZipLib 1.4.2 and SSH.NET 2026.0.0 use the MIT notices in `Dependencies/`. DotNetZip is no longer shipped; its old notice has been removed. The legacy archive test fixture remains for extraction compatibility.
 
-The fixed Avalonia 12.0.4 font-table allocation backport is attributed in the
+The fixed Avalonia 12.2.2 font-table allocation backport is attributed in the
 resource inventory and `TextShaping/LICENSE` / `TextShaping/NOTICE.md` in the
 bundle; its local code artifact is `MacExplorer.TextShaping.dll`.
 

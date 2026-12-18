@@ -7,7 +7,6 @@
              xmlns:views="using:MacExplorer.Views"
              xmlns:plugins="using:MacExplorer.Services.Plugins"
              xmlns:icons="using:MacExplorer.Assets"
-             xmlns:glass="clr-namespace:LiquidGlassAvaloniaUI;assembly=LiquidGlassAvaloniaUI"
              x:Class="MacExplorer.Views.FinderSidebarView"
              x:DataType="vm:FileListViewModel"
              Focusable="True" IsTabStop="False"
@@ -622,6 +621,7 @@
                                     <Border Classes="sidebar-item sidebar-plugin-item" Tag="{Binding VirtualRoute}"
                                             ToolTip.Tip="{Binding Title}" AutomationProperties.Name="{Binding Title}"
                                             Loaded="OnPinnedFolderLoaded"
+                                            PointerEntered="OnPluginSidebarItemPointerEntered"
                                             PointerPressed="OnPluginSidebarItemPressed">
                                         <Grid ColumnDefinitions="Auto,*,Auto" Background="Transparent">
                                             <PathIcon Data="{Binding IconData}" Classes="sidebar-icon sidebar-icon-git"/>

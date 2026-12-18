@@ -1,7 +1,6 @@
 <UserControl xmlns="https://github.com/avaloniaui"
         xmlns:controls="using:MacExplorer.Controls"
              xmlns:local="using:MacExplorer.Views"
-             xmlns:glass="clr-namespace:LiquidGlassAvaloniaUI;assembly=LiquidGlassAvaloniaUI"
              xmlns:loc="using:MacExplorer.Controls" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:models="using:MacExplorer.Models"
              xmlns:icons="using:MacExplorer.Assets"
@@ -23,6 +22,12 @@
             <Setter Property="BorderBrush" Value="{DynamicResource ColorBorderSubtle}"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="BoxShadow" Value="{DynamicResource WindowShadow}"/>
+        </Style>
+        <Style Selector=":is(controls|AppWindow).background-themed Border.super-preview-shell">
+            <Setter Property="controls:BackdropGlassSurface.IsCardEnabled" Value="True"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
         </Style>
         <Style Selector="ListBox.super-preview-items">
             <Setter Property="Background" Value="Transparent"/>
@@ -74,7 +79,7 @@
                             <ScrollViewer x:Name="PreviewTreeScroll" HorizontalScrollBarVisibility="Disabled"
                                           VerticalScrollBarVisibility="Auto">
                                 <controls:FastFileList x:Name="PreviewTree"
-                                    Background="{DynamicResource WorkspaceContentBrush}"
+                                    Background="Transparent"
                                     Foreground="{DynamicResource TextPrimaryBrush}" Secondary="{DynamicResource TextMutedBrush}"
                                     Hover="{DynamicResource InteractionHoverBrush}" Selected="{DynamicResource InteractionSelectedBrush}"
                                     SelectedHover="{DynamicResource InteractionSelectedHoverBrush}"
@@ -187,8 +192,7 @@
                     <Border x:Name="PreviewTreeResizeHandle" Grid.Column="0" IsVisible="False" ZIndex="1"
                             HorizontalAlignment="Right" Width="6" Background="Transparent" Cursor="SizeWestEast"
                             PointerPressed="OnPreviewResizePressed" PointerMoved="OnPreviewResizeMoved"
-                            PointerReleased="OnPreviewResizeReleased" PointerCaptureLost="OnPreviewResizeCaptureLost"
-                            glass:LiquidGlassBackdrop.IsExcludedFromCapture="True"/>
+                            PointerReleased="OnPreviewResizeReleased" PointerCaptureLost="OnPreviewResizeCaptureLost"/>
                 </Grid>
             </Grid>
             </Border>

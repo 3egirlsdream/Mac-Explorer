@@ -62,7 +62,7 @@ internal sealed class MacFontLifetime : IFontCollection
 
     internal static void Prepare()
     {
-        if (!OperatingSystem.IsMacOS() || typeof(FontManager).Assembly.GetName().Version != new Version(12, 0, 4, 0)) return;
+        if (!OperatingSystem.IsMacOS() || typeof(FontManager).Assembly.GetName().Version != new Version(12, 2, 2, 0)) return;
         var manager = FontManager.Current;
         var system = manager.SystemFonts;
         if (system is not FontCollectionBase source || system.GetType().FullName != "Avalonia.Media.Fonts.SystemFontCollection") return;

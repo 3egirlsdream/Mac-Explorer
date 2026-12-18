@@ -16,7 +16,7 @@ public sealed class TabGroupPresetTests
     {
         var settings = new InMemorySettingsService();
         var preferences = new DirectoryPreferences(SortField.Size, false, SortPriority.Folders,
-            FileListFilterState.Empty, [300, 160, 100, 230], true, false, true);
+            [300, 160, 100, 230], true, false, true);
         var first = new FolderTabViewState(ViewMode.Grid, GroupField.Type, preferences);
         var hidden = new FolderTabViewState(ViewMode.Tree, GroupField.Size, preferences with { Sort = SortField.Name });
         var group = Group([1, 2, 3, 4]) with { PaneIndices = [1, 2], SelectedIndex = 1 };
@@ -44,7 +44,7 @@ public sealed class TabGroupPresetTests
     {
         var settings = new InMemorySettingsService();
         var preferences = new DirectoryPreferences(SortField.Modified, false, SortPriority.None,
-            FileListFilterState.Empty, [300, 160, 100, 230], false, true, false);
+            [300, 160, 100, 230], false, true, false);
         var preset = TabGroupPreset.Capture("Old", ["/a"], Group([0]), preferences: new() { [0] = preferences })!;
         settings.Set(TabGroupPresets.SettingKey, JsonSerializer.Serialize(new[] { preset }).Replace(
             ",\"ViewStates\":{}", string.Empty));

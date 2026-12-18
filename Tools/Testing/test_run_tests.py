@@ -46,7 +46,7 @@ class AssemblyGateTests(unittest.TestCase):
                 executable.parent.mkdir(parents=True)
                 executable.touch()
 
-            def run(command, log):
+            def run(command, log, env=None):
                 empty = Path(command[2]).name == "MacExplorer.UnitTests"
                 count = 0 if empty else 1
                 report = Path(command[command.index("-xml") + 1])
@@ -130,7 +130,7 @@ class ShardingTests(unittest.TestCase):
             executable.touch()
             invocations = []
 
-            def fake_run(command, log):
+            def fake_run(command, log, env=None):
                 invocations.append(command)
                 report = Path(command[command.index("-xml") + 1])
                 class_filters = [command[i + 1] for i, arg in enumerate(command) if arg == "-filter"]
@@ -167,7 +167,7 @@ class ShardingTests(unittest.TestCase):
                 executable.touch()
             invocations = []
 
-            def fake_run(command, log):
+            def fake_run(command, log, env=None):
                 invocations.append(command)
                 report = Path(command[command.index("-xml") + 1])
                 report.write_text(
@@ -207,7 +207,7 @@ class ShardingTests(unittest.TestCase):
             root = Path(temporary)
             weights = {f"MacExplorer.Tests.C{i}": 1 for i in range(4)}
 
-            def fake_run(command, log):
+            def fake_run(command, log, env=None):
                 log.write_text("worker log\n")
                 report = log.with_suffix(".xml")
                 if log.name.endswith(".shard-2.log"):

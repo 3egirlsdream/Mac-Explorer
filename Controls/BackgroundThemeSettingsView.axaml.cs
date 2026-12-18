@@ -37,6 +37,8 @@ public partial class BackgroundThemeSettingsView : UserControl
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
+        if (this.FindAncestorOfType<Views.SettingsView>() == null && !Styles.OfType<Assets.SettingsButtonStyles>().Any())
+            Styles.Add(new Assets.SettingsButtonStyles());
         _service ??= App.Services?.GetService<BackgroundThemeService>();
         _language = LocalizationService.Current;
         if (_language != null) _language.LanguageChanged += Refresh;

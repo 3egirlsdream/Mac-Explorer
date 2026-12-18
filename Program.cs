@@ -13,6 +13,17 @@ sealed class Program
     [STAThread]
     public static void Main(string[] args)
     {
+#if WINDOWS
+        if (args is [Platforms.Windows.Services.WindowsDefaultAppService.RestoreCliArgument])
+        {
+            using var defaultApp = new Platforms.Windows.Services.WindowsDefaultAppService();
+            var (ok, _) = defaultApp.ResetDefaultFolderHandler();
+            Environment.ExitCode = ok ? 0 : 1;
+            return;
+        }
+        if (Platforms.Windows.Services.WindowsDefaultAppService.TryForwardVirtualShellArgument(args))
+            return;
+#endif
 #if DEMO_AUTOMATION
         Tools.DemoRecord.DemoAutomation.ValidateStartup();
 #endif
@@ -98,6 +109,14 @@ sealed class Program
     public static AppBuilder BuildAvaloniaApp()
         => AppBuilder.Configure<App>()
             .UsePlatformDetect()
+            .With(new AvaloniaNativePlatformOptions
+            {
+                OverlayPopups = true
+            })
+            .With(new Win32PlatformOptions
+            {
+                OverlayPopups = true
+            })
             .With(new CompositionOptions
             {
                 UseRegionDirtyRectClipping = true,

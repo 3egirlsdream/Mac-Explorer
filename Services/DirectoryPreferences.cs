@@ -80,7 +80,7 @@ internal static class DirectoryDefaultsSettings
 }
 
 internal sealed record DirectoryPreferences(SortField Sort, bool Ascending, SortPriority Priority,
-    FileListFilterState Filters, double[] Columns, bool PreviewPane, bool MetadataPanel, bool InfoPanel,
+    double[] Columns, bool PreviewPane, bool MetadataPanel, bool InfoPanel,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] FileListColumns HiddenColumns = FileListColumns.None,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FileListColumns? ResizedColumns = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ViewMode? ViewMode = null,
@@ -115,16 +115,7 @@ internal static class DirectoryPreferencesPath
         }
 
         if (Path.IsPathFullyQualified(path))
-        {
-            try
-            {
-                return Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
-            }
-            catch
-            {
-                return Path.TrimEndingDirectorySeparator(path);
-            }
-        }
+            return Platforms.Abstractions.PlatformPath.Normalize(path);
 
         return path;
     }

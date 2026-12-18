@@ -35,7 +35,7 @@ internal static class StartupUpdateChecker
             startInfo.ArgumentList.Add(executable);
         }
         if (Path.GetFileNameWithoutExtension(executable).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
-            startInfo.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "MacExplorer.dll"));
+            startInfo.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, $"{typeof(StartupUpdateChecker).Assembly.GetName().Name}.dll"));
         startInfo.ArgumentList.Add(WorkerArgument);
         return startInfo;
     }

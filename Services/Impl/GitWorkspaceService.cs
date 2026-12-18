@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using MacExplorer.Models;
+using MacExplorer.Platforms.Abstractions;
 using MacExplorer.Serialization;
 using Microsoft.Extensions.Logging;
 
@@ -19,7 +20,6 @@ public sealed class GitWorkspaceService : IGitWorkspaceService
 {
     internal const string RepositoriesKey = "git_workspace_repositories";
     internal const string PinnedKey = "git_workspace_pinned";
-    private const string SystemGit = "/usr/bin/git";
     private const int RefreshConcurrency = 4;
     private const int MaxScanResults = 200;
     private const int MaxScanDepth = 8;
@@ -34,11 +34,11 @@ public sealed class GitWorkspaceService : IGitWorkspaceService
     private readonly IGitStatusService? _git;
     private readonly ILogger<GitWorkspaceService>? _logger;
     private readonly object _sync = new();
-    private readonly Dictionary<string, GitRepositorySummary> _summaries = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, GitRepositorySummary> _summaries = new(PlatformPath.Comparer);
     private readonly List<string> _roots = [];
-    private readonly HashSet<string> _pinned = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _pinned = new(PlatformPath.Comparer);
     private readonly SemaphoreSlim _refreshGate = new(RefreshConcurrency, RefreshConcurrency);
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> _writeGates = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _writeGates = new(PlatformPath.Comparer);
     private readonly Task _initialized;
     private bool _refreshStarted;
 
@@ -96,7 +96,7 @@ public sealed class GitWorkspaceService : IGitWorkspaceService
             lock (_sync)
             {
                 foreach (var root in repositories.Where(Path.IsPathFullyQualified))
-                    if (!_roots.Contains(root, StringComparer.Ordinal)) _roots.Add(root);
+                    if (!_roots.Contains(root, PlatformPath.Comparer)) _roots.Add(root);
                 foreach (var root in pinned) _pinned.Add(root);
             }
         }
@@ -203,7 +203,7 @@ public sealed class GitWorkspaceService : IGitWorkspaceService
 
     private bool IsConfigured(string root)
     {
-        lock (_sync) return _roots.Contains(root, StringComparer.Ordinal);
+        lock (_sync) return _roots.Contains(root, PlatformPath.Comparer);
     }
 
     public async Task AddRepositoriesAsync(IEnumerable<string> roots, CancellationToken cancellationToken = default)
@@ -217,7 +217,7 @@ public sealed class GitWorkspaceService : IGitWorkspaceService
             if (root == null) continue;
             lock (_sync)
             {
-                if (_roots.Contains(root, StringComparer.Ordinal)) continue;
+                if (_roots.Contains(root, PlatformPath.Comparer)) continue;
                 _roots.Add(root);
                 added.Add(root);
             }
@@ -255,11 +255,11 @@ public sealed class GitWorkspaceService : IGitWorkspaceService
         bool pinned;
         lock (_sync)
         {
-            var index = _roots.FindIndex(item => string.Equals(item, oldRoot, StringComparison.Ordinal));
+            var index = _roots.FindIndex(item => PlatformPath.PathsEqual(item, oldRoot));
             if (index < 0) return;
             pinned = _pinned.Remove(oldRoot);
             _summaries.Remove(oldRoot);
-            if (_roots.Contains(resolved, StringComparer.Ordinal))
+            if (_roots.Contains(resolved, PlatformPath.Comparer))
             {
                 _roots.RemoveAt(index);
             }
@@ -280,8 +280,8 @@ public sealed class GitWorkspaceService : IGitWorkspaceService
     public Task<IReadOnlyList<GitRepositoryScanItem>> DiscoverPinnedAsync(IEnumerable<string> folderPaths, CancellationToken cancellationToken = default)
         => Task.Run<IReadOnlyList<GitRepositoryScanItem>>(() =>
         {
-            var configured = RepositoryRoots.ToHashSet(StringComparer.Ordinal);
-            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var configured = RepositoryRoots.ToHashSet(PlatformPath.Comparer);
+            var seen = new HashSet<string>(PlatformPath.Comparer);
             var results = new List<GitRepositoryScanItem>();
             foreach (var folder in folderPaths)
             {
@@ -299,7 +299,7 @@ public sealed class GitWorkspaceService : IGitWorkspaceService
         await _initialized.WaitAsync(cancellationToken).ConfigureAwait(false);
         lock (_sync)
         {
-            if (!_roots.Contains(root, StringComparer.Ordinal)) return;
+            if (!_roots.Contains(root, PlatformPath.Comparer)) return;
             if (pinned) _pinned.Add(root); else _pinned.Remove(root);
         }
         SaveConfiguration();
@@ -336,7 +336,7 @@ public sealed class GitWorkspaceService : IGitWorkspaceService
         var depthLimit = Math.Clamp(maxDepth, 0, MaxScanDepth);
         var queue = new Queue<(string Path, int Depth)>();
         queue.Enqueue((Path.GetFullPath(root), 0));
-        var configured = RepositoryRoots.ToHashSet(StringComparer.Ordinal);
+        var configured = RepositoryRoots.ToHashSet(PlatformPath.Comparer);
         while (queue.Count > 0 && results.Count < MaxScanResults)
         {
             token.ThrowIfCancellationRequested();
@@ -687,12 +687,14 @@ public sealed class GitWorkspaceService : IGitWorkspaceService
     {
         DirectoryAccess.Current.EnsureAccess(root);
         DirectoryAccess.Current.EnsureAccess(Path.Combine(root, ".git"));
-        var executable = DistributionChannel.IsAppStore ? GitStatusService.CurrentStoreGitPath : SystemGit;
+        var executable = DistributionChannel.IsAppStore ? GitStatusService.CurrentStoreGitPath : GitStatusService.ResolveSystemGit();
         if (executable == null) throw new IOException(LocalizationText.Get("git.unavailable"));
         var start = new ProcessStartInfo
         {
             RedirectStandardOutput = true,
             RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
             UseShellExecute = false,
             CreateNoWindow = true
         };
@@ -747,7 +749,7 @@ public sealed class GitWorkspaceService : IGitWorkspaceService
         yield return "-c";
         yield return "core.fsmonitor=false";
         yield return "-c";
-        yield return "core.hooksPath=/dev/null";
+        yield return $"core.hooksPath={GitStatusService.NullDevicePath}";
         yield return "-c";
         yield return "core.quotepath=false";
     }
@@ -760,7 +762,7 @@ public sealed class GitWorkspaceService : IGitWorkspaceService
         "pull" when args.Count == 0 => ["pull", "--ff-only"],
         "push" when args.Count == 0 => ["push"],
         "commit-files" when args.Count == 1 => ["show", "--format=", "--name-status", "-z", "--find-renames", "--first-parent", args[0]],
-        "untracked-diff" when args.Count == 1 => ["diff", "--no-index", "--no-color", "--", "/dev/null", args[0]],
+        "untracked-diff" when args.Count == 1 => ["diff", "--no-index", "--no-color", "--", GitStatusService.NullDevicePath, args[0]],
         _ => throw new ArgumentException(nameof(operation))
     };
 

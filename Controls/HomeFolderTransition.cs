@@ -5,7 +5,6 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
-using LiquidGlassAvaloniaUI;
 
 namespace MacExplorer.Controls;
 
@@ -14,7 +13,7 @@ internal sealed class HomeFolderTransition : Grid, IDisposable
 {
     private readonly Control _source;
     private readonly Control _content;
-    private readonly LiquidGlassSurface _glass;
+    private readonly BackdropGlassSurface _glass;
     private readonly Image _preview;
     private readonly Border _glassHost;
     private readonly MatrixTransform _glassTransform = new();
@@ -47,7 +46,7 @@ internal sealed class HomeFolderTransition : Grid, IDisposable
         _scrim = new Border { Opacity = 0 };
         _scrim.Bind(Border.BackgroundProperty, this.GetResourceObservable("HomeLaunchpadScrimBrush"));
         _scrim.PointerPressed += (_, e) => { Close(); e.Handled = true; };
-        _glass = new LiquidGlassSurface { Classes = { "home-glass", "home-expanded-glass" }, RenderTransformOrigin = RelativePoint.TopLeft,
+        _glass = new BackdropGlassSurface { Classes = { "home-glass", "home-expanded-glass" }, RenderTransformOrigin = RelativePoint.TopLeft,
             HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
         _glassHost = new Border { Padding = new Thickness(16), Child = _glass,
             HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center,
@@ -62,9 +61,6 @@ internal sealed class HomeFolderTransition : Grid, IDisposable
         _content.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center;
         _content.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center;
         _content.Opacity = 0;
-        // Sample the opaque scrim, but never the folder or its animation frames.
-        foreach (var visual in new Control[] { _glassHost, _preview, content })
-            LiquidGlassBackdrop.SetIsExcludedFromCapture(visual, true);
         Children.Add(_scrim); Children.Add(_glassHost); Children.Add(_preview); Children.Add(content);
         _timer.Tick += OnTick;
         SizeChanged += (_, _) => ApplyProgress();
@@ -84,7 +80,7 @@ internal sealed class HomeFolderTransition : Grid, IDisposable
                 (int)Math.Ceiling(_source.Bounds.Height * scale)), new Vector(96 * scale, 96 * scale));
             // Snapshot only the content. The same live glass supplies the material
             // throughout the animation; compositing another glass image changes alpha.
-            var sourceGlass = _source.GetVisualDescendants().OfType<LiquidGlassSurface>()
+            var sourceGlass = _source.GetVisualDescendants().OfType<BackdropGlassSurface>()
                 .Select(glass => (Glass: glass, Opacity: glass.Opacity)).ToArray();
             try
             {

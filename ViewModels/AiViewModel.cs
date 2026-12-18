@@ -3,7 +3,6 @@ using System.Collections.ObjectModel;
 using System.Collections.Concurrent;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using MacExplorer.Indexing;
 using MacExplorer.Models;
 using MacExplorer.Services;
 using MacExplorer.Services.Impl;
@@ -15,7 +14,7 @@ public partial class AiViewModel : ObservableObject
 {
     private readonly IAiTagService? _aiTagService;
     private readonly IThumbnailService? _thumbnailService;
-    private readonly IFileIndex? _fileIndex;
+    private readonly IFileService? _fileService;
     private readonly IImageAnalysisService? _imageAnalysisService;
     private readonly IBackgroundTaskManager? _taskManager;
     internal Guid? TaskOriginId { get; set; }
@@ -58,7 +57,7 @@ public partial class AiViewModel : ObservableObject
     public AiViewModel(
         IAiTagService? aiTagService = null,
         IThumbnailService? thumbnailService = null,
-        IFileIndex? fileIndex = null,
+        IFileService? fileService = null,
         IImageAnalysisService? imageAnalysisService = null,
         IBackgroundTaskManager? taskManager = null,
         ISettingsService? settingsService = null,
@@ -67,7 +66,7 @@ public partial class AiViewModel : ObservableObject
     {
         _aiTagService = aiTagService;
         _thumbnailService = thumbnailService;
-        _fileIndex = fileIndex;
+        _fileService = fileService;
         _imageAnalysisService = imageAnalysisService;
         _taskManager = taskManager;
         _settingsService = settingsService;
@@ -278,14 +277,21 @@ public partial class AiViewModel : ObservableObject
         }
     }
 
+    private async Task<FileSystemEntry?> ResolveEntryAsync(string path)
+    {
+        if (_fileService == null) return null;
+        try { return await _fileService.GetEntryAsync(path); }
+        catch (UnauthorizedAccessException) { return null; }
+    }
+
     public async Task LoadFaceClusterEntriesAsync(int clusterId, Action<ObservableCollection<FileSystemEntry>>? applyEntries = null, Action<string>? setStatus = null)
     {
-        if (_aiTagService == null || _fileIndex == null) return;
+        if (_aiTagService == null || _fileService == null) return;
         var filePaths = await _aiTagService.GetFilePathsForClusterAsync(clusterId);
         var entries = new List<FileSystemEntry>();
         foreach (var p in filePaths)
         {
-            var entry = await _fileIndex.GetEntryAsync(p);
+            var entry = await ResolveEntryAsync(p);
             if (entry != null) entries.Add(entry);
         }
 
@@ -299,12 +305,12 @@ public partial class AiViewModel : ObservableObject
 
     public async Task LoadAiCategoryEntriesAsync(string tagType, string tagValue, Action<ObservableCollection<FileSystemEntry>>? applyEntries = null, Action<string>? setStatus = null)
     {
-        if (_aiTagService == null || _fileIndex == null) return;
+        if (_aiTagService == null || _fileService == null) return;
         var filePaths = await _aiTagService.GetFilePathsForCategoryAsync(tagType, tagValue);
         var entries = new List<FileSystemEntry>();
         foreach (var p in filePaths)
         {
-            var entry = await _fileIndex.GetEntryAsync(p);
+            var entry = await ResolveEntryAsync(p);
             if (entry != null) entries.Add(entry);
         }
 
@@ -343,7 +349,7 @@ public partial class AiViewModel : ObservableObject
             var entries = new List<FileSystemEntry>();
             foreach (var path in paths)
             {
-                var entry = await _fileIndex!.GetEntryAsync(path);
+                var entry = await ResolveEntryAsync(path);
                 if (entry != null) entries.Add(entry);
             }
 

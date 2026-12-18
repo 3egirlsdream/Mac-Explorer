@@ -2,8 +2,6 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
-using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Http.Features;
 
 namespace MacExplorer.Services.Impl;
 
@@ -55,22 +53,21 @@ public sealed partial class LocalSendService
         return new LocalSendDevice(info.Alias, info.Fingerprint, ip.ToString(), port, "https");
     }
 
-    private async Task<IResult> RegisterAsync(HttpContext context, CancellationToken receiveLifetime)
+    private async Task<LocalSendHttpResult> RegisterAsync(LocalSendHttpContext context, CancellationToken receiveLifetime)
     {
-        if (!Enabled || receiveLifetime.IsCancellationRequested) return Results.StatusCode(503);
-        if (context.Request.ContentLength is > 4096) return Results.BadRequest();
-        if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
-            limit.MaxRequestBodySize = 4096;
+        if (!Enabled || receiveLifetime.IsCancellationRequested) return LocalSendHttpResult.Status(503);
+        if (context.ContentLength is > 4096) return LocalSendHttpResult.BadRequest();
         try
         {
-            var info = await context.Request.ReadFromJsonAsync(LocalSendJsonContext.Default.PeerInfo, context.RequestAborted);
+            context.SetMaxRequestBodySize(4096);
+            var info = await context.ReadJsonAsync(LocalSendJsonContext.Default.PeerInfo, context.RequestAborted);
             if (info == null || info.Port is < 1 or > 65535 || info.Protocol is not ("http" or "https")
                 || info.Version is null || !info.Version.StartsWith("2.", StringComparison.Ordinal)
                 || string.IsNullOrWhiteSpace(info.Fingerprint) || info.Fingerprint.Length > 128
-                || string.IsNullOrWhiteSpace(info.Alias) || info.Alias.Length > 256) return Results.BadRequest();
-            return Results.Json(SelfInfo(), LocalSendJsonContext.Default.PeerInfo);
+                || string.IsNullOrWhiteSpace(info.Alias) || info.Alias.Length > 256) return LocalSendHttpResult.BadRequest();
+            return LocalSendHttpResult.Json(SelfInfo(), LocalSendJsonContext.Default.PeerInfo);
         }
-        catch (JsonException) { return Results.BadRequest(); }
-        catch (BadHttpRequestException) { return Results.BadRequest(); }
+        catch (JsonException) { return LocalSendHttpResult.BadRequest(); }
+        catch (LocalSendBadHttpRequestException) { return LocalSendHttpResult.BadRequest(); }
     }
 }

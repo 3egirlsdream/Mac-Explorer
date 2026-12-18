@@ -9,14 +9,33 @@ internal sealed record ShortcutBinding(Key Key, KeyModifiers Modifiers)
 {
     public bool Matches(KeyEventArgs e) => Key == e.Key && Modifiers == e.KeyModifiers;
     public KeyGesture Gesture => new(Key, Modifiers);
-    public string Display =>
-        (Modifiers.HasFlag(KeyModifiers.Control) ? "Control + " : "") +
-        (Modifiers.HasFlag(KeyModifiers.Alt) ? "⌥" : "") +
-        (Modifiers.HasFlag(KeyModifiers.Shift) ? "⇧" : "") +
-        (Modifiers.HasFlag(KeyModifiers.Meta) ? "⌘" : "") + KeyDisplay;
+    public string Display
+    {
+        get
+        {
+            if (OperatingSystem.IsMacOS())
+            {
+                return (Modifiers.HasFlag(KeyModifiers.Control) ? "Control + " : "") +
+                       (Modifiers.HasFlag(KeyModifiers.Alt) ? "⌥" : "") +
+                       (Modifiers.HasFlag(KeyModifiers.Shift) ? "⇧" : "") +
+                       (Modifiers.HasFlag(KeyModifiers.Meta) ? "⌘" : "") + KeyDisplay;
+            }
+
+            var parts = new List<string>(4);
+            if (Modifiers.HasFlag(KeyModifiers.Control)) parts.Add("Ctrl");
+            if (Modifiers.HasFlag(KeyModifiers.Alt)) parts.Add("Alt");
+            if (Modifiers.HasFlag(KeyModifiers.Shift)) parts.Add("Shift");
+            if (Modifiers.HasFlag(KeyModifiers.Meta)) parts.Add("Win");
+            parts.Add(KeyDisplay);
+            return string.Join("+", parts);
+        }
+    }
     public string KeyDisplay => Key switch
         {
-            Key.Back => "⌫", Key.Delete => "⌦", Key.Enter => "↩", Key.Space => Impl.LocalizationText.Get("空格"),
+            Key.Back => OperatingSystem.IsMacOS() ? "⌫" : "Backspace",
+            Key.Delete => OperatingSystem.IsMacOS() ? "⌦" : "Del",
+            Key.Enter => OperatingSystem.IsMacOS() ? "↩" : "Enter",
+            Key.Space => Impl.LocalizationText.Get("空格"),
             Key.Tab => "Tab", Key.Escape => "Esc", Key.Up => "↑", Key.Down => "↓",
             Key.Left => "←", Key.Right => "→", Key.OemOpenBrackets => "[", Key.OemCloseBrackets => "]",
             Key.OemComma => ",", Key.OemPeriod => ".", Key.OemMinus => "−", Key.OemPlus => "=",

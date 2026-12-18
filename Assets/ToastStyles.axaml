@@ -2,7 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:icons="using:MacExplorer.Assets"
         xmlns:converters="using:Avalonia.Data.Converters"
-        xmlns:glass="clr-namespace:LiquidGlassAvaloniaUI;assembly=LiquidGlassAvaloniaUI"
+        xmlns:controls="using:MacExplorer.Controls"
         x:Class="MacExplorer.Assets.ToastStyles">
     <Styles.Resources>
         <ResourceDictionary>
@@ -10,12 +10,12 @@
                 <ResourceDictionary x:Key="Light">
                     <Color x:Key="ToastSurfaceColor">#DCFAFCFF</Color>
                     <SolidColorBrush x:Key="ToastBorderBrush" Color="#E6FFFFFF"/>
-                    <Color x:Key="ToastShadowColor">#240F233F</Color>
+                    <BoxShadows x:Key="ToastBoxShadow">0 3 12 0 #240F233F</BoxShadows>
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
                     <Color x:Key="ToastSurfaceColor">#EB292D35</Color>
                     <SolidColorBrush x:Key="ToastBorderBrush" Color="#20FFFFFF"/>
-                    <Color x:Key="ToastShadowColor">#50000000</Color>
+                    <BoxShadows x:Key="ToastBoxShadow">0 3 12 0 #50000000</BoxShadows>
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
             <ControlTheme x:Key="{x:Type NotificationCard}" TargetType="NotificationCard">
@@ -40,12 +40,10 @@
                 <Setter Property="Template">
                     <ControlTemplate>
                         <Grid Margin="16,12,16,16">
-                            <glass:LiquidGlassSurface Classes="toast-glass" CornerRadius="{TemplateBinding CornerRadius}"
-                                CaptureForeground="True" IsHitTestVisible="False"/>
+                            <controls:BackdropGlassSurface Classes="toast-glass" CornerRadius="{TemplateBinding CornerRadius}"
+                                IsHitTestVisible="False"/>
                             <Border Background="Transparent" BorderBrush="{DynamicResource ToastBorderBrush}" BorderThickness="1"
-                                    CornerRadius="{TemplateBinding CornerRadius}" Padding="16,14"
-                                    glass:LiquidGlassBackdrop.IsExcludedFromCapture="True"
-                                    glass:LiquidGlassBackdrop.IsExcludedFromForegroundCapture="True">
+                                    CornerRadius="{TemplateBinding CornerRadius}" Padding="16,14">
                                 <Grid ColumnDefinitions="44,14,*" MinHeight="48">
                                     <Border Name="PART_StatusBadge" Width="44" Height="44" CornerRadius="22"
                                             VerticalAlignment="Center" Background="{DynamicResource ToastInfoSurfaceBrush}">
@@ -98,19 +96,9 @@
     <Style Selector="WindowNotificationManager">
         <Setter Property="Margin" Value="0"/>
     </Style>
-    <Style Selector="glass|LiquidGlassSurface.toast-glass">
-        <Setter Property="TintColor" Value="Transparent"/>
+    <Style Selector="controls|BackdropGlassSurface.toast-glass">
         <Setter Property="SurfaceColor" Value="{DynamicResource ToastSurfaceColor}"/>
-        <Setter Property="BackdropOpacity" Value="1"/>
-        <Setter Property="BlurRadius" Value="16"/>
-        <Setter Property="RefractionAmount" Value="0"/>
-        <Setter Property="HighlightOpacity" Value="0"/>
-        <Setter Property="Vibrancy" Value="1"/>
-        <Setter Property="DepthEffect" Value="False"/>
-        <Setter Property="ChromaticAberration" Value="False"/>
-        <Setter Property="InnerShadowEnabled" Value="False"/>
-        <Setter Property="ShadowRadius" Value="4"/>
-        <Setter Property="ShadowOffset" Value="0,3"/>
-        <Setter Property="ShadowColor" Value="{DynamicResource ToastShadowColor}"/>
+        <Setter Property="BlurRadius" Value="32"/>
+        <Setter Property="BoxShadow" Value="{DynamicResource ToastBoxShadow}"/>
     </Style>
 </Styles>

@@ -91,7 +91,7 @@ public partial class SortFilterViewModel : ObservableObject
 
     public void ApplySortAndGroup(Action<ObservableCollection<FileSystemEntry>> setEntries)
     {
-        _filterDate = DateTime.Today;
+        _filterDate = null;
         if (_rawEntries.Count == 0) { setEntries([]); Groups = []; return; }
         var list = new List<FileSystemEntry>(_rawEntries.Count);
         foreach (var entry in _rawEntries)
@@ -280,7 +280,7 @@ public partial class SortFilterViewModel : ObservableObject
         GroupField.Type => entry.IsVirtual
             ? GetAiTypeLabel(entry.VirtualFolderType!)
             : entry.IsApplication ? "应用程序" : entry.IsFolder ? "文件夹" : GetCategoryName(entry.Extension),
-        GroupField.Modified => GetDateGroup(entry.LastModified, _filterDate),
+        GroupField.Modified => GetDateGroup(entry.LastModified, _filterDate ??= DateTime.Today),
         GroupField.Size => entry.IsApplication ? "应用程序" : entry.IsFolder ? "文件夹" : GetSizeGroup(entry.Size),
         _ => string.Empty
     };

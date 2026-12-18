@@ -5,6 +5,10 @@
     <UserControl.Styles>
         <StyleInclude Source="avares://MacExplorer/Views/Dialogs/SettingsStyles.axaml"/>
         <StyleInclude Source="avares://MacExplorer/Assets/DiskManagementStyles.axaml"/>
+        <Style Selector=":is(controls|AppWindow).background-themed Border#DiskListPane, :is(controls|AppWindow).background-themed Border.settings-group">
+            <Setter Property="controls:BackdropGlassSurface.IsCardEnabled" Value="True"/>
+            <Setter Property="Background" Value="Transparent"/>
+        </Style>
     </UserControl.Styles>
     <UserControl.Resources>
         <DataTemplate x:Key="DiskFieldTemplate" x:DataType="vm:DiskField">

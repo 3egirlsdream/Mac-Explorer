@@ -136,4 +136,71 @@ public sealed class OmniboxPathViewModelTests : FileListViewModelTestBase
         }
     }
 
+    [AvaloniaTheory(Explicit = true)]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExistingPathPopupOpensImmediatelyWhileSlowProviderIsBlocked(bool home)
+    {
+        var root = Directory.CreateTempSubdirectory("MacExplorer_OmniboxFast_");
+        Window? window = null;
+        var releaseSlow = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            var path = Path.Combine(root.FullName, "crashlog-fast.ips");
+            await File.WriteAllTextAsync(path, "log", TestContext.Current.CancellationToken);
+            var service = new FakeFileService(root.FullName);
+            using var viewModel = CreateViewModel(service);
+            if (home) viewModel.GoHome();
+
+            OmniboxService.ClearProviders();
+            OmniboxService.RegisterProvider(new PathOmniboxProvider());
+            OmniboxService.RegisterProvider(new BlockedSlowProvider(releaseSlow.Task));
+
+            UserControl view = home ? new HomeView() : new BreadcrumbBar();
+            view.DataContext = viewModel;
+            window = new Window { Width = 900, Height = 600, Content = view };
+            window.Show();
+            if (view is BreadcrumbBar bar) bar.FocusPathInput();
+            else ((HomeView)view).FocusOmnibox();
+            Dispatcher.UIThread.RunJobs();
+
+            var input = view.FindControl<TextBox>(home ? "HomeSearchBox" : "PathInput")!;
+            var popup = view.FindControl<Avalonia.Controls.Primitives.Popup>(home ? "HomeSearchPopup" : "PathSuggestionsPopup")!;
+            var list = view.FindControl<ListBox>(home ? "HomeSearchSuggestionList" : "PathSuggestionList")!;
+
+            input.Text = path;
+            var deadline = DateTime.UtcNow.AddSeconds(2);
+            while (!popup.IsOpen && DateTime.UtcNow < deadline)
+            {
+                Dispatcher.UIThread.RunJobs();
+                await Task.Delay(15, TestContext.Current.CancellationToken);
+            }
+
+            Assert.True(popup.IsOpen);
+            var suggestion = Assert.Single(Assert.IsAssignableFrom<IEnumerable<OmniboxSuggestion>>(list.ItemsSource));
+            Assert.Equal(path, suggestion.Value);
+            Assert.False(releaseSlow.Task.IsCompleted);
+        }
+        finally
+        {
+            releaseSlow.TrySetResult(true);
+            OmniboxService.ClearProviders();
+            window?.Close();
+            root.Delete(recursive: true);
+        }
+    }
+
+    private sealed class BlockedSlowProvider(Task gate) : IOmniboxProvider
+    {
+        public string Name => "BlockedSlow";
+        public int Priority => 10;
+
+        public async Task<IReadOnlyList<OmniboxSuggestion>> GetSuggestionsAsync(
+            MacExplorer.ViewModels.FileListViewModel viewModel, string input, CancellationToken cancellationToken)
+        {
+            await gate.WaitAsync(cancellationToken);
+            return [];
+        }
+    }
+
 }

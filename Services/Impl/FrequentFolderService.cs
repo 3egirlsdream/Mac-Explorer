@@ -14,12 +14,32 @@ public class FrequentFolderService : IFrequentFolderService, IDisposable
     private bool _disposed;
 
     // System folders that should not be tracked
-    private static readonly HashSet<string> DefaultExcludedFolders = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly HashSet<string> DefaultExcludedFolders = BuildDefaultExcludedFolders();
+
+    private static HashSet<string> BuildDefaultExcludedFolders()
     {
-        "/", "/System", "/Library", "/usr", "/bin", "/sbin",
-        "/var", "/private", "/dev", "/Applications",
-        "/System/Applications", "/Volumes", "/.vol"
-    };
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "/", "/System", "/Library", "/usr", "/bin", "/sbin",
+            "/var", "/private", "/dev", "/Applications",
+            "/System/Applications", "/Volumes", "/.vol"
+        };
+        if (OperatingSystem.IsWindows())
+        {
+            var winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            if (!string.IsNullOrWhiteSpace(winDir)) set.Add(winDir);
+            var progData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+            if (!string.IsNullOrWhiteSpace(progData)) set.Add(progData);
+            var sysRoot = Path.GetPathRoot(Environment.SystemDirectory);
+            if (!string.IsNullOrWhiteSpace(sysRoot))
+            {
+                set.Add(sysRoot);
+                set.Add(Path.Combine(sysRoot, "$Recycle.Bin"));
+                set.Add(Path.Combine(sysRoot, "System Volume Information"));
+            }
+        }
+        return set;
+    }
 
     public FrequentFolderService(DatabaseConnectionFactory connectionFactory, string homeDirectory, ILoggerFactory? loggerFactory = null)
     {
@@ -47,7 +67,8 @@ public class FrequentFolderService : IFrequentFolderService, IDisposable
         // Exclude system root paths
         foreach (var excluded in DefaultExcludedFolders)
         {
-            if (excluded != "/" && folderPath.StartsWith(excluded + "/", StringComparison.OrdinalIgnoreCase))
+            if (excluded != "/" && !Platforms.Abstractions.PlatformPath.IsDriveOrRootPath(excluded)
+                && Platforms.Abstractions.PlatformPath.IsSameOrChild(folderPath, excluded))
                 return false;
         }
 

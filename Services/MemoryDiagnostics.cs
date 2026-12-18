@@ -289,7 +289,6 @@ internal sealed class MemoryDiagnostics : IDisposable
                         }
                         Record("memory.ui", new MemoryUiSample(sampleId,
                             Stopwatch.GetElapsedTime(uiQueuedAt).TotalMilliseconds, windows?.Count, tabCount,
-                            Platforms.MacOS.MacAutomationLifetime.NativeChildrenFixActive,
                             TextShaping.PohTextShaping.IsActive, states));
                         if (windows != null)
                         {

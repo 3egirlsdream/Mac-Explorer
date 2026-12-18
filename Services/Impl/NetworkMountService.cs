@@ -13,13 +13,44 @@ public sealed class NetworkMountService : INetworkMountService
     private readonly Func<string, string, string, CancellationToken, Task<string[]>> _mount;
     private readonly Func<string, Task<bool>> _unmount;
     public NetworkMountService() : this(
-        () => OperatingSystem.IsMacOS() ? MacNetworkNative.GetVolumes().Where(v => v.IsNetwork).ToArray() : [],
-        MountNativeAsync, path => Task.Run(() => MacSandboxNative.EjectVolume(path))) { }
+        GetMountedVolumesNative,
+        MountNativeAsync,
+        UnmountNativeAsync) { }
+
+    private static IReadOnlyList<VolumeInfo> GetMountedVolumesNative()
+    {
+        if (OperatingSystem.IsMacOS())
+            return MacNetworkNative.GetVolumes().Where(v => v.IsNetwork).ToArray();
+#if WINDOWS
+        if (OperatingSystem.IsWindows())
+            return Platforms.Windows.Native.WindowsNetworkNative.GetMountedNetworkVolumes();
+#endif
+        return [];
+    }
+
+    private static Task<bool> UnmountNativeAsync(string path)
+    {
+        if (OperatingSystem.IsMacOS())
+            return Task.Run(() => MacSandboxNative.EjectVolume(path));
+#if WINDOWS
+        if (OperatingSystem.IsWindows())
+            return Task.Run(() => Platforms.Windows.Native.WindowsNetworkNative.Unmount(path));
+#endif
+        return Task.FromResult(false);
+    }
     internal NetworkMountService(Func<IReadOnlyList<VolumeInfo>> volumes,
         Func<string, string, string, CancellationToken, Task<string[]>> mount, Func<string, Task<bool>> unmount)
     { _volumes = volumes; _mount = mount; _unmount = unmount; }
     private static async Task<string[]> MountNativeAsync(string uri, string user, string password, CancellationToken token)
     {
+#if WINDOWS
+        if (OperatingSystem.IsWindows())
+        {
+            using var winTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+            winTimeout.CancelAfter(TimeSpan.FromSeconds(60));
+            return await Platforms.Windows.Native.WindowsNetworkNative.MountAsync(uri, user, password, winTimeout.Token);
+        }
+#endif
         if (!OperatingSystem.IsMacOS()) throw new PlatformNotSupportedException(LocalizationText.Get("network.macos-only"));
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(60));

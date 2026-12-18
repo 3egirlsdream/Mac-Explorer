@@ -6,6 +6,9 @@ using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Markup.Xaml;
+using Avalonia.Media;
+using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using MacExplorer.Controls;
@@ -236,6 +239,39 @@ public sealed class VerticalTabBarUiTests : FileListViewModelTestBase
         Assert.Equal(1, VerticalTabBar.EvaluateEase(1, expanding: true), precision: 4);
         Assert.True(VerticalTabBar.EvaluateEase(0.5, expanding: true) > 0.85);
         Assert.True(VerticalTabBar.EvaluateEase(0.5, expanding: false) > 0.80);
+    }
+
+    [AvaloniaTheory(Explicit = true)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TabCloseButtonHoverContrastsWithInactiveTabWithoutBackgroundTransition(bool dark)
+    {
+        using var theme = new FastListTestTheme();
+        await using var fixture = await TabCacheFixture.CreateAsync(entries: 0);
+        fixture.Window.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
+        fixture.Window.Styles.Add((Styles)AvaloniaXamlLoader.Load(new Uri("avares://MacExplorer/Assets/ThemeTokens.axaml")));
+        fixture.Window.Styles.Add((Styles)AvaloniaXamlLoader.Load(new Uri("avares://MacExplorer/Assets/Styles.axaml")));
+        fixture.Window.Styles.Add((Styles)AvaloniaXamlLoader.Load(new Uri("avares://MacExplorer/Assets/ComponentStyles.axaml")));
+        await fixture.Window.OpenNewTabAsync(fixture.Files.HomeDirectory);
+        Dispatcher.UIThread.RunJobs();
+        fixture.Window.UpdateLayout();
+
+        var tabList = fixture.Window.FindControl<ListBox>("TabList")!;
+        var surface = fixture.Window.FindControl<ChromiumTabStripSurface>("TabSurface")!;
+        var inactiveItem = (ListBoxItem)tabList.ContainerFromIndex(0)!;
+        var closeButton = inactiveItem.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("tab-close-button"));
+
+        Assert.DoesNotContain(closeButton.Transitions?.AsEnumerable() ?? [], t => t is Avalonia.Animation.TransitionBase tb && tb.Property == Button.BackgroundProperty);
+
+        var center = closeButton.TranslatePoint(new Point(closeButton.Bounds.Width / 2, closeButton.Bounds.Height / 2), fixture.Window)!.Value;
+        fixture.Window.MouseMove(center);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.True(inactiveItem.IsPointerOver);
+        Assert.True(closeButton.IsPointerOver);
+        var tabHoverColor = Assert.IsAssignableFrom<ISolidColorBrush>(surface.HoverFill).Color;
+        var closeHoverColor = Assert.IsAssignableFrom<ISolidColorBrush>(closeButton.Background).Color;
+        Assert.NotEqual(tabHoverColor, closeHoverColor);
     }
 
     [AvaloniaFact(Explicit = true)]

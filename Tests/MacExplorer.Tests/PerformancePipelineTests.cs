@@ -26,24 +26,4 @@ public sealed class PerformancePipelineTests
         Assert.Contains("…", entry.IconDisplayName);
     }
 
-    [Fact]
-    public async Task IndexUpdate_ObservesCancellation()
-    {
-        var databasePath = Path.Combine(Path.GetTempPath(), $"macexplorer-index-{Guid.NewGuid():N}.db");
-        try
-        {
-            using var index = new SqliteFileIndex(databasePath);
-            using var cts = new CancellationTokenSource();
-            cts.Cancel();
-
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-                index.UpdateDirectoryAsync("/tmp", [], cts.Token));
-        }
-        finally
-        {
-            foreach (var suffix in new[] { "", "-wal", "-shm" })
-                if (File.Exists(databasePath + suffix)) File.Delete(databasePath + suffix);
-        }
-    }
-
 }

@@ -100,7 +100,7 @@ public partial class ArchiveService : IArchiveService
                     LastModified = modified,
                     Created = modified,
                     Extension = ext,
-                    IconKey = isDir ? "folder" : SqliteFileIndex.ResolveIconKey(ext),
+                    IconKey = isDir ? "folder" : FileIconResolver.ResolveIconKey(ext),
                     IsWritable = false,
                     IsReadable = true
                 });

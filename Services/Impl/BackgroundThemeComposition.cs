@@ -6,11 +6,10 @@ using SkiaSharp;
 
 namespace MacExplorer.Services.Impl;
 
-/// <summary>A bounded window composition and its blur, produced from exactly the same pixels.</summary>
-internal sealed class BackgroundThemeComposition(Bitmap image, Bitmap frosted, Color[] titleColors) : IDisposable
+/// <summary>A bounded window composition and title-bar palette; frosted surfaces blur it on the GPU via BackdropEffect.</summary>
+internal sealed class BackgroundThemeComposition(Bitmap image, Color[] titleColors) : IDisposable
 {
     public Bitmap Image { get; } = image;
-    public Bitmap Frosted { get; } = frosted;
     public Color[] TitleColors { get; } = titleColors;
 
     public static BackgroundThemeComposition Create(SKBitmap? texture, BackgroundThemeOptions options,
@@ -20,20 +19,10 @@ internal sealed class BackgroundThemeComposition(Bitmap image, Bitmap frosted, C
             Math.Max(1, (int)Math.Ceiling(window.Height * scaling)), 2048);
         using var composed = Render(texture, options, size.Width, size.Height, dark, token);
         token.ThrowIfCancellationRequested();
-        var blurSize = BoundedImageDecoder.Fit(size.Width, size.Height, 1024);
-        using var small = composed.Resize(new SKImageInfo(blurSize.Width, blurSize.Height, SKColorType.Bgra8888, SKAlphaType.Premul), new SKSamplingOptions(SKFilterMode.Linear));
-        using var surface = SKSurface.Create(small.Info);
-        using var filter = SKImageFilter.CreateBlur((float)(5 * blurSize.Width / window.Width),
-            (float)(5 * blurSize.Height / window.Height), SKShaderTileMode.Clamp);
-        using var paint = new SKPaint { ImageFilter = filter };
-        surface.Canvas.DrawBitmap(small, 0, 0, paint);
-        using var snapshot = surface.Snapshot();
-        using var blurred = SKBitmap.FromImage(snapshot);
-        var titleColors = CreateTitleColors(blurred, options, dark, token);
+        var titleColors = CreateTitleColors(composed, options, dark, token);
         token.ThrowIfCancellationRequested();
         var image = BackgroundThemeArtwork.ToBitmap(composed);
-        try { return new(image, BackgroundThemeArtwork.ToBitmap(blurred), titleColors); }
-        catch { image.Dispose(); throw; }
+        return new(image, titleColors);
     }
 
     internal static Color[] CreateTitleColors(SKBitmap composed, BackgroundThemeOptions options, bool dark, CancellationToken token)
@@ -115,5 +104,5 @@ internal sealed class BackgroundThemeComposition(Bitmap image, Bitmap frosted, C
         return new Rect(0, 0, image.Width * scale, window.Height);
     }
 
-    public void Dispose() { Image.Dispose(); Frosted.Dispose(); }
+    public void Dispose() => Image.Dispose();
 }

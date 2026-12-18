@@ -16,7 +16,6 @@ namespace MacExplorer.Tests;
 public sealed class CopilotIndexedSearchTests : IDisposable
 {
     private readonly string _root = Path.Combine(RuntimePaths.TestRoot ?? Path.GetTempPath(), "copilot-index-" + Guid.NewGuid().ToString("N"));
-    private readonly SqliteFileIndex _index;
     private readonly DatabaseConnectionFactory _factory;
     private readonly AiTagService _tags;
     private readonly SearchCatalog _catalog;
@@ -25,7 +24,7 @@ public sealed class CopilotIndexedSearchTests : IDisposable
     public CopilotIndexedSearchTests()
     {
         _factory = new(Path.Combine(_root, ".data", "index.db"));
-        _index = new(Path.Combine(_root, ".data", "index.db"), _factory);
+        SqliteSchema.EnsureInitialized(_factory);
         _tags = new(_factory);
         _catalog = new(_factory);
     }
@@ -120,11 +119,6 @@ public sealed class CopilotIndexedSearchTests : IDisposable
             DateInfo = new PhotoDateInfo { TakenAt = new(2026, 9, 18), Day = "2026-09-18", YearMonth = "2026-09" },
             Classifications = [new ClassificationLabel { TagType = "object", DisplayName = "猫", Confidence = 0.9f }]
         }, Token);
-        await _index.UpdateDirectoryAsync(_root, [new FileSystemEntry
-        {
-            FullPath = path, Name = "holiday.jpg", Extension = ".jpg", Size = new FileInfo(path).Length,
-            Created = File.GetCreationTimeUtc(path), LastModified = File.GetLastWriteTimeUtc(path)
-        }], Token);
         Execute("INSERT INTO file_ratings VALUES(@path,4,1); INSERT INTO file_tags VALUES(@path,'旅行',0,1)", path);
         var query = new IndexedFileQuery
         {
@@ -281,7 +275,6 @@ public sealed class CopilotIndexedSearchTests : IDisposable
     public void Dispose()
     {
         _tags.Dispose();
-        _index.Dispose();
         Directory.Delete(_root, true);
     }
 

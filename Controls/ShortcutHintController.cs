@@ -21,16 +21,17 @@ internal sealed class ShortcutHoldState
 
     public void ModifiersChanged(KeyModifiers modifiers, long now)
     {
-        var down = modifiers.HasFlag(KeyModifiers.Meta);
+        var primary = Platforms.Abstractions.PlatformShortcuts.PrimaryModifier;
+        var down = modifiers.HasFlag(primary);
         if (!down) { Reset(); return; }
         if (!_commandDown)
         {
             _commandDown = true;
-            _suppressed = modifiers != KeyModifiers.Meta;
+            _suppressed = modifiers != primary;
             IsWaiting = !_suppressed;
             _pressedAt = now;
         }
-        else if (modifiers != KeyModifiers.Meta) Interrupt();
+        else if (modifiers != primary) Interrupt();
     }
     public void Advance(long now)
     {

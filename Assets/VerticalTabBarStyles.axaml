@@ -39,6 +39,10 @@
         <Setter Property="Background" Value="{DynamicResource GlassMenuBg}"/>
         <Setter Property="BoxShadow" Value="{DynamicResource VerticalTabOverlayShadow}"/>
     </Style>
+    <Style Selector=":is(controls|AppWindow).background-themed controls|VerticalTabBar:hover-overlay Border.vertical-tab-surface">
+        <Setter Property="controls:BackdropGlassSurface.IsCardEnabled" Value="True"/>
+        <Setter Property="Background" Value="Transparent"/>
+    </Style>
 
     <!-- ListBox container reset -->
     <Style Selector="ListBox.vertical-tab-strip">

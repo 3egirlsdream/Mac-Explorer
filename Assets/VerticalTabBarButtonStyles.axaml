@@ -1,0 +1,169 @@
+<Styles xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:controls="using:MacExplorer.Controls" xmlns:loc="using:MacExplorer.Controls" xmlns:views="using:MacExplorer.Views" xmlns:icons="using:MacExplorer.Assets" x:Class="MacExplorer.Assets.VerticalTabBarButtonStyles">
+    <!-- Vertical tab bar button styles -->
+    <Style Selector="controls|VerticalTabBar Button.vertical-window-control">
+        <Setter Property="Theme" Value="{DynamicResource TrafficLightButtonTheme}"/>
+        <Setter Property="Width" Value="18"/>
+        <Setter Property="Height" Value="24"/>
+        <Setter Property="MinWidth" Value="18"/>
+        <Setter Property="MinHeight" Value="24"/>
+        <Setter Property="Padding" Value="0"/>
+        <Setter Property="HorizontalContentAlignment" Value="Center"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="Cursor" Value="Arrow"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="CornerRadius" Value="12"/>
+        <Setter Property="RenderTransform" Value="scale(1)"/>
+        <Setter Property="Transitions" Value="{x:Null}"/>
+    </Style>
+    <Style Selector="controls|VerticalTabBar Button.vertical-window-control:pointerover, controls|VerticalTabBar Button.vertical-window-control:pressed">
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="RenderTransform" Value="scale(1)"/>
+    </Style>
+    <Style Selector="controls|VerticalTabBar Button.vertical-window-control:disabled">
+        <Setter Property="IsHitTestVisible" Value="False"/>
+        <Setter Property="Opacity" Value="1"/>
+        <Setter Property="RenderTransform" Value="scale(1)"/>
+    </Style>
+    <Style Selector="controls|VerticalTabBar Button.vertical-window-control:focus-visible">
+        <Setter Property="BorderThickness" Value="0"/>
+    </Style>
+    <Style Selector="controls|VerticalTabBar StackPanel.vertical-window-controls:pointerover Button.vertical-window-control:not(:disabled) Path.window-control-symbol, controls|VerticalTabBar Button.vertical-window-control:not(:disabled):focus-visible Path.window-control-symbol">
+        <Setter Property="Opacity" Value="1"/>
+    </Style>
+    <Style Selector="controls|VerticalTabBar:inactive StackPanel.vertical-window-controls:not(:pointerover) Ellipse.traffic-light, controls|VerticalTabBar Button.vertical-window-control:disabled Ellipse.traffic-light">
+        <Setter Property="Fill" Value="{DynamicResource VerticalTabTrafficInactiveBrush}"/>
+    </Style>
+    <Style Selector="controls|VerticalTabBar Button.vertical-window-control Ellipse.traffic-light">
+        <Setter Property="Stroke" Value="{DynamicResource VerticalTabTrafficOutlineBrush}"/>
+        <Setter Property="StrokeThickness" Value="0.5"/>
+    </Style>
+    <Style Selector="controls|VerticalTabBar Button.vertical-window-control Path.vertical-fullscreen-symbol">
+        <Setter Property="Data" Value="{DynamicResource VerticalTabEnterFullScreenGeometry}"/>
+    </Style>
+    <Style Selector="controls|VerticalTabBar:fullscreen Button.vertical-window-control Path.vertical-fullscreen-symbol">
+        <Setter Property="Data" Value="{DynamicResource VerticalTabExitFullScreenGeometry}"/>
+    </Style>
+    <Style Selector="controls|VerticalTabBar Button.vertical-group-action">
+        <Setter Property="Width" Value="24"/>
+        <Setter Property="Height" Value="24"/>
+        <Setter Property="MinWidth" Value="24"/>
+        <Setter Property="MinHeight" Value="24"/>
+        <Setter Property="Padding" Value="0"/>
+        <Setter Property="CornerRadius" Value="6"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+        <Setter Property="HorizontalContentAlignment" Value="Center"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="Cursor" Value="Hand"/>
+    </Style>
+    <Style Selector="controls|VerticalTabBar Button.vertical-group-action:pointerover">
+        <Setter Property="Background" Value="{DynamicResource InteractionHoverBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+    </Style>
+    <Style Selector="controls|VerticalTabBar Button.vertical-tab-close">
+        <Setter Property="Width" Value="20"/>
+        <Setter Property="Height" Value="20"/>
+        <Setter Property="MinWidth" Value="20"/>
+        <Setter Property="MinHeight" Value="20"/>
+        <Setter Property="Padding" Value="0"/>
+        <Setter Property="CornerRadius" Value="5"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
+        <Setter Property="HorizontalContentAlignment" Value="Center"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="Opacity" Value="0"/>
+        <Setter Property="IsHitTestVisible" Value="False"/>
+        <Setter Property="Theme" Value="{DynamicResource SurfaceButtonTheme}"/>
+    </Style>
+    <Style Selector="controls|VerticalTabBar ListBox.vertical-tab-strip ListBoxItem:selected Button.vertical-tab-close, controls|VerticalTabBar ListBox.vertical-tab-strip ListBoxItem:pointerover Button.vertical-tab-close">
+        <Setter Property="Opacity" Value="1"/>
+        <Setter Property="IsHitTestVisible" Value="True"/>
+    </Style>
+    <Style Selector="controls|VerticalTabBar Button.vertical-tab-close:pointerover, controls|VerticalTabBar Button.vertical-tab-close:pressed">
+        <Setter Property="Background" Value="{DynamicResource ColorBgHoverStrong}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+    </Style>
+    <Style Selector="controls|VerticalTabBar:collapsed Button.vertical-tab-close, controls|VerticalTabBar:collapsed Button.vertical-pin-toggle">
+        <Setter Property="IsVisible" Value="False"/>
+    </Style>
+    <Style Selector="controls|VerticalTabBar Button.vertical-new-tab">
+        <Setter Property="Height" Value="34"/>
+        <Setter Property="MinHeight" Value="34"/>
+        <Setter Property="Margin" Value="11,2,8,4"/>
+        <Setter Property="Padding" Value="12,0,10,0"/>
+        <Setter Property="CornerRadius" Value="{DynamicResource InteractionCornerRadius}"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+        <Setter Property="HorizontalAlignment" Value="Stretch"/>
+        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="Cursor" Value="Hand"/>
+    </Style>
+    <Style Selector="controls|VerticalTabBar Button.vertical-new-tab:pointerover">
+        <Setter Property="Background" Value="{DynamicResource InteractionHoverBrush}"/>
+    </Style>
+    <Style Selector="controls|VerticalTabBar:collapsed Button.vertical-new-tab">
+        <Setter Property="Width" Value="38"/>
+        <Setter Property="HorizontalAlignment" Value="Left"/>
+        <Setter Property="HorizontalContentAlignment" Value="Center"/>
+        <Setter Property="Margin" Value="11,2,11,4"/>
+        <Setter Property="Padding" Value="0"/>
+    </Style>
+    <Style Selector="controls|VerticalTabBar Button.vertical-tab-utility">
+        <Setter Property="Width" Value="32"/>
+        <Setter Property="Height" Value="28"/>
+        <Setter Property="MinWidth" Value="32"/>
+        <Setter Property="MinHeight" Value="28"/>
+        <Setter Property="Padding" Value="0"/>
+        <Setter Property="CornerRadius" Value="7"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+        <Setter Property="HorizontalContentAlignment" Value="Center"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="Cursor" Value="Hand"/>
+    </Style>
+    <Style Selector="controls|VerticalTabBar Button.vertical-tab-utility:pointerover">
+        <Setter Property="Background" Value="{DynamicResource InteractionHoverBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+    </Style>
+    <Style Selector="controls|VerticalTabBar Button.vertical-tab-utility.active">
+        <Setter Property="Background" Value="{DynamicResource InteractionSelectedBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+    </Style>
+    <Style Selector="controls|VerticalTabBar Button.vertical-tab-utility PathIcon">
+        <Setter Property="Width" Value="14"/>
+        <Setter Property="Height" Value="14"/>
+    </Style>
+    <Style Selector="controls|VerticalTabBar Button.vertical-tab-utility.update-available">
+        <Setter Property="Background" Value="{DynamicResource UpdateBadgeBgBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource UpdateBadgeFgBrush}"/>
+    </Style>
+    <Style Selector="controls|VerticalTabBar Button.vertical-tab-utility.update-available /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource UpdateBadgeBgBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource UpdateBadgeFgBrush}"/>
+    </Style>
+    <Style Selector="controls|VerticalTabBar Button.vertical-tab-utility.update-available PathIcon">
+        <Setter Property="Foreground" Value="{DynamicResource UpdateBadgeFgBrush}"/>
+    </Style>
+    <Style Selector="controls|VerticalTabBar Button.vertical-tab-utility.update-available:pointerover">
+        <Setter Property="Background" Value="{DynamicResource UpdateBadgeHoverBgBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource UpdateBadgeFgBrush}"/>
+    </Style>
+    <Style Selector="controls|VerticalTabBar Button.vertical-tab-utility.update-available:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource UpdateBadgeHoverBgBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource UpdateBadgeFgBrush}"/>
+    </Style>
+    <Style Selector="controls|VerticalTabBar Button.vertical-tab-utility.update-available:pressed, controls|VerticalTabBar Button.vertical-tab-utility.update-available:pressed:pointerover">
+        <Setter Property="Background" Value="{DynamicResource UpdateBadgePressedBgBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource UpdateBadgeFgBrush}"/>
+    </Style>
+    <Style Selector="controls|VerticalTabBar Button.vertical-tab-utility.update-available:pressed /template/ ContentPresenter#PART_ContentPresenter, controls|VerticalTabBar Button.vertical-tab-utility.update-available:pressed:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource UpdateBadgePressedBgBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource UpdateBadgeFgBrush}"/>
+    </Style>
+</Styles>

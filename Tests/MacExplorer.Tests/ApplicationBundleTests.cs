@@ -182,7 +182,7 @@ public sealed class DirectoryPackageProbeTests
             }
             var probes = new List<string>();
             var batchSizes = new List<int>();
-            var service = new MacFileService(null, paths =>
+            var service = new MacFileService(paths =>
             {
                 probes.AddRange(paths);
                 batchSizes.Add(paths.Length);

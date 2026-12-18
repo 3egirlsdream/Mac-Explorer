@@ -579,6 +579,100 @@ pub struct ProcessExecResult {
     pub truncated: bool,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessSpawnResult {
+    #[serde(default)]
+    pub not_found: bool,
+    #[serde(default)]
+    pub job_id: String,
+    #[serde(default)]
+    pub pid: i32,
+    #[serde(default)]
+    pub executable: String,
+    #[serde(default)]
+    pub resolved_path: Option<String>,
+    #[serde(default)]
+    pub cwd: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub running: bool,
+    #[serde(default)]
+    pub exit_code: Option<i32>,
+    #[serde(default)]
+    pub output: String,
+    #[serde(default)]
+    pub stderr: String,
+    #[serde(default)]
+    pub started_at: Option<String>,
+    #[serde(default)]
+    pub exited_at: Option<String>,
+    #[serde(default)]
+    pub log_length: usize,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessStopResult {
+    #[serde(default)]
+    pub job_id: String,
+    #[serde(default)]
+    pub stopped: bool,
+    #[serde(default)]
+    pub running: bool,
+    #[serde(default)]
+    pub exit_code: Option<i32>,
+    #[serde(default)]
+    pub output: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManagedProcessInfo {
+    #[serde(default)]
+    pub job_id: String,
+    #[serde(default)]
+    pub pid: i32,
+    #[serde(default)]
+    pub executable: String,
+    #[serde(default)]
+    pub resolved_path: Option<String>,
+    #[serde(default)]
+    pub cwd: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub running: bool,
+    #[serde(default)]
+    pub exit_code: Option<i32>,
+    #[serde(default)]
+    pub started_at: Option<String>,
+    #[serde(default)]
+    pub exited_at: Option<String>,
+    #[serde(default)]
+    pub log_length: usize,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessLogsResult {
+    #[serde(default)]
+    pub job_id: String,
+    #[serde(default)]
+    pub running: bool,
+    #[serde(default)]
+    pub exit_code: Option<i32>,
+    #[serde(default)]
+    pub offset: usize,
+    #[serde(default)]
+    pub next_offset: usize,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub truncated: bool,
+}
+
 /// Convenience helper for building `segmented` / `select` option arrays.
 pub fn ui_option(value: &str, label: &str) -> Value {
     json!({ "value": value, "label": label })

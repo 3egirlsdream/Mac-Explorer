@@ -56,7 +56,7 @@
       ]
     },
     {
-      "package": "Avalonia.BuildServices/11.3.2",
+      "package": "Avalonia.BuildServices/12.0.0",
       "license": "MIT",
       "authors": "Avalonia Team",
       "copyright": "Copyright 2023-2025 © The AvaloniaUI Project",
@@ -68,7 +68,7 @@
       "artifacts": []
     },
     {
-      "package": "Avalonia.Desktop/12.0.4",
+      "package": "Avalonia.Desktop/12.2.2",
       "license": "MIT",
       "authors": "Avalonia Team",
       "copyright": "Copyright 2013-2026 © The AvaloniaUI Project",
@@ -82,7 +82,7 @@
       ]
     },
     {
-      "package": "Avalonia.FreeDesktop.AtSpi/12.0.4",
+      "package": "Avalonia.FreeDesktop.AtSpi/12.2.2",
       "license": "MIT",
       "authors": "Avalonia Team",
       "copyright": "Copyright 2013-2026 © The AvaloniaUI Project",
@@ -96,7 +96,7 @@
       ]
     },
     {
-      "package": "Avalonia.FreeDesktop/12.0.4",
+      "package": "Avalonia.FreeDesktop/12.2.2",
       "license": "MIT",
       "authors": "Avalonia Team",
       "copyright": "Copyright 2013-2026 © The AvaloniaUI Project",
@@ -110,7 +110,7 @@
       ]
     },
     {
-      "package": "Avalonia.HarfBuzz/12.0.4",
+      "package": "Avalonia.HarfBuzz/12.2.2",
       "license": "MIT",
       "authors": "Avalonia Team",
       "copyright": "Copyright 2013-2026 © The AvaloniaUI Project",
@@ -124,7 +124,7 @@
       ]
     },
     {
-      "package": "Avalonia.Native/12.0.4",
+      "package": "Avalonia.Native/12.2.2",
       "license": "MIT",
       "authors": "Avalonia Team",
       "copyright": "Copyright 2013-2026 © The AvaloniaUI Project",
@@ -139,7 +139,7 @@
       ]
     },
     {
-      "package": "Avalonia.Remote.Protocol/12.0.4",
+      "package": "Avalonia.Remote.Protocol/12.2.2",
       "license": "MIT",
       "authors": "Avalonia Team",
       "copyright": "Copyright 2013-2026 © The AvaloniaUI Project",
@@ -153,7 +153,7 @@
       ]
     },
     {
-      "package": "Avalonia.Skia/12.0.4",
+      "package": "Avalonia.Skia/12.2.2",
       "license": "MIT",
       "authors": "Avalonia Team",
       "copyright": "Copyright 2013-2026 © The AvaloniaUI Project",
@@ -167,7 +167,7 @@
       ]
     },
     {
-      "package": "Avalonia.Themes.Fluent/12.0.4",
+      "package": "Avalonia.Themes.Fluent/12.2.2",
       "license": "MIT",
       "authors": "Avalonia Team",
       "copyright": "Copyright 2013-2026 © The AvaloniaUI Project",
@@ -181,7 +181,7 @@
       ]
     },
     {
-      "package": "Avalonia.Win32/12.0.4",
+      "package": "Avalonia.Win32/12.2.2",
       "license": "MIT",
       "authors": "Avalonia Team",
       "copyright": "Copyright 2013-2026 © The AvaloniaUI Project",
@@ -196,7 +196,7 @@
       ]
     },
     {
-      "package": "Avalonia.X11/12.0.4",
+      "package": "Avalonia.X11/12.2.2",
       "license": "MIT",
       "authors": "Avalonia Team",
       "copyright": "Copyright 2013-2026 © The AvaloniaUI Project",
@@ -210,7 +210,7 @@
       ]
     },
     {
-      "package": "Avalonia/12.0.4",
+      "package": "Avalonia/12.2.2",
       "license": "MIT",
       "authors": "Avalonia Team",
       "copyright": "Copyright 2013-2026 © The AvaloniaUI Project",
@@ -457,7 +457,7 @@
       ]
     },
     {
-      "package": "MicroCom.Runtime/0.11.4",
+      "package": "MicroCom.Runtime/0.11.7",
       "license": "MIT",
       "authors": "MicroCom.Runtime",
       "copyright": "Copyright 2021 © Nikita Tsukanov",
@@ -891,6 +891,18 @@
       ]
     },
     {
+      "package": "Microsoft.Extensions.Caching.Abstractions/10.0.12",
+      "license": "MIT",
+      "authors": "Microsoft",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "sources": [
+        "nuget:Microsoft.Extensions.Caching.Abstractions/10.0.12/THIRD-PARTY-NOTICES.TXT"
+      ],
+      "notice": "Dependencies/Microsoft.Extensions.Caching.Abstractions-10.0.12.txt",
+      "sha256": "f222cc43d43fe95782568de697bc91e6e6654c3be6a1afc5d9b13901364df83a",
+      "artifacts": []
+    },
+    {
       "package": "Microsoft.Extensions.Compliance.Abstractions/10.10.0",
       "license": "MIT",
       "authors": "Microsoft",
@@ -905,6 +917,30 @@
       ]
     },
     {
+      "package": "Microsoft.Extensions.Configuration.Abstractions/10.0.3",
+      "license": "MIT",
+      "authors": "Microsoft",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "sources": [
+        "nuget:Microsoft.Extensions.Configuration.Abstractions/10.0.3/THIRD-PARTY-NOTICES.TXT"
+      ],
+      "notice": "Dependencies/Microsoft.Extensions.Configuration.Abstractions-10.0.3.txt",
+      "sha256": "3712690a2bbca596abd67cd8db74fc935dd969f9195962dddf1835d8aeaa53a1",
+      "artifacts": []
+    },
+    {
+      "package": "Microsoft.Extensions.DependencyInjection.Abstractions/10.0.12",
+      "license": "MIT",
+      "authors": "Microsoft",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "sources": [
+        "nuget:Microsoft.Extensions.DependencyInjection.Abstractions/10.0.12/THIRD-PARTY-NOTICES.TXT"
+      ],
+      "notice": "Dependencies/Microsoft.Extensions.DependencyInjection.Abstractions-10.0.12.txt",
+      "sha256": "08681b9c7f1092a979f62daddc5d322d44898806a41c65aa1e76b3e92757fcef",
+      "artifacts": []
+    },
+    {
       "package": "Microsoft.Extensions.DependencyInjection/10.0.0",
       "license": "MIT",
       "authors": "Microsoft",
@@ -914,6 +950,66 @@
       ],
       "notice": "Dependencies/Microsoft.Extensions.DependencyInjection-10.0.0.txt",
       "sha256": "a26c8664996cc604005a32cb6593277509e7ce42a38309e3650f5f27546e70ca",
+      "artifacts": []
+    },
+    {
+      "package": "Microsoft.Extensions.Diagnostics.Abstractions/10.0.3",
+      "license": "MIT",
+      "authors": "Microsoft",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "sources": [
+        "nuget:Microsoft.Extensions.Diagnostics.Abstractions/10.0.3/THIRD-PARTY-NOTICES.TXT"
+      ],
+      "notice": "Dependencies/Microsoft.Extensions.Diagnostics.Abstractions-10.0.3.txt",
+      "sha256": "32bf74f427aaa7cfbf92b3062e8e1f105788c7a6d1a6304f24fef72b4f8fee66",
+      "artifacts": []
+    },
+    {
+      "package": "Microsoft.Extensions.FileProviders.Abstractions/10.0.3",
+      "license": "MIT",
+      "authors": "Microsoft",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "sources": [
+        "nuget:Microsoft.Extensions.FileProviders.Abstractions/10.0.3/THIRD-PARTY-NOTICES.TXT"
+      ],
+      "notice": "Dependencies/Microsoft.Extensions.FileProviders.Abstractions-10.0.3.txt",
+      "sha256": "cd0217d96c29503091a47ebdba7c7f6697cc1c0bd47d88492217819fd5f1b72d",
+      "artifacts": []
+    },
+    {
+      "package": "Microsoft.Extensions.FileSystemGlobbing/10.0.12",
+      "license": "MIT",
+      "authors": "Microsoft",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "sources": [
+        "nuget:Microsoft.Extensions.FileSystemGlobbing/10.0.12/THIRD-PARTY-NOTICES.TXT"
+      ],
+      "notice": "Dependencies/Microsoft.Extensions.FileSystemGlobbing-10.0.12.txt",
+      "sha256": "73c8f993361b3ce0059ec3875464fd42b20be8c59f908e7f5b6eecf5bc8662dd",
+      "artifacts": []
+    },
+    {
+      "package": "Microsoft.Extensions.Hosting.Abstractions/10.0.3",
+      "license": "MIT",
+      "authors": "Microsoft",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "sources": [
+        "nuget:Microsoft.Extensions.Hosting.Abstractions/10.0.3/THIRD-PARTY-NOTICES.TXT"
+      ],
+      "notice": "Dependencies/Microsoft.Extensions.Hosting.Abstractions-10.0.3.txt",
+      "sha256": "ba3c478891c6cdcd500bfe91d8fd78969d86f2951a98e570fa1de71ee7dab1a9",
+      "artifacts": []
+    },
+    {
+      "package": "Microsoft.Extensions.Logging.Abstractions/10.0.12",
+      "license": "MIT",
+      "authors": "Microsoft",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "sources": [
+        "nuget:Microsoft.Extensions.Logging.Abstractions/10.0.12/THIRD-PARTY-NOTICES.TXT"
+      ],
+      "notice": "Dependencies/Microsoft.Extensions.Logging.Abstractions-10.0.12.txt",
+      "sha256": "dca94cdb331a6fd3ff7633b7f38ac6f95acca2a53e8a68ad5acf375e0041e326",
       "artifacts": []
     },
     {
@@ -938,6 +1034,42 @@
       ],
       "notice": "Dependencies/Microsoft.Extensions.Logging-10.0.0.txt",
       "sha256": "ec03664d4ac41cca974f34b1f5123491eebec994bd152bd2c882cb3a00a76a62",
+      "artifacts": []
+    },
+    {
+      "package": "Microsoft.Extensions.ObjectPool/10.0.12",
+      "license": "MIT",
+      "authors": "Microsoft",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "sources": [
+        "nuget:Microsoft.Extensions.ObjectPool/10.0.12/THIRD-PARTY-NOTICES.TXT"
+      ],
+      "notice": "Dependencies/Microsoft.Extensions.ObjectPool-10.0.12.txt",
+      "sha256": "9bb95429c1e1bbfe620406fd0a82c93566a3d20ffe37b0ce904c55933b6e52f0",
+      "artifacts": []
+    },
+    {
+      "package": "Microsoft.Extensions.Options/10.0.3",
+      "license": "MIT",
+      "authors": "Microsoft",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "sources": [
+        "nuget:Microsoft.Extensions.Options/10.0.3/THIRD-PARTY-NOTICES.TXT"
+      ],
+      "notice": "Dependencies/Microsoft.Extensions.Options-10.0.3.txt",
+      "sha256": "181b5dbe3d8b7ae66c09cd096beadbd3910bbc290232efc96ec696879a9d7681",
+      "artifacts": []
+    },
+    {
+      "package": "Microsoft.Extensions.Primitives/10.0.12",
+      "license": "MIT",
+      "authors": "Microsoft",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "sources": [
+        "nuget:Microsoft.Extensions.Primitives/10.0.12/THIRD-PARTY-NOTICES.TXT"
+      ],
+      "notice": "Dependencies/Microsoft.Extensions.Primitives-10.0.12.txt",
+      "sha256": "711a3ba137fb2d6ad55347652892e123d6dc3e8970622509bdb8a68d28d43b80",
       "artifacts": []
     },
     {
@@ -1801,7 +1933,7 @@
       ]
     },
     {
-      "package": "Tmds.DBus.Protocol/0.92.0",
+      "package": "Tmds.DBus.Protocol/0.94.1",
       "license": "MIT",
       "authors": "Tom Deseyn",
       "copyright": "Tom Deseyn",
@@ -1826,12 +1958,6 @@
       "name": "Fluent UI System Icons",
       "notices": {
         "Markdown/FluentIcons.LICENSE.txt": "69bc45dc42b9acb96a69823adbc6ae538374e3c0bde169b855b32c48eaaef52f"
-      }
-    },
-    {
-      "name": "LiquidGlassAvaloniaUI",
-      "notices": {
-        "LiquidGlassAvaloniaUI.LICENSE.txt": "0654773c8b36c5bdc3e8d9b32914342da17e390285a91b05ebd53cd168c8c951"
       }
     },
     {
@@ -1886,7 +2012,7 @@
       }
     },
     {
-      "name": "Avalonia 12.0.4 font-table allocation backport",
+      "name": "Avalonia 12.2.2 font-table allocation backport",
       "notices": {
         "TextShaping/LICENSE": "213814d306090074d234d760239ff0f67eb9b8d20eefb4d5631bb39dbe0b769b",
         "TextShaping/NOTICE.md": "0d78e83db87f5c9d2c65a5b742de7a8030715f187a93003887d0c57013f4c634"

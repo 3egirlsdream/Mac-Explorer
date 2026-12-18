@@ -1,0 +1,54 @@
+<Styles xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:controls="using:MacExplorer.Controls" xmlns:loc="using:MacExplorer.Controls" xmlns:views="using:MacExplorer.Views" xmlns:icons="using:MacExplorer.Assets" x:Class="MacExplorer.Assets.MarkdownEditorButtonStyles">
+    <Style Selector="views|MarkdownEditorView Button.editor-header-action, views|MarkdownEditorView Button.editor-icon">
+        <Setter Property="CornerRadius" Value="{DynamicResource EditorButtonRadius}"/>
+        <Setter Property="Foreground" Value="{DynamicResource EditorSecondaryBrush}"/>
+    </Style>
+    <Style Selector="views|MarkdownEditorView Button.editor-header-action">
+        <Setter Property="FontSize" Value="{DynamicResource FontSizeBody}"/>
+        <Setter Property="Padding" Value="10,0"/>
+    </Style>
+    <Style Selector="views|MarkdownEditorView Button.editor-icon">
+        <Setter Property="Width" Value="28"/>
+        <Setter Property="MinWidth" Value="28"/>
+        <Setter Property="Height" Value="28"/>
+        <Setter Property="MinHeight" Value="28"/>
+        <Setter Property="Padding" Value="0"/>
+    </Style>
+    <Style Selector="views|MarkdownEditorView Button.editor-header-action:pointerover, views|MarkdownEditorView Button.editor-icon:pointerover">
+        <Setter Property="Background" Value="{DynamicResource EditorHoverBrush}"/>
+    </Style>
+    <Style Selector="views|MarkdownEditorView Button.editor-save">
+        <Setter Property="Theme" Value="{DynamicResource SurfaceButtonTheme}"/>
+        <Setter Property="Background" Value="{DynamicResource EditorHoverBrush}"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="Foreground" Value="{DynamicResource EditorMutedBrush}"/>
+        <Setter Property="Cursor" Value="Arrow"/>
+    </Style>
+    <Style Selector="views|MarkdownEditorView Button.editor-save:disabled">
+        <Setter Property="Opacity" Value="1"/>
+    </Style>
+    <Style Selector="views|MarkdownEditorView Button.editor-save.dirty:not(:disabled)">
+        <Setter Property="Background" Value="{DynamicResource EditorAccentBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource EditorOnAccentBrush}"/>
+        <Setter Property="Cursor" Value="Hand"/>
+    </Style>
+    <Style Selector="views|MarkdownEditorView Button.editor-save.dirty:not(:disabled):pointerover, views|MarkdownEditorView Button.editor-save.dirty:not(:disabled):pressed">
+        <Setter Property="Background" Value="{DynamicResource EditorAccentHoverBrush}"/>
+    </Style>
+    <Style Selector="views|MarkdownEditorView ToggleButton.view-mode-toggle.editor-mode">
+        <Setter Property="Width" Value="28"/>
+        <Setter Property="MinWidth" Value="28"/>
+        <Setter Property="Height" Value="24"/>
+        <Setter Property="MinHeight" Value="24"/>
+        <Setter Property="Foreground" Value="{DynamicResource EditorSecondaryBrush}"/>
+    </Style>
+    <Style Selector="views|MarkdownEditorView ToggleButton.editor-mode /template/ Path.view-mode-toggle-surface">
+        <Setter Property="Stretch" Value="Fill"/>
+    </Style>
+    <Style Selector="views|MarkdownEditorView ToggleButton.editor-mode:checked">
+        <Setter Property="Foreground" Value="{DynamicResource EditorTextBrush}"/>
+    </Style>
+    <Style Selector="views|MarkdownEditorView ToggleButton.editor-mode:checked /template/ Path.view-mode-toggle-surface">
+        <Setter Property="Fill" Value="{DynamicResource EditorSurfaceBrush}"/>
+    </Style>
+</Styles>

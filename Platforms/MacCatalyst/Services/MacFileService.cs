@@ -1,6 +1,5 @@
 using MacExplorer.Models;
 using MacExplorer.Services.Impl;
-using MacExplorer.Indexing;
 using MacExplorer.Services;
 // Foundation removed for Avalonia
 using System.Diagnostics;
@@ -12,15 +11,13 @@ namespace MacExplorer.Platforms.MacCatalyst.Services;
 
 public class MacFileService : IFileService, ITrashResultFileService
 {
-    private readonly SqliteFileIndex? _iconCache;
     private readonly string _iconCacheDir;
     private readonly Func<string[], MacOS.MacSandboxNative.PackageInfo[]> _packageProbe;
-    public MacFileService(SqliteFileIndex? iconCache = null) : this(iconCache, MacOS.MacSandboxNative.DirectoryPackages) { }
+    public MacFileService() : this(MacOS.MacSandboxNative.DirectoryPackages) { }
 
-    internal MacFileService(SqliteFileIndex? iconCache, Func<string[], MacOS.MacSandboxNative.PackageInfo[]> packageProbe)
+    internal MacFileService(Func<string[], MacOS.MacSandboxNative.PackageInfo[]> packageProbe)
     {
         _packageProbe = packageProbe;
-        _iconCache = iconCache;
         _iconCacheDir = Path.Combine(
             RuntimePaths.CacheDirectory, "icon-cache");
         if (!Directory.Exists(_iconCacheDir))
@@ -593,7 +590,7 @@ end tell");
             IsSymbolicLink = dir.Attributes.HasFlag(FileAttributes.ReparsePoint),
             IsReadable = true,
             IsWritable = !dir.Attributes.HasFlag(FileAttributes.ReadOnly),
-            IconKey = SqliteFileIndex.ResolveBundleIconKey(ext),
+            IconKey = FileIconResolver.ResolveBundleIconKey(ext),
             // Icons loaded lazily via ResolveAppIconsAsync
         }, packages);
     }

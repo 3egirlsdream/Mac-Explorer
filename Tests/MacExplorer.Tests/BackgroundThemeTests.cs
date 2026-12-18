@@ -45,7 +45,7 @@ public sealed class BackgroundThemeTests
         {
             Assert.False(window.IsVisible);
             Assert.True(theme.IsActive);
-            Assert.NotNull(theme.Frame!.Frosted);
+            Assert.NotNull(theme.Frame!.Image);
             Assert.True(window.Classes.Contains("background-themed"));
             Assert.Equal(Colors.Transparent, BrushColor(window, "WorkspaceContentBrush"));
             shows++;
@@ -619,25 +619,27 @@ public sealed class BackgroundThemeTests
                 first.MouseUp(location, MouseButton.Left);
             }
             Assert.InRange(BrushColor(first, "GlassMenuBg").A, (byte)1, (byte)254);
+            Assert.InRange(BrushColor(first, "MorePanelTileBrush").A, (byte)1, (byte)120);
             Assert.Equal(255, BrushColor(dialog, "GlassMenuBg").A);
             Assert.InRange(BrushColor(first, "InteractionSelectedBrush").A, (byte)1, (byte)254);
             Assert.InRange(BrushColor(first, "ToggleButtonBackgroundChecked").A, (byte)1, (byte)254);
             menu.Open(ghost);
             Dispatcher.UIThread.RunJobs();
-            var glass = Assert.Single(menu.GetVisualDescendants().OfType<LiquidGlassAvaloniaUI.LiquidGlassSurface>());
+            var glass = Assert.Single(menu.GetVisualDescendants().OfType<BackdropGlassSurface>());
             Assert.InRange(glass.SurfaceColor.A, (byte)1, (byte)240);
-            Assert.Equal(8, glass.BlurRadius);
+            Assert.Equal(dark ? 24 : 18, glass.BlurRadius);
+            Assert.IsType<BlurEffect>(glass.BackdropLayer?.BackdropEffect);
             parent.IsSubMenuOpen = true;
             Dispatcher.UIThread.RunJobs();
             var submenu = parent.GetVisualDescendants().OfType<Popup>().Single();
-            Assert.InRange(Assert.Single(submenu.Child!.GetVisualDescendants().OfType<LiquidGlassAvaloniaUI.LiquidGlassSurface>()).SurfaceColor.A, (byte)1, (byte)240);
+            Assert.InRange(Assert.Single(submenu.Child!.GetVisualDescendants().OfType<BackdropGlassSurface>()).SurfaceColor.A, (byte)1, (byte)240);
             menu.Close();
             combo.ApplyTemplate();
             first.UpdateLayout();
             combo.IsDropDownOpen = true;
             Dispatcher.UIThread.RunJobs();
             var drop = combo.GetVisualDescendants().OfType<Popup>().Single();
-            Assert.InRange(Assert.Single(drop.Child!.GetVisualDescendants().OfType<LiquidGlassAvaloniaUI.LiquidGlassSurface>()).SurfaceColor.A, (byte)1, (byte)240);
+            Assert.InRange(Assert.Single(drop.Child!.GetVisualDescendants().OfType<BackdropGlassSurface>()).SurfaceColor.A, (byte)1, (byte)240);
             combo.IsDropDownOpen = false;
             fixture.Service.Update(false, 20);
             await Task.Delay(250);
@@ -652,13 +654,150 @@ public sealed class BackgroundThemeTests
             Assert.Equal(255, BrushColor(first, "InteractionSelectedBrush").A);
             menu.Open(ghost);
             Dispatcher.UIThread.RunJobs();
-            Assert.Equal((byte)242, ((Color)first.FindResource(first.ActualThemeVariant, "PopupGlassColor")!).A);
+            var defaultPopupAlpha = ((Color)first.FindResource(first.ActualThemeVariant, "PopupGlassColor")!).A;
+            Assert.Equal(dark ? (byte)0xCC : (byte)0x66, defaultPopupAlpha);
             parent.IsSelected = true;
             Assert.Equal(BrushColor(first, "SidebarHoverBrush"), Assert.IsAssignableFrom<ISolidColorBrush>(parent.GetVisualDescendants().OfType<Border>().Single(x => x.Name == "PART_LayoutRoot").Background).Color);
-            Assert.Equal(242, Assert.Single(menu.GetVisualDescendants().OfType<LiquidGlassAvaloniaUI.LiquidGlassSurface>()).SurfaceColor.A);
+            Assert.Equal(defaultPopupAlpha, Assert.Single(menu.GetVisualDescendants().OfType<BackdropGlassSurface>()).SurfaceColor.A);
             menu.Close();
         }
         finally { first.Close(); dialog.Close(); }
+    }
+
+    [AvaloniaTheory(Explicit = true)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task BackgroundThemeAppliesGpuBackdropEffectToHomeAndSettingsCards(bool dark)
+    {
+        using var fixture = new Fixture();
+        await fixture.Service.SelectPresetAsync("cyber-circuit");
+        var searchBox = new Border { Classes = { "home-search-box" }, Child = new TextBlock { Text = "Search" } };
+        var homeCard = new Border { Classes = { "home-card-surface" }, Child = new TextBlock { Text = "Home" } };
+        var settingsGroup = new Border { Classes = { "settings-group" }, Child = new TextBlock { Text = "Settings" } };
+        var settingsTab = new LazyTabItem
+        {
+            Header = "General",
+            PageTemplate = new Avalonia.Controls.Templates.FuncControlTemplate<LazyTabItem>((_, _) => settingsGroup)
+        };
+        var settingsShell = new TabControl
+        {
+            Classes = { "settings-shell", "in-tab" },
+            Items = { settingsTab },
+            SelectedIndex = 0
+        };
+        var host = new StackPanel { Children = { searchBox, homeCard, settingsShell } };
+        var window = new AppWindow
+        {
+            Width = 900,
+            Height = 700,
+            RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light,
+            Content = host
+        };
+        window.Styles.Add(new Avalonia.Themes.Fluent.FluentTheme());
+        window.Styles.Add((Styles)AvaloniaXamlLoader.Load(new Uri("avares://MacExplorer/Assets/ThemeTokens.axaml")));
+        window.Styles.Add((Styles)AvaloniaXamlLoader.Load(new Uri("avares://MacExplorer/Assets/Styles.axaml")));
+        window.Styles.Add((Styles)AvaloniaXamlLoader.Load(new Uri("avares://MacExplorer/Assets/ComponentStyles.axaml")));
+        window.Styles.Add((Styles)AvaloniaXamlLoader.Load(new Uri("avares://MacExplorer/Assets/HomeStyles.axaml")));
+        window.Styles.Add((Styles)AvaloniaXamlLoader.Load(new Uri("avares://MacExplorer/Views/Dialogs/SettingsStyles.axaml")));
+        using var theme = new WindowBackgroundTheme(window, fixture.Service);
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        theme.FrameChanged += () => { if (theme.IsActive) ready.TrySetResult(); };
+        window.Show();
+        try
+        {
+            settingsTab.EnsureContent();
+            if (!theme.IsActive) await ready.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+            window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+
+            var navRail = settingsShell.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "PART_NavRail");
+            foreach (var card in new[] { searchBox, homeCard, settingsGroup, navRail })
+            {
+                var label = card.Name ?? string.Join(".", card.Classes);
+                Assert.True(BackdropGlassSurface.GetIsCardEnabled(card), $"Expected IsCardEnabled on {label} (windowClasses={string.Join(",", window.Classes)}, attached={card.IsAttachedToVisualTree()})");
+                var glass = Assert.Single(card.GetVisualDescendants().OfType<BackdropGlassSurface>());
+                Assert.Equal(dark ? 24 : 18, glass.BlurRadius);
+                Assert.IsType<BlurEffect>(glass.BackdropLayer?.BackdropEffect);
+            }
+
+            fixture.Service.Update(false, 20);
+            await Task.Delay(120);
+            Dispatcher.UIThread.RunJobs();
+
+            foreach (var card in new[] { searchBox, homeCard, settingsGroup, navRail })
+            {
+                Assert.False(BackdropGlassSurface.GetIsCardEnabled(card));
+                Assert.Empty(card.GetVisualDescendants().OfType<BackdropGlassSurface>());
+            }
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTheory(Explicit = true)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task BackgroundThemeAppliesReadableGpuGlassToOverlayPanels(bool dark)
+    {
+        using var fixture = new Fixture();
+        await fixture.Service.SelectPresetAsync("cyber-circuit");
+        var previousServices = App.Services;
+        App.Services = previousServices ?? new EmptyServiceProvider();
+        var search = new MacExplorer.Views.GlobalSearchOverlayView();
+        search.Overlay.IsVisible = true;
+        var preview = new MacExplorer.Views.SuperPreviewView();
+        var tasks = new MacExplorer.Views.TaskOverlayPanelView();
+        tasks.FindControl<Border>("TaskOverlayPanel")!.IsVisible = true;
+        var host = new Grid { Children = { search, preview, tasks } };
+        var window = new AppWindow
+        {
+            Width = 1000,
+            Height = 760,
+            RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light,
+            Content = host
+        };
+        window.Styles.Add(new Avalonia.Themes.Fluent.FluentTheme());
+        window.Styles.Add((Styles)AvaloniaXamlLoader.Load(new Uri("avares://MacExplorer/Assets/ThemeTokens.axaml")));
+        window.Styles.Add((Styles)AvaloniaXamlLoader.Load(new Uri("avares://MacExplorer/Assets/Styles.axaml")));
+        window.Styles.Add((Styles)AvaloniaXamlLoader.Load(new Uri("avares://MacExplorer/Assets/ComponentStyles.axaml")));
+        using var theme = new WindowBackgroundTheme(window, fixture.Service);
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        theme.FrameChanged += () => { if (theme.IsActive) ready.TrySetResult(); };
+        window.Show();
+        try
+        {
+            if (!theme.IsActive) await ready.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+            window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+
+            var searchPanel = search.Panel;
+            var previewShell = preview.FindControl<Border>("Shell")!;
+            var taskSurface = tasks.GetVisualDescendants().OfType<Border>().Single(b => b.Classes.Contains("task-overlay-surface"));
+            foreach (var panel in new[] { searchPanel, previewShell, taskSurface })
+            {
+                Assert.True(BackdropGlassSurface.GetIsCardEnabled(panel));
+                var glass = Assert.Single(panel.GetVisualDescendants().OfType<BackdropGlassSurface>());
+                Assert.Equal(28, glass.BlurRadius);
+                Assert.InRange(glass.SurfaceColor.A, (byte)80, (byte)200);
+                Assert.IsType<BlurEffect>(glass.BackdropLayer?.BackdropEffect);
+            }
+
+            Assert.True(BrushColor(window, "OverlayBrush").A <= 90);
+            var previewCard = search.FindControl<Border>("GlobalSearchPreviewPanel")!;
+            var cardBg = Assert.IsAssignableFrom<ISolidColorBrush>(previewCard.Background).Color;
+            Assert.InRange(cardBg.A, (byte)60, (byte)120);
+
+            fixture.Service.Update(false, 20);
+            await Task.Delay(120);
+            Dispatcher.UIThread.RunJobs();
+            Assert.False(BackdropGlassSurface.GetIsCardEnabled(searchPanel));
+            Assert.Equal(255, Assert.IsAssignableFrom<ISolidColorBrush>(searchPanel.Background).Color.A);
+        }
+        finally { window.Close(); App.Services = previousServices!; }
+    }
+
+    private sealed class EmptyServiceProvider : IServiceProvider
+    {
+        public object? GetService(Type serviceType) => null;
     }
 
     private sealed class Fixture : IDisposable

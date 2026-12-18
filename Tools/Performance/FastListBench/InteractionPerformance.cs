@@ -9,7 +9,6 @@ using Avalonia.Input.Raw;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
-using LiquidGlassAvaloniaUI;
 using MacExplorer.Controls;
 using MacExplorer.Models;
 using MacExplorer.Services;
@@ -56,7 +55,6 @@ internal static class InteractionPerformance
                 var layouts = 0;
                 void Layout(object? sender, EventArgs e) => layouts++;
                 window.LayoutUpdated += Layout;
-                LiquidGlassDiagnostics.Reset();
                 var bitmaps = silhouette.RenderCount;
                 var allocated = GC.GetTotalAllocatedBytes(false);
                 var start = Stopwatch.GetTimestamp();
@@ -65,10 +63,8 @@ internal static class InteractionPerformance
                 await Frame();
                 var callbackMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
                 window.LayoutUpdated -= Layout;
-                var glass = LiquidGlassDiagnostics.Snapshot;
                 var record = new { name, iteration, theme = window.ActualThemeVariant.ToString(), actionMs, callbackMs,
-                    layouts, tabBitmaps = silhouette.RenderCount - bitmaps, allocated = GC.GetTotalAllocatedBytes(false) - allocated,
-                    glass.CapturesStarted, glass.CapturesPublished, glass.FullBitmapCopyBytes };
+                    layouts, tabBitmaps = silhouette.RenderCount - bitmaps, allocated = GC.GetTotalAllocatedBytes(false) - allocated };
                 records.Add(record);
                 Console.WriteLine(JsonSerializer.Serialize(record));
             }

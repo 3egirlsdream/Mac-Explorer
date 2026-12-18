@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using MacExplorer.Models;
+using MacExplorer.Platforms.Abstractions;
 
 namespace MacExplorer.Services.Impl;
 
@@ -12,12 +13,12 @@ public partial class GitStatusService
     public async Task<GitContext?> GetContextAsync(IReadOnlyList<string> paths, CancellationToken cancellationToken = default)
     {
         if (paths.Count == 0 || paths.Any(p => !Path.IsPathFullyQualified(p))) return null;
-        var fullPaths = paths.Select(Path.GetFullPath).Distinct(StringComparer.Ordinal).ToArray();
+        var fullPaths = paths.Select(Path.GetFullPath).Distinct(PlatformPath.Comparer).ToArray();
         var roots = await Task.Run(() => fullPaths.Select(p => FindGitRoot(Directory.Exists(p) ? p : Path.GetDirectoryName(p)!)).ToArray(), cancellationToken);
         var root = roots[0];
-        if (root == null || roots.Any(r => r != root)) return null;
+        if (root == null || roots.Any(r => !PlatformPath.PathsEqual(r, root))) return null;
         if (new DirectoryInfo(root).LinkTarget != null) throw new IOException(LocalizationText.Get("git.invalid-scope"));
-        var relative = fullPaths.Select(p => Path.GetRelativePath(root, p)).ToArray();
+        var relative = fullPaths.Select(p => Path.GetRelativePath(root, p).Replace('\\', '/')).ToArray();
         if (relative.Any(p => !IsRepositoryPath(p))) return null;
         foreach (var path in fullPaths) ValidateAncestors(root, path);
         if ((await RunOperationAsync(root, "check-ignore", relative, cancellationToken, allowOne: true)).Length != 0) return null;
@@ -31,18 +32,18 @@ public partial class GitStatusService
     private static bool ContainsPath(string scope, string path) => scope == "." || path == scope || path.StartsWith(scope + "/", StringComparison.Ordinal);
 
     internal static bool IsRepositoryPath(string path) => path.Length > 0 && !Path.IsPathFullyQualified(path)
-        && !path.Split('/').Any(s => s is ".." || s.Equals(".git", StringComparison.OrdinalIgnoreCase));
+        && !path.Split(['/', '\\']).Any(s => s is ".." || s.Equals(".git", StringComparison.OrdinalIgnoreCase));
 
     private static void ValidateAncestors(string root, string path)
     {
         // A symlink file belongs to Git; a symlink directory must not redirect a scoped operation.
         var directory = Directory.Exists(path) ? path : Path.GetDirectoryName(path);
-        while (directory != null && directory != root)
+        while (directory != null && !PlatformPath.PathsEqual(directory, root))
         {
             if (new DirectoryInfo(directory).LinkTarget != null) throw new IOException(LocalizationText.Get("git.invalid-scope"));
             directory = Path.GetDirectoryName(directory);
         }
-        if (directory != root) throw new IOException(LocalizationText.Get("git.invalid-scope"));
+        if (directory == null || !PlatformPath.PathsEqual(directory, root)) throw new IOException(LocalizationText.Get("git.invalid-scope"));
     }
 
     internal static IReadOnlyList<GitPathState> ParsePathStates(string output)
@@ -63,7 +64,7 @@ public partial class GitStatusService
     private async Task<GitContext> RevalidateAsync(GitContext context, CancellationToken token)
     {
         var current = await GetContextAsync(context.Paths.Select(p => Path.Combine(context.RepoRoot, p)).ToArray(), token);
-        if (current == null || current.RepoRoot != context.RepoRoot) throw new IOException(LocalizationText.Get("git.invalid-scope"));
+        if (current == null || !PlatformPath.PathsEqual(current.RepoRoot, context.RepoRoot)) throw new IOException(LocalizationText.Get("git.invalid-scope"));
         return current;
     }
 
@@ -175,12 +176,19 @@ public partial class GitStatusService
     {
         DirectoryAccess.Current.EnsureAccess(root);
         DirectoryAccess.Current.EnsureAccess(Path.Combine(root, ".git"));
-        var executable = DistributionChannel.IsAppStore ? _storeGit.Value?.Path : SystemGit;
+        var executable = DistributionChannel.IsAppStore ? _storeGit.Value?.Path : ResolveSystemGit();
         if (executable == null) throw new IOException(LocalizationText.Get("git.unavailable"));
         if (DistributionChannel.IsAppStore && HasExternalGitConfiguration(await Task.Run(() => RunGitProcess(executable, root, "filters"), token)))
             throw new IOException(LocalizationText.Get("git.external-filter"));
         var start = new ProcessStartInfo(DistributionChannel.IsAppStore ? Path.Combine(RuntimePaths.BundleExecutableDirectory, "MacExplorer.Git") : executable)
-        { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
         foreach (var key in start.Environment.Keys.Where(k => k.StartsWith("GIT_", StringComparison.Ordinal)).ToArray()) start.Environment.Remove(key);
         start.Environment["GIT_NO_LAZY_FETCH"] = "1";
         start.Environment["GIT_TERMINAL_PROMPT"] = "0";
@@ -192,7 +200,7 @@ public partial class GitStatusService
         else
         {
             start.WorkingDirectory = root;
-            foreach (var arg in new[] { "--no-pager", "--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.quotepath=false" }.Where(a => operation != "check-ignore" || a != "--literal-pathspecs").Concat(OperationArguments(operation, args))) start.ArgumentList.Add(arg);
+            foreach (var arg in new[] { "--no-pager", "--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", $"core.hooksPath={NullDevicePath}", "-c", "core.quotepath=false" }.Where(a => operation != "check-ignore" || a != "--literal-pathspecs").Concat(OperationArguments(operation, args))) start.ArgumentList.Add(arg);
         }
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(write ? 30 : 10));

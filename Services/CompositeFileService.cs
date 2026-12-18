@@ -15,13 +15,15 @@ public sealed partial class CompositeFileService : IFileService, ITrashResultFil
     private readonly IFileConflictResolver? _conflicts;
     private readonly IFileTagService? _tags;
     private readonly IAiTagService? _analysis;
+    private readonly HomeWorkspaceService? _homeWorkspace;
     internal bool HandlesConflicts => _conflicts != null;
     public CompositeFileService(IFileService localService, IRemoteFileService remoteService,
         IBackgroundTaskManager? taskManager = null, IRemoteConnectionService? connections = null,
         Func<IFileOperationHistoryService?>? history = null, IRatingService? ratings = null,
-        IFileConflictResolver? conflicts = null, IFileTagService? tags = null, IAiTagService? analysis = null)
+        IFileConflictResolver? conflicts = null, IFileTagService? tags = null, IAiTagService? analysis = null,
+        HomeWorkspaceService? homeWorkspace = null)
     { _localService = localService; _remoteService = remoteService; _taskManager = taskManager; _connections = connections; _history = history; _ratings = ratings;
-        _conflicts = conflicts; _tags = tags; _analysis = analysis; }
+        _conflicts = conflicts; _tags = tags; _analysis = analysis; _homeWorkspace = homeWorkspace; }
     private IFileService Resolve(string? path) => VirtualPath.IsRemotePath(path) ? _remoteService : _localService;
     public string HomeDirectory => _localService.HomeDirectory;
     public string RootDirectory => _localService.RootDirectory;
@@ -70,6 +72,19 @@ public sealed partial class CompositeFileService : IFileService, ITrashResultFil
     }
     private static async Task SyncMetadataAsync(Func<Task> action)
     { try { await action(); } catch (Exception ex) { FileTaskContext.Current?.Warnings.Add(ex.Message); } }
+    private Task NotifyHomeFileModifiedAsync(string? path)
+        => !FileOperationHistoryService.IsUndoing && _homeWorkspace != null && !string.IsNullOrWhiteSpace(path)
+            ? _homeWorkspace.RecordFileModifiedAsync(path)
+            : Task.CompletedTask;
+    private Task NotifyHomePathMovedAsync(string? oldPath, string? newPath)
+        => !FileOperationHistoryService.IsUndoing && _homeWorkspace != null
+            && FileTaskContext.Current?.Task.Kind != BackgroundTaskKind.BatchRename
+            ? _homeWorkspace.RecordPathMovedAsync(oldPath, newPath)
+            : Task.CompletedTask;
+    private Task NotifyHomePathDeletedAsync(string? path)
+        => !FileOperationHistoryService.IsUndoing && _homeWorkspace != null && !string.IsNullOrWhiteSpace(path)
+            ? _homeWorkspace.RecordPathDeletedAsync(path)
+            : Task.CompletedTask;
     public Task<string> CreateFolderAsync(string parentPath, string name)
         => Run(BackgroundTaskKind.Create, "新建文件夹", [], parentPath, async context =>
         {
@@ -84,6 +99,7 @@ public sealed partial class CompositeFileService : IFileService, ITrashResultFil
             var path = await context.StepAsync("create:" + parentPath + "/" + name,
                 () => Resolve(parentPath).CreateFileWithContentAsync(parentPath, name, content));
             await RecordAsync(h => h.RecordCreatedAsync(path));
+            await NotifyHomeFileModifiedAsync(path);
             context.ReportItem(path, path, FileTaskItemState.Completed); return path;
         });
     public async Task DeleteAsync(string path, bool moveToTrash = true)
@@ -97,6 +113,7 @@ public sealed partial class CompositeFileService : IFileService, ITrashResultFil
             else
                 await context.StepAsync("delete:" + path, async () => { await Resolve(path).DeleteAsync(path, false); return true; });
             await RecordAsync(h => h.RecordIrreversibleAsync(path, LocalizationText.Get("永久删除不可撤销。")));
+            await NotifyHomePathDeletedAsync(path);
             context.ReportItem(path, null, FileTaskItemState.Completed); return true;
         });
     }
@@ -173,6 +190,7 @@ public sealed partial class CompositeFileService : IFileService, ITrashResultFil
             if (_ratings != null && output != null)
                 await SyncMetadataAsync(() => _ratings.TransferPathAsync(path, output, true));
             await RecordAsync(h => h.RecordTrashAsync(path, output ?? ""));
+            await NotifyHomePathDeletedAsync(path);
             context.Batch?.Finish(path); context.ReportItem(path, output, FileTaskItemState.Completed); return output;
         });
     public Task DeletePermanentlyAsync(string path) => DeleteAsync(path, false);
@@ -193,6 +211,7 @@ public sealed partial class CompositeFileService : IFileService, ITrashResultFil
             if (_ratings != null && FileTaskContext.Current?.Task.Kind != BackgroundTaskKind.BatchRename)
                 await SyncMetadataAsync(() => _ratings.TransferPathAsync(path, output, true));
             await RecordAsync(h => h.RecordRenameAsync(path, output));
+            await NotifyHomePathMovedAsync(path, output);
             context.ReportItem(path, output, FileTaskItemState.Completed); return true;
         });
     public Task CopyAsync(string sourcePath, string destinationDirectory)
@@ -209,6 +228,7 @@ public sealed partial class CompositeFileService : IFileService, ITrashResultFil
                     : await TransferAsync(sourcePath, destinationDirectory, context, progress));
             if (_ratings != null) await SyncMetadataAsync(() => _ratings.TransferPathAsync(sourcePath, output, false));
             await RecordAsync(h => h.RecordCreatedAsync(output, true));
+            await NotifyHomeFileModifiedAsync(output);
             context.ReportItem(sourcePath, output, FileTaskItemState.Completed); return output;
         }, ct);
     public Task MoveAsync(string sourcePath, string destinationDirectory, bool overwrite = false)
@@ -247,6 +267,7 @@ public sealed partial class CompositeFileService : IFileService, ITrashResultFil
             if (_ratings != null) await SyncMetadataAsync(() => _ratings.TransferPathAsync(sourcePath, output, true));
             await RecordAsync(h => existed ? h.RecordIrreversibleAsync(output, LocalizationText.Get("覆盖操作不可撤销。"))
                 : h.RecordMoveAsync(sourcePath, output));
+            await NotifyHomePathMovedAsync(sourcePath, output);
             context.ReportItem(sourcePath, output, FileTaskItemState.Completed); return true;
         });
     public async Task MoveWithProgressAsync(IReadOnlyList<string> sourcePaths, string destinationDirectory,

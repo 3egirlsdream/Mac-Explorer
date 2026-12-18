@@ -486,6 +486,72 @@ public sealed class PluginSurfaceAndCliTests : IDisposable
         data.SaveTo(fs);
     }
 
+    [Fact]
+    public async Task ManagedProcessSpawnListReadLogsAndStopSupportsMultipleConcurrentJobs()
+    {
+        var dbPath = Path.Combine(_root, "managed-proc.db");
+        var storage = new PluginStorageService(dbPath);
+        var projectA = Path.Combine(_root, "proj-a");
+        var projectB = Path.Combine(_root, "proj-b");
+        Directory.CreateDirectory(projectA);
+        Directory.CreateDirectory(projectB);
+
+        var manifest = new PluginManifest
+        {
+            Id = "com.test.launcher",
+            Name = "Dev Launcher",
+            Version = "1.1.0",
+            ApiVersion = 3,
+            Runtime = "wasm-wasip1",
+            Architecture = "wasm32",
+            Entry = "launcher.wasm",
+            Permissions = [PluginPermissions.ProcessExec],
+            AllowedCommands = ["sleep"]
+        };
+
+        var registry = new PluginManagedProcessRegistry();
+        var cap = new PluginProcessCapability(
+            manifest,
+            storage,
+            dir => dir.StartsWith(_root, StringComparison.Ordinal) ? dir : null,
+            managedProcesses: registry);
+
+        try
+        {
+            var spawnA = await cap.SpawnAsync(
+                JsonDocument.Parse($$"""{"executable":"sleep","args":["30"],"cwd":{{JsonSerializer.Serialize(projectA)}},"label":"AppA","startupWaitMs":150}""").RootElement,
+                Token);
+            var spawnB = await cap.SpawnAsync(
+                JsonDocument.Parse($$"""{"executable":"sleep","args":["30"],"cwd":{{JsonSerializer.Serialize(projectB)}},"label":"AppB","startupWaitMs":150}""").RootElement,
+                Token);
+
+            Assert.True(spawnA.GetProperty("running").GetBoolean());
+            Assert.True(spawnB.GetProperty("running").GetBoolean());
+            var jobA = spawnA.GetProperty("jobId").GetString()!;
+            var jobB = spawnB.GetProperty("jobId").GetString()!;
+            Assert.NotEqual(jobA, jobB);
+
+            var list = cap.ListJobs(JsonDocument.Parse("""{"includeExited":false}""").RootElement);
+            Assert.Equal(2, list.GetProperty("jobs").GetArrayLength());
+
+            var logsA = cap.ReadLogs(JsonDocument.Parse($$"""{"jobId":"{{jobA}}","offset":0}""").RootElement);
+            Assert.True(logsA.GetProperty("running").GetBoolean());
+
+            // Stop job A while job B keeps running independently
+            var stopA = await cap.StopAsync(JsonDocument.Parse($$"""{"jobId":"{{jobA}}"}""").RootElement, Token);
+            Assert.True(stopA.GetProperty("stopped").GetBoolean());
+            Assert.False(stopA.GetProperty("running").GetBoolean());
+
+            var listRunning = cap.ListJobs(JsonDocument.Parse("""{"includeExited":false}""").RootElement);
+            Assert.Equal(1, listRunning.GetProperty("jobs").GetArrayLength());
+            Assert.Equal(jobB, listRunning.GetProperty("jobs")[0].GetProperty("jobId").GetString());
+        }
+        finally
+        {
+            registry.StopAll();
+        }
+    }
+
     private static string CreateMockSvnShim(string path)
     {
         const string script = """

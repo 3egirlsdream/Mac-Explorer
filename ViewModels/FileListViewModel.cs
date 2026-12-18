@@ -25,9 +25,6 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     private readonly MemoryDiagnosticLifetime? _memoryLifetime;
     internal long DiagnosticId => _memoryLifetime?.Id ?? 0;
     private readonly IFileService _fileService;
-    private readonly IFileIndex _fileIndex;
-    private readonly IFileIndexWriter _fileIndexWriter;
-    private readonly IndexConfiguration _indexConfig;
     private readonly IContextMenuService? _contextMenuService;
     private readonly IMetadataService? _metadataService;
     private readonly IThumbnailService? _thumbnailService;
@@ -349,7 +346,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     public bool ShowSidebarMusic { get; set; } = true;
     public bool ShowSidebarMacintoshHd { get; set; } = true;
     public bool ShowSidebarGitWorkspace { get; set; } = true;
-    public bool ShowSidebarApplications { get; set; } = true;
+    public bool ShowSidebarApplications { get; set; } = !OperatingSystem.IsWindows();
     public bool ShowSidebarTrash { get; set; } = true;
     public bool ShowSidebarAiPeople { get; set; } = true;
     public bool ShowSidebarAiCategories { get; set; } = true;
@@ -577,9 +574,6 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         PinnedFoldersViewModel pinnedFolders,
         SortFilterViewModel sortFilter,
         IFileService fileService,
-        IFileIndex fileIndex,
-        IFileIndexWriter fileIndexWriter,
-        IndexConfiguration indexConfig,
         IContextMenuService? contextMenuService = null,
         IMetadataService? metadataService = null,
         IThumbnailService? thumbnailService = null,
@@ -623,9 +617,6 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         _pinnedFolders = pinnedFolders;
         _sortFilter = sortFilter;
         _fileService = fileService;
-        _fileIndex = fileIndex;
-        _fileIndexWriter = fileIndexWriter;
-        _indexConfig = indexConfig;
         _contextMenuService = contextMenuService;
         _metadataService = metadataService;
         _thumbnailService = thumbnailService;
@@ -909,8 +900,12 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         PicturesName = "图片";
         MusicName = "音乐";
         ApplicationsName = "应用程序";
-        VolumeName = "Macintosh HD";
-        TrashName = "废纸篓";
+        VolumeName = OperatingSystem.IsWindows()
+            ? Platforms.Abstractions.PlatformPath.FormatWindowsDriveName(Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\")
+            : "Macintosh HD";
+        TrashName = OperatingSystem.IsWindows() ? "回收站" : "废纸篓";
+        if (OperatingSystem.IsWindows())
+            ShowSidebarApplications = false;
 
         ApplyInterfaceSidebarNames();
         if (_displayNameService != null)
@@ -1066,20 +1061,32 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             var names = await Task.Run(() =>
             {
                 token.ThrowIfCancellationRequested();
-                var trashDisplayName = displayNameService.GetDisplayName(Path.Combine(home, ".Trash"));
+                var trashPath = _fileService.TrashDirectory;
+                var trashFallback = OperatingSystem.IsWindows() ? "回收站" : "废纸篓";
+                var trashDisplayName = displayNameService.GetDisplayName(trashPath);
                 if (string.IsNullOrEmpty(trashDisplayName) || trashDisplayName.StartsWith(".", StringComparison.Ordinal))
-                    trashDisplayName = "废纸篓";
+                    trashDisplayName = trashFallback;
+
+                var desktopPath = Platforms.Abstractions.PlatformPath.GetUserFolder(home, "Desktop");
+                var documentsPath = Platforms.Abstractions.PlatformPath.GetUserFolder(home, "Documents");
+                var downloadsPath = Platforms.Abstractions.PlatformPath.GetUserFolder(home, "Downloads");
+                var picturesPath = Platforms.Abstractions.PlatformPath.GetUserFolder(home, "Pictures");
+                var musicPath = Platforms.Abstractions.PlatformPath.GetUserFolder(home, "Music");
+                var rootPath = _fileService.RootDirectory;
+                var rootFallback = OperatingSystem.IsWindows()
+                    ? Platforms.Abstractions.PlatformPath.FormatWindowsDriveName(rootPath)
+                    : "Macintosh HD";
 
                 return new SidebarDisplayNames(
                     ValueOrFallback(displayNameService.GetUserName(), Path.GetFileName(home)),
-                    LocalizedOrFallback(displayNameService.GetDisplayName(home + "/Desktop"), "桌面", home + "/Desktop"),
-                    LocalizedOrFallback(displayNameService.GetDisplayName(home + "/Documents"), "文稿", home + "/Documents"),
-                    LocalizedOrFallback(displayNameService.GetDisplayName(home + "/Downloads"), "下载", home + "/Downloads"),
-                    LocalizedOrFallback(displayNameService.GetDisplayName(home + "/Pictures"), "图片", home + "/Pictures"),
-                    LocalizedOrFallback(displayNameService.GetDisplayName(home + "/Music"), "音乐", home + "/Music"),
-                    LocalizedOrFallback(displayNameService.GetDisplayName("/Applications"), "应用程序", "/Applications"),
-                    ValueOrFallback(displayNameService.GetDisplayName("/"), "Macintosh HD"),
-                    ValueOrFallback(trashDisplayName, "废纸篓"));
+                    LocalizedOrFallback(displayNameService.GetDisplayName(desktopPath), "桌面", desktopPath),
+                    LocalizedOrFallback(displayNameService.GetDisplayName(documentsPath), "文稿", documentsPath),
+                    LocalizedOrFallback(displayNameService.GetDisplayName(downloadsPath), "下载", downloadsPath),
+                    LocalizedOrFallback(displayNameService.GetDisplayName(picturesPath), "图片", picturesPath),
+                    LocalizedOrFallback(displayNameService.GetDisplayName(musicPath), "音乐", musicPath),
+                    OperatingSystem.IsWindows() ? "应用程序" : LocalizedOrFallback(displayNameService.GetDisplayName("/Applications"), "应用程序", "/Applications"),
+                    ValueOrFallback(displayNameService.GetDisplayName(rootPath), rootFallback),
+                    ValueOrFallback(trashDisplayName, trashFallback));
             });
 
             await Dispatcher.UIThread.InvokeAsync(() =>
@@ -1134,10 +1141,13 @@ public partial class FileListViewModel : ObservableObject, IDisposable
 
     private void ApplyInterfaceSidebarNames()
     {
+        var trashLabel = OperatingSystem.IsWindows()
+            ? "回收站"
+            : MacExplorer.Services.Impl.LocalizationText.Get("废纸篓");
         ApplySidebarDisplayNames(new SidebarDisplayNames(UserName,
             MacExplorer.Services.Impl.LocalizationText.Get("桌面"), MacExplorer.Services.Impl.LocalizationText.Get("文稿"), MacExplorer.Services.Impl.LocalizationText.Get("下载"),
             MacExplorer.Services.Impl.LocalizationText.Get("图片"), MacExplorer.Services.Impl.LocalizationText.Get("音乐"), MacExplorer.Services.Impl.LocalizationText.Get("应用程序"), VolumeName,
-            MacExplorer.Services.Impl.LocalizationText.Get("废纸篓")));
+            trashLabel));
     }
 
     private sealed record SidebarDisplayNames(
@@ -1294,10 +1304,6 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         {
             if (!TrySyncGlobalDirectoryDefault(e.PropertyName))
                 SaveDirectoryPreferences();
-        }
-        else if (e.PropertyName == nameof(SortFilterViewModel.ColumnFilters))
-        {
-            SaveDirectoryPreferences();
         }
         if (e.PropertyName == nameof(SortFilterViewModel.ViewMode))
             MemoryDiagnostics.Operation(DiagnosticAction.ViewMode, DiagnosticId, mode: (int)ViewMode);
@@ -4718,7 +4724,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         ShowSidebarMusic = _settingsService.Get("sidebar_show_music", true);
         ShowSidebarMacintoshHd = _settingsService.Get("sidebar_show_macintosh_hd", true);
         ShowSidebarGitWorkspace = _settingsService.Get("sidebar_show_git_workspace", true);
-        ShowSidebarApplications = _settingsService.Get("sidebar_show_applications", true);
+        ShowSidebarApplications = !OperatingSystem.IsWindows() && _settingsService.Get("sidebar_show_applications", true);
         ShowSidebarTrash = DistributionChannel.SupportsSystemIntegration && _settingsService.Get("sidebar_show_trash", true);
         ShowSidebarAiPeople = _settingsService.Get("sidebar_show_ai_people", true);
         ShowSidebarAiCategories = _settingsService.Get("sidebar_show_ai_categories", true);
@@ -5042,7 +5048,6 @@ public partial class FileListViewModel : ObservableObject, IDisposable
 
         if (forceRefresh || showPlaceholder) FolderCoversRefreshRequested?.Invoke();
         StartDirectoryBackgroundWork(entries, work, includeAnalysis: true);
-        QueueDirectoryIndexUpdate(_navigation.CurrentPath, entries, work);
         _ = RefreshOpenTreeBranchesAsync();
         _ = RefreshOpenColumnBranchesAsync();
         RefreshLocationStatus();
@@ -5050,33 +5055,6 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         // Batch load ratings for current directory
         _ = _pinnedFolders.GetRating(_navigation.CurrentPath); // Just to initialize
         operation?.Complete(count: entries.Count);
-    }
-
-    private void QueueDirectoryIndexUpdate(string directoryPath, IReadOnlyList<FileSystemEntry> entries, DirectoryWork work)
-    {
-        if (_fileIndexWriter == null || !_indexConfig.ShouldIndex(directoryPath))
-            return;
-
-        var snapshot = entries.ToList();
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                // The batch API treats an absent directory as empty. Recheck before
-                // reconciling so a directory removed during enumeration cannot erase its index.
-                if (directoryPath != _fileService.TrashDirectory)
-                {
-                    var attributes = File.GetAttributes(directoryPath);
-                    if (!attributes.HasFlag(FileAttributes.Directory)) return;
-                }
-                await _fileIndexWriter.UpdateDirectoryAsync(directoryPath, snapshot, work.Token);
-            }
-            catch (OperationCanceledException) when (work.Token.IsCancellationRequested) { }
-            catch (Exception ex)
-            {
-                _logger?.LogError(ex, "Failed to update index for directory {Path}", directoryPath);
-            }
-        }, work.Token);
     }
 
     private void StartDirectoryBackgroundWork(

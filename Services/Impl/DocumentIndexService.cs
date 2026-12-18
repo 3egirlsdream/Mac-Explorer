@@ -100,13 +100,30 @@ public sealed class DocumentIndexService(DatabaseConnectionFactory database, Doc
     internal static IReadOnlyList<DocumentMatch> ReadMatches(SqliteConnection connection, string path, string query)
     {
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT text,location FROM document_segments WHERE path=@p ORDER BY ordinal";
+        var foldedQuery = query.Length == 0 ? string.Empty : Search.SearchQuery.Fold(query);
+        var invariant = foldedQuery.Length > 0 && Indexing.SearchCatalog.IsCaseAndNfcInvariant(foldedQuery);
+        var simpleFold = foldedQuery.Length > 0 && !invariant && Indexing.SearchCatalog.IsSimpleFoldTerm(foldedQuery);
+        if (invariant)
+        {
+            command.CommandText = "SELECT text,location FROM document_segments WHERE path=@p AND instr(text,@q)>0 ORDER BY ordinal LIMIT 20";
+            command.Parameters.AddWithValue("@q", foldedQuery);
+        }
+        else if (simpleFold)
+        {
+            command.CommandText = "SELECT text,location FROM document_segments WHERE path=@p AND instr(upper(text),@q)>0 ORDER BY ordinal LIMIT 40";
+            command.Parameters.AddWithValue("@q", foldedQuery);
+        }
+        else
+        {
+            command.CommandText = "SELECT text,location FROM document_segments WHERE path=@p ORDER BY ordinal";
+        }
         command.Parameters.AddWithValue("@p", path);
         var results = new List<DocumentMatch>(); using var reader = command.ExecuteReader();
         while (reader.Read())
         {
             var text = reader.GetString(0);
-            if (query.Length > 0 && !Search.SearchQuery.Fold(text).Contains(Search.SearchQuery.Fold(query), StringComparison.Ordinal)) continue;
+            if (foldedQuery.Length > 0 && !invariant && !Indexing.SearchCatalog.ContainsFolded(text, foldedQuery))
+                continue;
             if (results.Count >= 20) break;
             var at = query.Length == 0 ? 0 : text.IndexOf(query, StringComparison.OrdinalIgnoreCase);
             var start = Math.Max(0, at - 80); var snippet = text.Substring(start, Math.Min(320, text.Length - start));

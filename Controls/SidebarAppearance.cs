@@ -2,36 +2,25 @@ using Avalonia;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
-using LiquidGlassAvaloniaUI;
 using SkiaSharp;
 
 namespace MacExplorer.Controls;
 
-// Shared with the isolated Demo: the approved backdrop and material have one source.
 internal static class SidebarAppearance
 {
     internal const int BackdropTextureWidth = 130;
     internal const int BackdropTextureHeight = 110;
 
-    public static void Apply(LiquidGlassSurface surface, bool dark)
+    private static readonly SolidColorBrush LightRimBrush = new(Color.Parse("#80FFFFFF"));
+    private static readonly BoxShadows LightShadow = BoxShadows.Parse("0 1 12 0 #18000000");
+
+    public static void Apply(BackdropGlassSurface surface, bool dark)
     {
-        surface.TintColor = Colors.Transparent;
-        surface.SurfaceColor = dark ? Color.Parse("#CC30302F") : Colors.Transparent;
-        surface.BackdropOpacity = dark ? 0.28 : 1;
-        surface.BlurRadius = dark ? 12 : 2;
-        surface.RefractionHeight = 18;
-        surface.RefractionAmount = dark ? 0 : 24;
-        surface.Vibrancy = 1;
-        surface.DepthEffect = !dark;
-        surface.ChromaticAberration = false;
-        surface.HighlightOpacity = dark ? 0 : 0.5;
-        surface.HighlightWidth = 0.65;
-        surface.HighlightBlurRadius = 0.4;
-        surface.InnerShadowEnabled = false;
-        surface.ShadowEnabled = !dark;
-        surface.ShadowRadius = 4;
-        surface.ShadowOffset = new Vector(0, 1);
-        surface.ShadowColor = Color.Parse("#18000000");
+        surface.SurfaceColor = dark ? Color.Parse("#CC30302F") : Color.Parse("#38FFFFFF");
+        surface.BlurRadius = dark ? 24 : 18;
+        surface.BorderBrush = dark ? Brushes.Transparent : LightRimBrush;
+        surface.BorderThickness = dark ? default : new Thickness(0.5);
+        surface.BoxShadow = dark ? default : LightShadow;
     }
 
     public static byte[] CreateBackdrop(bool dark, int width, int height)

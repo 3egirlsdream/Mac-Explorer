@@ -8,7 +8,6 @@ using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
-using LiquidGlassAvaloniaUI;
 using MacExplorer.Controls;
 using Xunit;
 
@@ -33,9 +32,10 @@ public sealed class ToastAppearanceTests
                     "The server connection timed out. Check the network connection and try again.", type, TimeSpan.Zero));
                 window.UpdateLayout(); Dispatcher.UIThread.RunJobs();
                 var card = window.GetVisualDescendants().OfType<NotificationCard>().Last();
-                var glass = Assert.Single(card.GetVisualDescendants().OfType<LiquidGlassSurface>());
+                var glass = Assert.Single(card.GetVisualDescendants().OfType<BackdropGlassSurface>());
                 Assert.Contains("toast-glass", glass.Classes);
-                Assert.Equal(0, glass.RefractionAmount);
+                Assert.Equal(32, glass.BlurRadius);
+                Assert.IsType<BlurEffect>(glass.BackdropLayer?.BackdropEffect);
                 Assert.InRange(card.Bounds.Width, 100, width);
                 var text = card.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsVisible).ToArray();
                 Assert.Equal(2, text.Length);

@@ -1186,8 +1186,6 @@ public abstract partial class FileListViewModelTestBase
             CurrentPath = fileService.HomeDirectory,
             IsHomePage = false
         };
-        var index = new FakeFileIndex();
-        var writer = new FakeFileIndexWriter();
         var fileOps = new FileOpsViewModel(
             clipboardService: clipboardService,
             fileService: fileService,
@@ -1200,13 +1198,10 @@ public abstract partial class FileListViewModelTestBase
             fileOps,
             new SearchViewModel(searchService),
             new ArchiveViewModel(archiveService: archiveService, taskManager: backgroundTaskManager, fileService: fileService),
-            new AiViewModel(fileIndex: index),
+            new AiViewModel(fileService: fileService),
             pinnedFolders ?? new PinnedFoldersViewModel(pinnedFolderService),
             sortFilter ?? new SortFilterViewModel(),
             fileService,
-            index,
-            writer,
-            new IndexConfiguration(),
             settingsService: settingsService,
             archiveService: archiveService,
             launcherService: launcherService,
@@ -1386,30 +1381,6 @@ public abstract partial class FileListViewModelTestBase
             VirtualFolderKey = entry.VirtualFolderKey,
             VirtualItemCount = entry.VirtualItemCount
         };
-    }
-
-    protected sealed class FakeFileIndex : IFileIndex
-    {
-        public Task<IReadOnlyList<FileSystemEntry>> GetDirectoryContentsAsync(string parentPath)
-            => Task.FromResult<IReadOnlyList<FileSystemEntry>>([]);
-
-        public Task<FileSystemEntry?> GetEntryAsync(string path)
-            => Task.FromResult<FileSystemEntry?>(null);
-
-        public Task<IReadOnlyList<FileSystemEntry>> SearchByNameAsync(string pattern, int limit = 100)
-            => Task.FromResult<IReadOnlyList<FileSystemEntry>>([]);
-
-        public Task<bool> IsDirectoryFreshAsync(string path, TimeSpan freshnessThreshold)
-            => Task.FromResult(false);
-    }
-
-    protected sealed class FakeFileIndexWriter : IFileIndexWriter
-    {
-        public Task UpdateDirectoryAsync(string directoryPath, IReadOnlyList<FileSystemEntry> entries, CancellationToken cancellationToken = default) => Task.CompletedTask;
-        public Task InvalidateDirectoriesAsync(IEnumerable<string> directoryPaths) => Task.CompletedTask;
-        public Task RenameEntryAsync(string oldPath, string newPath, string newName) => Task.CompletedTask;
-        public Task RemoveEntryAsync(string path) => Task.CompletedTask;
-        public Task AddEntryAsync(FileSystemEntry entry) => Task.CompletedTask;
     }
 
     protected sealed class FakeDirectoryChangeNotifier : IDirectoryChangeNotifier

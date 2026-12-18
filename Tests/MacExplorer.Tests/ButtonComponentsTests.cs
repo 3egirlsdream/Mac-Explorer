@@ -71,7 +71,7 @@ public sealed class ButtonComponentsTests
             Assert.Equal(surface.CornerRadius, dropdownSurface.CornerRadius);
             Assert.Equal(surface.Padding, dropdownSurface.Padding);
             Assert.Equal(surface.Margin, dropdownSurface.Margin);
-            Assert.Single(dropdownSurface.GetVisualDescendants().OfType<LiquidGlassAvaloniaUI.LiquidGlassSurface>());
+            Assert.Single(dropdownSurface.GetVisualDescendants().OfType<BackdropGlassSurface>());
             Assert.True(item.Bounds.Height >= 30);
             Assert.True(item.Bounds.Width > 0);
             menu.Hide();

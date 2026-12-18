@@ -34,6 +34,7 @@ public static class SearchSchema
         );
         CREATE INDEX IF NOT EXISTS search_entries_parent ON search_entries(parent_id);
         CREATE INDEX IF NOT EXISTS search_entries_extension ON search_entries(extension_key);
+        CREATE INDEX IF NOT EXISTS search_entries_name_key ON search_entries(name_key COLLATE BINARY, initials_key COLLATE BINARY);
         CREATE VIEW IF NOT EXISTS search_entry_details AS
             SELECT e.*, d.path AS parent_path, d.parent_key
             FROM search_entries e JOIN search_directories d ON d.id=e.parent_id;
@@ -47,7 +48,8 @@ public static class SearchSchema
             path TEXT PRIMARY KEY COLLATE BINARY,
             checkpoint TEXT NOT NULL DEFAULT '0',
             phase TEXT NOT NULL DEFAULT 'Building',
-            updated_ticks INTEGER NOT NULL DEFAULT 0
+            updated_ticks INTEGER NOT NULL DEFAULT 0,
+            include_hidden INTEGER NOT NULL DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS search_directory_failures (
             root TEXT NOT NULL COLLATE BINARY REFERENCES search_roots(path) ON DELETE CASCADE,
@@ -105,7 +107,9 @@ public static class SearchSchema
         var likelyLegacy = (long)check.ExecuteScalar()! != 0;
         check.CommandText = "SELECT count(*) FROM sqlite_master WHERE name='search_names'";
         var likelyExisted = (long)check.ExecuteScalar()! != 0;
-        var needsHeavyBudget = likelyLegacy || !likelyExisted;
+        check.CommandText = "SELECT count(*) FROM sqlite_master WHERE type='index' AND name='search_entries_name_key'";
+        var likelyNameIndexExisted = (long)check.ExecuteScalar()! != 0;
+        var needsHeavyBudget = likelyLegacy || !likelyExisted || !likelyNameIndexExisted;
         if (!needsHeavyBudget)
             return InitializeCore(connection);
 
@@ -143,17 +147,25 @@ public static class SearchSchema
                 DROP TABLE IF EXISTS search_names;
                 DROP INDEX IF EXISTS search_entries_parent;
                 DROP INDEX IF EXISTS search_entries_extension;
+                DROP INDEX IF EXISTS search_entries_name_key;
                 ALTER TABLE search_entries RENAME TO search_entries_legacy;
                 """;
             command.ExecuteNonQuery();
         }
         command.CommandText = TablesSql;
         command.ExecuteNonQuery();
+        command.CommandText = "SELECT count(*) FROM pragma_table_info('search_roots') WHERE name='include_hidden'";
+        if ((long)command.ExecuteScalar()! == 0)
+        {
+            command.CommandText = "ALTER TABLE search_roots ADD COLUMN include_hidden INTEGER NOT NULL DEFAULT 0";
+            command.ExecuteNonQuery();
+        }
         if (legacy)
         {
             command.CommandText = """
                 DROP INDEX search_entries_parent;
                 DROP INDEX search_entries_extension;
+                DROP INDEX search_entries_name_key;
                 INSERT INTO search_directories(path,parent_key)
                     SELECT parent_path,MIN(parent_key) FROM search_entries_legacy GROUP BY parent_path COLLATE BINARY;
                 INSERT INTO search_entries(id,path,name,parent_id,extension,extension_key,name_key,initials_key,
@@ -164,6 +176,7 @@ public static class SearchSchema
                 DROP TABLE search_entries_legacy;
                 CREATE INDEX search_entries_parent ON search_entries(parent_id);
                 CREATE INDEX search_entries_extension ON search_entries(extension_key);
+                CREATE INDEX search_entries_name_key ON search_entries(name_key COLLATE BINARY, initials_key COLLATE BINARY);
                 """;
             command.ExecuteNonQuery();
         }

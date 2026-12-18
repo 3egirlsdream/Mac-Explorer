@@ -19,8 +19,7 @@ def stage_runtime_notices(notices, assets, packages):
 
     frameworks = graph['project']['frameworks']['net10.0']
     runtime_packs = [pack for pack in frameworks['downloadDependencies']
-                     if pack['name'].lower().startswith(('microsoft.netcore.app.runtime.nativeaot.',
-                                                         'microsoft.aspnetcore.app.runtime.'))]
+                     if pack['name'].lower().startswith('microsoft.netcore.app.runtime.nativeaot.')]
     for pack in runtime_packs:
         name = pack['name'].lower()
         version = pack['version'].strip('[]').split(',')[0].strip()
@@ -56,7 +55,7 @@ def verify(app, assets=None):
 
     if assets is not None:
         errors.extend(stage_runtime_notices(notices, assets, packages))
-    for runtime_pack in ('microsoft.netcore.app.runtime.nativeaot.*', 'microsoft.aspnetcore.app.runtime.*'):
+    for runtime_pack in ('microsoft.netcore.app.runtime.nativeaot.*',):
         versions = list((notices / 'Runtime').glob(runtime_pack + '/*'))
         if len(versions) != 1 or not all((versions[0] / name).is_file() for name in
                                          ('LICENSE.TXT', 'THIRD-PARTY-NOTICES.TXT')):

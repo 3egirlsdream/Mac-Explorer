@@ -133,10 +133,10 @@ internal static class FeatureUpgradeSmoke
             var folderB = Directory.CreateDirectory(Path.Combine(samples, "开发项目")).FullName;
             foreach (var folder in new[] { folderA, folderB }) { await File.WriteAllTextAsync(Path.Combine(folder, "合同草稿.md"), "test"); await File.WriteAllTextAsync(Path.Combine(folder, "项目计划.txt"), "test data"); }
             await vm.NavigateToAsync(folderA); var view = vm.ViewMode; var grouping = vm.GroupField;
-            vm.SetSort(SortField.Size, false); vm.FileNameFilter = "合同"; vm.IsInfoPanelVisible = true;
+            vm.SetSort(SortField.Size, false); vm.IsInfoPanelVisible = true;
             await vm.NavigateToAsync(folderB); vm.SetSort(SortField.Modified, true); vm.IsInfoPanelVisible = false;
             await vm.NavigateToAsync(folderA);
-            Check(vm.SortField == SortField.Size && !vm.SortAscending && vm.FileNameFilter == "合同" && vm.IsInfoPanelVisible, "目录偏好独立恢复排序、筛选和面板");
+            Check(vm.SortField == SortField.Size && !vm.SortAscending && vm.IsInfoPanelVisible, "目录偏好独立恢复排序和面板");
             Check(vm.ViewMode == view && vm.GroupField == grouping, "默认视图与分组保持现状");
             await owner.OpenNewTabAsync(folderB); var group = model.CreateGroup(model.Tabs.Take(2).ToArray()); group.Name = "验收工作组";
             model.ActivateGroup(group); await owner.SetPaneLayoutAsync(PaneLayout.TwoColumns);
@@ -145,7 +145,7 @@ internal static class FeatureUpgradeSmoke
                 preferences: model.Tabs.Select((tab, i) => (tab, i)).ToDictionary(p => p.i, p => p.tab.FileList.CaptureDirectoryPreferences()))!;
             TabGroupPresets.Save(settings, preset); await Capture(owner, "05-directory-preferences-workspace");
             await owner.CloseGroupAsync(group); await owner.OpenGroupPresetAsync(preset);
-            Check(model.Tabs.Any(t => t.FileList.CurrentPath == folderA && t.FileList.SortField == SortField.Size && t.FileList.FileNameFilter == "合同"), "工作组预设恢复各栏偏好");
+            Check(model.Tabs.Any(t => t.FileList.CurrentPath == folderA && t.FileList.SortField == SortField.Size && t.FileList.IsInfoPanelVisible), "工作组预设恢复各栏偏好");
             vm = model.FileList;
 
             var repository = Directory.CreateDirectory(Path.Combine(samples, "Git 项目")).FullName;

@@ -35,7 +35,7 @@ internal sealed class TabGroupStripMotion(
         }
 
         Finish();
-        if (MacWindowChrome.PrefersReducedMotion || ElementComposition.GetElementVisual(surface) is not { } parent ||
+        if (ViewMotion.PrefersReducedMotion || ElementComposition.GetElementVisual(surface) is not { } parent ||
             content.GetVisualParent() is not Control area || area.TranslatePoint(default, surface) is not { } origin ||
             area.Bounds.Width <= 0 || surface.Bounds.Height <= 0)
         {

@@ -1,4 +1,3 @@
-using MacExplorer.Indexing;
 using MacExplorer.ViewModels;
 using Microsoft.Extensions.Logging;
 using Avalonia.Threading;
@@ -12,7 +11,6 @@ namespace MacExplorer.Services.Impl;
 /// </summary>
 public class DirectoryChangeNotifier : IDirectoryChangeNotifier
 {
-    private readonly IFileIndexWriter? _fileIndexWriter;
     private readonly ILogger<DirectoryChangeNotifier>? _logger;
     private readonly object _lock = new();
     private readonly List<WeakReference<FileListViewModel>> _viewModels = new();
@@ -23,10 +21,8 @@ public class DirectoryChangeNotifier : IDirectoryChangeNotifier
     private Timer? _debounceTimer;
 
     public DirectoryChangeNotifier(
-        IFileIndexWriter? fileIndexWriter = null,
         ILogger<DirectoryChangeNotifier>? logger = null)
     {
-        _fileIndexWriter = fileIndexWriter;
         _logger = logger;
     }
 
@@ -100,8 +96,6 @@ public class DirectoryChangeNotifier : IDirectoryChangeNotifier
             .ToArray();
         if (normalizedPaths.Length == 0) return;
 
-        InvalidateIndex(normalizedPaths);
-
         lock (_lock)
         {
             var now = DateTimeOffset.UtcNow;
@@ -147,23 +141,6 @@ public class DirectoryChangeNotifier : IDirectoryChangeNotifier
             foreach (var dir in normalizedPaths)
                 _suppressedRefreshUntil[dir] = until;
         }
-    }
-
-    private void InvalidateIndex(string[] directoryPaths)
-    {
-        if (_fileIndexWriter == null) return;
-
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                await _fileIndexWriter.InvalidateDirectoriesAsync(directoryPaths.Where(path => !ArchivePathHelper.IsArchivePath(path)).ToArray());
-            }
-            catch (Exception ex)
-            {
-                _logger?.LogError(ex, "Failed to invalidate directory index");
-            }
-        });
     }
 
     private void OnDebounceElapsed(object? state)

@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using MacExplorer.PluginSdk;
 using MacExplorer.Services.Impl;
+using MacExplorer.Services.Plugins.Capabilities;
 
 namespace MacExplorer.Services.Plugins;
 
@@ -31,6 +32,7 @@ internal sealed class WasmPluginSession : IAsyncDisposable
     private readonly Func<CancellationToken, Task<string>>? _clipboardRead;
     private readonly Func<string, CancellationToken, Task>? _clipboardWrite;
     private readonly PluginHostUiBridge? _uiBridge;
+    private readonly PluginManagedProcessRegistry? _managedProcesses;
 
     private readonly List<VirtualMountInfo> _mounts = [];
     private readonly Dictionary<string, string> _virtualToRealInput = new(StringComparer.Ordinal);
@@ -48,6 +50,19 @@ internal sealed class WasmPluginSession : IAsyncDisposable
     private bool _initialized;
     private bool _disposed;
     private volatile bool _faulted;
+
+    internal bool IsInitialized => _initialized;
+
+    public async Task WarmUpAsync(CancellationToken token)
+    {
+        if (_initialized) return;
+        await _invokeLock.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            await EnsureInitializedAsync(token).ConfigureAwait(false);
+        }
+        finally { _invokeLock.Release(); }
+    }
 
     internal bool IsHealthy
     {
@@ -74,7 +89,8 @@ internal sealed class WasmPluginSession : IAsyncDisposable
         Action<ProcessStartInfo>? configureHelper = null,
         Func<CancellationToken, Task<string>>? clipboardRead = null,
         Func<string, CancellationToken, Task>? clipboardWrite = null,
-        PluginHostUiBridge? uiBridge = null)
+        PluginHostUiBridge? uiBridge = null,
+        PluginManagedProcessRegistry? managedProcesses = null)
     {
         _descriptor = descriptor;
         _files = files;
@@ -87,6 +103,7 @@ internal sealed class WasmPluginSession : IAsyncDisposable
         _clipboardRead = clipboardRead;
         _clipboardWrite = clipboardWrite;
         _uiBridge = uiBridge;
+        _managedProcesses = managedProcesses;
     }
 
     public static string ResolveWorkerExecutable()
@@ -356,7 +373,8 @@ internal sealed class WasmPluginSession : IAsyncDisposable
                 _configureHelper,
                 _clipboardRead,
                 _clipboardWrite,
-                _uiBridge);
+                _uiBridge,
+                _managedProcesses);
 
             var startInfo = new ProcessStartInfo
             {

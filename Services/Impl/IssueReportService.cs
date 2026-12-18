@@ -49,6 +49,12 @@ internal static partial class IssueReportService
     [GeneratedRegex(@"/Volumes/[^/\s""'<>:]+(?:/[^\s""'<>:]*)?")]
     private static partial Regex VolumePathRegex();
 
+    [GeneratedRegex(@"(?i)[A-Za-z]:\\Users\\[^\\\s""'<>:]+(?:\\[^\s""'<>:]*)?")]
+    private static partial Regex WindowsUserPathRegex();
+
+    [GeneratedRegex(@"[A-Za-z]:\\[^\s""'<>:]+")]
+    private static partial Regex WindowsDrivePathRegex();
+
     internal static IssueReportDocument Build(
         ISettingsService settings,
         IAppUpdateService appUpdateService,
@@ -91,7 +97,13 @@ internal static partial class IssueReportService
     private static string ResolveSafeLogDirectory()
     {
         try { return RuntimePaths.LogDirectory; }
-        catch (DllNotFoundException) { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MacExplorer", "Logs"); }
+        catch (DllNotFoundException)
+        {
+            return Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                AppBranding.DataDirectoryName,
+                "Logs");
+        }
     }
 
     internal static string Sanitize(string input, bool redactNames, string? userName = null, string? homeDirectory = null)
@@ -114,6 +126,8 @@ internal static partial class IssueReportService
 
         result = UserPathRegex().Replace(result, match => RedactSegments(match.Value, isVolume: false));
         result = VolumePathRegex().Replace(result, match => RedactSegments(match.Value, isVolume: true));
+        result = WindowsUserPathRegex().Replace(result, match => RedactWindowsUserPath(match.Value));
+        result = WindowsDrivePathRegex().Replace(result, "<drive>\\<redacted>");
         result = RemoteProtocolUriRegex().Replace(result, "$1://<server>");
         result = PrivateIpRegex().Replace(result, "<local-ip>");
 
@@ -169,6 +183,14 @@ internal static partial class IssueReportService
         var parts = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length <= 2) return "~";
         return "~/<redacted>";
+    }
+
+    private static string RedactWindowsUserPath(string path)
+    {
+        var parts = path.Split('\\', StringSplitOptions.RemoveEmptyEntries);
+        // parts[0] = "C:", parts[1] = "Users", parts[2] = "<username>"
+        if (parts.Length <= 3) return "~";
+        return "~\\<redacted>";
     }
 
     private static string BuildEnvironmentAndSettingsSection(

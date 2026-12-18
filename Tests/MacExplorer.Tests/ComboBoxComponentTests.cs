@@ -45,7 +45,7 @@ public sealed class ComboBoxComponentTests
                 var popup = field.GetVisualDescendants().OfType<Popup>().Single();
                 var surface = Assert.IsType<Border>(popup.Child);
                 Assert.True(PopupGlass.GetIsEnabled(surface));
-                Assert.Single(surface.GetVisualDescendants().OfType<LiquidGlassAvaloniaUI.LiquidGlassSurface>());
+                Assert.Single(surface.GetVisualDescendants().OfType<BackdropGlassSurface>());
                 field.SelectedIndex = 1;
                 field.IsDropDownOpen = false;
                 Dispatcher.UIThread.RunJobs();

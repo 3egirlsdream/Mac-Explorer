@@ -3,7 +3,6 @@
              xmlns:loc="using:MacExplorer.Controls"
              xmlns:controls="using:MacExplorer.Controls"
              xmlns:icons="using:MacExplorer.Assets"
-             xmlns:glass="clr-namespace:LiquidGlassAvaloniaUI;assembly=LiquidGlassAvaloniaUI"
              x:Class="MacExplorer.Views.CopilotPanelView"
              ClipToBounds="False">
     <UserControl.Styles>
@@ -11,7 +10,6 @@
     </UserControl.Styles>
 
     <Border x:Name="CopilotPanel" IsVisible="False"
-            glass:LiquidGlassBackdrop.IsExcludedFromCapture="True"
             HorizontalAlignment="Right" VerticalAlignment="Bottom"
             Width="440" Height="570" Margin="0,0,12,46"
             Background="{DynamicResource SurfaceBrush}"

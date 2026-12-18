@@ -22,7 +22,7 @@ public sealed class VolumeEjectPresentationTests : FileListViewModelTestBase
         var volumes = new Volumes(new(false, reason));
         using var vm = new FileListViewModel(new NavigationViewModel(files), new FileOpsViewModel(fileService: files),
             new SearchViewModel(), new ArchiveViewModel(), new AiViewModel(), new PinnedFoldersViewModel(),
-            new SortFilterViewModel(), files, new FakeFileIndex(), new FakeFileIndexWriter(), new IndexConfiguration(),
+            new SortFilterViewModel(), files,
             volumeMonitorService: volumes);
         await vm.EjectVolumeAsync(volume);
         Assert.Equal(volume.Path, volumes.RequestedPath);

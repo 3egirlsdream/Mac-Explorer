@@ -55,7 +55,6 @@ public sealed class FolderTabViewStateTests : FileListViewModelTestBase
         vm.PrepareTabViewState(root.Path, new(ViewMode.Grid, GroupField.Size, vm.CaptureDirectoryPreferences()));
         await vm.NavigateToAsync(root.Path);
         vm.SetSort(SortField.Size, false);
-        vm.FileNameFilter = "alpha";
         vm.ColumnLayoutService.Preview(FileListColumn.Name, 360);
         vm.ColumnLayoutService.Commit(FileListColumn.Name);
         vm.ColumnLayoutService.SetVisible(FileListColumn.Type, false);
@@ -64,9 +63,15 @@ public sealed class FolderTabViewStateTests : FileListViewModelTestBase
         Assert.NotEmpty(directories.Saves);
         Assert.Equal(JsonSerializer.Serialize(expected), JsonSerializer.Serialize(directories.Stored[root.Path]));
         var count = directories.Saves.Count;
+        vm.SetColumnFilter(SortField.Type, ".txt", true);
+        vm.FileNameFilter = "alpha";
+        Assert.Equal(count, directories.Saves.Count);
         await vm.NavigateToAsync(Directory.CreateDirectory(Path.Combine(root.Path, "next")).FullName);
+        Assert.False(vm.HasFileListFilters);
         Assert.Equal(count, directories.Saves.Count);
         Assert.Equal(JsonSerializer.Serialize(expected), JsonSerializer.Serialize(directories.Stored[root.Path]));
+        await vm.NavigateToAsync(root.Path);
+        Assert.False(vm.HasFileListFilters);
     }
 
     [AvaloniaTheory(Explicit = true)]
@@ -82,7 +87,7 @@ public sealed class FolderTabViewStateTests : FileListViewModelTestBase
         var directories = new DirectoryPreferencesStub();
         vm.UseDirectoryPreferences(directories);
         var state = new FolderTabViewState(mode, group, new(SortField.Size, false, SortPriority.Folders,
-            FileListFilterState.Empty with { FileName = "a" }, [320, 180, 120, 240], false, false, false,
+            [320, 180, 120, 240], false, false, false,
             ViewMode: mode, GroupField: group));
         vm.PrepareTabViewState(files.HomeDirectory, state);
         AssertState(state, vm.CaptureTabViewState());
@@ -121,7 +126,7 @@ public sealed class FolderTabViewStateTests : FileListViewModelTestBase
         var files = Files(root.Path);
         using var vm = CreateViewModel(files, sortFilter: new SortFilterViewModel { ViewMode = ViewMode.Tree, GroupField = GroupField.Type });
         var preferences = new DirectoryPreferences(SortField.Name, true, SortPriority.Files,
-            FileListFilterState.Empty, [330, 180, 120, 240], false, true, false);
+            [330, 180, 120, 240], false, true, false);
         vm.PrepareTabViewState(files.HomeDirectory, null, preferences);
         await vm.NavigateToAsync(files.HomeDirectory);
         AssertState(new(ViewMode.Tree, GroupField.Type, preferences with { ViewMode = ViewMode.Tree, GroupField = GroupField.Type }), vm);

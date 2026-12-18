@@ -142,34 +142,461 @@ public sealed class HomeWorkspaceService : IDisposable
     {
         try
         {
-            if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path)) return;
-            path = NormalizePath(path);
-            var recorded = await WithDatabaseAsync(connection =>
+            if (!TryNormalizeTrackablePath(path, out var normalized)) return;
+            var result = await WithDatabaseAsync(connection =>
             {
-                var directory = Directory.Exists(path);
-                if ((!directory && directoriesOnly) || (!directory && !File.Exists(path))) return false;
+                var directory = Directory.Exists(normalized);
+                if ((!directory && directoriesOnly) || (!directory && !File.Exists(normalized))) return (Recorded: false, IsDirectory: false);
+                if (!directory && IsIgnoredRecentFile(normalized)) return (Recorded: false, IsDirectory: false);
                 using var transaction = connection.BeginTransaction();
-                using var command = connection.CreateCommand();
-                command.Transaction = transaction;
-                command.CommandText = """
-                    INSERT INTO home_usage (path, is_directory, use_count, last_used, added_at)
-                    VALUES (@path, @directory, 1, @now, @now)
-                    ON CONFLICT(path) DO UPDATE SET is_directory = @directory,
-                        use_count = MIN(use_count + 1, 2147483647), last_used = @now;
-                    DELETE FROM home_usage WHERE path IN
-                        (SELECT path FROM home_usage ORDER BY last_used DESC, path LIMIT -1 OFFSET 500);
-                    """;
-                command.Parameters.AddWithValue("@path", path);
-                command.Parameters.AddWithValue("@directory", directory ? 1 : 0);
-                command.Parameters.AddWithValue("@now", DateTime.UtcNow.Ticks);
-                command.ExecuteNonQuery();
+                UpsertUsage(connection, transaction, normalized, directory, DateTime.UtcNow.Ticks);
+                TrimUsage(connection, transaction);
                 transaction.Commit();
-                return true;
+                return (Recorded: true, IsDirectory: directory);
             });
-            if (recorded) HistoryChanged?.Invoke(this, EventArgs.Empty);
+            if (result.Recorded)
+                RaiseHistoryChanged(foldersChanged: result.IsDirectory, filesChanged: !result.IsDirectory);
         }
         catch (Exception ex) { _logger?.LogWarning(ex, "Could not record homepage usage for {Path}", path); }
     }
+
+    /// <summary>Records a local file created or modified by an in-app action so it appears in Recent Files immediately.</summary>
+    public Task RecordFileModifiedAsync(string? path)
+        => string.IsNullOrWhiteSpace(path) ? Task.CompletedTask : RecordFilesModifiedAsync([path]);
+
+    /// <summary>Records a batch of local files created or modified by an in-app action in a single transaction.</summary>
+    public async Task RecordFilesModifiedAsync(IEnumerable<string> paths, int maxCount = 20)
+    {
+        try
+        {
+            var limit = Math.Clamp(maxCount, 1, 100);
+            var normalizedPaths = new List<string>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var raw in paths)
+            {
+                if (!TryNormalizeTrackablePath(raw, out var normalized)) continue;
+                if (IsIgnoredRecentFile(normalized) || !seen.Add(normalized)) continue;
+                normalizedPaths.Add(normalized);
+            }
+            if (normalizedPaths.Count == 0) return;
+
+            var recorded = await WithDatabaseAsync(connection =>
+            {
+                var existingFiles = new List<string>(Math.Min(normalizedPaths.Count, limit));
+                foreach (var item in normalizedPaths)
+                {
+                    if (Directory.Exists(item) || !File.Exists(item)) continue;
+                    existingFiles.Add(item);
+                    if (existingFiles.Count >= limit) break;
+                }
+                if (existingFiles.Count == 0) return false;
+
+                var now = DateTime.UtcNow.Ticks;
+                using var transaction = connection.BeginTransaction();
+                foreach (var item in existingFiles)
+                    UpsertUsage(connection, transaction, item, isDirectory: false, now);
+                TrimUsage(connection, transaction);
+                transaction.Commit();
+                return true;
+            });
+            if (recorded)
+                RaiseHistoryChanged(foldersChanged: false, filesChanged: true);
+        }
+        catch (Exception ex) { _logger?.LogWarning(ex, "Could not record modified homepage files"); }
+    }
+
+    /// <summary>Updates homepage usage when a file or folder is renamed or moved inside the app.</summary>
+    public Task RecordPathMovedAsync(string? oldPath, string? newPath)
+        => RecordPathsMovedAsync([(oldPath ?? "", newPath ?? "")]);
+
+    /// <summary>Updates homepage usage for a batch of renames or moves (including cyclic swaps) in one transaction.</summary>
+    public async Task RecordPathsMovedAsync(IEnumerable<(string OldPath, string NewPath)> moves, int maxNewFiles = 20)
+    {
+        try
+        {
+            var list = moves.ToArray();
+            if (list.Length == 0) return;
+            var limit = Math.Clamp(maxNewFiles, 1, 100);
+            var downloadsDir = GetDownloadsDirectory();
+
+            var (foldersChanged, filesChanged) = await WithDatabaseAsync(connection =>
+            {
+                var toDelete = new List<string>();
+                var toRecordNew = new List<string>();
+                var dirMoves = new List<(string OldPath, string NewPath)>();
+                var fileMoves = new List<(string OldPath, string NewPath)>();
+                var touchedDownloads = false;
+
+                foreach (var (rawOld, rawNew) in list)
+                {
+                    var oldValid = TryNormalizeLocalPath(rawOld, out var oldNorm);
+                    var newValid = TryNormalizeTrackablePath(rawNew, out var newNorm);
+                    if (oldValid && HomePathFormatting.IsInsideDirectory(oldNorm, downloadsDir))
+                        touchedDownloads = true;
+                    if (newValid && HomePathFormatting.IsInsideDirectory(newNorm, downloadsDir))
+                        touchedDownloads = true;
+
+                    if (oldValid && (!newValid || (!Directory.Exists(newNorm) && IsIgnoredRecentFile(newNorm))))
+                    {
+                        toDelete.Add(oldNorm);
+                        continue;
+                    }
+                    if (!oldValid && newValid)
+                    {
+                        if (!Directory.Exists(newNorm) && File.Exists(newNorm) && !IsIgnoredRecentFile(newNorm))
+                            toRecordNew.Add(newNorm);
+                        continue;
+                    }
+                    if (!oldValid || !newValid) continue;
+
+                    if (Directory.Exists(newNorm))
+                    {
+                        if (!string.Equals(oldNorm, newNorm, StringComparison.Ordinal))
+                            dirMoves.Add((oldNorm, newNorm));
+                    }
+                    else if (File.Exists(newNorm))
+                    {
+                        if (!IsIgnoredRecentFile(newNorm))
+                            fileMoves.Add((oldNorm, newNorm));
+                        else
+                            toDelete.Add(oldNorm);
+                    }
+                }
+
+                var anyFolderChanged = false;
+                var anyFileChanged = touchedDownloads;
+                var now = DateTime.UtcNow.Ticks;
+                using var transaction = connection.BeginTransaction();
+
+                if (toDelete.Count > 0)
+                {
+                    var (delFolders, delFiles) = DeletePathsInTransaction(connection, transaction, toDelete);
+                    anyFolderChanged |= delFolders;
+                    anyFileChanged |= delFiles;
+                }
+
+                if (dirMoves.Count > 0)
+                {
+                    var (dirFolders, dirFiles) = MigrateDirectoriesInTransaction(connection, transaction, dirMoves);
+                    anyFolderChanged |= dirFolders;
+                    anyFileChanged |= dirFiles;
+                }
+
+                if (fileMoves.Count > 0)
+                {
+                    // Snapshot existing rows first so cyclic swaps (A <-> B) never collide or lose counts.
+                    var existingMeta = new Dictionary<string, (int UseCount, long AddedAt)>(StringComparer.Ordinal);
+                    foreach (var (oldPath, _) in fileMoves)
+                    {
+                        if (existingMeta.ContainsKey(oldPath)) continue;
+                        if (TryReadUsageMeta(connection, transaction, oldPath, out var meta))
+                            existingMeta[oldPath] = meta;
+                    }
+
+                    foreach (var (oldPath, _) in fileMoves)
+                        DeleteExactPath(connection, transaction, oldPath);
+
+                    var addedNewCount = 0;
+                    foreach (var (oldPath, newPath) in fileMoves)
+                    {
+                        if (existingMeta.TryGetValue(oldPath, out var meta))
+                        {
+                            var count = meta.UseCount >= int.MaxValue ? int.MaxValue : meta.UseCount + 1;
+                            UpsertUsageWithMeta(connection, transaction, newPath, isDirectory: false, count, now, meta.AddedAt);
+                            anyFileChanged = true;
+                        }
+                        else if (addedNewCount < limit)
+                        {
+                            UpsertUsage(connection, transaction, newPath, isDirectory: false, now);
+                            addedNewCount++;
+                            anyFileChanged = true;
+                        }
+                    }
+                }
+
+                if (toRecordNew.Count > 0)
+                {
+                    var count = 0;
+                    foreach (var path in toRecordNew.Distinct(StringComparer.Ordinal))
+                    {
+                        if (count >= limit) break;
+                        UpsertUsage(connection, transaction, path, isDirectory: false, now);
+                        count++;
+                        anyFileChanged = true;
+                    }
+                }
+
+                if (anyFolderChanged || anyFileChanged)
+                    TrimUsage(connection, transaction);
+                transaction.Commit();
+                return (anyFolderChanged, anyFileChanged);
+            });
+
+            if (foldersChanged || filesChanged)
+                RaiseHistoryChanged(foldersChanged, filesChanged);
+        }
+        catch (Exception ex) { _logger?.LogWarning(ex, "Could not update homepage usage for moved paths"); }
+    }
+
+    /// <summary>Removes a deleted or trashed local path (and descendants if a directory) from homepage usage.</summary>
+    public Task RecordPathDeletedAsync(string? path)
+        => string.IsNullOrWhiteSpace(path) ? Task.CompletedTask : RecordPathsDeletedAsync([path]);
+
+    /// <summary>Removes deleted or trashed local paths from homepage usage in a single transaction.</summary>
+    public async Task RecordPathsDeletedAsync(IEnumerable<string> paths)
+    {
+        try
+        {
+            var normalized = new List<string>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var downloadsDir = GetDownloadsDirectory();
+            var touchedDownloads = false;
+            foreach (var raw in paths)
+            {
+                if (!TryNormalizeLocalPath(raw, out var item) || !seen.Add(item)) continue;
+                if (HomePathFormatting.IsInsideDirectory(item, downloadsDir))
+                    touchedDownloads = true;
+                normalized.Add(item);
+            }
+            if (normalized.Count == 0) return;
+
+            var (foldersChanged, filesChanged) = await WithDatabaseAsync(connection =>
+            {
+                using var transaction = connection.BeginTransaction();
+                var result = DeletePathsInTransaction(connection, transaction, normalized);
+                transaction.Commit();
+                return result;
+            });
+
+            if (foldersChanged || filesChanged || touchedDownloads)
+                RaiseHistoryChanged(foldersChanged, filesChanged || touchedDownloads);
+        }
+        catch (Exception ex) { _logger?.LogWarning(ex, "Could not remove deleted paths from homepage usage"); }
+    }
+
+    private void RaiseHistoryChanged(bool foldersChanged, bool filesChanged)
+    {
+        var args = (foldersChanged, filesChanged) switch
+        {
+            (true, true) => HomeHistoryChangedEventArgs.All,
+            (true, false) => HomeHistoryChangedEventArgs.FoldersOnly,
+            (false, true) => HomeHistoryChangedEventArgs.FilesOnly,
+            _ => null
+        };
+        if (args != null)
+            HistoryChanged?.Invoke(this, args);
+    }
+
+    private static string? GetDownloadsDirectory()
+        => string.IsNullOrWhiteSpace(RuntimePaths.HomeDirectory)
+            ? null
+            : Path.Combine(RuntimePaths.HomeDirectory, "Downloads");
+
+    private static bool TryNormalizeLocalPath(string? path, out string normalized)
+    {
+        normalized = string.Empty;
+        if (string.IsNullOrWhiteSpace(path)
+            || VirtualPath.IsRemotePath(path)
+            || ArchivePathHelper.IsArchivePath(path)
+            || !Path.IsPathFullyQualified(path))
+            return false;
+        try
+        {
+            normalized = NormalizePath(path);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool TryNormalizeTrackablePath(string? path, out string normalized)
+    {
+        if (!TryNormalizeLocalPath(path, out normalized)) return false;
+        return !IsTrashPath(normalized);
+    }
+
+    private static bool IsTrashPath(string path)
+    {
+        if (!string.IsNullOrWhiteSpace(RuntimePaths.HomeDirectory))
+        {
+            var trashDir = Path.Combine(RuntimePaths.HomeDirectory, ".Trash");
+            if (string.Equals(path, trashDir, StringComparison.Ordinal)
+                || HomePathFormatting.IsInsideDirectory(path, trashDir))
+                return true;
+        }
+        return path.Contains("/.Trash/", StringComparison.Ordinal)
+            || path.EndsWith("/.Trash", StringComparison.Ordinal);
+    }
+
+    private static bool IsIgnoredRecentFile(string path)
+    {
+        var name = Path.GetFileName(path);
+        if (string.IsNullOrEmpty(name)) return true;
+        if (name.Equals(".DS_Store", StringComparison.Ordinal)
+            || name.StartsWith("._", StringComparison.Ordinal)
+            || name.EndsWith(".fkfinder-tmp", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith(".macexplorer-", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith(".mac-explorer-", StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (path.Contains("/.MacExplorer-replace-", StringComparison.Ordinal)
+            || path.Contains(".fkfinder-tmp/", StringComparison.OrdinalIgnoreCase))
+            return true;
+        return false;
+    }
+
+    private static void UpsertUsage(SqliteConnection connection, SqliteTransaction transaction, string path, bool isDirectory, long nowTicks)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            INSERT INTO home_usage (path, is_directory, use_count, last_used, added_at)
+            VALUES (@path, @directory, 1, @now, @now)
+            ON CONFLICT(path) DO UPDATE SET is_directory = @directory,
+                use_count = MIN(use_count + 1, 2147483647), last_used = @now;
+            """;
+        command.Parameters.AddWithValue("@path", path);
+        command.Parameters.AddWithValue("@directory", isDirectory ? 1 : 0);
+        command.Parameters.AddWithValue("@now", nowTicks);
+        command.ExecuteNonQuery();
+    }
+
+    private static void UpsertUsageWithMeta(SqliteConnection connection, SqliteTransaction transaction,
+        string path, bool isDirectory, int useCount, long lastUsedTicks, long addedAtTicks)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            INSERT INTO home_usage (path, is_directory, use_count, last_used, added_at)
+            VALUES (@path, @directory, @count, @lastUsed, @addedAt)
+            ON CONFLICT(path) DO UPDATE SET is_directory = @directory,
+                use_count = MAX(use_count, @count),
+                last_used = MAX(last_used, @lastUsed),
+                added_at = MIN(added_at, @addedAt);
+            """;
+        command.Parameters.AddWithValue("@path", path);
+        command.Parameters.AddWithValue("@directory", isDirectory ? 1 : 0);
+        command.Parameters.AddWithValue("@count", Math.Max(1, useCount));
+        command.Parameters.AddWithValue("@lastUsed", lastUsedTicks);
+        command.Parameters.AddWithValue("@addedAt", addedAtTicks);
+        command.ExecuteNonQuery();
+    }
+
+    private static bool TryReadUsageMeta(SqliteConnection connection, SqliteTransaction transaction, string path, out (int UseCount, long AddedAt) meta)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "SELECT use_count, added_at FROM home_usage WHERE path = @path";
+        command.Parameters.AddWithValue("@path", path);
+        using var reader = command.ExecuteReader();
+        if (reader.Read())
+        {
+            meta = (reader.GetInt32(0), reader.GetInt64(1));
+            return true;
+        }
+        meta = default;
+        return false;
+    }
+
+    private static void DeleteExactPath(SqliteConnection connection, SqliteTransaction transaction, string path)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "DELETE FROM home_usage WHERE path = @path";
+        command.Parameters.AddWithValue("@path", path);
+        command.ExecuteNonQuery();
+    }
+
+    private static (bool FoldersChanged, bool FilesChanged) DeletePathsInTransaction(
+        SqliteConnection connection, SqliteTransaction transaction, IReadOnlyList<string> paths)
+    {
+        var foldersChanged = false;
+        var filesChanged = false;
+        foreach (var path in paths)
+        {
+            var likePattern = EscapeLikePrefix(path) + "/%";
+            var hitAny = false;
+            using (var select = connection.CreateCommand())
+            {
+                select.Transaction = transaction;
+                select.CommandText = "SELECT DISTINCT is_directory FROM home_usage WHERE path = @path OR path LIKE @prefix ESCAPE '\\'";
+                select.Parameters.AddWithValue("@path", path);
+                select.Parameters.AddWithValue("@prefix", likePattern);
+                using var reader = select.ExecuteReader();
+                while (reader.Read())
+                {
+                    hitAny = true;
+                    if (reader.GetInt32(0) != 0) foldersChanged = true;
+                    else filesChanged = true;
+                }
+            }
+            if (!hitAny)
+                continue;
+            using var delete = connection.CreateCommand();
+            delete.Transaction = transaction;
+            delete.CommandText = "DELETE FROM home_usage WHERE path = @path OR path LIKE @prefix ESCAPE '\\'";
+            delete.Parameters.AddWithValue("@path", path);
+            delete.Parameters.AddWithValue("@prefix", likePattern);
+            delete.ExecuteNonQuery();
+        }
+        return (foldersChanged, filesChanged);
+    }
+
+    private static (bool FoldersChanged, bool FilesChanged) MigrateDirectoriesInTransaction(
+        SqliteConnection connection, SqliteTransaction transaction, IReadOnlyList<(string OldPath, string NewPath)> dirMoves)
+    {
+        var foldersChanged = false;
+        var filesChanged = false;
+        var matched = new List<(string OldPath, string NewPath, bool IsDirectory, int UseCount, long LastUsed, long AddedAt)>();
+
+        foreach (var (oldDir, newDir) in dirMoves)
+        {
+            var likePattern = EscapeLikePrefix(oldDir) + "/%";
+            using var select = connection.CreateCommand();
+            select.Transaction = transaction;
+            select.CommandText = "SELECT path, is_directory, use_count, last_used, added_at FROM home_usage WHERE path = @path OR path LIKE @prefix ESCAPE '\\'";
+            select.Parameters.AddWithValue("@path", oldDir);
+            select.Parameters.AddWithValue("@prefix", likePattern);
+            using var reader = select.ExecuteReader();
+            while (reader.Read())
+            {
+                var currentPath = reader.GetString(0);
+                var isDirectory = reader.GetInt32(1) != 0;
+                var rewritten = string.Equals(currentPath, oldDir, StringComparison.Ordinal)
+                    ? newDir
+                    : newDir + currentPath[oldDir.Length..];
+                matched.Add((currentPath, rewritten, isDirectory, reader.GetInt32(2), reader.GetInt64(3), reader.GetInt64(4)));
+                if (isDirectory) foldersChanged = true;
+                else filesChanged = true;
+            }
+        }
+
+        if (matched.Count == 0) return (false, false);
+
+        foreach (var item in matched)
+            DeleteExactPath(connection, transaction, item.OldPath);
+        foreach (var item in matched)
+            UpsertUsageWithMeta(connection, transaction, item.NewPath, item.IsDirectory, item.UseCount, item.LastUsed, item.AddedAt);
+
+        return (foldersChanged, filesChanged);
+    }
+
+    private static void TrimUsage(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            DELETE FROM home_usage WHERE path IN
+                (SELECT path FROM home_usage ORDER BY last_used DESC, path LIMIT -1 OFFSET 500);
+            """;
+        command.ExecuteNonQuery();
+    }
+
+    private static string EscapeLikePrefix(string value)
+        => value.Replace("\\", "\\\\", StringComparison.Ordinal)
+            .Replace("%", "\\%", StringComparison.Ordinal)
+            .Replace("_", "\\_", StringComparison.Ordinal);
 
     public Task<IReadOnlyList<HomeUsageEntry>> GetUsageAsync(bool frequent, int count = 8,
         CancellationToken cancellationToken = default)
@@ -248,9 +675,10 @@ public sealed class HomeWorkspaceService : IDisposable
                 cancellationToken.ThrowIfCancellationRequested();
                 var path = DirectoryAccess.Current.ResolvePath(reader.GetString(0));
                 if (!DirectoryAccess.Current.CanAccess(path) || !File.Exists(path)) continue;
+                if (IsTrashPath(path) || IsIgnoredRecentFile(path)) continue;
                 if (HomePathFormatting.IsSystemTemporaryPath(path, homeDirectory)) continue;
                 var fromDownloads = HomePathFormatting.IsInsideDirectory(path, downloadsDir);
-                list.Add(new HomeRecentItem(path, false, new DateTime(reader.GetInt64(1), DateTimeKind.Utc), fromDownloads));
+                list.Add(new HomeRecentItem(path, false, new DateTime(reader.GetInt64(1), DateTimeKind.Utc), fromDownloads, IsRecorded: true));
             }
             return list;
         }, cancellationToken).ConfigureAwait(false);
@@ -284,6 +712,7 @@ public sealed class HomeWorkspaceService : IDisposable
                     }
                     foreach (var (file, writeUtc) in scanned.OrderByDescending(x => x.WriteUtc).Take(12))
                     {
+                        if (IsIgnoredRecentFile(file)) continue;
                         if (byPath.TryGetValue(file, out var existing))
                         {
                             var latest = writeUtc > existing.TimestampUtc ? writeUtc : existing.TimestampUtc;
@@ -291,7 +720,7 @@ public sealed class HomeWorkspaceService : IDisposable
                         }
                         else
                         {
-                            byPath[file] = new HomeRecentItem(file, false, writeUtc, true);
+                            byPath[file] = new HomeRecentItem(file, false, writeUtc, true, IsRecorded: false);
                         }
                     }
                 }
@@ -304,7 +733,7 @@ public sealed class HomeWorkspaceService : IDisposable
         if (filter == HomeInboxFilter.Downloads)
             query = query.Where(item => item.IsFromDownloads);
         else if (filter == HomeInboxFilter.Edited)
-            query = query.Where(item => !item.IsFromDownloads);
+            query = query.Where(item => item.IsRecorded);
 
         return query
             .OrderByDescending(item => item.TimestampUtc)
@@ -321,7 +750,7 @@ public sealed class HomeWorkspaceService : IDisposable
             command.CommandText = "DELETE FROM home_usage";
             return command.ExecuteNonQuery();
         }, cancellationToken);
-        HistoryChanged?.Invoke(this, EventArgs.Empty);
+        HistoryChanged?.Invoke(this, HomeHistoryChangedEventArgs.All);
     }
 
     private async Task<T> WithDatabaseAsync<T>(Func<SqliteConnection, T> work, CancellationToken ct = default)

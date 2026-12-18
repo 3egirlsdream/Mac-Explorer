@@ -7,7 +7,6 @@ using Avalonia.Rendering.Composition;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
-using LiquidGlassAvaloniaUI;
 using MacExplorer.Models;
 using MacExplorer.Services;
 using MacExplorer.Services.Impl;
@@ -73,7 +72,6 @@ public sealed class TaskPanelMotionTests : FileListViewModelTestBase
         await opening;
         Assert.Equal(73, progress.Value);
         Assert.Equal("Tasks", window.FindControl<TextBlock>("TaskPanelTitle")!.Text);
-        Assert.True(LiquidGlassBackdrop.GetIsExcludedFromCapture(panel));
         Assert.Null(panel.RenderTransform);
         if (ElementComposition.GetElementVisual(panel) is { } visual)
             Assert.Equal(default, visual.Translation);

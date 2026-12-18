@@ -6,14 +6,24 @@ namespace MacExplorer.Services.Impl;
 
 public class PinnedFolderService : IPinnedFolderService, IDisposable
 {
-    private readonly SqliteConnection _connection;
+    private readonly DatabaseConnectionFactory _connectionFactory;
+    private SqliteConnection? _connectionInstance;
     private readonly SemaphoreSlim _connectionLock = new(1, 1);
     private bool _disposed;
     public event EventHandler? Changed;
 
+    private SqliteConnection _connection
+    {
+        get
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return _connectionInstance ??= _connectionFactory.GetConnection();
+        }
+    }
+
     public PinnedFolderService(DatabaseConnectionFactory connectionFactory)
     {
-        _connection = connectionFactory.GetConnection();
+        _connectionFactory = connectionFactory;
     }
 
     public async Task<IReadOnlyList<PinnedFolder>> GetAllAsync()
@@ -368,8 +378,9 @@ public class PinnedFolderService : IPinnedFolderService, IDisposable
     {
         if (!_disposed)
         {
-            _connection.Close();
-            _connection.Dispose();
+            _connectionInstance?.Close();
+            _connectionInstance?.Dispose();
+            _connectionInstance = null;
             _connectionLock.Dispose();
             _disposed = true;
         }

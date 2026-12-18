@@ -102,7 +102,8 @@ public sealed partial class FeatureUpgradeTests
         using (var command = connection.CreateCommand())
         {
             command.CommandText = """
-                INSERT INTO files(path,name,parent_path) VALUES('/kept','kept','/');
+                INSERT INTO file_tags(file_path,tag,is_system,created_at) VALUES('/kept','收藏',0,1);
+                INSERT OR REPLACE INTO app_settings(key,value) VALUES('kept_setting','kept');
                 DROP TABLE directory_preferences;
                 DROP TABLE document_segments; DROP TABLE document_index;
                 DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(11);
@@ -111,9 +112,11 @@ public sealed partial class FeatureUpgradeTests
         }
         SqliteSchema.Initialize(connection);
         using var verify = connection.CreateCommand();
-        verify.CommandText = "SELECT name FROM files WHERE path='/kept'"; Assert.Equal("kept", verify.ExecuteScalar());
+        verify.CommandText = "SELECT tag FROM file_tags WHERE file_path='/kept'"; Assert.Equal("收藏", verify.ExecuteScalar());
+        verify.CommandText = "SELECT value FROM app_settings WHERE key='kept_setting'"; Assert.Equal("kept", verify.ExecuteScalar());
         verify.CommandText = "SELECT max(version) FROM schema_version"; Assert.Equal((long)SqliteSchema.CurrentVersion, verify.ExecuteScalar());
         verify.CommandText = "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='saved_searches'"; Assert.Equal(0L, verify.ExecuteScalar());
+        verify.CommandText = "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='files'"; Assert.Equal(0L, verify.ExecuteScalar());
         verify.CommandText = "SELECT count(*) FROM document_segments"; Assert.Equal(0L, verify.ExecuteScalar());
         verify.CommandText = "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='face_corrections'"; Assert.Equal(0L, verify.ExecuteScalar());
         verify.CommandText = "SELECT count(*) FROM pragma_table_info('face_observations') WHERE name='manual_state'"; Assert.Equal(0L, verify.ExecuteScalar());

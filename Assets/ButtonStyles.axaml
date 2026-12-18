@@ -1,4 +1,4 @@
-<Styles xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:controls="using:MacExplorer.Controls" xmlns:loc="using:MacExplorer.Controls" xmlns:views="using:MacExplorer.Views" xmlns:icons="using:MacExplorer.Assets" xmlns:glass="clr-namespace:LiquidGlassAvaloniaUI;assembly=LiquidGlassAvaloniaUI">
+<Styles xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:controls="using:MacExplorer.Controls" xmlns:loc="using:MacExplorer.Controls" xmlns:views="using:MacExplorer.Views" xmlns:icons="using:MacExplorer.Assets">
     <Styles.Resources>
         <ControlTheme x:Key="StandardMenuFlyoutPresenterTheme" TargetType="MenuFlyoutPresenter">
             <Setter Property="MinHeight" Value="0"/>
@@ -50,25 +50,20 @@
         </ControlTheme>
         <ControlTheme x:Key="IconActionToggleTheme" TargetType="ToggleButton" BasedOn="{StaticResource IconActionButtonTheme}"/>
         <Template x:Key="SidebarGlassFocusAdorner">
-            <Border BorderBrush="{DynamicResource FocusRingBrush}" BorderThickness="2" CornerRadius="{DynamicResource InteractionCornerRadius}" IsHitTestVisible="False" glass:LiquidGlassBackdrop.IsExcludedFromCapture="True"/>
+            <Border BorderBrush="{DynamicResource FocusRingBrush}" BorderThickness="2" CornerRadius="{DynamicResource InteractionCornerRadius}" IsHitTestVisible="False"/>
         </Template>
         <ControlTheme x:Key="SidebarGlassButton" TargetType="Button">
             <Setter Property="Template">
                 <ControlTemplate>
-                    <glass:LiquidGlassInteractiveSurface x:Name="ButtonGlass" CornerRadius="{TemplateBinding CornerRadius}" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" TintColor="Transparent" SurfaceColor="Transparent" BackdropOpacity="{DynamicResource SidebarActionBackdropOpacity}" BlurRadius="0" RefractionHeight="8" RefractionAmount="0" HighlightOpacity="0" HighlightWidth="0.75" ShadowEnabled="False" InnerShadowEnabled="False" InteractiveMaxScaleDip="0.8">
+                    <Border x:Name="ButtonGlass" CornerRadius="{TemplateBinding CornerRadius}" Background="Transparent">
                         <ContentPresenter x:Name="PART_ContentPresenter" Background="Transparent" BorderBrush="Transparent" Padding="{TemplateBinding Padding}" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"/>
-                    </glass:LiquidGlassInteractiveSurface>
+                    </Border>
                 </ControlTemplate>
             </Setter>
-            <Style Selector="^:pointerover /template/ glass|LiquidGlassInteractiveSurface#ButtonGlass">
-                <Setter Property="RefractionAmount" Value="{DynamicResource SidebarActionRefraction}"/>
-                <Setter Property="HighlightOpacity" Value="{DynamicResource SidebarActionHoverHighlight}"/>
+            <Style Selector="^:pointerover /template/ Border#ButtonGlass">
+                <Setter Property="Background" Value="{DynamicResource SidebarHoverBrush}"/>
             </Style>
-            <Style Selector="^:focus-visible /template/ glass|LiquidGlassInteractiveSurface#ButtonGlass">
-                <Setter Property="RefractionAmount" Value="{DynamicResource SidebarActionRefraction}"/>
-                <Setter Property="HighlightOpacity" Value="{DynamicResource SidebarActionFocusHighlight}"/>
-            </Style>
-            <Style Selector="^:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Style Selector="^:focus-visible /template/ Border#ButtonGlass">
                 <Setter Property="Background" Value="{DynamicResource SidebarHoverBrush}"/>
             </Style>
         </ControlTheme>
@@ -106,13 +101,24 @@
             <Setter Property="ClipToBounds" Value="False"/>
             <Setter Property="Template">
                 <ControlTemplate>
-                    <Border Name="PART_ShadowSurface"
-                            Background="{TemplateBinding Background}"
-                            BorderBrush="{TemplateBinding BorderBrush}"
-                            BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="{TemplateBinding CornerRadius}"
-                            BoxShadow="{DynamicResource SettingsSurfaceShadow}"
-                            ClipToBounds="False">
+                    <Grid ClipToBounds="False">
+                        <Border Name="PART_ShadowSurface"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="{TemplateBinding CornerRadius}"
+                                BoxShadow="{DynamicResource SettingsSurfaceShadow}"
+                                ClipToBounds="False"/>
+                        <controls:BackdropGlassSurface Name="PART_CardBackdrop"
+                                                       Classes="card-glass"
+                                                       IsVisible="False"
+                                                       IsHitTestVisible="False"
+                                                       CornerRadius="{TemplateBinding CornerRadius}"/>
+                        <Border Name="PART_CardTintOverlay"
+                                IsVisible="False"
+                                IsHitTestVisible="False"
+                                CornerRadius="{TemplateBinding CornerRadius}"
+                                Background="{TemplateBinding Background}"/>
                         <ContentPresenter Name="PART_ContentPresenter"
                                           Content="{TemplateBinding Content}"
                                           ContentTemplate="{TemplateBinding ContentTemplate}"
@@ -120,7 +126,7 @@
                                           Padding="{TemplateBinding Padding}"
                                           HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
                                           VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"/>
-                    </Border>
+                    </Grid>
                 </ControlTemplate>
             </Setter>
         </ControlTheme>
@@ -650,33 +656,6 @@
         <Setter Property="Background" Value="{DynamicResource UpdateBadgePressedBgBrush}"/>
         <Setter Property="Foreground" Value="{DynamicResource UpdateBadgeFgBrush}"/>
     </Style>
-    <Style Selector="controls|VerticalTabBar Button.vertical-tab-utility.update-available">
-        <Setter Property="Background" Value="{DynamicResource UpdateBadgeBgBrush}"/>
-        <Setter Property="Foreground" Value="{DynamicResource UpdateBadgeFgBrush}"/>
-    </Style>
-    <Style Selector="controls|VerticalTabBar Button.vertical-tab-utility.update-available /template/ ContentPresenter#PART_ContentPresenter">
-        <Setter Property="Background" Value="{DynamicResource UpdateBadgeBgBrush}"/>
-        <Setter Property="Foreground" Value="{DynamicResource UpdateBadgeFgBrush}"/>
-    </Style>
-    <Style Selector="controls|VerticalTabBar Button.vertical-tab-utility.update-available PathIcon">
-        <Setter Property="Foreground" Value="{DynamicResource UpdateBadgeFgBrush}"/>
-    </Style>
-    <Style Selector="controls|VerticalTabBar Button.vertical-tab-utility.update-available:pointerover">
-        <Setter Property="Background" Value="{DynamicResource UpdateBadgeHoverBgBrush}"/>
-        <Setter Property="Foreground" Value="{DynamicResource UpdateBadgeFgBrush}"/>
-    </Style>
-    <Style Selector="controls|VerticalTabBar Button.vertical-tab-utility.update-available:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-        <Setter Property="Background" Value="{DynamicResource UpdateBadgeHoverBgBrush}"/>
-        <Setter Property="Foreground" Value="{DynamicResource UpdateBadgeFgBrush}"/>
-    </Style>
-    <Style Selector="controls|VerticalTabBar Button.vertical-tab-utility.update-available:pressed, controls|VerticalTabBar Button.vertical-tab-utility.update-available:pressed:pointerover">
-        <Setter Property="Background" Value="{DynamicResource UpdateBadgePressedBgBrush}"/>
-        <Setter Property="Foreground" Value="{DynamicResource UpdateBadgeFgBrush}"/>
-    </Style>
-    <Style Selector="controls|VerticalTabBar Button.vertical-tab-utility.update-available:pressed /template/ ContentPresenter#PART_ContentPresenter, controls|VerticalTabBar Button.vertical-tab-utility.update-available:pressed:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-        <Setter Property="Background" Value="{DynamicResource UpdateBadgePressedBgBrush}"/>
-        <Setter Property="Foreground" Value="{DynamicResource UpdateBadgeFgBrush}"/>
-    </Style>
     <Style Selector="Button.search-clear-btn">
         <Setter Property="Width" Value="16"/>
         <Setter Property="Height" Value="16"/>
@@ -776,74 +755,6 @@
     </Style>
     <Style Selector="Button.ghost:pointerover, ToggleButton.ghost:pointerover">
         <Setter Property="Background" Value="{DynamicResource InteractionHoverBrush}"/>
-    </Style>
-    <Style Selector="views|CopilotPanelView Button.copilot-history-title">
-        <Setter Property="MinWidth" Value="0"/>
-        <Setter Property="Height" Value="32"/>
-        <Setter Property="Padding" Value="9,4"/>
-        <Setter Property="FontSize" Value="{DynamicResource FontSizeLabel}"/>
-        <Setter Property="Background" Value="Transparent"/>
-    </Style>
-    <Style Selector="views|CopilotPanelView Button.copilot-history-title:pointerover, views|CopilotPanelView Button.copilot-history-title:focus, views|CopilotPanelView Button.copilot-history-more:pointerover, views|CopilotPanelView Button.copilot-history-more:focus">
-        <Setter Property="Background" Value="Transparent"/>
-    </Style>
-    <Style Selector="views|CopilotPanelView Button.copilot-history-more, views|CopilotPanelView Button.copilot-history-toggle">
-        <Setter Property="Width" Value="28"/>
-        <Setter Property="Height" Value="28"/>
-        <Setter Property="MinWidth" Value="28"/>
-        <Setter Property="MinHeight" Value="28"/>
-        <Setter Property="Padding" Value="5"/>
-    </Style>
-    <Style Selector="views|CopilotPanelView Button.copilot-history-more">
-        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
-        <Setter Property="Opacity" Value="0"/>
-    </Style>
-    <Style Selector="views|CopilotPanelView Button.compact.copilot-close">
-        <Setter Property="Width" Value="28"/>
-        <Setter Property="Height" Value="28"/>
-        <Setter Property="MinWidth" Value="28"/>
-        <Setter Property="Padding" Value="0"/>
-        <Setter Property="HorizontalContentAlignment" Value="Center"/>
-        <Setter Property="VerticalContentAlignment" Value="Center"/>
-    </Style>
-    <Style Selector="views|CopilotPanelView Border.copilot-history-row:pointerover Button.copilot-history-more, views|CopilotPanelView Border.copilot-history-row:focus-within Button.copilot-history-more, views|CopilotPanelView Border.copilot-history-row.active Button.copilot-history-more">
-        <Setter Property="Opacity" Value="1"/>
-    </Style>
-    <Style Selector="views|CopilotPanelView Button.copilot-attachment-remove">
-        <Setter Property="Width" Value="13"/>
-        <Setter Property="Height" Value="13"/>
-        <Setter Property="MinWidth" Value="13"/>
-        <Setter Property="MinHeight" Value="13"/>
-        <Setter Property="Padding" Value="0"/>
-        <Setter Property="CornerRadius" Value="{StaticResource RadiusFull}"/>
-        <Setter Property="Background" Value="{DynamicResource DangerBrush}"/>
-        <Setter Property="Foreground" Value="{DynamicResource ButtonPrimaryForegroundBrush}"/>
-        <Setter Property="BorderThickness" Value="0"/>
-        <Setter Property="HorizontalContentAlignment" Value="Center"/>
-        <Setter Property="VerticalContentAlignment" Value="Center"/>
-        <Setter Property="Opacity" Value="0"/>
-    </Style>
-    <Style Selector="views|CopilotPanelView Grid.copilot-attachment-tag:pointerover Button.copilot-attachment-remove, views|CopilotPanelView Grid.copilot-attachment-tag:focus-within Button.copilot-attachment-remove">
-        <Setter Property="Opacity" Value="1"/>
-    </Style>
-    <Style Selector="views|CopilotPanelView Button.copilot-attachment-remove:pointerover, views|CopilotPanelView Button.copilot-attachment-remove:pressed, views|CopilotPanelView Button.copilot-attachment-remove:focus-visible">
-        <Setter Property="Background" Value="{DynamicResource DangerBrush}"/>
-        <Setter Property="Foreground" Value="{DynamicResource ButtonPrimaryForegroundBrush}"/>
-    </Style>
-    <Style Selector="views|CopilotPanelView Button.copilot-send">
-        <Setter Property="Width" Value="28"/>
-        <Setter Property="Height" Value="28"/>
-        <Setter Property="MinWidth" Value="28"/>
-        <Setter Property="MinHeight" Value="28"/>
-        <Setter Property="Padding" Value="5"/>
-        <Setter Property="CornerRadius" Value="{StaticResource RadiusFull}"/>
-    </Style>
-    <Style Selector="Button.copilot-tool-toggle">
-        <Setter Property="Padding" Value="5,2"/>
-        <Setter Property="MinHeight" Value="24"/>
-        <Setter Property="MinWidth" Value="0"/>
-        <Setter Property="Background" Value="Transparent"/>
-        <Setter Property="BorderThickness" Value="0"/>
     </Style>
     <Style Selector="Button.info-panel-icon">
         <Setter Property="MinWidth" Value="28"/>
@@ -987,42 +898,6 @@
     <Style Selector="Button.menu-quick-action:pointerover /template/ ContentPresenter#PART_ContentPresenter, Button.menu-quick-action:pressed /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="Transparent"/>
     </Style>
-    <Style Selector="controls|ShortcutSettingsView Button.shortcut-binding, controls|ShortcutSettingsView Button.shortcut-modifier">
-        <Setter Property="FontFamily" Value="{StaticResource FontFamilyShortcut}"/>
-        <Setter Property="FontSize" Value="{DynamicResource FontSizeBody}"/>
-        <Setter Property="FontWeight" Value="{StaticResource FontWeightRegular}"/>
-        <Setter Property="ContentTemplate">
-            <DataTemplate>
-                <controls:ShortcutText Text="{Binding}" Classes="shortcut-symbol"/>
-            </DataTemplate>
-        </Setter>
-    </Style>
-    <Style Selector="controls|ShortcutSettingsView Button.shortcut-binding">
-        <Setter Property="MinWidth" Value="96"/>
-        <Setter Property="Height" Value="30"/>
-        <Setter Property="HorizontalContentAlignment" Value="Center"/>
-        <Setter Property="VerticalContentAlignment" Value="Center"/>
-    </Style>
-    <Style Selector="controls|ShortcutSettingsView Button.shortcut-binding.recording">
-        <Setter Property="Background" Value="{DynamicResource InteractionSelectedBrush}"/>
-    </Style>
-    <Style Selector="controls|ShortcutSettingsView Button.shortcut-binding.shortcut-main-key">
-        <Setter Property="MinWidth" Value="52"/>
-    </Style>
-    <Style Selector="controls|ShortcutSettingsView Button.shortcut-modifier, controls|ShortcutSettingsView Border.shortcut-fixed-key">
-        <Setter Property="MinWidth" Value="30"/>
-        <Setter Property="Height" Value="30"/>
-    </Style>
-    <Style Selector="controls|ShortcutSettingsView Button.shortcut-modifier">
-        <Setter Property="Padding" Value="8,0"/>
-        <Setter Property="HorizontalContentAlignment" Value="Center"/>
-        <Setter Property="VerticalContentAlignment" Value="Center"/>
-        <Setter Property="Opacity" Value="0.45"/>
-    </Style>
-    <Style Selector="controls|ShortcutSettingsView Button.shortcut-modifier.active">
-        <Setter Property="Opacity" Value="1"/>
-        <Setter Property="Background" Value="{DynamicResource InteractionSelectedBrush}"/>
-    </Style>
     <Style Selector=":is(controls|AppWindow).background-themed Button.toolbar-btn:pointerover">
         <Setter Property="Background" Value="{DynamicResource WorkspaceControlHoverBrush}"/>
     </Style>
@@ -1103,21 +978,6 @@
         <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
         <Setter Property="Width" Value="16"/>
         <Setter Property="Height" Value="22"/>
-    </Style>
-    <Style Selector="controls|BackgroundThemeSettingsView Button.theme-swatch">
-        <Setter Property="Padding" Value="2"/>
-        <Setter Property="MinHeight" Value="0"/>
-        <Setter Property="Height" Value="66"/>
-        <Setter Property="Margin" Value="3"/>
-        <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}"/>
-        <Setter Property="BorderThickness" Value="2"/>
-        <Setter Property="BorderBrush" Value="Transparent"/>
-        <Setter Property="HorizontalAlignment" Value="Stretch"/>
-        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-        <Setter Property="VerticalContentAlignment" Value="Stretch"/>
-    </Style>
-    <Style Selector="controls|BackgroundThemeSettingsView Button.theme-swatch.active">
-        <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
     </Style>
     <Style Selector="controls|ColorPalette.popover Button#ResetButton">
         <Setter Property="Width" Value="28"/>
@@ -1272,6 +1132,15 @@
     </Style>
     <Style Selector="views|HomeDashboard Button.home-preset-card:pointerover">
         <Setter Property="Background" Value="{DynamicResource HomeRowHoverBrush}"/>
+    </Style>
+    <Style Selector=":is(controls|AppWindow).background-themed views|HomeView Button.home-header-action /template/ Border#PART_ShadowSurface, :is(controls|AppWindow).background-themed views|HomeDashboard Button.home-disk-card /template/ Border#PART_ShadowSurface, :is(controls|AppWindow).background-themed views|HomeDashboard Button.home-preset-card /template/ Border#PART_ShadowSurface">
+        <Setter Property="Background" Value="Transparent"/>
+    </Style>
+    <Style Selector=":is(controls|AppWindow).background-themed views|HomeView Button.home-header-action /template/ controls|BackdropGlassSurface#PART_CardBackdrop, :is(controls|AppWindow).background-themed views|HomeDashboard Button.home-disk-card /template/ controls|BackdropGlassSurface#PART_CardBackdrop, :is(controls|AppWindow).background-themed views|HomeDashboard Button.home-preset-card /template/ controls|BackdropGlassSurface#PART_CardBackdrop">
+        <Setter Property="IsVisible" Value="True"/>
+    </Style>
+    <Style Selector=":is(controls|AppWindow).background-themed views|HomeView Button.home-header-action:pointerover /template/ Border#PART_CardTintOverlay, :is(controls|AppWindow).background-themed views|HomeDashboard Button.home-disk-card:pointerover /template/ Border#PART_CardTintOverlay, :is(controls|AppWindow).background-themed views|HomeDashboard Button.home-preset-card:pointerover /template/ Border#PART_CardTintOverlay">
+        <Setter Property="IsVisible" Value="True"/>
     </Style>
 
     <Style Selector="views|HomeDashboard Button.home-row-hit">
@@ -1497,54 +1366,6 @@
     <Style Selector="NumericUpDown.image-size-input /template/ ButtonSpinner /template/ RepeatButton#PART_DecreaseButton /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="CornerRadius" Value="0,6,6,0"/>
     </Style>
-    <Style Selector="views|SettingsView Button.interaction-token-row">
-        <Setter Property="Theme" Value="{StaticResource ShadowButtonTheme}"/>
-        <Setter Property="Height" Value="NaN"/>
-        <Setter Property="MinHeight" Value="48"/>
-        <Setter Property="BorderBrush" Value="Transparent"/>
-        <Setter Property="Background" Value="{DynamicResource SurfaceElevatedBrush}"/>
-        <Setter Property="BorderThickness" Value="0"/>
-        <Setter Property="Padding" Value="10,0"/>
-        <Setter Property="HorizontalAlignment" Value="Stretch"/>
-        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-    </Style>
-    <Style Selector="Button.openwith-delete">
-        <Setter Property="Width" Value="28"/>
-        <Setter Property="Height" Value="28"/>
-        <Setter Property="Padding" Value="7"/>
-        <Setter Property="Background" Value="Transparent"/>
-        <Setter Property="BorderThickness" Value="0"/>
-        <Setter Property="CornerRadius" Value="{DynamicResource InteractionCornerRadius}"/>
-    </Style>
-    <Style Selector="Button.openwith-delete:pointerover">
-        <Setter Property="Background" Value="{DynamicResource InteractionHoverBrush}"/>
-        <Setter Property="Foreground" Value="{DynamicResource DangerBrush}"/>
-    </Style>
-    <Style Selector="views|SettingsView Button.interaction-token-row:pointerover">
-        <Setter Property="Background" Value="{DynamicResource InteractionHoverBrush}"/>
-    </Style>
-    <Style Selector="views|SettingsView Button.interaction-token-row.selected">
-        <Setter Property="Background" Value="{DynamicResource InteractionSelectedBrush}"/>
-    </Style>
-    <Style Selector="views|SettingsView Button.settings-location-action">
-        <Setter Property="Width" Value="32"/>
-        <Setter Property="Height" Value="32"/>
-        <Setter Property="Padding" Value="7"/>
-        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
-        <Setter Property="Background" Value="Transparent"/>
-        <Setter Property="BorderThickness" Value="0"/>
-        <Setter Property="CornerRadius" Value="8"/>
-        <Setter Property="HorizontalContentAlignment" Value="Center"/>
-        <Setter Property="VerticalContentAlignment" Value="Center"/>
-    </Style>
-    <Style Selector="views|SettingsView Button.settings-location-action:pointerover">
-        <Setter Property="Background" Value="{DynamicResource InteractionHoverBrush}"/>
-        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
-    </Style>
-    <Style Selector="views|SettingsView Button.settings-location-action PathIcon">
-        <Setter Property="Width" Value="16"/>
-        <Setter Property="Height" Value="16"/>
-    </Style>
     <Style Selector="views|FinderSidebarView Button.sidebar-item-action, views|FinderSidebarView Button.sidebar-header-action, views|FinderSidebarView Button.sidebar-inline-confirm">
         <Setter Property="Theme" Value="{StaticResource SidebarGlassButton}"/>
         <Setter Property="FocusAdorner" Value="{StaticResource SidebarGlassFocusAdorner}"/>
@@ -1566,15 +1387,10 @@
         <Setter Property="CornerRadius" Value="4"/>
         <Setter Property="HorizontalContentAlignment" Value="Center"/>
         <Setter Property="VerticalContentAlignment" Value="Center"/>
-        <Setter Property="Transitions">
-            <Transitions>
-                <BrushTransition Property="Background" Duration="0:0:0.1" Easing="CubicEaseOut"/>
-            </Transitions>
-        </Setter>
         <Setter Property="Theme" Value="{StaticResource SurfaceButtonTheme}"/>
     </Style>
-    <Style Selector="controls|WindowTitleBar Button.tab-close-button:pointerover">
-        <Setter Property="Background" Value="{DynamicResource InteractionHoverBrush}"/>
+    <Style Selector="controls|WindowTitleBar Button.tab-close-button:pointerover, controls|WindowTitleBar Button.tab-close-button:pressed">
+        <Setter Property="Background" Value="{DynamicResource ColorBgHoverStrong}"/>
     </Style>
     <Style Selector="views|PaneLayoutPopupView Button.layout-choice">
         <Setter Property="Height" Value="64"/>
@@ -1682,6 +1498,55 @@
     </Style>
     <Style Selector="controls|WindowTitleBar Button.window-control:pressed Ellipse.traffic-fullscreen, controls|VerticalTabBar Button.window-control:pressed Ellipse.traffic-fullscreen">
         <Setter Property="Fill" Value="{DynamicResource TrafficLightFullScreenPressedBrush}"/>
+    </Style>
+    <!-- Windows top-right caption buttons (aligned with Watermark.Win DesktopWindowTitleBar). -->
+    <Style Selector="controls|WindowTitleBar Button.win-caption-btn">
+        <Setter Property="Theme" Value="{StaticResource SurfaceButtonTheme}"/>
+        <Setter Property="Width" Value="32"/>
+        <Setter Property="MinWidth" Value="32"/>
+        <Setter Property="Height" Value="32"/>
+        <Setter Property="MinHeight" Value="32"/>
+        <Setter Property="Padding" Value="0"/>
+        <Setter Property="CornerRadius" Value="5"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+        <Setter Property="Cursor" Value="Arrow"/>
+        <Setter Property="HorizontalContentAlignment" Value="Center"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="Focusable" Value="False"/>
+        <Setter Property="RenderTransform" Value="scale(1)"/>
+        <Setter Property="Transitions" Value="{x:Null}"/>
+    </Style>
+    <Style Selector="controls|WindowTitleBar Button.win-caption-btn Path.win-caption-glyph">
+        <Setter Property="Fill" Value="{DynamicResource TextSecondaryBrush}"/>
+    </Style>
+    <Style Selector="controls|WindowTitleBar Button.win-caption-btn:pointerover">
+        <Setter Property="Background" Value="{DynamicResource InteractionHoverBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+        <Setter Property="RenderTransform" Value="scale(1)"/>
+    </Style>
+    <Style Selector="controls|WindowTitleBar Button.win-caption-btn:pointerover Path.win-caption-glyph, controls|WindowTitleBar Button.win-caption-btn:pressed Path.win-caption-glyph">
+        <Setter Property="Fill" Value="{DynamicResource TextPrimaryBrush}"/>
+    </Style>
+    <Style Selector="controls|WindowTitleBar Button.win-caption-btn:pressed">
+        <Setter Property="Background" Value="{DynamicResource WinCaptionPressedBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+        <Setter Property="RenderTransform" Value="scale(1)"/>
+    </Style>
+    <Style Selector="controls|WindowTitleBar Button.win-caption-close:pointerover">
+        <Setter Property="Background" Value="{DynamicResource WinCaptionCloseHoverBrush}"/>
+        <Setter Property="Foreground" Value="#FFFFFF"/>
+    </Style>
+    <Style Selector="controls|WindowTitleBar Button.win-caption-close:pointerover Path.win-caption-glyph, controls|WindowTitleBar Button.win-caption-close:pressed Path.win-caption-glyph">
+        <Setter Property="Fill" Value="#FFFFFF"/>
+    </Style>
+    <Style Selector="controls|WindowTitleBar Button.win-caption-close:pressed">
+        <Setter Property="Background" Value="{DynamicResource WinCaptionClosePressedBrush}"/>
+        <Setter Property="Foreground" Value="#FFFFFF"/>
+    </Style>
+    <Style Selector="controls|WindowTitleBar:inactive Button.win-caption-btn:not(:pointerover)">
+        <Setter Property="Opacity" Value="0.6"/>
     </Style>
     <!-- Application-wide sizes and roles. Pages only supply content and layout. -->
     <Style Selector="Button.dialog-action, ToggleButton.dialog-action">
@@ -1848,27 +1713,28 @@
         <Setter Property="Width" Value="300"/>
         <Setter Property="Padding" Value="12,11,12,11"/>
     </Style>
-    <Style Selector="glass|LiquidGlassSurface.popup-glass">
-        <Setter Property="TintColor" Value="Transparent"/>
+    <Style Selector="controls|BackdropGlassSurface.popup-glass">
         <Setter Property="SurfaceColor" Value="{DynamicResource PopupGlassColor}"/>
-        <Setter Property="BackdropOpacity" Value="{DynamicResource PopupGlassBackdrop}"/>
-        <Setter Property="BlurRadius" Value="8"/>
-        <Setter Property="RefractionHeight" Value="18"/>
-        <Setter Property="RefractionAmount" Value="{DynamicResource PopupGlassRefraction}"/>
-        <Setter Property="HighlightOpacity" Value="{DynamicResource PopupGlassHighlight}"/>
-        <Setter Property="HighlightWidth" Value="0.65"/>
-        <Setter Property="Vibrancy" Value="1"/>
-        <Setter Property="DepthEffect" Value="False"/>
-        <Setter Property="ChromaticAberration" Value="False"/>
-        <Setter Property="InnerShadowEnabled" Value="False"/>
-        <!-- 3 sigma + 1px antialiasing + 2px offset fits the 12px popup margin. -->
-        <Setter Property="ShadowRadius" Value="3"/>
-        <Setter Property="ShadowOffset" Value="0,2"/>
-        <Setter Property="ShadowColor" Value="#24000000"/>
+        <Setter Property="BlurRadius" Value="{DynamicResource PopupGlassBlur}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource PopupGlassRimBrush}"/>
+        <Setter Property="BorderThickness" Value="0.5"/>
+        <!-- 9px blur + 2px Y offset fits inside the 12px popup margin. -->
+        <Setter Property="BoxShadow" Value="0 2 9 0 #24000000"/>
     </Style>
-    <Style Selector="glass|LiquidGlassSurface.popup-glass.floating-glass">
+    <Style Selector="controls|BackdropGlassSurface.popup-glass.floating-glass">
         <Setter Property="SurfaceColor" Value="{DynamicResource FloatingGlassColor}"/>
-        <Setter Property="BackdropOpacity" Value="0.30"/>
+    </Style>
+    <Style Selector="controls|BackdropGlassSurface.card-glass">
+        <Setter Property="SurfaceColor" Value="{DynamicResource ThemedCardGlassColor}"/>
+        <Setter Property="BlurRadius" Value="{DynamicResource ThemedCardGlassBlur}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource ThemedCardGlassRimBrush}"/>
+        <Setter Property="BorderThickness" Value="{DynamicResource ThemedCardGlassRimThickness}"/>
+    </Style>
+    <Style Selector=":is(controls|AppWindow).background-themed Border.global-search-panel controls|BackdropGlassSurface.card-glass, :is(controls|AppWindow).background-themed Border.super-preview-shell controls|BackdropGlassSurface.card-glass, :is(controls|AppWindow).background-themed Border.task-overlay-surface controls|BackdropGlassSurface.card-glass, :is(controls|AppWindow).background-themed controls|VerticalTabBar:hover-overlay Border.vertical-tab-surface controls|BackdropGlassSurface.card-glass">
+        <Setter Property="SurfaceColor" Value="{DynamicResource OverlayPanelGlassColor}"/>
+        <Setter Property="BlurRadius" Value="{DynamicResource OverlayPanelGlassBlur}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource PopupGlassRimBrush}"/>
+        <Setter Property="BorderThickness" Value="0.5"/>
     </Style>
 
     <Style Selector="MenuFlyoutPresenter">
@@ -1945,197 +1811,6 @@
         <Setter Property="IsVisible" Value="True"/>
     </Style>
 
-    <!-- Vertical tab bar button styles -->
-    <Style Selector="controls|VerticalTabBar Button.vertical-window-control">
-        <Setter Property="Theme" Value="{StaticResource TrafficLightButtonTheme}"/>
-        <Setter Property="Width" Value="18"/>
-        <Setter Property="Height" Value="24"/>
-        <Setter Property="MinWidth" Value="18"/>
-        <Setter Property="MinHeight" Value="24"/>
-        <Setter Property="Padding" Value="0"/>
-        <Setter Property="HorizontalContentAlignment" Value="Center"/>
-        <Setter Property="VerticalContentAlignment" Value="Center"/>
-        <Setter Property="Cursor" Value="Arrow"/>
-        <Setter Property="Background" Value="Transparent"/>
-        <Setter Property="BorderThickness" Value="0"/>
-        <Setter Property="CornerRadius" Value="12"/>
-        <Setter Property="RenderTransform" Value="scale(1)"/>
-        <Setter Property="Transitions" Value="{x:Null}"/>
-    </Style>
-    <Style Selector="controls|VerticalTabBar Button.vertical-window-control:pointerover, controls|VerticalTabBar Button.vertical-window-control:pressed">
-        <Setter Property="Background" Value="Transparent"/>
-        <Setter Property="RenderTransform" Value="scale(1)"/>
-    </Style>
-    <Style Selector="controls|VerticalTabBar Button.vertical-window-control:disabled">
-        <Setter Property="IsHitTestVisible" Value="False"/>
-        <Setter Property="Opacity" Value="1"/>
-        <Setter Property="RenderTransform" Value="scale(1)"/>
-    </Style>
-    <Style Selector="controls|VerticalTabBar Button.vertical-window-control:focus-visible">
-        <Setter Property="BorderThickness" Value="0"/>
-    </Style>
-    <Style Selector="controls|VerticalTabBar StackPanel.vertical-window-controls:pointerover Button.vertical-window-control:not(:disabled) Path.window-control-symbol, controls|VerticalTabBar Button.vertical-window-control:not(:disabled):focus-visible Path.window-control-symbol">
-        <Setter Property="Opacity" Value="1"/>
-    </Style>
-    <Style Selector="controls|VerticalTabBar:inactive StackPanel.vertical-window-controls:not(:pointerover) Ellipse.traffic-light, controls|VerticalTabBar Button.vertical-window-control:disabled Ellipse.traffic-light">
-        <Setter Property="Fill" Value="{DynamicResource VerticalTabTrafficInactiveBrush}"/>
-    </Style>
-    <Style Selector="controls|VerticalTabBar Button.vertical-window-control Ellipse.traffic-light">
-        <Setter Property="Stroke" Value="{DynamicResource VerticalTabTrafficOutlineBrush}"/>
-        <Setter Property="StrokeThickness" Value="0.5"/>
-    </Style>
-    <Style Selector="controls|VerticalTabBar Button.vertical-window-control Path.vertical-fullscreen-symbol">
-        <Setter Property="Data" Value="{DynamicResource VerticalTabEnterFullScreenGeometry}"/>
-    </Style>
-    <Style Selector="controls|VerticalTabBar:fullscreen Button.vertical-window-control Path.vertical-fullscreen-symbol">
-        <Setter Property="Data" Value="{DynamicResource VerticalTabExitFullScreenGeometry}"/>
-    </Style>
-    <Style Selector="controls|VerticalTabBar Button.vertical-group-action">
-        <Setter Property="Width" Value="24"/>
-        <Setter Property="Height" Value="24"/>
-        <Setter Property="MinWidth" Value="24"/>
-        <Setter Property="MinHeight" Value="24"/>
-        <Setter Property="Padding" Value="0"/>
-        <Setter Property="CornerRadius" Value="6"/>
-        <Setter Property="Background" Value="Transparent"/>
-        <Setter Property="BorderThickness" Value="0"/>
-        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
-        <Setter Property="HorizontalContentAlignment" Value="Center"/>
-        <Setter Property="VerticalContentAlignment" Value="Center"/>
-        <Setter Property="Cursor" Value="Hand"/>
-    </Style>
-    <Style Selector="controls|VerticalTabBar Button.vertical-group-action:pointerover">
-        <Setter Property="Background" Value="{DynamicResource InteractionHoverBrush}"/>
-        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
-    </Style>
-    <Style Selector="controls|VerticalTabBar Button.vertical-tab-close">
-        <Setter Property="Width" Value="20"/>
-        <Setter Property="Height" Value="20"/>
-        <Setter Property="MinWidth" Value="20"/>
-        <Setter Property="MinHeight" Value="20"/>
-        <Setter Property="Padding" Value="0"/>
-        <Setter Property="CornerRadius" Value="5"/>
-        <Setter Property="Background" Value="Transparent"/>
-        <Setter Property="BorderThickness" Value="0"/>
-        <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
-        <Setter Property="HorizontalContentAlignment" Value="Center"/>
-        <Setter Property="VerticalContentAlignment" Value="Center"/>
-        <Setter Property="Opacity" Value="0"/>
-        <Setter Property="IsHitTestVisible" Value="False"/>
-    </Style>
-    <Style Selector="controls|VerticalTabBar ListBox.vertical-tab-strip ListBoxItem:selected Button.vertical-tab-close, controls|VerticalTabBar ListBox.vertical-tab-strip ListBoxItem:pointerover Button.vertical-tab-close">
-        <Setter Property="Opacity" Value="1"/>
-        <Setter Property="IsHitTestVisible" Value="True"/>
-    </Style>
-    <Style Selector="controls|VerticalTabBar Button.vertical-tab-close:pointerover">
-        <Setter Property="Background" Value="{DynamicResource InteractionHoverBrush}"/>
-        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
-    </Style>
-    <Style Selector="controls|VerticalTabBar:collapsed Button.vertical-tab-close, controls|VerticalTabBar:collapsed Button.vertical-pin-toggle">
-        <Setter Property="IsVisible" Value="False"/>
-    </Style>
-    <Style Selector="controls|VerticalTabBar Button.vertical-new-tab">
-        <Setter Property="Height" Value="34"/>
-        <Setter Property="MinHeight" Value="34"/>
-        <Setter Property="Margin" Value="11,2,8,4"/>
-        <Setter Property="Padding" Value="12,0,10,0"/>
-        <Setter Property="CornerRadius" Value="{DynamicResource InteractionCornerRadius}"/>
-        <Setter Property="Background" Value="Transparent"/>
-        <Setter Property="BorderThickness" Value="0"/>
-        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
-        <Setter Property="HorizontalAlignment" Value="Stretch"/>
-        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-        <Setter Property="VerticalContentAlignment" Value="Center"/>
-        <Setter Property="Cursor" Value="Hand"/>
-    </Style>
-    <Style Selector="controls|VerticalTabBar Button.vertical-new-tab:pointerover">
-        <Setter Property="Background" Value="{DynamicResource InteractionHoverBrush}"/>
-    </Style>
-    <Style Selector="controls|VerticalTabBar:collapsed Button.vertical-new-tab">
-        <Setter Property="Width" Value="38"/>
-        <Setter Property="HorizontalAlignment" Value="Left"/>
-        <Setter Property="HorizontalContentAlignment" Value="Center"/>
-        <Setter Property="Margin" Value="11,2,11,4"/>
-        <Setter Property="Padding" Value="0"/>
-    </Style>
-    <Style Selector="controls|VerticalTabBar Button.vertical-tab-utility">
-        <Setter Property="Width" Value="32"/>
-        <Setter Property="Height" Value="28"/>
-        <Setter Property="MinWidth" Value="32"/>
-        <Setter Property="MinHeight" Value="28"/>
-        <Setter Property="Padding" Value="0"/>
-        <Setter Property="CornerRadius" Value="7"/>
-        <Setter Property="Background" Value="Transparent"/>
-        <Setter Property="BorderThickness" Value="0"/>
-        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
-        <Setter Property="HorizontalContentAlignment" Value="Center"/>
-        <Setter Property="VerticalContentAlignment" Value="Center"/>
-        <Setter Property="Cursor" Value="Hand"/>
-    </Style>
-    <Style Selector="controls|VerticalTabBar Button.vertical-tab-utility:pointerover">
-        <Setter Property="Background" Value="{DynamicResource InteractionHoverBrush}"/>
-        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
-    </Style>
-    <Style Selector="controls|VerticalTabBar Button.vertical-tab-utility.active">
-        <Setter Property="Background" Value="{DynamicResource InteractionSelectedBrush}"/>
-        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
-    </Style>
-    <Style Selector="controls|VerticalTabBar Button.vertical-tab-utility PathIcon">
-        <Setter Property="Width" Value="14"/>
-        <Setter Property="Height" Value="14"/>
-    </Style>
-    <Style Selector="views|MarkdownEditorView Button.editor-header-action, views|MarkdownEditorView Button.editor-icon">
-        <Setter Property="CornerRadius" Value="{DynamicResource EditorButtonRadius}"/>
-        <Setter Property="Foreground" Value="{DynamicResource EditorSecondaryBrush}"/>
-    </Style>
-    <Style Selector="views|MarkdownEditorView Button.editor-header-action">
-        <Setter Property="FontSize" Value="{DynamicResource FontSizeBody}"/>
-        <Setter Property="Padding" Value="10,0"/>
-    </Style>
-    <Style Selector="views|MarkdownEditorView Button.editor-icon">
-        <Setter Property="Width" Value="28"/>
-        <Setter Property="MinWidth" Value="28"/>
-        <Setter Property="Height" Value="28"/>
-        <Setter Property="MinHeight" Value="28"/>
-        <Setter Property="Padding" Value="0"/>
-    </Style>
-    <Style Selector="views|MarkdownEditorView Button.editor-header-action:pointerover, views|MarkdownEditorView Button.editor-icon:pointerover">
-        <Setter Property="Background" Value="{DynamicResource EditorHoverBrush}"/>
-    </Style>
-    <Style Selector="views|MarkdownEditorView Button.editor-save">
-        <Setter Property="Theme" Value="{StaticResource SurfaceButtonTheme}"/>
-        <Setter Property="Background" Value="{DynamicResource EditorHoverBrush}"/>
-        <Setter Property="BorderThickness" Value="0"/>
-        <Setter Property="Foreground" Value="{DynamicResource EditorMutedBrush}"/>
-        <Setter Property="Cursor" Value="Arrow"/>
-    </Style>
-    <Style Selector="views|MarkdownEditorView Button.editor-save:disabled">
-        <Setter Property="Opacity" Value="1"/>
-    </Style>
-    <Style Selector="views|MarkdownEditorView Button.editor-save.dirty:not(:disabled)">
-        <Setter Property="Background" Value="{DynamicResource EditorAccentBrush}"/>
-        <Setter Property="Foreground" Value="{DynamicResource EditorOnAccentBrush}"/>
-        <Setter Property="Cursor" Value="Hand"/>
-    </Style>
-    <Style Selector="views|MarkdownEditorView Button.editor-save.dirty:not(:disabled):pointerover, views|MarkdownEditorView Button.editor-save.dirty:not(:disabled):pressed">
-        <Setter Property="Background" Value="{DynamicResource EditorAccentHoverBrush}"/>
-    </Style>
-    <Style Selector="views|MarkdownEditorView ToggleButton.view-mode-toggle.editor-mode">
-        <Setter Property="Width" Value="28"/>
-        <Setter Property="MinWidth" Value="28"/>
-        <Setter Property="Height" Value="24"/>
-        <Setter Property="MinHeight" Value="24"/>
-        <Setter Property="Foreground" Value="{DynamicResource EditorSecondaryBrush}"/>
-    </Style>
-    <Style Selector="views|MarkdownEditorView ToggleButton.editor-mode /template/ Path.view-mode-toggle-surface">
-        <Setter Property="Stretch" Value="Fill"/>
-    </Style>
-    <Style Selector="views|MarkdownEditorView ToggleButton.editor-mode:checked">
-        <Setter Property="Foreground" Value="{DynamicResource EditorTextBrush}"/>
-    </Style>
-    <Style Selector="views|MarkdownEditorView ToggleButton.editor-mode:checked /template/ Path.view-mode-toggle-surface">
-        <Setter Property="Fill" Value="{DynamicResource EditorSurfaceBrush}"/>
-    </Style>
     <Style Selector="Button.status-task-button">
         <Setter Property="Height" Value="22"/>
         <Setter Property="MinHeight" Value="22"/>
@@ -2398,31 +2073,5 @@
         <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
     </Style>
 
-    <Style Selector="views|SettingsView Button.settings-expand-header">
-        <Setter Property="Theme" Value="{StaticResource SurfaceButtonTheme}"/>
-        <Setter Property="Background" Value="Transparent"/>
-        <Setter Property="BorderThickness" Value="0"/>
-        <Setter Property="Height" Value="NaN"/>
-        <Setter Property="MinHeight" Value="56"/>
-        <Setter Property="Padding" Value="16,12"/>
-        <Setter Property="HorizontalAlignment" Value="Stretch"/>
-        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-        <Setter Property="VerticalContentAlignment" Value="Center"/>
-        <Setter Property="CornerRadius" Value="{StaticResource RadiusLg}"/>
-        <Setter Property="FocusAdorner" Value="{StaticResource KeyboardFocusAdorner}"/>
-    </Style>
-    <Style Selector="views|SettingsView Button.settings-expand-header.expanded">
-        <Setter Property="CornerRadius" Value="10,10,0,0"/>
-    </Style>
-    <Style Selector="views|SettingsView Button.settings-expand-header:pointerover">
-        <Setter Property="Background" Value="{DynamicResource InteractionHoverBrush}"/>
-    </Style>
-    <Style Selector="views|SettingsView Button.settings-expand-header:pressed">
-        <Setter Property="RenderTransform" Value="none"/>
-        <Setter Property="Background" Value="{DynamicResource InteractionHoverBrush}"/>
-    </Style>
-    <Style Selector=":is(loc|AppWindow).background-themed Button.settings-expand-header:pointerover, :is(loc|AppWindow).background-themed Button.settings-expand-header:pressed">
-        <Setter Property="Background" Value="{DynamicResource SettingsCardHoverBrush}"/>
-    </Style>
 
 </Styles>

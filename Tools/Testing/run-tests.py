@@ -4,6 +4,7 @@ import argparse
 import concurrent.futures
 import json
 import os
+import platform
 import subprocess
 import sys
 import tempfile
@@ -46,11 +47,30 @@ def default_jobs(profile):
     return max(1, min(4, os.cpu_count() or 1))
 
 
+def default_target():
+    if sys.platform == "win32":
+        arch = platform.machine().lower()
+        rid = "win-arm64" if arch in ("arm64", "aarch64") else "win-x64"
+        return "net10.0-windows10.0.19041.0", rid, ".exe"
+    if sys.platform == "darwin":
+        return "net10.0", "osx-arm64", ""
+    return "net10.0", "linux-x64", ""
+
+
+def make_isolated_command(executable, extra_args):
+    if sys.platform == "win32":
+        env = os.environ.copy()
+        env["MACEXPLORER_TEST_ROOT"] = tempfile.mkdtemp(prefix="fkfinder-test-")
+        return [str(executable), *extra_args], env
+    return ["bash", str(ROOT / "Tools/Testing/run-isolated.sh"), str(executable), *extra_args], None
+
+
 def discover_class_weights(executable, expression, explicit, per_test_weight=DEFAULT_TEST_WEIGHT):
-    command = ["bash", str(ROOT / "Tools/Testing/run-isolated.sh"), str(executable),
-               "-list", "full/json", "-filter", "/[" + expression + "]", "-explicit", explicit]
+    command, env = make_isolated_command(
+        executable, ["-list", "full/json", "-filter", "/[" + expression + "]", "-explicit", explicit]
+    )
     try:
-        result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+        result = subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True)
     except OSError:
         return None
     if result.returncode != 0:
@@ -139,17 +159,15 @@ def run_sharded_project(project, executable, expression, explicit, verbose, jobs
         name = f"{project}.{label}"
         report = results / f"{name}.xml"
         log = results / f"{name}.log"
-        command = [
-            "bash", str(ROOT / "Tools/Testing/run-isolated.sh"), str(executable),
-            "-noColor", "-xml", str(report), "-explicit", explicit, "-parallel", "none",
-        ]
+        extra_args = ["-noColor", "-xml", str(report), "-explicit", explicit, "-parallel", "none"]
         for test_filter in filters:
-            command += ["-filter", test_filter]
+            extra_args += ["-filter", test_filter]
         if verbose:
-            command.append("-verbose")
+            extra_args.append("-verbose")
+        command, env = make_isolated_command(executable, extra_args)
         started = time.monotonic()
         print(f"{name} started ({len(filters)} filters)", flush=True)
-        exit_code = run(command, log)
+        exit_code = run(command, log, env=env)
         print(f"{name} finished in {time.monotonic() - started:.2f}s (exit {exit_code})", flush=True)
         return exit_code, report, log
 
@@ -250,10 +268,11 @@ def main():
     tests = []
     code = 0
     test_started = time.monotonic()
+    tfm, rid, ext = default_target()
     for project in projects:
-        executable = ROOT / "Tests" / project / "bin" / args.configuration / "net10.0/osx-arm64" / project
+        executable = ROOT / "Tests" / project / "bin" / args.configuration / tfm / rid / f"{project}{ext}"
         if not executable.exists():
-            parser.error(f"{project} is missing; run without --no-build first")
+            parser.error(f"{project} is missing at {executable}; run without --no-build first")
         sharded = None
         if project != "MacExplorer.UnitTests" and jobs > 1:
             if args.profile in ("full", "integration"):
@@ -273,15 +292,15 @@ def main():
             result, assembly = sharded
         else:
             report = results / (project + ".xml")
-            command = ["bash", str(ROOT / "Tools/Testing/run-isolated.sh"), str(executable),
-                       "-noColor", "-xml", str(report), "-filter", "/[" + expression + "]", "-explicit", explicit]
+            extra_args = ["-noColor", "-xml", str(report), "-filter", "/[" + expression + "]", "-explicit", explicit]
             if args.profile == "full":
-                command.append("-verbose")  # Preserve the active test name if the CI runner times out.
+                extra_args.append("-verbose")  # Preserve the active test name if the CI runner times out.
             if project == "MacExplorer.UnitTests":
-                command += ["-parallel", "collections", "-maxThreads", "4"]
+                extra_args += ["-parallel", "collections", "-maxThreads", "4"]
             else:
-                command += ["-parallel", "none"]
-            result = run(command, results / (project + ".log"))
+                extra_args += ["-parallel", "none"]
+            command, env = make_isolated_command(executable, extra_args)
+            result = run(command, results / (project + ".log"), env=env)
             if not report.exists():
                 return result or 1
             assembly = ET.parse(report).getroot().find("assembly")
@@ -327,11 +346,11 @@ def print_failures(assembly):
                 print(detail)
 
 
-def run(command, log):
-    with log.open("w") as output:
-        result = subprocess.run(command, cwd=ROOT, stdout=output, stderr=subprocess.STDOUT)
+def run(command, log, env=None):
+    with log.open("w", encoding="utf-8", errors="replace") as output:
+        result = subprocess.run(command, cwd=ROOT, env=env, stdout=output, stderr=subprocess.STDOUT)
     if result.returncode:
-        print("\n".join(log.read_text(errors="replace").splitlines()[-60:]))
+        print("\n".join(log.read_text(encoding="utf-8", errors="replace").splitlines()[-60:]))
     return result.returncode
 
 

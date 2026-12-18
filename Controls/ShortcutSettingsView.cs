@@ -6,6 +6,7 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using MacExplorer.Services;
 using MacExplorer.Services.Impl;
 
@@ -32,8 +33,9 @@ internal sealed class ShortcutSettingsView : StackPanel
     {
         _shortcuts = shortcuts;
         Spacing = 12;
+        var isMac = OperatingSystem.IsMacOS();
         _hints = new ToggleSwitch { Classes = { "settings-toggle", "compact" }, IsChecked = shortcuts.HintsEnabled };
-        AutomationProperties.SetName(_hints, MacExplorer.Services.Impl.LocalizationText.Get("长按 Cmd 显示快捷键提示"));
+        AutomationProperties.SetName(_hints, MacExplorer.Services.Impl.LocalizationText.Get(isMac ? "长按 Cmd 显示快捷键提示" : "长按 Ctrl 显示快捷键提示"));
         var hintRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 12 };
         _hintRow = hintRow;
         _hintLabel = new TextBlock { Classes = { "settings-label" }, VerticalAlignment = VerticalAlignment.Center };
@@ -44,7 +46,9 @@ internal sealed class ShortcutSettingsView : StackPanel
             Classes = { "settings-group" },
             Child = new Border { Classes = { "settings-compact-row" }, Child = hintRow }
         });
-        ToolTip.SetTip(hintRow, MacExplorer.Services.Impl.LocalizationText.Get("单独按住 Cmd 700 毫秒显示全部快捷键；松开或执行操作后消失。"));
+        ToolTip.SetTip(hintRow, MacExplorer.Services.Impl.LocalizationText.Get(isMac
+            ? "单独按住 Cmd 700 毫秒显示全部快捷键；松开或执行操作后消失。"
+            : "单独按住 Ctrl 700 毫秒显示全部快捷键；松开或执行操作后消失。"));
         _hints.IsCheckedChanged += (_, _) => { if (!_updating) shortcuts.HintsEnabled = _hints.IsChecked == true; };
 
         foreach (var group in shortcuts.Definitions.GroupBy(d => d.Group))
@@ -72,14 +76,18 @@ internal sealed class ShortcutSettingsView : StackPanel
                 Button? reset = null;
                 if (definition.IsEditable)
                 {
+                    var fixedBadgeText = isMac ? "⌘" : "Ctrl";
+                    var fixedBadgeTip = LocalizationText.Get(isMac ? "Cmd 固定不可修改" : "Ctrl 固定不可修改");
                     var command = new Border { Classes = { "shortcut-fixed-key" },
-                        Child = new ShortcutText { Text = "⌘", Classes = { "shortcut-symbol" }, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };
-                    AutomationProperties.SetName(command, LocalizationText.Get("Cmd 固定不可修改"));
-                    ToolTip.SetTip(command, LocalizationText.Get("Cmd 固定不可修改"));
+                        Child = new ShortcutText { Text = fixedBadgeText, Classes = { "shortcut-symbol" }, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };
+                    AutomationProperties.SetName(command, fixedBadgeTip);
+                    ToolTip.SetTip(command, fixedBadgeTip);
                     keyGroup.Children.Add(command);
                     _fixedCommands.Add(command);
-                    foreach (var (modifier, caption, label) in new[]
-                    { (KeyModifiers.Control, "Control", "Control"), (KeyModifiers.Alt, "⌥", "Option"), (KeyModifiers.Shift, "⇧", "Shift") })
+                    var optionalModifiers = isMac
+                        ? new[] { (KeyModifiers.Control, "Control", "Control"), (KeyModifiers.Alt, "⌥", "Option"), (KeyModifiers.Shift, "⇧", "Shift") }
+                        : new[] { (KeyModifiers.Alt, "Alt", "Alt"), (KeyModifiers.Shift, "Shift", "Shift") };
+                    foreach (var (modifier, caption, label) in optionalModifiers)
                     {
                         var button = new AppButton { Content = caption, Classes = { "ghost", "compact", "shortcut-modifier" },
                             Name = "ShortcutModifier_" + definition.Id.Replace('.', '_') + "_" + label };
@@ -131,6 +139,8 @@ internal sealed class ShortcutSettingsView : StackPanel
         Children.Add(resetAll);
         AttachedToVisualTree += (_, _) =>
         {
+            if (this.FindAncestorOfType<Views.SettingsView>() == null && !Styles.OfType<Assets.SettingsButtonStyles>().Any())
+                Styles.Add(new Assets.SettingsButtonStyles());
             if (!_subscribed) { shortcuts.Changed += RefreshRows; _subscribed = true; }
             _language = LocalizationService.Current;
             if (_language != null) _language.LanguageChanged += RefreshRows;
@@ -183,14 +193,18 @@ internal sealed class ShortcutSettingsView : StackPanel
         _updating = true;
         _hints.IsChecked = _shortcuts.HintsEnabled;
         _updating = false;
-        _hintLabel.Text = LocalizationText.Get("长按 Cmd 显示快捷键提示");
+        var isMac = OperatingSystem.IsMacOS();
+        _hintLabel.Text = LocalizationText.Get(isMac ? "长按 Cmd 显示快捷键提示" : "长按 Ctrl 显示快捷键提示");
         AutomationProperties.SetName(_hints, _hintLabel.Text);
-        ToolTip.SetTip(_hintRow, LocalizationText.Get("单独按住 Cmd 700 毫秒显示全部快捷键；松开或执行操作后消失。"));
+        ToolTip.SetTip(_hintRow, LocalizationText.Get(isMac
+            ? "单独按住 Cmd 700 毫秒显示全部快捷键；松开或执行操作后消失。"
+            : "单独按住 Ctrl 700 毫秒显示全部快捷键；松开或执行操作后消失。"));
         _resetAll.Content = LocalizationText.Get("恢复全部默认");
+        var fixedTip = LocalizationText.Get(isMac ? "Cmd 固定不可修改" : "Ctrl 固定不可修改");
         foreach (var command in _fixedCommands)
         {
-            AutomationProperties.SetName(command, LocalizationText.Get("Cmd 固定不可修改"));
-            ToolTip.SetTip(command, LocalizationText.Get("Cmd 固定不可修改"));
+            AutomationProperties.SetName(command, fixedTip);
+            ToolTip.SetTip(command, fixedTip);
         }
         foreach (var (title, group) in _groups) title.Text = LocalizationText.Get(group);
         foreach (var definition in _shortcuts.Definitions)
@@ -215,7 +229,12 @@ internal sealed class ShortcutSettingsView : StackPanel
                 : LocalizationText.Get("{0} · 固定快捷键", definition.DisplayContext));
             foreach (var (modifier, modifierButton) in _rows[definition.Id].Modifiers)
             {
-                var modifierName = modifier switch { KeyModifiers.Control => "Control", KeyModifiers.Alt => "Option", _ => "Shift" };
+                var modifierName = modifier switch
+                {
+                    KeyModifiers.Control => isMac ? "Control" : "Ctrl",
+                    KeyModifiers.Alt => isMac ? "Option" : "Alt",
+                    _ => "Shift"
+                };
                 AutomationProperties.SetName(modifierButton, $"{definition.DisplayName} {modifierName}");
                 var active = binding.Modifiers.HasFlag(modifier);
                 modifierButton.Classes.Set("active", active);

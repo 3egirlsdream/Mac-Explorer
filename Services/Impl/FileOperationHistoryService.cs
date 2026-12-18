@@ -16,7 +16,7 @@ public sealed class FileOperationHistoryService : IFileOperationHistoryService
     private readonly ILogger<FileOperationHistoryService>? _logger;
     private readonly IBackgroundTaskManager? _tasks;
     private readonly IRatingService? _ratings;
-    private readonly Indexing.IFileIndexWriter? _index;
+    private readonly HomeWorkspaceService? _homeWorkspace;
     private readonly List<FileOperationRecord> _records = [];
     private readonly object _lock = new();
     private readonly SemaphoreSlim _undoGate = new(1, 1);
@@ -46,9 +46,11 @@ public sealed class FileOperationHistoryService : IFileOperationHistoryService
     public FileOperationHistoryService(IFileService fileService, IDirectoryChangeNotifier? directoryChangeNotifier = null,
         IFileTagService? fileTagService = null, ILogger<FileOperationHistoryService>? logger = null,
         IBatchRenameService? batchRename = null, IBackgroundTaskManager? tasks = null,
-        IAiTagService? analysis = null, IPinnedFolderService? pins = null, IRatingService? ratings = null, Indexing.IFileIndexWriter? index = null)
+        IAiTagService? analysis = null, IPinnedFolderService? pins = null, IRatingService? ratings = null,
+        HomeWorkspaceService? homeWorkspace = null)
     { _files = fileService; _changes = directoryChangeNotifier; _tags = fileTagService; _logger = logger;
-        _rename = batchRename; _tasks = tasks; _analysis = analysis; _pins = pins; _ratings = ratings; _index = index; }
+        _rename = batchRename; _tasks = tasks; _analysis = analysis; _pins = pins; _ratings = ratings;
+        _homeWorkspace = homeWorkspace; }
 
     public Task RecordRenameAsync(string oldPath, string newPath) => AddAsync(FileOperationKind.Rename, oldPath, newPath);
     public Task RecordMoveAsync(string oldPath, string newPath) => AddAsync(FileOperationKind.Move, oldPath, newPath);
@@ -276,6 +278,12 @@ public sealed class FileOperationHistoryService : IFileOperationHistoryService
             foreach (var action in MetadataActions(record.BackupPath, record.CurrentPath))
                 try { await action(); } catch (Exception ex) { warnings.Add(ex.Message); }
             if (record.BackupDirectory != null && Directory.Exists(record.BackupDirectory)) Directory.Delete(record.BackupDirectory, true);
+            if (_homeWorkspace != null)
+            {
+                if (record.OriginalPath.Length > 0)
+                    await _homeWorkspace.RecordPathMovedAsync(record.CurrentPath, record.OriginalPath);
+                await _homeWorkspace.RecordFileModifiedAsync(record.CurrentPath);
+            }
             _changes?.NotifyChanged(new[] { Path.GetDirectoryName(record.CurrentPath)!, Path.GetDirectoryName(record.OriginalPath) ?? Path.GetDirectoryName(record.CurrentPath)! }, null);
             return;
         }
@@ -315,6 +323,7 @@ public sealed class FileOperationHistoryService : IFileOperationHistoryService
                 if (_ratings != null) await _ratings.DeletePathAsync(record.CurrentPath);
             }
             catch (Exception ex) { warnings.Add(ex.Message); }
+            if (_homeWorkspace != null) await _homeWorkspace.RecordPathDeletedAsync(record.CurrentPath);
         }
         else
         {
@@ -340,6 +349,7 @@ public sealed class FileOperationHistoryService : IFileOperationHistoryService
             restoredPath = record.OriginalPath;
             foreach (var action in MetadataActions(previousPath, restoredPath))
                 try { await action(); } catch (Exception ex) { warnings.Add(ex.Message); }
+            if (_homeWorkspace != null) await _homeWorkspace.RecordPathMovedAsync(previousPath, restoredPath);
         }
         try { _changes?.NotifyChanged(new[] { Path.GetDirectoryName(record.CurrentPath)!, Path.GetDirectoryName(restoredPath ?? record.CurrentPath)! }, null); }
         catch (Exception ex) { warnings.Add(ex.Message); }
@@ -347,7 +357,6 @@ public sealed class FileOperationHistoryService : IFileOperationHistoryService
     private IEnumerable<Func<Task>> MetadataActions(string source, string destination)
     {
         if (_ratings != null) yield return () => _ratings.TransferPathAsync(source, destination, true);
-        if (_index != null) yield return () => _index.RenameEntryAsync(source, destination, Path.GetFileName(destination));
         if (_tags != null) yield return () => _tags.UpdatePathAsync(source, destination);
         if (_analysis != null) yield return () => _analysis.UpdateFilePathAsync(source, destination);
         if (_pins != null) yield return () => _pins.UpdateFolderPathAsync(source, destination, Path.GetFileName(destination));

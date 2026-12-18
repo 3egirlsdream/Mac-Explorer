@@ -97,6 +97,7 @@ public partial class SettingsView : UserControl, IDisposable
         Func<Task<string?>>? checkGitAvailability = null,
         AppUpdateMonitor? updateMonitor = null)
     {
+        Styles.Add(new Assets.SettingsButtonStyles());
         _ownsLocalizationService = localizationService == null;
         _localizationService = localizationService ?? new LocalizationService(settingsService);
         InitializeComponent();
@@ -257,6 +258,7 @@ public partial class SettingsView : UserControl, IDisposable
                 RenderDirectoryAccess();
             }
             RefreshDefaultManager();
+            RefreshWindowsOptionalComponents();
             _ = RefreshDatabaseStorageStatusAsync();
             if (ViewModel == null) return;
             AiAnalysisToggle.IsChecked = ViewModel.IsAiAnalysisEnabled;
@@ -603,6 +605,8 @@ public partial class SettingsView : UserControl, IDisposable
         _initializing = true;
         try
         {
+            DefaultManagerDescription.Text = _localizationService.Get(
+                OperatingSystem.IsWindows() ? "settings.default_manager.description.windows" : "settings.default_manager.description");
             DefaultManagerToggle.IsEnabled = status.IsDefault.HasValue;
             if (status.IsDefault.HasValue) DefaultManagerToggle.IsChecked = status.IsDefault.Value;
             var key = status.IsDefault == null || status.RequiresRestart == null
@@ -637,6 +641,102 @@ public partial class SettingsView : UserControl, IDisposable
     {
         if (!_initializing && ViewModel != null)
             ViewModel.IsAiAnalysisEnabled = AiAnalysisToggle.IsChecked == true;
+    }
+
+    private readonly OptionalComponentsService _optionalComponents = new();
+
+    private void RefreshWindowsOptionalComponents()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            WindowsOptionalComponentsGroup.IsVisible = false;
+            return;
+        }
+
+        WindowsOptionalComponentsGroup.IsVisible = true;
+        UpdateOptionalComponentRow(
+            OptionalComponentId.Ffmpeg,
+            FfmpegComponentStatus,
+            FfmpegDownloadButton,
+            FfmpegRemoveButton,
+            "按需下载，用于完整音视频转码与高级格式支持");
+        UpdateOptionalComponentRow(
+            OptionalComponentId.OnnxAiModels,
+            OnnxComponentStatus,
+            OnnxDownloadButton,
+            OnnxRemoveButton,
+            "系统已内置文字识别（OCR），按需下载此包启用人脸聚类与场景分类");
+    }
+
+    private void UpdateOptionalComponentRow(
+        OptionalComponentId id,
+        TextBlock statusText,
+        Button downloadBtn,
+        Button removeBtn,
+        string defaultDescription)
+    {
+        var status = _optionalComponents.GetStatus(id);
+        if (status.IsInstalled)
+        {
+            statusText.Text = status.IsSystemProvided
+                ? $"已检测到系统内置版本（{Path.GetFileName(status.ResolvedPrimaryPath)}）"
+                : $"已安装（{FormatComponentBytes(status.InstalledBytes)}）";
+            downloadBtn.Content = "重新下载";
+            removeBtn.IsVisible = !status.IsSystemProvided;
+        }
+        else
+        {
+            statusText.Text = defaultDescription;
+            downloadBtn.Content = "下载";
+            removeBtn.IsVisible = false;
+        }
+        downloadBtn.IsEnabled = true;
+    }
+
+    private async void OnDownloadFfmpegComponent(object? sender, RoutedEventArgs e)
+        => await DownloadOptionalComponentAsync(OptionalComponentId.Ffmpeg, FfmpegComponentStatus, FfmpegDownloadButton, FfmpegRemoveButton);
+
+    private void OnRemoveFfmpegComponent(object? sender, RoutedEventArgs e)
+    {
+        _optionalComponents.Remove(OptionalComponentId.Ffmpeg);
+        RefreshWindowsOptionalComponents();
+    }
+
+    private async void OnDownloadOnnxComponent(object? sender, RoutedEventArgs e)
+        => await DownloadOptionalComponentAsync(OptionalComponentId.OnnxAiModels, OnnxComponentStatus, OnnxDownloadButton, OnnxRemoveButton);
+
+    private void OnRemoveOnnxComponent(object? sender, RoutedEventArgs e)
+    {
+        _optionalComponents.Remove(OptionalComponentId.OnnxAiModels);
+        RefreshWindowsOptionalComponents();
+    }
+
+    private async Task DownloadOptionalComponentAsync(
+        OptionalComponentId id,
+        TextBlock statusText,
+        Button downloadBtn,
+        Button removeBtn)
+    {
+        downloadBtn.IsEnabled = false;
+        removeBtn.IsVisible = false;
+        statusText.Text = "正在连接下载...";
+        try
+        {
+            var progress = new Progress<double>(pct => statusText.Text = $"正在下载... {pct:0}%");
+            await _optionalComponents.InstallFromUrlAsync(id, progress: progress);
+            RefreshWindowsOptionalComponents();
+        }
+        catch (Exception ex)
+        {
+            statusText.Text = $"下载失败：{ex.Message}";
+            downloadBtn.IsEnabled = true;
+        }
+    }
+
+    private static string FormatComponentBytes(long bytes)
+    {
+        if (bytes < 1024 * 1024) return $"{Math.Max(1, bytes / 1024)} KB";
+        return $"{bytes / (1024.0 * 1024.0):0.#} MB";
     }
 
     private void OnFileDisplayChanged(object? sender, RoutedEventArgs e)

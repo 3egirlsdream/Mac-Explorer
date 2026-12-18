@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>SDK 与示例 · MacExplorer开放平台</title>
-  <meta name="description" content="下载 MacExplorer Wasm 插件 SDK（API v3 · A2UI），并前往官方示例仓库 Mac-Explorer-Plugins 浏览入门模板、图片对比弹窗、SVN 三栏工作区与 19 款实战插件。">
+  <meta name="description" content="下载 MacExplorer Wasm 插件 SDK（API v3 · SDK v2.2 · A2UI），并前往官方示例仓库 Mac-Explorer-Plugins 浏览入门模板、图片对比弹窗、SVN 三栏工作区、开发项目启动器与 20 款实战插件。">
   <link rel="canonical" href="https://macexplorer.top/developers/sdk.html">
   <link rel="preload" href="../Assets/fonts/montserrat-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="../Assets/fonts/montserrat.css">
@@ -41,7 +41,7 @@
     <div>
       <span class="op-eyebrow">SDK &amp; EXAMPLES</span>
       <h1>插件 SDK 与官方示例仓库</h1>
-      <p class="op-subtitle">一站式获取 Rust WASI Guest SDK（<code>macexplorer_plugin_sdk</code> v3.3 · 含 A2UI 声明式组件、<code>SurfacePatch</code> 与 <code>mock_host</code>）、免 .NET 的 <code>mexplug-pack</code> 打包校验工具，以及独立维护的官方示例仓库。</p>
+      <p class="op-subtitle">一站式获取 Rust WASI Guest SDK（<code>macexplorer_plugin_sdk</code> v3.5.0 · 含 A2UI 声明式组件、托管后台进程 <code>process.spawn</code>、<code>SurfacePatch</code> 与 <code>mock_host</code>）、免 .NET 的 <code>mexplug-pack</code> 打包校验工具，以及独立维护的官方示例仓库。</p>
     </div>
     <a class="btn" href="https://github.com/3egirlsdream/Mac-Explorer-Plugins">官方示例仓库 ↗</a>
   </section>
@@ -54,7 +54,7 @@
         <span class="badge" id="sdk-version-badge">API v3 · Wasm · A2UI</span>
       </div>
       <p class="muted" style="margin:0;line-height:1.7">
-        精简纯工具与协议包：包含 Rust WASI Guest SDK（<code>sdk/rust/</code>，支持 A2UI 积木式界面、受控命令行 <code>process:exec</code>、四大宿主扩展点与离线 <code>mock_host</code> 单测）、免安装 .NET 的全架构 NativeAOT 打包校验工具 <code>tools/mexplug-pack</code> 以及离线协议文档。全部示例插件统一托管在 <a href="https://github.com/3egirlsdream/Mac-Explorer-Plugins" style="color:var(--accent);font-weight:600">Mac-Explorer-Plugins</a>，不再随 SDK 压缩包重复分发。
+        精简纯工具与协议包：包含 Rust WASI Guest SDK（<code>sdk/rust/</code>，支持 A2UI 积木式界面、受控命令行与托管后台进程 <code>process.spawn</code> / <code>stop</code> / <code>list</code> / <code>readLogs</code>、四大宿主扩展点与离线 <code>mock_host</code> 单测）、免安装 .NET 的全架构 NativeAOT 打包校验工具 <code>tools/mexplug-pack</code> 以及离线协议文档。全部示例插件统一托管在 <a href="https://github.com/3egirlsdream/Mac-Explorer-Plugins" style="color:var(--accent);font-weight:600">Mac-Explorer-Plugins</a>，不再随 SDK 压缩包重复分发。
       </p>
       <p id="sdk-status" role="status" aria-live="polite">正在查询最新 SDK 发布版本…</p>
       <div class="sdk-actions">
@@ -66,9 +66,9 @@
     </div>
 
     <div class="op-card sdk-tree">
-      <h2>SDK 包内容清单（v2.1+）</h2>
+      <h2>SDK 包内容清单（v2.2+）</h2>
       <ul>
-        <li><code>sdk/rust/</code><span>Rust Guest SDK Crate（v3.4.0：`export_plugin!`、`host::*`、`ui::*`、`SurfacePatch`、`mock_host`）</span></li>
+        <li><code>sdk/rust/</code><span>Rust Guest SDK Crate（v3.5.0：<code>export_plugin!</code>、<code>host::*</code>、托管后台进程、<code>ui::*</code>、<code>SurfacePatch</code>、<code>mock_host</code>）</span></li>
         <li><code>tools/mexplug-pack</code><span>免 .NET 依赖的全架构 NativeAOT <code>.mexplug</code> 打包与安全校验工具</span></li>
         <li><code>src/SDK/ &amp; src/PackTool/</code><span>宿主契约定义与打包器完整源码</span></li>
         <li><code>API.md / README.md / CHANGELOG.md</code><span>离线完整协议、校验规则与版本记录</span></li>
@@ -82,13 +82,14 @@
     <div class="example-meta">
       <div>
         <h2 style="margin:0;font-size:17px">官方示例插件独立仓库（GitHub）</h2>
-        <p class="muted" style="margin:4px 0 0;font-size:13px">所有官方样板与社区实战插件统一维护在 <code>github.com/3egirlsdream/Mac-Explorer-Plugins</code>（19 款即用 Wasm 插件 + <code>legacy-csharp/</code> 历史归档），支持一键拉取 SDK、全量单测与打包。</p>
+        <p class="muted" style="margin:4px 0 0;font-size:13px">所有官方样板与社区实战插件统一维护在 <code>github.com/3egirlsdream/Mac-Explorer-Plugins</code>（20 款即用 Wasm 插件 + <code>legacy-csharp/</code> 历史归档），支持一键拉取 SDK、全量单测与打包。</p>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <a class="btn btn-primary btn-sm" href="https://github.com/3egirlsdream/Mac-Explorer-Plugins">前往 Mac-Explorer-Plugins ↗</a>
         <a class="btn btn-sm" href="https://github.com/3egirlsdream/Mac-Explorer-Plugins/tree/main/plugins/wasm-simple-plugin">入门模板 ↗</a>
         <a class="btn btn-sm" href="https://github.com/3egirlsdream/Mac-Explorer-Plugins/tree/main/plugins/image-compare">A2UI 图片对比 ↗</a>
         <a class="btn btn-sm" href="https://github.com/3egirlsdream/Mac-Explorer-Plugins/tree/main/plugins/svn-workspace">SVN 完整工作区 ↗</a>
+        <a class="btn btn-sm" href="https://github.com/3egirlsdream/Mac-Explorer-Plugins/tree/main/plugins/dev-launcher">开发项目启动器 ↗</a>
       </div>
     </div>
     <div class="docs-table-wrap" style="margin-top:12px">
@@ -109,6 +110,11 @@
             <td><strong>SVN 版本控制工作区</strong></td>
             <td><a href="https://github.com/3egirlsdream/Mac-Explorer-Plugins/tree/main/plugins/svn-workspace" style="color:var(--accent)"><code>plugins/svn-workspace</code> ↗</a></td>
             <td>侧栏「插件」分组与角标、文件列表状态徽标、动态右键菜单、A2UI 新页签三栏工作区、<code>diff_viewer</code>、<code>process:exec</code> 受控命令行</td>
+          </tr>
+          <tr>
+            <td><strong>开发项目启动器</strong></td>
+            <td><a href="https://github.com/3egirlsdream/Mac-Explorer-Plugins/tree/main/plugins/dev-launcher" style="color:var(--accent)"><code>plugins/dev-launcher</code> ↗</a></td>
+            <td>托管后台进程（<code>process.spawn</code> / <code>stop</code> / <code>list</code> / <code>readLogs</code>）、多项目并行运行、静默定时日志刷新、<code>executableSettingKey</code> 与依赖体检</td>
           </tr>
           <tr>
             <td><strong>16 款实战工具插件</strong></td>
@@ -136,6 +142,7 @@
     <div class="code-tabs" role="tablist" aria-label="示例文件切换">
       <button type="button" class="code-tab active" role="tab" aria-selected="true" data-example="build">克隆、测试与打包（推荐）</button>
       <button type="button" class="code-tab" role="tab" aria-selected="false" data-example="a2ui">A2UI 界面与 SurfacePatch</button>
+      <button type="button" class="code-tab" role="tab" aria-selected="false" data-example="process">托管后台进程（SDK 2.2）</button>
       <button type="button" class="code-tab" role="tab" aria-selected="false" data-example="svn">扩展点与受控 CLI 清单</button>
       <button type="button" class="code-tab" role="tab" aria-selected="false" data-example="lib">入门插件 src/lib.rs</button>
     </div>
@@ -145,20 +152,20 @@
       <pre><code># 1. 添加 WASI Preview 1 编译目标（首次需要）
 rustup target add wasm32-wasip1
 
-# 2. 克隆官方示例与插件合集仓库（19 款即用 API v3 插件）
+# 2. 克隆官方示例与插件合集仓库（20 款即用 API v3 插件）
 git clone https://github.com/3egirlsdream/Mac-Explorer-Plugins.git
 cd Mac-Explorer-Plugins
 
-# 3. 下载最新官方 SDK（含 macexplorer_plugin_sdk v3.3 与免 .NET 的 mexplug-pack）
+# 3. 下载最新官方 SDK（含 macexplorer_plugin_sdk v3.5.0 与免 .NET 的 mexplug-pack）
 ./scripts/setup-sdk.sh
 # 若已从本页手动下载 ZIP，也可直接指定本地包：
-# ./scripts/setup-sdk.sh --local ~/Downloads/MacExplorer-PluginSDK-2.1.1.zip
+# ./scripts/setup-sdk.sh --local ~/Downloads/MacExplorer-PluginSDK-2.2.0.zip
 
 # 4. 运行全部 Rust 单元测试（含 mock_host 离线全链路测试）
 cargo test --workspace
 
 # 5. 编译并打包指定示例（产物位于 artifacts/&lt;slug&gt;/&lt;slug&gt;-&lt;version&gt;.mexplug）
-./scripts/build-plugin.sh wasm-simple-plugin image-compare svn-workspace
+./scripts/build-plugin.sh wasm-simple-plugin image-compare svn-workspace dev-launcher
 
 # 6. 本地实测：Mac Explorer「设置 → 插件 → 导入插件 (.mexplug)…」
 # 7. 上架发布：访问 https://macexplorer.top/developers/console.html 上传并自动上架</code></pre>
@@ -216,6 +223,32 @@ fn build_compare_surface(inv: &amp;PluginInvocation) -&gt; Result&lt;PluginSurfa
         root: Some(root),
         ..Default::default()
     })
+}</code></pre>
+    </div>
+
+    <div class="docs-pre" data-panel="process" hidden>
+      <button class="docs-copy" type="button" data-copy>复制</button>
+      <pre><code>// 完整源码：https://github.com/3egirlsdream/Mac-Explorer-Plugins/tree/main/plugins/dev-launcher
+use macexplorer_plugin_sdk::host;
+
+// 1. 非阻塞启动项目（等待最多 900ms 捕捉启动即失败的报错，不卡住 A2UI 界面）
+let spawned = host::process_spawn(
+    "dotnet",
+    &amp;["run", "--no-build", "-c", "Debug"],
+    Some("/Users/dev/MyApp"),
+    Some("MyApp"),
+    Some("dotnetPath"), // 可选：从插件设置读取自定义路径（支持 ~/ 展开）
+    Some(900),
+)?;
+
+if spawned.running {
+    // 2. 配合 A2UI refreshIntervalSeconds 静默轮询状态与增量日志
+    let jobs = host::process_list(true)?;
+    let logs = host::process_read_logs(&amp;spawned.job_id, 0, Some(65_536))?;
+    println!("运行中任务：{}，最新输出：{}", jobs.len(), logs.text);
+
+    // 3. 点击「停止」按钮时终止整个子进程树
+    let _stopped = host::process_stop(&amp;spawned.job_id)?;
 }</code></pre>
     </div>
 

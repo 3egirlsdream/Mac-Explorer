@@ -151,12 +151,12 @@ public partial class FileListViewModel
         if (_topLevelWindow is Views.MainWindow mainWindow && !string.Equals(CurrentPath, route, StringComparison.Ordinal))
             return mainWindow.OpenPluginSurfaceTabAsync(pluginId, surfaceId, launch);
 
-        ReplacePendingPluginSurface(launch);
         if (string.Equals(CurrentPath, route, StringComparison.Ordinal))
         {
-            PluginSurfaceLaunchRequested?.Invoke();
+            ApplyPendingPluginSurfaceLaunch(launch);
             return Task.CompletedTask;
         }
+        StagePendingPluginSurfaceLaunch(launch);
         return NavigateToAsync(route);
     }
 
@@ -169,13 +169,16 @@ public partial class FileListViewModel
         if (_topLevelWindow is Views.MainWindow mainWindow && !string.Equals(CurrentPath, route, StringComparison.Ordinal))
             return mainWindow.OpenPluginSurfaceTabAsync(session.Manifest.Id, surfaceId, launch);
 
-        ApplyPendingPluginSurfaceLaunch(launch);
         if (string.Equals(CurrentPath, route, StringComparison.Ordinal))
+        {
+            ApplyPendingPluginSurfaceLaunch(launch);
             return Task.CompletedTask;
+        }
+        StagePendingPluginSurfaceLaunch(launch);
         return NavigateToAsync(route);
     }
 
-    internal void ApplyPendingPluginSurfaceLaunch(PendingPluginSurfaceLaunch launch)
+    internal void StagePendingPluginSurfaceLaunch(PendingPluginSurfaceLaunch launch)
     {
         ReplacePendingPluginSurface(launch);
         if (launch.InitialSchema is { } schema)
@@ -185,6 +188,11 @@ public partial class FileListViewModel
                 : schema.Title;
             _activePluginPageIcon = PluginIconCatalog.Resolve(schema.Icon ?? launch.ExistingSession?.Manifest.Icon);
         }
+    }
+
+    internal void ApplyPendingPluginSurfaceLaunch(PendingPluginSurfaceLaunch launch)
+    {
+        StagePendingPluginSurfaceLaunch(launch);
         PluginSurfaceLaunchRequested?.Invoke();
     }
 

@@ -165,6 +165,8 @@ public sealed class PluginDataModel
     public Dictionary<string, JsonElement> Snapshot(IReadOnlyCollection<string>? keys = null)
         => SnapshotCore(keys, int.MaxValue, out _);
 
+    internal string[] GetKeys() => [.. _values.Keys];
+
     internal bool TrySnapshot(
         IReadOnlyCollection<string>? keys,
         int maxBytes,

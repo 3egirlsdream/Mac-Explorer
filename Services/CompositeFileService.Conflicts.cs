@@ -103,6 +103,7 @@ public sealed partial class CompositeFileService
                     await Task.Run(() => Directory.Delete(source, recursive: false), context.CancellationToken);
                 }
                 await RecordAsync(h => h.RecordRemovedDirectoryAsync(source));
+                await NotifyHomePathDeletedAsync(source);
             }
             context.ReportItem(source, target, FileTaskItemState.Completed); return target;
         }
@@ -165,6 +166,8 @@ public sealed partial class CompositeFileService
         });
         await SyncPlannedMetadataAsync(source, output, move);
         await RecordAsync(h => move ? h.RecordMoveAsync(source, output) : h.RecordCreatedAsync(output, true));
+        if (move) await NotifyHomePathMovedAsync(source, output);
+        else await NotifyHomeFileModifiedAsync(output);
         context.ReportItem(source, output, FileTaskItemState.Completed); return output;
     }
     private async Task<string> CopyToExactAsync(string source, string target, FileTaskContext context, IProgress<FileOperationProgress>? progress)
@@ -234,6 +237,11 @@ public sealed partial class CompositeFileService
             }
             await SyncPlannedMetadataAsync(source, target, true);
             await RecordAsync(h => h.RecordReplacementAsync(source, target, publication.Backup, publication.Root));
+            await NotifyHomePathMovedAsync(source, target);
+        }
+        else
+        {
+            await NotifyHomeFileModifiedAsync(target);
         }
         context.ReportItem(source, target, FileTaskItemState.Completed); return target;
     }

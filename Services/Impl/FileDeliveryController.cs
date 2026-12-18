@@ -14,18 +14,21 @@ namespace MacExplorer.Services.Impl;
 public sealed class FileDeliveryController(IServiceProvider services, FileDeliveryService delivery) : IDisposable
 {
     private MacFileDeliveryStatusItem? _statusItem;
+#if WINDOWS
+    private Platforms.Windows.Services.WindowsFileDeliveryHost? _winHost;
+#endif
     private FileDeliveryWindow? _window;
     private FileDeliveryDropWindow? _dropWindow;
     private bool _incomingDrag;
     private FileListViewModel? _files;
-    private MacQuickLookService? _preview;
+    private IQuickLookService? _preview;
     private IServiceScope? _scope;
     private bool _dragging;
     private bool _disposed;
 
     public void Initialize()
     {
-        if (!OperatingSystem.IsMacOS()) return;
+        if (!OperatingSystem.IsMacOS() && !OperatingSystem.IsWindows()) return;
         delivery.EnabledChanged += OnEnabledChanged;
         if (FeatureAccess.Current is { } access) access.Changed += OnAccessChanged;
         delivery.StagingChanged += OnStagingChanged;
@@ -39,6 +42,16 @@ public sealed class FileDeliveryController(IServiceProvider services, FileDelive
         if (_disposed || _dragging) return;
         if (delivery.Enabled)
         {
+#if WINDOWS
+            if (OperatingSystem.IsWindows())
+            {
+                if (_winHost != null) return;
+                _winHost = new Platforms.Windows.Services.WindowsFileDeliveryHost();
+                _winHost.Clicked += Toggle;
+                _winHost.ToggleDropShelfRequested += ToggleWindowsDropShelf;
+                return;
+            }
+#endif
             if (_statusItem != null) return;
             _statusItem = new MacFileDeliveryStatusItem();
             _statusItem.Clicked += Toggle;
@@ -50,6 +63,22 @@ public sealed class FileDeliveryController(IServiceProvider services, FileDelive
         else ReleasePanel();
     }
 
+#if WINDOWS
+    private void ToggleWindowsDropShelf()
+    {
+        if (_disposed || !delivery.Enabled || !FeatureAccess.CanUse(PremiumFeature.FileDelivery)) return;
+        if (_dropWindow?.IsVisible == true)
+        {
+            _dropWindow.Hide();
+            return;
+        }
+        _dropWindow ??= new FileDeliveryDropWindow(delivery);
+        Platforms.Windows.Services.WindowsFileDeliveryHost.PrepareEdgeDropShelf(_dropWindow);
+        _dropWindow.Show();
+        Platforms.Windows.Services.WindowsFileDeliveryHost.PlaceEdgeDropShelf(_dropWindow);
+    }
+#endif
+
     private void OnAccessChanged() => Dispatcher.UIThread.Post(() =>
     {
         if (_disposed || _dragging || FeatureAccess.CanUse(PremiumFeature.FileDelivery)) return;
@@ -58,7 +87,7 @@ public sealed class FileDeliveryController(IServiceProvider services, FileDelive
 
     private void OnStagingChanged(object? sender, EventArgs e)
     {
-        if (delivery.StagedPaths.Count == 0) MacFileDeliveryStatusItem.ClearStagingAccess();
+        if (OperatingSystem.IsMacOS() && delivery.StagedPaths.Count == 0) MacFileDeliveryStatusItem.ClearStagingAccess();
     }
 
     private bool OnFilesDropped(string[] paths)
@@ -97,13 +126,11 @@ public sealed class FileDeliveryController(IServiceProvider services, FileDelive
         var settings = new FileDeliverySettings(sp.GetRequiredService<ISettingsService>());
         var navigation = new NavigationViewModel(sp.GetRequiredService<IFileService>(),
             fsEventsWatcher: sp.GetService<IFSEventsWatcher>(), displayNameService: sp.GetService<IDisplayNameService>());
-        _preview = new MacQuickLookService();
+        _preview = OperatingSystem.IsMacOS() ? new MacQuickLookService() : sp.GetService<IQuickLookService>();
         _files = new FileListViewModel(navigation, sp.GetRequiredService<FileOpsViewModel>(),
             sp.GetRequiredService<SearchViewModel>(), sp.GetRequiredService<ArchiveViewModel>(),
             sp.GetRequiredService<AiViewModel>(), sp.GetRequiredService<PinnedFoldersViewModel>(),
             new SortFilterViewModel(settings), sp.GetRequiredService<IFileService>(),
-            sp.GetRequiredService<IFileIndex>(), sp.GetRequiredService<IFileIndexWriter>(),
-            sp.GetRequiredService<IndexConfiguration>(),
             thumbnailService: sp.GetService<IThumbnailService>(), quickLookService: _preview,
             settingsService: settings, directoryChangeNotifier: sp.GetService<IDirectoryChangeNotifier>(),
             loggerFactory: sp.GetService<ILoggerFactory>(), gitStatusService: sp.GetService<IGitStatusService>(),
@@ -149,6 +176,16 @@ public sealed class FileDeliveryController(IServiceProvider services, FileDelive
     {
         _window!.Width = FileDeliveryWindow.DefaultWidth;
         _window.Height = _window.Width / Math.Sqrt(2);
+#if WINDOWS
+        if (OperatingSystem.IsWindows())
+        {
+            Platforms.Windows.Services.WindowsFileDeliveryHost.PrepareFlyoutWindow(_window);
+            _window.Show();
+            Platforms.Windows.Services.WindowsFileDeliveryHost.PlaceFlyoutWindow(_window);
+            _window.FileList.Focus();
+            return;
+        }
+#endif
         _statusItem?.Prepare(_window);
         _window!.Show();
         _statusItem?.Place(_window);
@@ -157,7 +194,8 @@ public sealed class FileDeliveryController(IServiceProvider services, FileDelive
 
     private void OnOutsideClicked()
     {
-        if (_dragging || _window?.IsChoosingFolder == true || _window?.HasOpenPopup == true || _preview?.IsOpen == true) return;
+        if (_dragging || _window?.IsChoosingFolder == true || _window?.HasOpenPopup == true
+            || (_preview is MacQuickLookService macPreview && macPreview.IsOpen)) return;
         Hide();
     }
 
@@ -205,11 +243,15 @@ public sealed class FileDeliveryController(IServiceProvider services, FileDelive
         _dropWindow = null;
         _incomingDrag = false;
         _window?.Suspend();
-        _preview?.Dispose();
+        (_preview as IDisposable)?.Dispose();
         _window?.Close();
         _files?.Dispose();
         _scope?.Dispose();
         _statusItem?.Dispose();
+#if WINDOWS
+        _winHost?.Dispose();
+        _winHost = null;
+#endif
         _window = null; _files = null; _preview = null; _scope = null; _statusItem = null;
     }
 
@@ -220,7 +262,7 @@ public sealed class FileDeliveryController(IServiceProvider services, FileDelive
         delivery.EnabledChanged -= OnEnabledChanged;
         if (FeatureAccess.Current is { } access) access.Changed -= OnAccessChanged;
         delivery.StagingChanged -= OnStagingChanged;
-        MacFileDeliveryStatusItem.ClearStagingAccess();
+        if (OperatingSystem.IsMacOS()) MacFileDeliveryStatusItem.ClearStagingAccess();
         ReleasePanel();
     }
 }

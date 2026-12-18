@@ -8,21 +8,24 @@ public class IndexConfiguration
     public HashSet<string> ExcludedPaths { get; } = new(StringComparer.OrdinalIgnoreCase)
     {
         "/System",
+        "/System/Volumes",
         "/Library",
         "/usr",
         "/bin",
         "/sbin",
+        "/var",
         "/var/folders",
+        "/private/var",
         "/private/var/folders",
+        "/tmp",
+        "/private/tmp",
+        "/etc",
+        "/private/etc",
+        "/cores",
         "/.vol",
         "/dev",
         "/.Trashes"
     };
-
-    /// <summary>
-    /// How long a directory listing is considered "fresh" before re-scanning.
-    /// </summary>
-    public TimeSpan FreshnessThreshold { get; set; } = TimeSpan.FromSeconds(60);
 
     /// <summary>
     /// Database file path.

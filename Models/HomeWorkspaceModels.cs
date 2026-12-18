@@ -45,30 +45,57 @@ public enum HomeScriptMenuIcon
 public sealed record HomeScriptCommand(string Id, string Name, string Command,
     string Shell = "/bin/zsh", string WorkingDirectory = "")
 {
+    public static string DefaultShell => OperatingSystem.IsWindows() ? "powershell" : "/bin/zsh";
+
+    public static IReadOnlyList<string> SupportedShells { get; } = OperatingSystem.IsWindows()
+        ? ["powershell", "pwsh", "cmd"]
+        : ["/bin/zsh", "/bin/bash", "/bin/sh"];
+
     public HomeScriptMenuIcon MenuIcon { get; init; } = HomeScriptMenuIcon.None;
 
-    public static HomeScriptCommand Create(string path) => new(Guid.NewGuid().ToString("N"), "运行", DefaultCommand(path));
+    public static HomeScriptCommand Create(string path) => new(Guid.NewGuid().ToString("N"), "运行", DefaultCommand(path), DefaultShell);
 
     public static bool IsScript(string path) => Path.GetExtension(path).ToLowerInvariant() is
-        ".sh" or ".bash" or ".zsh" or ".command" or ".py" or ".js" or ".mjs" or ".cjs"
+        ".sh" or ".bash" or ".zsh" or ".command" or ".bat" or ".cmd" or ".py" or ".js" or ".mjs" or ".cjs"
         or ".scpt" or ".applescript" or ".ts" or ".rb" or ".pl" or ".php" or ".ps1" or ".lua" or ".fish";
 
-    public static string DefaultCommand(string path) => Path.GetExtension(path).ToLowerInvariant() switch
+    public static string DefaultCommand(string path)
     {
-        ".scpt" or ".applescript" => "osascript \"$SCRIPT\"",
-        ".py" => "python3 \"$SCRIPT\"",
-        ".js" or ".mjs" or ".cjs" => "node \"$SCRIPT\"",
-        ".ts" => "tsx \"$SCRIPT\"",
-        ".rb" => "ruby \"$SCRIPT\"",
-        ".pl" => "perl \"$SCRIPT\"",
-        ".php" => "php \"$SCRIPT\"",
-        ".ps1" => "pwsh -File \"$SCRIPT\"",
-        ".lua" => "lua \"$SCRIPT\"",
-        ".fish" => "fish \"$SCRIPT\"",
-        ".bash" => "/bin/bash \"$SCRIPT\"",
-        ".zsh" or ".command" => "/bin/zsh \"$SCRIPT\"",
-        _ => "/bin/sh \"$SCRIPT\""
-    };
+        var ext = Path.GetExtension(path).ToLowerInvariant();
+        if (OperatingSystem.IsWindows())
+        {
+            return ext switch
+            {
+                ".py" => "python \"$env:SCRIPT\"",
+                ".js" or ".mjs" or ".cjs" => "node \"$env:SCRIPT\"",
+                ".ts" => "tsx \"$env:SCRIPT\"",
+                ".rb" => "ruby \"$env:SCRIPT\"",
+                ".pl" => "perl \"$env:SCRIPT\"",
+                ".php" => "php \"$env:SCRIPT\"",
+                ".lua" => "lua \"$env:SCRIPT\"",
+                ".ps1" => "& \"$env:SCRIPT\"",
+                ".bat" or ".cmd" => "cmd /c \"`\"$env:SCRIPT`\"\"",
+                _ => "& \"$env:SCRIPT\""
+            };
+        }
+
+        return ext switch
+        {
+            ".scpt" or ".applescript" => "osascript \"$SCRIPT\"",
+            ".py" => "python3 \"$SCRIPT\"",
+            ".js" or ".mjs" or ".cjs" => "node \"$SCRIPT\"",
+            ".ts" => "tsx \"$SCRIPT\"",
+            ".rb" => "ruby \"$SCRIPT\"",
+            ".pl" => "perl \"$SCRIPT\"",
+            ".php" => "php \"$SCRIPT\"",
+            ".ps1" => "pwsh -File \"$SCRIPT\"",
+            ".lua" => "lua \"$SCRIPT\"",
+            ".fish" => "fish \"$SCRIPT\"",
+            ".bash" => "/bin/bash \"$SCRIPT\"",
+            ".zsh" or ".command" => "/bin/zsh \"$SCRIPT\"",
+            _ => "/bin/sh \"$SCRIPT\""
+        };
+    }
 
     public HomeScriptCommand Validate()
     {
@@ -76,6 +103,13 @@ public sealed record HomeScriptCommand(string Id, string Name, string Command,
             throw new ArgumentException("命令名称不能为空，且不能超过 80 个字符。");
         if (string.IsNullOrWhiteSpace(Command) || Command.Length > 16384 || Command.Contains('\0'))
             throw new ArgumentException("请输入有效的命令（最多 16384 个字符）。");
+        if (OperatingSystem.IsWindows())
+        {
+            var normalizedShell = Shell.Trim().ToLowerInvariant();
+            if (normalizedShell is not ("powershell" or "pwsh" or "cmd"))
+                throw new ArgumentException("请选择 powershell、pwsh 或 cmd。");
+            return this with { Name = Name.Trim(), Shell = normalizedShell, WorkingDirectory = WorkingDirectory.Trim() };
+        }
         if (Shell is not ("/bin/zsh" or "/bin/bash" or "/bin/sh"))
             throw new ArgumentException("请选择 zsh、bash 或 sh。");
         return this with { Name = Name.Trim(), WorkingDirectory = WorkingDirectory.Trim() };
@@ -114,7 +148,18 @@ public sealed record HomeRecentItem(
     string Path,
     bool IsDirectory,
     DateTime TimestampUtc,
-    bool IsFromDownloads);
+    bool IsFromDownloads,
+    bool IsRecorded = false);
+
+public sealed class HomeHistoryChangedEventArgs(bool foldersChanged, bool filesChanged) : EventArgs
+{
+    public static readonly HomeHistoryChangedEventArgs All = new(true, true);
+    public static readonly HomeHistoryChangedEventArgs FoldersOnly = new(true, false);
+    public static readonly HomeHistoryChangedEventArgs FilesOnly = new(false, true);
+
+    public bool FoldersChanged { get; } = foldersChanged;
+    public bool FilesChanged { get; } = filesChanged;
+}
 
 public static class HomePathFormatting
 {

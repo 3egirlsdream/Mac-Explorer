@@ -1,7 +1,6 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using MacExplorer.Indexing;
 using MacExplorer.Models;
 using MacExplorer.Services;
 using Microsoft.Extensions.Logging;
@@ -18,8 +17,6 @@ public partial class FileOpsViewModel : ObservableObject
     private readonly IDirectoryChangeNotifier? _directoryChangeNotifier;
     private readonly IAiTagService? _aiTagService;
     private readonly IPinnedFolderService? _pinnedFolderService;
-    private readonly IFileIndexWriter? _fileIndexWriter;
-    private readonly IFileIndex? _fileIndex;
     private readonly IFileOperationHistoryService? _fileOperationHistoryService;
     private readonly IFileTagService? _fileTagService;
     private readonly FileOperationService _operations;
@@ -36,8 +33,6 @@ public partial class FileOpsViewModel : ObservableObject
         IDirectoryChangeNotifier? directoryChangeNotifier = null,
         IAiTagService? aiTagService = null,
         IPinnedFolderService? pinnedFolderService = null,
-        IFileIndexWriter? fileIndexWriter = null,
-        IFileIndex? fileIndex = null,
         IFileOperationHistoryService? fileOperationHistoryService = null,
         IFileTagService? fileTagService = null,
         Microsoft.Extensions.Logging.ILogger<FileOpsViewModel>? logger = null)
@@ -48,8 +43,6 @@ public partial class FileOpsViewModel : ObservableObject
         _directoryChangeNotifier = directoryChangeNotifier;
         _aiTagService = aiTagService;
         _pinnedFolderService = pinnedFolderService;
-        _fileIndexWriter = fileIndexWriter;
-        _fileIndex = fileIndex;
         _fileOperationHistoryService = fileOperationHistoryService;
         _fileTagService = fileTagService;
         _logger = logger;
@@ -403,10 +396,6 @@ public partial class FileOpsViewModel : ObservableObject
 
             if (_fileTagService != null)
                 await _fileTagService.UpdatePathAsync(oldPath, newPath);
-
-            // Update file index so FTS5 search reflects the new name
-            if (_fileIndexWriter != null)
-                await _fileIndexWriter.RenameEntryAsync(oldPath, newPath, newName);
 
             // Sync update PIN folder paths
             if (_pinnedFolderService != null && entry.IsDirectory)

@@ -219,11 +219,13 @@ public partial class HomeDashboard : UserControl
     private void OnHistoryChanged(object? sender, EventArgs e)
         => Dispatcher.UIThread.Post(() =>
         {
-            _workspacesDirty = true;
-            _inboxDirty = true;
+            var foldersChanged = e is not HomeHistoryChangedEventArgs typed || typed.FoldersChanged;
+            var filesChanged = e is not HomeHistoryChangedEventArgs typedFiles || typedFiles.FilesChanged;
+            if (foldersChanged) _workspacesDirty = true;
+            if (filesChanged) _inboxDirty = true;
             if (!_attached || _navigation?.IsHomePage != true) return;
-            _ = RefreshWorkspacesAsync();
-            _ = RefreshInboxAsync();
+            if (foldersChanged) _ = RefreshWorkspacesAsync();
+            if (filesChanged) _ = RefreshInboxAsync(debounce: true);
         });
 
     private void OnPreferencesChanged(object? sender, EventArgs e)
@@ -907,7 +909,7 @@ public partial class HomeDashboard : UserControl
     /* ============================================================
        MODULE 3: Recent / Inbox Files
        ============================================================ */
-    private async Task RefreshInboxAsync()
+    private async Task RefreshInboxAsync(bool debounce = false)
     {
         if (!_attached || _navigation?.IsHomePage != true || _workspace == null || _actions == null || !_prefs.ShowInbox)
             return;
@@ -918,6 +920,8 @@ public partial class HomeDashboard : UserControl
         var homeDir = _navigation.HomeDirectory;
         try
         {
+            if (debounce)
+                await Task.Delay(60, token);
             var items = await _workspace.GetInboxFilesAsync(homeDir, _inboxFilter, count: 5, token);
             var entries = items.Count > 0
                 ? await actions.LoadEntriesAsync(items.Select(i => i.Path).ToArray(), token)

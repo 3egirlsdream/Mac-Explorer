@@ -11,6 +11,7 @@ public partial class ArchiveViewModel : ObservableObject
 {
     private readonly IArchiveService? _archiveService;
     private readonly IBackgroundTaskManager? _taskManager;
+    private readonly HomeWorkspaceService? _homeWorkspace;
     internal Guid? TaskOriginId { get; set; }
 
     [ObservableProperty]
@@ -23,10 +24,12 @@ public partial class ArchiveViewModel : ObservableObject
         IArchiveService? archiveService = null,
         IBackgroundTaskManager? taskManager = null,
         IApplicationLauncherService? launcherService = null,
-        IFileService? fileService = null)
+        IFileService? fileService = null,
+        HomeWorkspaceService? homeWorkspace = null)
     {
         _archiveService = archiveService;
         _taskManager = taskManager;
+        _homeWorkspace = homeWorkspace;
     }
 
     public async Task<bool> NavigateToArchiveAsync(
@@ -94,6 +97,18 @@ public partial class ArchiveViewModel : ObservableObject
                             _taskManager.UpdateProgress(context.Task.Id, context.Task.Progress, LocalizationText.Get("archive.wait_password"));
                             return await promptPassword();
                         }, context.CancellationToken);
+                    if (_homeWorkspace != null && !context.CancellationToken.IsCancellationRequested)
+                    {
+                        var extractedFiles = context.Results
+                            .Where(item => item.State == FileTaskItemState.Completed && !string.IsNullOrWhiteSpace(item.Destination))
+                            .Select(item => item.Destination!)
+                            .Distinct(StringComparer.Ordinal)
+                            .OrderBy(p => p.Count(c => c == Path.DirectorySeparatorChar))
+                            .ThenBy(p => p, StringComparer.Ordinal)
+                            .ToArray();
+                        if (extractedFiles.Length > 0)
+                            await _homeWorkspace.RecordFilesModifiedAsync(extractedFiles, maxCount: 5);
+                    }
                     return true;
                 }
                 finally
@@ -130,11 +145,17 @@ public partial class ArchiveViewModel : ObservableObject
             AllowRetry = false,
             OriginId = TaskOriginId
         };
-        return FileTaskContext.RunAsync(_taskManager, request, context => mutate(context.CancellationToken, progress =>
+        return FileTaskContext.RunAsync(_taskManager, request, async context =>
         {
-            operation.Preparing = false;
-            _taskManager?.UpdateProgress(context.Task.Id, progress * 100, Path.GetFileName(path));
-        }), token);
+            var result = await mutate(context.CancellationToken, progress =>
+            {
+                operation.Preparing = false;
+                _taskManager?.UpdateProgress(context.Task.Id, progress * 100, Path.GetFileName(path));
+            });
+            if (_homeWorkspace != null)
+                await _homeWorkspace.RecordFileModifiedAsync(path);
+            return result;
+        }, token);
     }
 
     public async Task<string?> ExtractEntryToTempWithPasswordAsync(string archivePath, string entryKey,
@@ -219,6 +240,8 @@ public partial class ArchiveViewModel : ObservableObject
                 if (tag != null && tagService != null)
                     try { await tagService.SetTagAsync([actualOutputPath], tag, true); }
                     catch (Exception ex) { context.Warnings.Add(ex.Message); }
+                if (_homeWorkspace != null)
+                    await _homeWorkspace.RecordFileModifiedAsync(actualOutputPath);
                 context.ReportItem(string.Join(";", options.SourcePaths), actualOutputPath, FileTaskItemState.Completed);
                 directoryChangeNotifier?.NotifyChanged([options.OutputDirectory], null);
                 await RunOnUiThreadAsync(refreshCallback);

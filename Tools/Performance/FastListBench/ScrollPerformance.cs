@@ -14,7 +14,6 @@ using MacExplorer.Services.Search;
 using MacExplorer.ViewModels;
 using Microsoft.Extensions.DependencyInjection;
 using SkiaSharp;
-using LiquidGlassAvaloniaUI;
 
 internal static class ScrollPerformance
 {
@@ -116,7 +115,6 @@ internal static class ScrollPerformance
                     await Task.Delay(100);
                     renders.Clear(); ticks.Clear(); frames.Clear();
                     previousTick = previousFrame = Stopwatch.GetTimestamp();
-                    var glassBefore = LiquidGlassDiagnostics.Snapshot;
                     collecting = true;
                     for (var step = 1; step <= 120; step++)
                     {
@@ -124,7 +122,6 @@ internal static class ScrollPerformance
                         await Task.Delay(8);
                     }
                     collecting = false;
-                    var glassAfter = LiquidGlassDiagnostics.Snapshot;
                     var record = new
                     {
                         mode = mode.ToString(), thumbnails, pixels, pass, samples = renders.Count,
@@ -134,11 +131,7 @@ internal static class ScrollPerformance
                         frameP95 = Percentile(frames, .95), frameMax = frames.DefaultIfEmpty().Max(),
                         framesOver25ms = frames.Count(x => x > 25), framesOver50ms = frames.Count(x => x > 50),
                         entries = vm.Entries.Count, offset = list.Offset.Y, visible = list.LastRenderedRowCount,
-                        cachedTexts = list.CachedTextCount,
-                        glassCaptures = glassAfter.CapturesStarted - glassBefore.CapturesStarted,
-                        glassPublishes = glassAfter.CapturesPublished - glassBefore.CapturesPublished,
-                        glassCopyBytes = glassAfter.FullBitmapCopyBytes - glassBefore.FullBitmapCopyBytes,
-                        glassFilterMisses = glassAfter.FilterCacheMisses - glassBefore.FilterCacheMisses
+                        cachedTexts = list.CachedTextCount
                     };
                     if (vm.Entries.Count != 10_000 || list.Offset.Y <= 0) throw new InvalidOperationException("Scroll/data check failed");
                     records.Add(record);

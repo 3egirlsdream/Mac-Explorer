@@ -2638,7 +2638,17 @@ public partial class FileListView : UserControl
 
         switch (e.Key)
         {
-            case Key.Enter when e.KeyModifiers == KeyModifiers.None && ViewModel.SelectedEntries.Count > 1 && ViewModel.CanBatchRename:
+            case Key.F2 when !OperatingSystem.IsMacOS() && e.KeyModifiers == KeyModifiers.None && ViewModel.SelectedEntries.Count > 1 && ViewModel.CanBatchRename:
+                DismissContextMenu();
+                ViewModel.RaiseRequestBatchRename();
+                e.Handled = true;
+                break;
+            case Key.F2 when !OperatingSystem.IsMacOS() && e.KeyModifiers == KeyModifiers.None && ViewModel.SelectedEntries.Count == 1 && !ViewModel.IsArchiveView:
+                DismissContextMenu();
+                ViewModel.RequestRename(ViewModel.SelectedEntries[0]);
+                e.Handled = true;
+                break;
+            case Key.Enter when OperatingSystem.IsMacOS() && e.KeyModifiers == KeyModifiers.None && ViewModel.SelectedEntries.Count > 1 && ViewModel.CanBatchRename:
                 DismissContextMenu();
                 ViewModel.RaiseRequestBatchRename();
                 e.Handled = true;
@@ -2647,14 +2657,14 @@ public partial class FileListView : UserControl
                 _ = ViewModel.QuickLookSelectedAsync();
                 e.Handled = true;
                 break;
-            case Key.Enter when ViewModel.IsArchiveView && ViewModel.SelectedEntries.Count > 1:
+            case Key.Enter when (ViewModel.IsArchiveView || !OperatingSystem.IsMacOS()) && ViewModel.SelectedEntries.Count > 1:
                 DismissContextMenu();
                 _ = ViewModel.OpenEntriesAsync(ViewModel.SelectedEntries.ToList());
                 e.Handled = true;
                 break;
             case Key.Enter when ViewModel.SelectedEntries.Count == 1:
                 DismissContextMenu();
-                if (ViewModel.IsArchiveView)
+                if (ViewModel.IsArchiveView || !OperatingSystem.IsMacOS())
                     _ = ViewModel.OpenEntryAsync(ViewModel.SelectedEntries[0]);
                 else
                     ViewModel.RequestRename(ViewModel.SelectedEntries[0]);

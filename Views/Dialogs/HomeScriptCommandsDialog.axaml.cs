@@ -17,7 +17,7 @@ public partial class HomeScriptCommandsDialog : DialogWindow
     private readonly string _path;
     private readonly HomeWorkspaceService _workspace;
     private readonly List<CommandRow> _rows = [];
-    private static readonly string[] Shells = ["/bin/zsh", "/bin/bash", "/bin/sh"];
+    private static readonly IReadOnlyList<string> Shells = HomeScriptCommand.SupportedShells;
 
     public HomeScriptCommandsDialog(string path, HomeWorkspaceService workspace)
     {
@@ -115,7 +115,7 @@ public partial class HomeScriptCommandsDialog : DialogWindow
         try
         {
             _workspace.SaveCommands(_path, _rows.Select(r => new HomeScriptCommand(r.Id,
-                r.Name.Text ?? "", r.Body.Text ?? "", r.Shell.SelectedItem as string ?? "/bin/zsh", r.Directory.Text ?? "")
+                r.Name.Text ?? "", r.Body.Text ?? "", r.Shell.SelectedItem as string ?? HomeScriptCommand.DefaultShell, r.Directory.Text ?? "")
                 { MenuIcon = r.MenuIcon.SelectedItem is HomeScriptMenuIcon icon ? icon : HomeScriptMenuIcon.None }));
             Close();
         }

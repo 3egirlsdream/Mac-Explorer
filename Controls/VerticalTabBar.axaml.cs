@@ -93,6 +93,7 @@ public partial class VerticalTabBar : UserControl
 
     public VerticalTabBar()
     {
+        Styles.Add(new VerticalTabBarButtonStyles());
         InitializeComponent();
 
         CloseButton.Click += (_, _) =>
@@ -262,7 +263,7 @@ public partial class VerticalTabBar : UserControl
 
     private void TransitionToWidth(double targetWidth, bool expanding, bool animate)
     {
-        if (!animate || !IsVisible || _ownerWindow == null || MacWindowChrome.PrefersReducedMotion
+        if (!animate || !IsVisible || _ownerWindow == null || ViewMotion.PrefersReducedMotion
             || Math.Abs(targetWidth - _currentWidth) < 0.5)
         {
             StopWidthAnimation();
@@ -270,7 +271,7 @@ public partial class VerticalTabBar : UserControl
             return;
         }
 
-        var rawFps = MacWindowChrome.GetDisplayRefreshRate(_ownerWindow, maxFps: 1000);
+        var rawFps = ViewMotion.GetDisplayRefreshRate(_ownerWindow, maxFps: 1000);
         _targetAnimationFps = ResolveAdaptiveFps(rawFps);
         _paceAboveMaxFps = rawFps > MaxAnimationFps;
 

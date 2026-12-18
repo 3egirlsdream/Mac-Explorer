@@ -53,12 +53,13 @@ public partial class SortFilterViewModel
             return false;
 
         foreach (var (field, keys) in filters.Columns)
-            if (field != excluded && !keys.Contains(GetColumnFilterKey(entry, field, today ?? _filterDate)))
+            if (field != excluded && !keys.Contains(GetColumnFilterKey(entry, field, today ?? GetFilterDate())))
                 return false;
         return true;
     }
 
-    private DateTime _filterDate = DateTime.Today;
+    private DateTime? _filterDate;
+    private DateTime GetFilterDate() => _filterDate ??= DateTime.Today;
 
     private static string GetColumnFilterKey(FileSystemEntry entry, SortField field, DateTime today) => field switch
     {

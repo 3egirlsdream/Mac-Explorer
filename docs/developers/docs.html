@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>开发文档（API v3 · Wasm · A2UI）· MacExplorer开放平台</title>
-  <meta name="description" content="MacExplorer开放平台插件开发指南（API v3 · Wasm · SDK v2.1）：清单格式、权限沙盒、受控命令行、Host API、A2UI 声明式界面、四大宿主扩展点与发布校验规则。">
+  <meta name="description" content="MacExplorer开放平台插件开发指南（API v3 · Wasm · SDK v2.2）：清单格式、权限沙盒、受控命令行与托管后台进程、Host API、A2UI 声明式界面、四大宿主扩展点与发布校验规则。">
   <link rel="canonical" href="https://macexplorer.top/developers/docs.html">
   <link rel="preload" href="../Assets/fonts/montserrat-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="../Assets/fonts/montserrat.css">
@@ -38,13 +38,13 @@
 <main class="op-main">
   <section class="op-page-head">
     <div>
-      <span class="op-eyebrow">API V3 · WASM (WASI PREVIEW 1) · SDK 2.1</span>
+      <span class="op-eyebrow">API V3 · WASM (WASI PREVIEW 1) · SDK 2.2</span>
       <h1>插件 SDK 开发指南</h1>
-      <p class="op-subtitle">Mac Explorer 2.0+ 采用 NativeAOT 主程序与内置 WAMR 沙盒引擎。插件编译为标准 <code>wasm32-wasip1</code> 模块，一次打包全架构通用、免 Apple 签名公证；支持 A2UI 声明式组件、受控本机命令行与四大宿主扩展点。</p>
+      <p class="op-subtitle">Mac Explorer 2.0+ 采用 NativeAOT 主程序与内置 WAMR 沙盒引擎。插件编译为标准 <code>wasm32-wasip1</code> 模块，一次打包全架构通用、免 Apple 签名公证；支持 A2UI 声明式组件、受控命令行与托管后台进程、以及四大宿主扩展点。</p>
       <div class="docs-pill-row">
         <span class="docs-pill">wasm32-wasip1 全架构通用</span>
         <span class="docs-pill">A2UI 声明式界面</span>
-        <span class="docs-pill">受控命令行白名单</span>
+        <span class="docs-pill">受控命令行与后台进程</span>
         <span class="docs-pill">四大宿主扩展点</span>
       </div>
     </div>
@@ -60,7 +60,7 @@
       <a href="#host-api">5. 原生工具箱 Host API</a>
       <a href="#canvas-protocol">5.1 2D 画布合成协议</a>
       <a href="#conversion-protocol">5.2 转换与媒体参数</a>
-      <a href="#rust-sdk">5.3 Rust SDK v3.3 封装</a>
+      <a href="#rust-sdk">5.3 Rust SDK v3.5 封装</a>
       <a href="#ui">6. A2UI 声明式界面与扩展点</a>
       <a href="#access">7. 账号、付费与试用</a>
       <a href="#publish">8. 打包、校验与发布</a>
@@ -70,10 +70,10 @@
       <section id="quickstart">
         <h2>1. 环境与五分钟上手</h2>
         <ul>
-          <li>前往 <a href="sdk.html" style="color:var(--accent);font-weight:600">SDK 与示例页面</a> 下载最新 SDK（<code>MacExplorer-PluginSDK-2.1.1.zip</code>），包含 Rust Guest SDK（<code>sdk/rust/</code>）与免 .NET 的全架构 NativeAOT 打包工具 <code>tools/mexplug-pack</code>。</li>
-          <li><strong>官方示例已独立维护在 GitHub</strong>：<a href="https://github.com/3egirlsdream/Mac-Explorer-Plugins" style="color:var(--accent);font-weight:600">github.com/3egirlsdream/Mac-Explorer-Plugins</a>（包含 <code>wasm-simple-plugin</code>、<code>image-compare</code>、<code>svn-workspace</code> 与 16 款实战插件），SDK 压缩包不再内置重复的 <code>examples/</code> 目录。</li>
+          <li>前往 <a href="sdk.html" style="color:var(--accent);font-weight:600">SDK 与示例页面</a> 下载最新 SDK（<code>MacExplorer-PluginSDK-2.2.0.zip</code>），包含 Rust Guest SDK（<code>sdk/rust/</code>，v3.5.0）与免 .NET 的全架构 NativeAOT 打包工具 <code>tools/mexplug-pack</code>。</li>
+          <li><strong>官方示例已独立维护在 GitHub</strong>：<a href="https://github.com/3egirlsdream/Mac-Explorer-Plugins" style="color:var(--accent);font-weight:600">github.com/3egirlsdream/Mac-Explorer-Plugins</a>（包含 <code>wasm-simple-plugin</code>、<code>image-compare</code>、<code>svn-workspace</code>、<code>dev-launcher</code> 与 16 款实战插件），SDK 压缩包不再内置重复的 <code>examples/</code> 目录。</li>
           <li>安装 Rust 并添加 WASI 目标（也可用 Go / TinyGo / C / C++ 等任意支持 <code>wasm32-wasip1</code> 的语言）：<code>rustup target add wasm32-wasip1</code>。</li>
-          <li>使用 Mac Explorer 2.0.34 或更新版本安装与调试 A2UI / 受控 CLI / 扩展点插件。</li>
+          <li>使用 Mac Explorer 2.0.35 或更新版本安装与调试 A2UI / 受控 CLI / 扩展点插件；使用 <code>process.spawn</code> 等托管后台进程能力需搭配最新宿主与 SDK v2.2.0+。</li>
         </ul>
         <div class="docs-pre">
           <button class="docs-copy" type="button" data-copy>复制</button>
@@ -183,6 +183,7 @@ cargo test --workspace
           <li><code>tags</code> 最多 6 项（每项 ≤ 24 字）；<code>homepage</code> / <code>repository</code> 须为有效 <code>https://</code> 链接；<code>changelog</code> 在详情页历史版本中展示。</li>
           <li><code>iconFile</code>（可选）：打包在 <code>.mexplug</code> 内的自定义图标（PNG / WebP / JPEG，严格 <strong>小于 50 KB</strong>，推荐 <code>96×96</code> 或 <code>128×128</code> 正方形）；未提供时自动回退内置 <code>icon</code> 矢量图标。</li>
           <li><code>icon</code> 内置 Fluent 图标键支持：<code>convert</code>、<code>document</code>、<code>image</code>、<code>pdf</code>、<code>table</code>、<code>code</code>、<code>video</code>、<code>audio</code>、<code>compress</code>、<code>options</code>、<code>apps</code>、<code>compare</code>、<code>svn</code>。</li>
+          <li><strong>清单数量上限（本地与开放平台统一校验）</strong>：<code>commands</code> 最多 100 项；<code>allowedCommands</code> 最多 32 项；<code>contributions.sidebarItems</code> 最多 8 项；<code>contributions.contextMenus</code> 最多 12 项；<code>requiresMarkers</code> / <code>markerDirectories</code> / <code>markerFiles</code> <strong>各自最多 16 项</strong>（仅允许单级文件名或目录名，禁止路径分隔符、<code>.</code> 与 <code>..</code>）；<code>fileDecorations.ttlSeconds</code> 范围 1–60 秒。</li>
         </ul>
       </section>
 
@@ -205,17 +206,19 @@ cargo test --workspace
               <tr><td><code>tools:image</code></td><td>原生图像尺寸、转码（含 RAW/SVG/HEIC/WebP）与 EXIF 读取</td></tr>
               <tr><td><code>tools:canvas</code></td><td>宿主 Skia 2D 声明式画布合成与文字排版测量</td></tr>
               <tr><td><code>tools:pdf</code> / <code>tools:document</code> / <code>tools:media</code></td><td>原生 PDF、文档表格与音视频转换能力</td></tr>
-              <tr><td><code>process:exec</code></td><td>受控调用 <code>allowedCommands</code> 白名单内的本机命令行工具（无 Shell、仅参数数组直调、仅限已授权目录）</td></tr>
+              <tr><td><code>process:exec</code></td><td>受控调用 <code>allowedCommands</code> 白名单内的本机命令行工具，支持短命令执行（<code>process.exec</code>）与托管后台进程（<code>process.spawn</code> / <code>stop</code> / <code>list</code> / <code>readLogs</code>）；无 Shell、参数数组直调、仅限已授权目录</td></tr>
               <tr><td><code>workspace:pick</code></td><td>调起宿主文件夹选择器并持久化授权目录访问权</td></tr>
               <tr><td><code>host:navigation</code></td><td>请求主程序打开已授权目录（新页签）或在系统终端中打开</td></tr>
             </tbody>
           </table>
         </div>
-        <h3>受控命令行白名单（<code>allowedCommands</code>）</h3>
+        <h3>受控命令行白名单（<code>allowedCommands</code>）与托管后台进程</h3>
         <ul>
-          <li>声明 <code>process:exec</code> 时，必须在清单中配置非空 <code>allowedCommands</code>（仅允许纯命令名，如 <code>["svn"]</code>、<code>["ffmpeg"]</code>，禁止路径分隔符 <code>/</code> 或 <code>\</code>）。</li>
+          <li>声明 <code>process:exec</code> 时，必须在清单中配置非空 <code>allowedCommands</code>（最多 32 项，仅允许纯命令名，如 <code>["svn"]</code>、<code>["dotnet", "cargo"]</code>，禁止路径分隔符 <code>/</code> 或 <code>\</code>）。</li>
           <li>打包器、宿主与开放平台发布页均会<strong>强制拦截高危通用 Shell 与解释器</strong>：<code>sh</code>、<code>bash</code>、<code>zsh</code>、<code>fish</code>、<code>csh</code>、<code>tcsh</code>、<code>dash</code>、<code>ksh</code>、<code>osascript</code>、<code>python</code>、<code>python3</code>、<code>perl</code>、<code>ruby</code>、<code>node</code>、<code>deno</code>、<code>bun</code>、<code>php</code>、<code>sudo</code>、<code>su</code>、<code>doas</code>、<code>env</code>、<code>xargs</code>、<code>eval</code>、<code>exec</code>、<code>open</code>、<code>launchctl</code>。</li>
           <li>宿主通过 <code>ProcessStartInfo.ArgumentList</code> 直接传参，不经过任何 Shell，天然免疫命令注入；工作目录 <code>cwd</code> 仅限用户已授权或当前操作选中的目录。</li>
+          <li><strong>自动发现 macOS 工具链与自定义路径（SDK 2.2+）</strong>：由于 macOS 图形应用默认不继承终端 Shell 配置，宿主除 <code>PATH</code> 与 Homebrew 路径外，会自动搜索 <code>~/.dotnet</code>、<code>/usr/local/share/dotnet</code>、<code>~/.cargo/bin</code>、<code>~/.local/bin</code>、<code>~/.volta/bin</code>、<code>~/.docker/bin</code>、<code>/usr/local/go/bin</code>、<code>/opt/homebrew/opt/openjdk*/bin</code>、<code>/Applications/Docker.app/Contents/Resources/bin</code> 等常见工具目录；同时支持传入 <code>executableSettingKey</code> 读取插件设置项覆盖路径（自动展开 <code>~/</code>），并在启动子进程时将解析到的可执行文件所在目录前置注入 <code>PATH</code>。</li>
+          <li><strong>托管后台进程（<code>process.spawn</code> · SDK 2.2+）</strong>：启动 GUI 应用、开发服务器或需要同时运行多个项目的长驻任务时，应使用 <code>process.spawn</code> 代替阻塞式 <code>process.exec</code>。每个插件独立隔离，最多并发运行 <strong>16</strong> 个进程、保留最近 <strong>32</strong> 条记录，单任务采用 <strong>512 KB–2 MB</strong> 环形日志缓冲；插件停用、卸载或主程序退出时宿主会自动终止对应进程树，避免孤儿进程残留。</li>
         </ul>
       </section>
 
@@ -261,7 +264,7 @@ fn handle(action: &amp;str, req_bytes: &amp;[u8]) -&gt; Result&lt;Vec&lt;u8&gt;,
 
       <section id="host-api">
         <h2>5. 原生工具箱（Host API 速查）</h2>
-        <p>所有文件工具路径均传入虚拟路径（<code>/in/...</code>、<code>/work/...</code>、<code>/data/...</code>），大文件在宿主侧零拷贝执行；<code>process.exec</code> 与 <code>host.*</code> 使用已授权的本机目录路径。</p>
+        <p>所有文件工具路径均传入虚拟路径（<code>/in/...</code>、<code>/work/...</code>、<code>/data/...</code>），大文件在宿主侧零拷贝执行；<code>process.*</code> 与 <code>host.*</code> 使用已授权的本机目录路径。</p>
         <div class="docs-table-wrap">
           <table class="docs-table">
             <thead><tr><th>操作名 (op)</th><th>主要参数</th><th>说明</th></tr></thead>
@@ -272,7 +275,11 @@ fn handle(action: &amp;str, req_bytes: &amp;[u8]) -&gt; Result&lt;Vec&lt;u8&gt;,
               <tr><td><code>exif.read</code></td><td><code>path</code></td><td>读取宽高、方向、相机、镜头、焦距、光圈、快门、曝光补偿、ISO、时间、版权与描述</td></tr>
               <tr><td><code>canvas.render</code> / <code>canvas.measureText</code></td><td><code>width</code>, <code>height</code>, <code>backgroundColor</code>, <code>format</code>, <code>quality</code>, <code>output</code>, <code>crop</code>, <code>layers[]</code></td><td>宿主 Skia 2D 合成与文字测量（详见 5.1）</td></tr>
               <tr><td><code>pdf.*</code> / <code>document.convert</code> / <code>media.convert</code></td><td><code>input</code> 或 <code>inputs[]</code>, <code>format</code>, <code>options</code></td><td>原生 PDF、文档表格与音视频转换（详见 5.2）</td></tr>
-              <tr><td><code>process.exec</code></td><td><code>executable</code>, <code>args[]</code>, <code>cwd</code>, <code>timeoutSeconds</code>, <code>maxOutputBytes</code>, <code>executableSettingKey</code></td><td>调用 <code>allowedCommands</code> 白名单内本机命令行工具，返回 <code>{ exitCode, stdout, stderr, truncated, timedOut, notFound }</code></td></tr>
+              <tr><td><code>process.exec</code></td><td><code>executable</code>, <code>args[]</code>, <code>cwd</code>, <code>timeoutSeconds</code>（1–300，默认 30）, <code>maxOutputBytes</code>, <code>executableSettingKey</code></td><td>同步调用 <code>allowedCommands</code> 白名单内短耗时命令，返回 <code>{ notFound, executable, resolvedPath, exitCode, stdout, stderr, truncated, timedOut }</code></td></tr>
+              <tr><td><code>process.spawn</code></td><td><code>executable</code>, <code>args[]</code>, <code>cwd</code>, <code>label</code>, <code>executableSettingKey</code>, <code>startupWaitMs</code>（0–2500）, <code>maxLogBytes</code>（默认 512 KB，上限 2 MB）</td><td>非阻塞启动托管后台进程（适合长驻开发服务与多项目并发启动），返回 <code>{ notFound, jobId, pid, executable, resolvedPath, cwd, label, running, exitCode, output, stderr, startedAt, exitedAt, logLength }</code></td></tr>
+              <tr><td><code>process.stop</code></td><td><code>jobId</code></td><td>停止当前插件指定的托管后台进程及其子进程树，返回 <code>{ jobId, stopped, running, exitCode, output }</code></td></tr>
+              <tr><td><code>process.list</code></td><td><code>includeExited</code>（可选布尔，默认 <code>true</code>）</td><td>列出当前插件的托管进程快照 <code>{ jobs: [{ jobId, pid, executable, resolvedPath, cwd, label, running, exitCode, startedAt, exitedAt, logLength }] }</code></td></tr>
+              <tr><td><code>process.readLogs</code></td><td><code>jobId</code>, <code>offset</code>, <code>maxBytes</code>（可选）</td><td>按字节偏移增量读取托管进程日志，返回 <code>{ jobId, running, exitCode, offset, nextOffset, text, truncated }</code></td></tr>
               <tr><td><code>host.pickDirectory</code> / <code>listAuthorizedDirectories</code> / <code>revokeAuthorizedDirectory</code></td><td><code>title</code>, <code>initialPath</code> / <code>path</code></td><td>调起原生目录选择器并管理已持久化授权的工作目录列表（需 <code>workspace:pick</code>）</td></tr>
               <tr><td><code>host.openFolder</code> / <code>host.openTerminal</code></td><td><code>path</code></td><td>在主程序新页签中打开已授权目录，或在系统终端打开目录（需 <code>host:navigation</code>）</td></tr>
               <tr><td><code>clipboard.readText</code> / <code>writeText</code></td><td><code>text</code></td><td>读写系统文本剪贴板</td></tr>
@@ -320,11 +327,11 @@ fn handle(action: &amp;str, req_bytes: &amp;[u8]) -&gt; Result&lt;Vec&lt;u8&gt;,
           </table>
         </div>
 
-        <h3 id="rust-sdk">5.3 Rust SDK（<code>macexplorer_plugin_sdk</code> v3.4.0）便捷封装</h3>
+        <h3 id="rust-sdk">5.3 Rust SDK（<code>macexplorer_plugin_sdk</code> v3.5.0）便捷封装</h3>
         <ul>
-          <li><code>host::*</code> 完整覆盖全部 Host API：除文件/画布/转换/HTTP/存储/凭证外，新增 <code>process_exec</code>、<code>pick_directory</code> / <code>list_authorized_directories</code> / <code>revoke_authorized_directory</code>、<code>open_folder</code> / <code>open_terminal</code>。</li>
-          <li><code>ui::*</code> 强类型 A2UI 积木构造器（<code>ui::row</code> / <code>column</code> / <code>grid</code> / <code>split_pane</code> / <code>overlay</code> / <code>card</code> / <code>image</code> / <code>zoom_viewport</code> / <code>compare_slider</code> / <code>diff_viewer</code> / <code>list</code> / <code>slider</code> / <code>segmented</code> / <code>toggle</code> / <code>text_input</code> / <code>banner</code> / <code>empty_state</code> 等）与 <code>SurfacePatch</code> 增量更新构包器，配合 <code>PluginPreparation::with_surface(...)</code> 与 <code>PluginHostAction::open_plugin_settings()</code>，彻底告别弱类型手拼 JSON。</li>
-          <li><code>mock_host::with_mock(|op, req| ..., || ...)</code>：在非 <code>wasm32</code> 目标内置线程局部 Mock 拦截器，本机直接运行 <code>cargo test</code> 即可覆盖 <code>process_exec</code> / <code>image_info</code> / <code>storage_get</code> 全链路事件单测。</li>
+          <li><code>host::*</code> 完整覆盖全部 Host API：除文件/画布/转换/HTTP/存储/凭证外，提供 <code>process_exec</code>、<strong>托管后台进程四件套</strong>（<code>process_spawn</code> / <code>process_stop</code> / <code>process_list</code> / <code>process_read_logs</code>，配套强类型结构体 <code>ProcessSpawnResult</code> / <code>ProcessStopResult</code> / <code>ManagedProcessInfo</code> / <code>ProcessLogsResult</code>）、<code>pick_directory</code> / <code>list_authorized_directories</code> / <code>revoke_authorized_directory</code>、<code>open_folder</code> / <code>open_terminal</code>。</li>
+          <li><code>ui::*</code> 强类型 A2UI 积木构造器（<code>ui::row</code> / <code>column</code> / <code>grid</code> / <code>split_pane</code> / <code>overlay</code> / <code>card</code> / <code>image</code> / <code>zoom_viewport</code> / <code>compare_slider</code> / <code>diff_viewer</code> / <code>list</code> / <code>slider</code> / <code>segmented</code> / <code>toggle</code> / <code>text_input</code> / <code>banner</code> / <code>empty_state</code> 等）与 <code>SurfacePatch</code> 增量更新构包器，支持 <code>PluginSurfaceSchema.send_data_keys</code>、<code>PluginPreparation::with_surface(...)</code> 与 <code>PluginHostAction::open_plugin_settings()</code>，彻底告别弱类型手拼 JSON。</li>
+          <li><code>mock_host::with_mock(|op, req| ..., || ...)</code>：在非 <code>wasm32</code> 目标内置线程局部 Mock 拦截器，本机直接运行 <code>cargo test</code> 即可覆盖 <code>process.exec</code> / <code>process.spawn</code> / <code>process.readLogs</code> / <code>image.info</code> / <code>storage.get</code> 全链路事件单测。</li>
         </ul>
       </section>
 
@@ -337,20 +344,21 @@ fn handle(action: &amp;str, req_bytes: &amp;[u8]) -&gt; Result&lt;Vec&lt;u8&gt;,
             <ul>
               <li><strong>两种承载形态</strong>：独立窗口弹窗（<code>presentation: "dialog"</code>，适合图片对比、扫描添加等聚焦任务）或<strong>主窗口新页签</strong>（<code>presentation: "tab"</code>，路由 <code>__plugin:&lt;pluginId&gt;:&lt;surfaceId&gt;</code>，支持 <code>hideHeader</code> 沉浸式三栏工作区与底部状态栏）。</li>
               <li><strong>响应式 DataModel 本地绑定</strong>：组件树与数据模型分离，滑块、拉帘分割线、分段切换、滚轮缩放与拖拽平移直接在宿主 UI 线程 60/120fps 实时刷新，零 Wasm 往返延迟；交互事件返回 <code>PluginSurfaceUpdate</code>（支持 <code>patchData</code> 局部刷新、<code>replaceRoot</code>、<code>confirmModal</code>、<code>formModal</code>、<code>childSurface</code> 子弹窗与 <code>hostActions</code>）。</li>
+              <li><strong>数据回传控制与加载体验（SDK 2.2+）</strong>：含大列表或长日志的界面建议配置 <code>sendDataKeys</code>（仅回传交互所需的顶层键；单次事件上限 1 MiB，DataModel 上限 1,024 项 / 8 MiB）。异步执行事件时，宿主在状态栏圆点槽位或标题栏右侧原地淡入 <code>12×12</code> 紧凑加载环（160ms 防闪烁延迟，不挤压任何布局）；搭配 <code>refreshIntervalSeconds</code> 的定时轮询全程静默执行。单次 <code>surface_event</code> 超时上限提升至 180 秒，且当 Wasm Worker 异常退出时宿主会在下次交互自动重建恢复。</li>
               <li><strong>内置 18+ 原生组件</strong>：布局类（<code>row</code> / <code>column</code> / <code>grid</code> / <code>split_pane</code> / <code>overlay</code> / <code>card</code> / <code>scroll</code> / <code>divider</code> / <code>spacer</code> / <code>empty_state</code>）、视觉与预览类（<code>image</code> / <code>zoom_viewport</code> / <code>compare_slider</code> / <code>diff_viewer</code>）、展示与输入类（<code>text</code> / <code>badge</code> / <code>banner</code> / <code>list</code> / <code>button</code> / <code>segmented</code> / <code>slider</code> / <code>toggle</code> / <code>text_input</code> / <code>select</code>）。</li>
             </ul>
           </li>
           <li><strong>四大宿主扩展点（<code>plugin.json</code> <code>contributions</code>）</strong>：
             <ul>
               <li><code>sidebarItems</code>：向主窗口左侧栏独立 <strong>「插件」</strong> 分组注入入口与数字角标（通过 <code>badgeAction</code> 异步刷新，支持分组折叠、整组拖拽排序与组内项排序），点击直达新页签工作区。</li>
-              <li><code>fileDecorations</code>：声明 <code>markerDirectories</code> / <code>markerFiles</code>（如 <code>[".svn"]</code>），仅在命中标记目录时异步调用 <code>decorate_directory</code> 渲染文件状态徽标，普通目录零开销。</li>
-              <li><code>contextMenus</code>：声明文件选区与目录空白处的动态右键菜单（支持 <code>requiresMarkers</code> 剪枝、<code>load_menu</code> 懒加载与 <code>invoke_menu</code> 执行）。</li>
+              <li><code>fileDecorations</code>：声明 <code>markerDirectories</code> / <code>markerFiles</code>（如 <code>[".svn"]</code>，各自最多 16 项），仅在命中标记目录时异步调用 <code>decorate_directory</code> 渲染文件状态徽标，普通目录零开销。</li>
+              <li><code>contextMenus</code>：声明文件选区与目录空白处的动态右键菜单（支持 <code>requiresMarkers</code> 剪枝，最多 16 项，以及 <code>load_menu</code> 懒加载与 <code>invoke_menu</code> 执行）。</li>
               <li><strong>主窗口新页签</strong>：与内置工作区共享统一原生外观、浅深色主题与液态玻璃样式。</li>
             </ul>
           </li>
           <li><strong>纯动作与结果摘要（<code>PluginResult</code>）</strong>：支持空 <code>outputs</code>，可直接返回 <code>clipboardText</code>、<code>notification</code>、<code>modifiedPaths</code> 或只读摘要弹窗 <code>resultView</code>。</li>
         </ul>
-        <p>完整样板工程请直接查看官方仓库 <a href="https://github.com/3egirlsdream/Mac-Explorer-Plugins" style="color:var(--accent);font-weight:600">Mac-Explorer-Plugins</a> 中的 <code>plugins/image-compare</code>（A2UI 弹窗对比）与 <code>plugins/svn-workspace</code>（全套 SVN 工作区与扩展点）。</p>
+        <p>完整样板工程请直接查看官方仓库 <a href="https://github.com/3egirlsdream/Mac-Explorer-Plugins" style="color:var(--accent);font-weight:600">Mac-Explorer-Plugins</a> 中的 <code>plugins/image-compare</code>（A2UI 弹窗对比）、<code>plugins/svn-workspace</code>（全套 SVN 工作区与扩展点）与 <code>plugins/dev-launcher</code>（多语言开发项目启动器：依赖体检、多项目并行托管启动与实时日志）。</p>
       </section>
 
       <section id="access">
@@ -366,7 +374,7 @@ fn handle(action: &amp;str, req_bytes: &amp;[u8]) -&gt; Result&lt;Vec&lt;u8&gt;,
         </div>
         <p class="muted" style="font-size:13px">提示：若通过浏览器下载 SDK ZIP 后首次运行被 macOS 拦截，执行 <code>xattr -dr com.apple.quarantine tools/mexplug-pack</code> 即可放行。</p>
         <ol>
-          <li><code>mexplug-pack</code> 与官网开发者中心发布页均采用<strong>最新 API v3 / SDK v2.1 统一校验规则</strong>：校验 <code>plugin.json</code> 必填项、<code>commands</code> 或 <code>contributions</code> 至少含一处入口、<code>permissions</code> 合法白名单、<code>process:exec</code> 对应的 <code>allowedCommands</code> 必填且禁用 Shell/解释器、<code>.wasm</code> 魔数（<code>\0asm</code>）、<code>limits</code> 范围、可选 <code>iconFile</code>（PNG/WebP/JPEG 且严格小于 50 KB），并拒绝符号链接、路径越界与任何原生 Mach-O 二进制。</li>
+          <li><code>mexplug-pack</code> 与官网开发者中心发布页均采用<strong>最新 API v3 / SDK v2.2 统一校验规则</strong>：校验 <code>plugin.json</code> 必填项、<code>commands</code> 或 <code>contributions</code> 至少含一处入口、<code>permissions</code> 合法白名单、<code>process:exec</code> 对应的 <code>allowedCommands</code> 必填（≤ 32 项）且禁用 Shell/解释器、<code>requiresMarkers</code> / <code>markerDirectories</code> / <code>markerFiles</code> 各自不超过 16 项、<code>.wasm</code> 魔数（<code>\0asm</code>）、<code>limits</code> 范围、可选 <code>iconFile</code>（PNG/WebP/JPEG 且严格小于 50 KB），并拒绝符号链接、路径越界与任何原生 Mach-O 二进制。</li>
           <li>先在 Mac Explorer <strong>设置 → 插件 → 导入插件 (.mexplug)…</strong> 实测功能、取消、多选、浅深色外观与错误提示。</li>
           <li>前往 <a href="console.html" style="color:var(--accent);font-weight:600">开发者中心</a> 登录并上传 <code>.mexplug</code>，校验通过后即可同步展示在客户端「设置 → 插件 → 发现」以及网页版 <a href="./" style="color:var(--accent);font-weight:600">插件市场</a>（支持网页直接下载 <code>.mexplug</code> 到本地）。</li>
         </ol>

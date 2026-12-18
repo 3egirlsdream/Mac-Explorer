@@ -127,35 +127,41 @@ public partial class HomeView : UserControl, IWorkspaceTabChangeAware
         await OmniboxService.ExecuteAsync(ViewModel, suggestion);
     }
 
+    private static readonly TimeSpan SearchSuggestionDebounce = TimeSpan.FromMilliseconds(70);
+
     private async Task RefreshHomeSuggestionsAsync()
     {
         _suggestionCancellation?.Cancel();
         _suggestionCancellation?.Dispose();
         _suggestionCancellation = new CancellationTokenSource();
         var token = _suggestionCancellation.Token;
+        var text = HomeSearchBox.Text;
+        HomeSearchSuggestionList.SelectedIndex = -1;
 
-        IReadOnlyList<OmniboxSuggestion> suggestions;
         try
         {
             if (ViewModel == null)
                 return;
-            suggestions = await OmniboxService.GetSuggestionsAsync(
+
+            await foreach (var suggestions in OmniboxService.GetSuggestionsProgressiveAsync(
                 ViewModel,
-                HomeSearchBox.Text,
-                token);
+                text,
+                token,
+                SearchSuggestionDebounce))
+            {
+                if (token.IsCancellationRequested || HomeSearchBox.Text != text)
+                    return;
+
+                HomeSearchSuggestionList.ItemsSource = suggestions;
+                HomeSearchSuggestionList.SelectedIndex = -1;
+                HomeSearchSurface.Width = HomeSearchContainer.Bounds.Width;
+                HomeSearchPopup.IsOpen = suggestions.Count > 0 && HomeSearchBox.IsKeyboardFocusWithin;
+            }
         }
         catch (OperationCanceledException)
         {
             return;
         }
-
-        if (token.IsCancellationRequested)
-            return;
-
-        HomeSearchSuggestionList.ItemsSource = suggestions;
-        HomeSearchSuggestionList.SelectedIndex = -1;
-        HomeSearchSurface.Width = HomeSearchContainer.Bounds.Width;
-        HomeSearchPopup.IsOpen = suggestions.Count > 0 && HomeSearchBox.IsKeyboardFocusWithin;
     }
 
     private void CloseHomeSuggestions()

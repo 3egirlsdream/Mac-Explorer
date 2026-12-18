@@ -26,8 +26,27 @@ public partial class FinderSidebarView
     private Point _pluginItemPosition;
     private bool _draggingPluginItem;
     private PluginItemDrop? _pluginItemPreview;
+    private readonly Dictionary<string, DateTime> _lastPluginPrewarmUtc = new(StringComparer.Ordinal);
+    private static readonly TimeSpan PluginHoverPrewarmCooldown = TimeSpan.FromSeconds(10);
 
     private readonly record struct PluginItemDrop(string AnchorRoute, bool After, Control Guide);
+
+    private void OnPluginSidebarItemPointerEntered(object? sender, PointerEventArgs e)
+    {
+        if (sender is not Border { DataContext: PluginSidebarItemModel item } ||
+            string.IsNullOrWhiteSpace(item.PluginId))
+            return;
+
+        var now = DateTime.UtcNow;
+        if (_lastPluginPrewarmUtc.TryGetValue(item.PluginId, out var last) && now - last < PluginHoverPrewarmCooldown)
+            return;
+        _lastPluginPrewarmUtc[item.PluginId] = now;
+
+        var manager = ViewModel?.PluginManagerInstance
+            ?? App.Services?.GetService(typeof(PluginManager)) as PluginManager;
+        if (manager != null)
+            _ = manager.PrewarmServiceSessionAsync(item.PluginId);
+    }
 
     private void OnPluginSidebarItemPressed(object? sender, PointerPressedEventArgs e)
     {

@@ -81,6 +81,18 @@ public static class SvgIconCache
         if (finderIcon != null)
             return finderIcon;
 
+#if WINDOWS
+        if (OperatingSystem.IsWindows())
+        {
+            var winFolder = Platforms.Windows.Native.WindowsShellNative.TryExtractStockFolderIconPng(size);
+            if (winFolder != null)
+                return winFolder;
+
+            var winSvg = $"<svg width=\"{size}\" height=\"{size}\" viewBox=\"0 0 24 24\" xmlns=\"http://www.w3.org/2000/svg\"><path d=\"{Icons.Folder}\" fill=\"#F6C343\"/></svg>";
+            return RenderSvgToPng(winSvg, size);
+        }
+#endif
+
         // Non-macOS or unavailable native helper: reuse the shared Fluent folder outline.
         var svg = $"<svg width=\"{size}\" height=\"{size}\" viewBox=\"0 0 24 24\" xmlns=\"http://www.w3.org/2000/svg\"><path d=\"{Icons.Folder}\" fill=\"#39BCEB\"/></svg>";
         return RenderSvgToPng(svg, size);

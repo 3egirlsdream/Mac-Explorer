@@ -22,8 +22,8 @@ def audit(root=ROOT):
             if path.suffix not in ('.axaml', '.cs'):
                 continue
             counts['files'] += 1
-            source = path.read_text()
-            relative = str(path.relative_to(root))
+            source = path.read_text(encoding='utf-8')
+            relative = path.relative_to(root).as_posix()
             if path.suffix == '.axaml':
                 for node in ET.fromstring(source).iter():
                     tag = node.tag.split('}')[-1]

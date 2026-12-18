@@ -77,12 +77,5 @@ internal static class MemoryCacheMaintenance
                 }
             }
         }
-        try { LiquidGlassAvaloniaUI.LiquidGlassBackdrop.TrimIdleResources(); }
-        catch { }
-        if (purgeGpuCache || purgeFullGpuCache)
-        {
-            try { LiquidGlassAvaloniaUI.LiquidGlassBackdrop.RequestGpuCachePurge(scratchOnly: !purgeFullGpuCache); }
-            catch { }
-        }
     }
 }

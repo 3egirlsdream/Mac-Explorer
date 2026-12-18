@@ -1,5 +1,12 @@
 # 版本记录
 
+## 2.2.0
+
+- **托管后台进程 Host API（`process:exec`）**：新增 `process.spawn`、`process.stop`、`process.list`、`process.readLogs`，支持插件非阻塞启动并管理多个并发长驻进程（每插件上限 16 个运行中 / 32 条最近记录，单任务 512 KB–2 MB 环形日志缓冲，`startupWaitMs` 0–2500ms 快速捕捉启动失败），在插件停用、卸载或主程序退出时由宿主自动终止进程树。
+- **工具链自动解析与长耗时增强**：`process.exec` 超时上限提升至 300 秒；宿主内置搜索 macOS 常见开发工具目录（`~/.dotnet`、`/usr/local/share/dotnet`、`~/.cargo/bin`、`~/.local/bin`、`~/.volta/bin`、`~/.docker/bin`、`/usr/local/go/bin`、Homebrew OpenJDK、Docker 等），支持 `executableSettingKey` 与 `~/` 展开，并在执行时自动将目标工具目录前置注入子进程 `PATH`。
+- **A2UI 紧凑加载态与 Worker 自愈**：将底部全宽进度条替换为状态栏/标题栏原地淡入的 `12×12` 紧凑加载环（160ms 防闪烁、零布局抖动），`refreshIntervalSeconds` 轮询静默执行；单次 `surface_event` 超时提升至 180 秒，且 Wasm Worker 异常退出时自动重建会话恢复。
+- **Rust Guest SDK v3.5.0（`macexplorer_plugin_sdk`）**：新增 `host::process_spawn`、`host::process_stop`、`host::process_list`、`host::process_read_logs` 与强类型结果结构体（`ProcessSpawnResult`、`ProcessStopResult`、`ManagedProcessInfo`、`ProcessLogsResult`）。
+
 ## 2.1.1
 
 - **A2UI 数据回传控制**：`PluginSurfaceSchema` 新增 `sendDataKeys`（Rust：`send_data_keys`），仅回传界面事件需要的顶层 DataModel 键，避免超大列表随每次交互往返；省略时保持回传全部键的兼容行为。

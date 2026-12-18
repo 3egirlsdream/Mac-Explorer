@@ -1,4 +1,6 @@
+using System.Runtime.CompilerServices;
 using MacExplorer.Models;
+using MacExplorer.Services.Impl;
 using MacExplorer.ViewModels;
 using AppIcons = MacExplorer.Assets.Icons;
 
@@ -6,6 +8,7 @@ namespace MacExplorer.Services;
 
 public static class OmniboxService
 {
+    private const int FastProviderPriorityThreshold = 10;
     private static readonly List<IOmniboxProvider> _providers = [];
 
     /// <summary>Register an omnibox provider. Called at startup from App.axaml.cs.</summary>
@@ -54,28 +57,134 @@ public static class OmniboxService
         if (_providers.Count == 0)
             return [];
 
+        var ordered = _providers.OrderBy(p => p.Priority).ToArray();
+        var results = await RunProvidersParallelAsync(ordered, viewModel, value, cancellationToken);
+        return MergeSuggestions(results, cancellationToken);
+    }
+
+    public static async IAsyncEnumerable<IReadOnlyList<OmniboxSuggestion>> GetSuggestionsProgressiveAsync(
+        FileListViewModel viewModel,
+        string? input,
+        [EnumeratorCancellation] CancellationToken cancellationToken,
+        TimeSpan? slowProviderDelay = null)
+    {
+        var value = input?.Trim() ?? string.Empty;
+        if (_providers.Count == 0)
+        {
+            yield return [];
+            yield break;
+        }
+
+        var ordered = _providers.OrderBy(p => p.Priority).ToArray();
+        var fastProviders = ordered.Where(p => p.Priority < FastProviderPriorityThreshold).ToArray();
+        var slowProviders = ordered.Where(p => p.Priority >= FastProviderPriorityThreshold).ToArray();
+
+        IReadOnlyList<OmniboxSuggestion>[] fastBatches = [];
+        IReadOnlyList<OmniboxSuggestion> fastMerged = [];
+        var yielded = false;
+
+        if (fastProviders.Length > 0)
+        {
+            fastBatches = await RunProvidersParallelAsync(fastProviders, viewModel, value, cancellationToken);
+            fastMerged = MergeSuggestions(fastBatches, cancellationToken);
+            if (fastMerged.Count > 0 || slowProviders.Length == 0)
+            {
+                yielded = true;
+                yield return fastMerged;
+            }
+        }
+
+        if (slowProviders.Length == 0)
+            yield break;
+
+        if (slowProviderDelay is { } delay
+            && delay > TimeSpan.Zero
+            && value.Length > 0
+            && !PathOmniboxProvider.IsExplicitPathInput(value))
+        {
+            await Task.Delay(delay, cancellationToken);
+        }
+
+        var slowBatches = await RunProvidersParallelAsync(slowProviders, viewModel, value, cancellationToken);
+        var combined = MergeSuggestions(fastBatches.Concat(slowBatches), cancellationToken);
+        if (!yielded || !SameSuggestionValues(fastMerged, combined))
+            yield return combined;
+    }
+
+    private static async Task<IReadOnlyList<OmniboxSuggestion>[]> RunProvidersParallelAsync(
+        IOmniboxProvider[] providers,
+        FileListViewModel viewModel,
+        string value,
+        CancellationToken cancellationToken)
+    {
+        if (providers.Length == 0)
+            return [];
+        if (providers.Length == 1)
+            return [await RunProviderSafeAsync(providers[0], viewModel, value, cancellationToken)];
+
+        var tasks = new Task<IReadOnlyList<OmniboxSuggestion>>[providers.Length];
+        for (var i = 0; i < providers.Length; i++)
+            tasks[i] = RunProviderSafeAsync(providers[i], viewModel, value, cancellationToken);
+        return await Task.WhenAll(tasks);
+    }
+
+    private static async Task<IReadOnlyList<OmniboxSuggestion>> RunProviderSafeAsync(
+        IOmniboxProvider provider,
+        FileListViewModel viewModel,
+        string value,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        try
+        {
+            return await provider.GetSuggestionsAsync(viewModel, value, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            /* A failing provider should not break the entire palette */
+            return [];
+        }
+    }
+
+    private static List<OmniboxSuggestion> MergeSuggestions(
+        IEnumerable<IReadOnlyList<OmniboxSuggestion>> batches,
+        CancellationToken cancellationToken)
+    {
         var allSuggestions = new List<OmniboxSuggestion>();
         var seenValues = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var provider in _providers.OrderBy(p => p.Priority))
+        foreach (var results in batches)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            try
+            foreach (var suggestion in results)
             {
-                var results = await provider.GetSuggestionsAsync(viewModel, value, cancellationToken);
-                foreach (var suggestion in results)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    // Deduplicate by Value (path or command title)
-                    if (seenValues.Add(suggestion.Value))
-                        allSuggestions.Add(suggestion);
-                }
+                cancellationToken.ThrowIfCancellationRequested();
+                // Deduplicate by Value (path or command title)
+                if (seenValues.Add(suggestion.Value))
+                    allSuggestions.Add(suggestion);
             }
-            catch (OperationCanceledException) { throw; }
-            catch { /* A failing provider should not break the entire palette */ }
         }
 
         return allSuggestions;
+    }
+
+    private static bool SameSuggestionValues(
+        IReadOnlyList<OmniboxSuggestion> first,
+        IReadOnlyList<OmniboxSuggestion> second)
+    {
+        if (first.Count != second.Count)
+            return false;
+        for (var i = 0; i < first.Count; i++)
+        {
+            if (!string.Equals(first[i].Value, second[i].Value, StringComparison.OrdinalIgnoreCase)
+                || first[i].Kind != second[i].Kind)
+                return false;
+        }
+        return true;
     }
 
     public static async Task ExecuteAsync(

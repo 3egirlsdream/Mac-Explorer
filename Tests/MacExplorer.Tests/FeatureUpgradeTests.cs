@@ -190,8 +190,8 @@ public sealed partial class FeatureUpgradeTests : IDisposable
     {
         var database = Database();
         var service = new DirectoryPreferencesService(database);
-        var a = new DirectoryPreferences(SortField.Size, false, SortPriority.Files, FileListFilterState.Empty with { FileName = "invoice" }, [300, 160, 100, 230], true, false, true);
-        var b = a with { Sort = SortField.Name, Filters = FileListFilterState.Empty,
+        var a = new DirectoryPreferences(SortField.Size, false, SortPriority.Files, [300, 160, 100, 230], true, false, true);
+        var b = a with { Sort = SortField.Name,
             HiddenColumns = FileListColumns.Modified | FileListColumns.Type, ResizedColumns = FileListColumns.All,
             ViewMode = ViewMode.Grid, GroupField = GroupField.Modified };
         await service.SaveAsync("/a", a); await service.SaveAsync("__remote:server:/a", b);
@@ -211,7 +211,7 @@ public sealed partial class FeatureUpgradeTests : IDisposable
         Assert.Equal(GroupField.Modified, current.GroupField);
         var session = FolderTabSession.Capture(["/a", null, "/b"], 2, preferences: new() { [0] = a, [2] = b });
         var json = JsonSerializer.Serialize(session); var copy = JsonSerializer.Deserialize<FolderTabSession>(json)!;
-        Assert.Equal("invoice", copy.Preferences[0].Filters.FileName); Assert.Equal(SortField.Name, copy.Preferences[1].Sort);
+        Assert.Equal(SortField.Size, copy.Preferences[0].Sort); Assert.Equal(SortField.Name, copy.Preferences[1].Sort);
         Assert.Equal(b.HiddenColumns, copy.Preferences[1].HiddenColumns);
         Assert.Equal(b.ResizedColumns, copy.Preferences[1].ResizedColumns);
         Assert.Equal(ViewMode.Grid, copy.Preferences[1].ViewMode);

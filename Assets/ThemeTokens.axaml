@@ -61,17 +61,21 @@
                         <GradientStop Color="#000F172A" Offset="0"/>
                         <GradientStop Color="#050F172A" Offset="1"/>
                     </LinearGradientBrush>
-                    <Color x:Key="PopupGlassColor">#F2FFFFFF</Color>
-                    <Color x:Key="FloatingGlassColor">#99FFFFFF</Color>
-                    <sys:Double x:Key="PopupGlassBackdrop">1</sys:Double>
-                    <sys:Double x:Key="PopupGlassRefraction">6</sys:Double>
-                    <sys:Double x:Key="WorkspaceSidebarRefraction">24</sys:Double>
-                    <sys:Double x:Key="WorkspaceSidebarRefractionHeight">18</sys:Double>
-                    <sys:Double x:Key="PopupGlassHighlight">0.22</sys:Double>
-                    <SolidColorBrush x:Key="MorePanelTileBrush" Color="#F4F5F7"/>
-                    <SolidColorBrush x:Key="MorePanelTileHoverBrush" Color="#EAECEF"/>
-                    <SolidColorBrush x:Key="MorePanelTilePressedBrush" Color="#E0E4EA"/>
-                    <SolidColorBrush x:Key="MorePanelIconBadgeBrush" Color="#FFFFFF"/>
+                    <Color x:Key="PopupGlassColor">#66FFFFFF</Color>
+                    <Color x:Key="FloatingGlassColor">#80FFFFFF</Color>
+                    <sys:Double x:Key="PopupGlassBlur">18</sys:Double>
+                    <SolidColorBrush x:Key="PopupGlassRimBrush" Color="#80FFFFFF"/>
+                    <Color x:Key="ThemedCardGlassColor">#3DFFFFFF</Color>
+                    <sys:Double x:Key="ThemedCardGlassBlur">18</sys:Double>
+                    <SolidColorBrush x:Key="ThemedCardGlassRimBrush" Color="#80FFFFFF"/>
+                    <Thickness x:Key="ThemedCardGlassRimThickness">0.5</Thickness>
+                    <Color x:Key="OverlayPanelGlassColor">#58FFFFFF</Color>
+                    <sys:Double x:Key="OverlayPanelGlassBlur">28</sys:Double>
+                    <SolidColorBrush x:Key="OverlayPanelSurfaceBrush" Color="#FFFFFF"/>
+                    <SolidColorBrush x:Key="MorePanelTileBrush" Color="#0D0F172A"/>
+                    <SolidColorBrush x:Key="MorePanelTileHoverBrush" Color="#170F172A"/>
+                    <SolidColorBrush x:Key="MorePanelTilePressedBrush" Color="#220F172A"/>
+                    <SolidColorBrush x:Key="MorePanelIconBadgeBrush" Color="#80FFFFFF"/>
                     <SolidColorBrush x:Key="InputCaretBrush" Color="#007AFF"/>
                     <SolidColorBrush x:Key="CheckBoxSurfaceBrush" Color="#E9E9E9"/>
                     <SolidColorBrush x:Key="CheckBoxSurfaceHoverBrush" Color="#DCDFE5"/>
@@ -419,16 +423,11 @@
                         <GradientStop Color="#00FFFFFF" Offset="0"/>
                         <GradientStop Color="#FFFFFFFF" Offset="1"/>
                     </LinearGradientBrush>
-                    <sys:Double x:Key="HomeGlassBlur">8</sys:Double>
-                    <sys:Double x:Key="HomeExpandedGlassBlur">8</sys:Double>
-                    <sys:Double x:Key="HomeGlassRefraction">8</sys:Double>
-                    <sys:Double x:Key="HomeGlassRefractionHeight">14</sys:Double>
-                    <sys:Double x:Key="HomeGlassHighlight">0.35</sys:Double>
-                    <sys:Double x:Key="HomeExpandedGlassHighlight">0.35</sys:Double>
-                    <sys:Double x:Key="HomeGlassBackdrop">1</sys:Double>
-                    <sys:Double x:Key="HomeExpandedGlassBackdrop">1</sys:Double>
-                    <x:Boolean x:Key="HomeGlassDepth">false</x:Boolean>
-                    <x:Boolean x:Key="HomeGlassShadow">true</x:Boolean>
+                    <sys:Double x:Key="HomeGlassBlur">16</sys:Double>
+                    <sys:Double x:Key="HomeExpandedGlassBlur">16</sys:Double>
+                    <SolidColorBrush x:Key="HomeGlassRimBrush" Color="#80FFFFFF"/>
+                    <Thickness x:Key="HomeGlassRimThickness">0.5</Thickness>
+                    <BoxShadows x:Key="HomeGlassBoxShadow">0 1 12 0 #10000000</BoxShadows>
                     <LinearGradientBrush x:Key="HomeLaunchpadScrimBrush" StartPoint="0%,0%" EndPoint="100%,100%">
                         <GradientStop Offset="0" Color="#FFE5EDFA"/>
                         <GradientStop Offset="0.5" Color="#FFF6F2EC"/>
@@ -478,13 +477,17 @@
                         <GradientStop Color="#00000000" Offset="0"/>
                         <GradientStop Color="#24000000" Offset="1"/>
                     </LinearGradientBrush>
-                    <Color x:Key="PopupGlassColor">#F230302F</Color>
+                    <Color x:Key="PopupGlassColor">#CC30302F</Color>
                     <Color x:Key="FloatingGlassColor">#B220242B</Color>
-                    <sys:Double x:Key="PopupGlassBackdrop">0.85</sys:Double>
-                    <sys:Double x:Key="PopupGlassRefraction">0</sys:Double>
-                    <sys:Double x:Key="WorkspaceSidebarRefraction">0</sys:Double>
-                    <sys:Double x:Key="WorkspaceSidebarRefractionHeight">18</sys:Double>
-                    <sys:Double x:Key="PopupGlassHighlight">0</sys:Double>
+                    <sys:Double x:Key="PopupGlassBlur">24</sys:Double>
+                    <SolidColorBrush x:Key="PopupGlassRimBrush" Color="#1AFFFFFF"/>
+                    <Color x:Key="ThemedCardGlassColor">#B824272E</Color>
+                    <sys:Double x:Key="ThemedCardGlassBlur">24</sys:Double>
+                    <SolidColorBrush x:Key="ThemedCardGlassRimBrush" Color="#1AFFFFFF"/>
+                    <Thickness x:Key="ThemedCardGlassRimThickness">0.5</Thickness>
+                    <Color x:Key="OverlayPanelGlassColor">#B825282F</Color>
+                    <sys:Double x:Key="OverlayPanelGlassBlur">28</sys:Double>
+                    <SolidColorBrush x:Key="OverlayPanelSurfaceBrush" Color="#282C33"/>
                     <SolidColorBrush x:Key="MorePanelTileBrush" Color="#12FFFFFF"/>
                     <SolidColorBrush x:Key="MorePanelTileHoverBrush" Color="#1EFFFFFF"/>
                     <SolidColorBrush x:Key="MorePanelTilePressedBrush" Color="#28FFFFFF"/>
@@ -833,16 +836,11 @@
                         <GradientStop Color="#001B1D21" Offset="0"/>
                         <GradientStop Color="#FF1B1D21" Offset="1"/>
                     </LinearGradientBrush>
-                    <sys:Double x:Key="HomeGlassBlur">12</sys:Double>
-                    <sys:Double x:Key="HomeExpandedGlassBlur">12</sys:Double>
-                    <sys:Double x:Key="HomeGlassRefraction">0</sys:Double>
-                    <sys:Double x:Key="HomeGlassRefractionHeight">18</sys:Double>
-                    <sys:Double x:Key="HomeGlassHighlight">0</sys:Double>
-                    <sys:Double x:Key="HomeExpandedGlassHighlight">0</sys:Double>
-                    <sys:Double x:Key="HomeGlassBackdrop">0.28</sys:Double>
-                    <sys:Double x:Key="HomeExpandedGlassBackdrop">0.28</sys:Double>
-                    <x:Boolean x:Key="HomeGlassDepth">false</x:Boolean>
-                    <x:Boolean x:Key="HomeGlassShadow">false</x:Boolean>
+                    <sys:Double x:Key="HomeGlassBlur">24</sys:Double>
+                    <sys:Double x:Key="HomeExpandedGlassBlur">24</sys:Double>
+                    <SolidColorBrush x:Key="HomeGlassRimBrush" Color="Transparent"/>
+                    <Thickness x:Key="HomeGlassRimThickness">0</Thickness>
+                    <BoxShadows x:Key="HomeGlassBoxShadow">0 0 0 0 Transparent</BoxShadows>
                     <LinearGradientBrush x:Key="HomeLaunchpadScrimBrush" StartPoint="0%,0%" EndPoint="100%,100%">
                         <GradientStop Offset="0" Color="#FF2B3449"/>
                         <GradientStop Offset="0.5" Color="#FF37353D"/>

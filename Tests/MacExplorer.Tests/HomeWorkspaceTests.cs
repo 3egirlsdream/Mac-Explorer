@@ -1,4 +1,6 @@
 using MacExplorer.Models;
+using MacExplorer.Platforms.MacCatalyst.Services;
+using MacExplorer.Services;
 using MacExplorer.Services.Impl;
 using Microsoft.Data.Sqlite;
 using Xunit;
@@ -233,6 +235,173 @@ public sealed class HomeWorkspaceTests
 
         var onlyEdited = await fixture.Workspace.GetInboxFilesAsync(fixture.Root, HomeInboxFilter.Edited, count: 10);
         Assert.Equal(edited, Assert.Single(onlyEdited).Path);
+    }
+
+    [Fact]
+    public async Task InAppFileModificationsUpdateInboxAndFilterTemporaryArtifacts()
+    {
+        using var fixture = new Fixture();
+        var events = new List<HomeHistoryChangedEventArgs>();
+        fixture.Workspace.HistoryChanged += (_, args) =>
+        {
+            if (args is HomeHistoryChangedEventArgs typed) events.Add(typed);
+        };
+
+        var downloadsDir = Directory.CreateDirectory(Path.Combine(fixture.Root, "Downloads")).FullName;
+        var passiveDownload = Path.Combine(downloadsDir, "passive.zip");
+        System.IO.File.WriteAllText(passiveDownload, "zip");
+        var editedDownload = Path.Combine(downloadsDir, "edited-in-downloads.md");
+        System.IO.File.WriteAllText(editedDownload, "# hello");
+
+        var folder = Directory.CreateDirectory(Path.Combine(fixture.Root, "sub")).FullName;
+        var tempArtifact = Path.Combine(fixture.Root, "draft.fkfinder-tmp");
+        var appleDouble = Path.Combine(fixture.Root, "._photo.jpg");
+        var dsStore = Path.Combine(fixture.Root, ".DS_Store");
+        System.IO.File.WriteAllText(tempArtifact, "tmp");
+        System.IO.File.WriteAllText(appleDouble, "meta");
+        System.IO.File.WriteAllText(dsStore, "meta");
+
+        await fixture.Workspace.RecordFilesModifiedAsync([folder, tempArtifact, appleDouble, dsStore, editedDownload]);
+
+        var changed = Assert.Single(events);
+        Assert.False(changed.FoldersChanged);
+        Assert.True(changed.FilesChanged);
+
+        var all = await fixture.Workspace.GetInboxFilesAsync(fixture.Root, HomeInboxFilter.All, count: 10);
+        Assert.Contains(all, item => item.Path == editedDownload && item.IsFromDownloads && item.IsRecorded);
+        Assert.Contains(all, item => item.Path == passiveDownload && item.IsFromDownloads && !item.IsRecorded);
+        Assert.DoesNotContain(all, item => item.Path == tempArtifact || item.Path == appleDouble || item.Path == dsStore || item.Path == folder);
+
+        var onlyEdited = await fixture.Workspace.GetInboxFilesAsync(fixture.Root, HomeInboxFilter.Edited, count: 10);
+        Assert.Equal(editedDownload, Assert.Single(onlyEdited).Path);
+    }
+
+    [Fact]
+    public async Task MoveRenameAndDeleteKeepInboxAndFolderHistoryInSync()
+    {
+        using var fixture = new Fixture();
+        var original = fixture.File("draft.txt");
+        await fixture.Workspace.RecordUseAsync(original);
+
+        var renamed = Path.Combine(fixture.Root, "final.txt");
+        System.IO.File.Move(original, renamed);
+        await fixture.Workspace.RecordPathMovedAsync(original, renamed);
+
+        var inbox = await fixture.Workspace.GetInboxFilesAsync(fixture.Root, HomeInboxFilter.All, count: 10);
+        Assert.Equal(renamed, Assert.Single(inbox).Path);
+        Assert.Equal(2, Assert.Single(await fixture.Workspace.GetUsageAsync(false)).UseCount);
+
+        // Cyclic swap (A <-> B) must preserve both records without collision.
+        var a = fixture.File("swap-a.txt");
+        var b = fixture.File("swap-b.txt");
+        await fixture.Workspace.RecordFileModifiedAsync(a);
+        await fixture.Workspace.RecordFileModifiedAsync(b);
+        await fixture.Workspace.RecordPathsMovedAsync([(a, b), (b, a)]);
+        var afterSwap = await fixture.Workspace.GetInboxFilesAsync(fixture.Root, HomeInboxFilter.All, count: 10);
+        Assert.Contains(afterSwap, item => item.Path == a);
+        Assert.Contains(afterSwap, item => item.Path == b);
+
+        // Directory rename migrates tracked files inside it without flooding untracked siblings.
+        var oldDir = Directory.CreateDirectory(Path.Combine(fixture.Root, "old-dir")).FullName;
+        var trackedInside = Path.Combine(oldDir, "tracked.md");
+        var untrackedInside = Path.Combine(oldDir, "untracked.md");
+        System.IO.File.WriteAllText(trackedInside, "tracked");
+        System.IO.File.WriteAllText(untrackedInside, "untracked");
+        await fixture.Workspace.RecordFileModifiedAsync(trackedInside);
+
+        var newDir = Path.Combine(fixture.Root, "new-dir");
+        Directory.Move(oldDir, newDir);
+        await fixture.Workspace.RecordPathMovedAsync(oldDir, newDir);
+
+        var afterDirRename = await fixture.Workspace.GetInboxFilesAsync(fixture.Root, HomeInboxFilter.All, count: 10);
+        var migratedInside = Path.Combine(newDir, "tracked.md");
+        Assert.Contains(afterDirRename, item => item.Path == migratedInside);
+        Assert.DoesNotContain(afterDirRename, item => item.Path == trackedInside);
+        Assert.DoesNotContain(afterDirRename, item => item.Path == Path.Combine(newDir, "untracked.md"));
+
+        // Deleting a directory removes tracked descendants and fires HistoryChanged.
+        var deleteNotified = false;
+        fixture.Workspace.HistoryChanged += (_, _) => deleteNotified = true;
+        Directory.Delete(newDir, recursive: true);
+        await fixture.Workspace.RecordPathDeletedAsync(newDir);
+        Assert.True(deleteNotified);
+        var afterDelete = await fixture.Workspace.GetInboxFilesAsync(fixture.Root, HomeInboxFilter.All, count: 10);
+        Assert.DoesNotContain(afterDelete, item => item.Path == migratedInside);
+    }
+
+    [Fact]
+    public async Task CompositeFileServiceAndBatchRenameSyncRecentFilesEndToEnd()
+    {
+        using var fixture = new Fixture();
+        var local = new MacFileService();
+        using var remote = new SftpFileService(new RemoteConnectionService());
+        FileOperationHistoryService? history = null;
+        var files = new CompositeFileService(local, remote,
+            history: () => history,
+            homeWorkspace: fixture.Workspace);
+        var batchRename = new BatchRenameService(files, homeWorkspace: fixture.Workspace);
+        history = new FileOperationHistoryService(files, batchRename: batchRename, homeWorkspace: fixture.Workspace);
+
+        // 1. Create file
+        var created = await files.CreateFileWithContentAsync(fixture.Root, "spec.md", "hello"u8.ToArray());
+        var inbox = await fixture.Workspace.GetInboxFilesAsync(fixture.Root, HomeInboxFilter.All, count: 10);
+        Assert.Contains(inbox, item => item.Path == created);
+
+        // 2. Rename file
+        await files.RenameAsync(created, "spec-v2.md");
+        var renamed = Path.Combine(fixture.Root, "spec-v2.md");
+        inbox = await fixture.Workspace.GetInboxFilesAsync(fixture.Root, HomeInboxFilter.All, count: 10);
+        Assert.Contains(inbox, item => item.Path == renamed);
+        Assert.DoesNotContain(inbox, item => item.Path == created);
+
+        // 3. Copy file to subfolder
+        var destDir = Directory.CreateDirectory(Path.Combine(fixture.Root, "dest")).FullName;
+        var copied = await files.CopyWithProgressAsync(renamed, destDir);
+        inbox = await fixture.Workspace.GetInboxFilesAsync(fixture.Root, HomeInboxFilter.All, count: 10);
+        Assert.Contains(inbox, item => item.Path == copied);
+
+        // 4. Move file
+        var movedDir = Directory.CreateDirectory(Path.Combine(fixture.Root, "moved")).FullName;
+        await files.MoveAsync(copied, movedDir);
+        var moved = Path.Combine(movedDir, Path.GetFileName(copied));
+        inbox = await fixture.Workspace.GetInboxFilesAsync(fixture.Root, HomeInboxFilter.All, count: 10);
+        Assert.Contains(inbox, item => item.Path == moved);
+        Assert.DoesNotContain(inbox, item => item.Path == copied);
+
+        // 5. Undo move restores previous path
+        var undoResult = await history.UndoLastAsync();
+        Assert.True(undoResult);
+        inbox = await fixture.Workspace.GetInboxFilesAsync(fixture.Root, HomeInboxFilter.All, count: 10);
+        Assert.Contains(inbox, item => item.Path == copied);
+        Assert.DoesNotContain(inbox, item => item.Path == moved);
+
+        // 6. Batch rename updates paths without leaking temporary rename files
+        var entry = await files.GetEntryAsync(copied);
+        Assert.NotNull(entry);
+        var preview = new BatchRenamePreviewItem
+        {
+            Entry = entry!,
+            OriginalPath = copied,
+            OriginalName = Path.GetFileName(copied),
+            NewPath = Path.Combine(destDir, "batch-renamed.md"),
+            NewName = "batch-renamed.md",
+            HasSourceSnapshot = true,
+            SourceSize = entry!.Size,
+            SourceModified = entry.LastModified,
+            SourceCreated = entry.Created,
+            SourceIsDirectory = false
+        };
+        var batchResult = await batchRename.ExecuteAsync([preview]);
+        Assert.Equal(1, batchResult.SuccessCount);
+        inbox = await fixture.Workspace.GetInboxFilesAsync(fixture.Root, HomeInboxFilter.All, count: 10);
+        Assert.Contains(inbox, item => item.Path == preview.NewPath);
+        Assert.DoesNotContain(inbox, item => item.Path == copied);
+        Assert.DoesNotContain(inbox, item => Path.GetFileName(item.Path).StartsWith(".macexplorer-", StringComparison.OrdinalIgnoreCase));
+
+        // 7. Permanent delete removes from inbox
+        await files.DeletePermanentlyAsync(preview.NewPath);
+        inbox = await fixture.Workspace.GetInboxFilesAsync(fixture.Root, HomeInboxFilter.All, count: 10);
+        Assert.DoesNotContain(inbox, item => item.Path == preview.NewPath);
     }
 
     private sealed class Fixture : IDisposable

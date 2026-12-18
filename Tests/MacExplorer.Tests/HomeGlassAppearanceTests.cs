@@ -1,7 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
+using Avalonia.Media;
 using Avalonia.Styling;
-using LiquidGlassAvaloniaUI;
 using MacExplorer.Controls;
 using Xunit;
 
@@ -17,8 +17,8 @@ public sealed class HomeGlassAppearanceTests
     [InlineData(true)]
     public void CardAndExpansionShareMaterialAndDarkMaterialMatchesSidebar(bool dark)
     {
-        var card = new LiquidGlassSurface { Classes = { "home-glass" } };
-        var expanded = new LiquidGlassSurface { Classes = { "home-glass", "home-expanded-glass" } };
+        var card = new BackdropGlassSurface { Classes = { "home-glass" } };
+        var expanded = new BackdropGlassSurface { Classes = { "home-glass", "home-expanded-glass" } };
         var window = new Window
         {
             Width = 400, Height = 300,
@@ -32,9 +32,11 @@ public sealed class HomeGlassAppearanceTests
         {
             AssertMaterial(card, expanded);
             Assert.Equal(card.CornerRadius, expanded.CornerRadius);
+            Assert.IsType<BlurEffect>(card.BackdropLayer?.BackdropEffect);
+            Assert.IsType<BlurEffect>(expanded.BackdropLayer?.BackdropEffect);
             if (dark)
             {
-                var sidebar = new LiquidGlassSurface();
+                var sidebar = new BackdropGlassSurface();
                 SidebarAppearance.Apply(sidebar, true);
                 AssertMaterial(sidebar, card);
                 Assert.Equal(new Avalonia.CornerRadius(10), card.CornerRadius);
@@ -43,15 +45,10 @@ public sealed class HomeGlassAppearanceTests
         finally { window.Close(); }
     }
 
-    private static void AssertMaterial(LiquidGlassSurface expected, LiquidGlassSurface actual)
+    private static void AssertMaterial(BackdropGlassSurface expected, BackdropGlassSurface actual)
     {
         Assert.Equal(expected.SurfaceColor, actual.SurfaceColor);
-        Assert.Equal(expected.BackdropOpacity, actual.BackdropOpacity);
         Assert.Equal(expected.BlurRadius, actual.BlurRadius);
-        Assert.Equal(expected.RefractionAmount, actual.RefractionAmount);
-        Assert.Equal(expected.DepthEffect, actual.DepthEffect);
-        Assert.Equal(expected.HighlightOpacity, actual.HighlightOpacity);
-        Assert.Equal(expected.ShadowEnabled, actual.ShadowEnabled);
-        Assert.Equal(expected.InnerShadowEnabled, actual.InnerShadowEnabled);
+        Assert.Equal(expected.BorderThickness, actual.BorderThickness);
     }
 }

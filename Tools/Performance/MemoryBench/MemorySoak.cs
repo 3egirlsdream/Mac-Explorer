@@ -40,8 +40,6 @@ internal static class MemorySoak
         Clock.Start();
         try
         {
-            if (!MacExplorer.Platforms.MacOS.MacAutomationLifetime.NativeChildrenFixActive)
-                throw new InvalidOperationException("The pinned native accessibility reference fix was not installed.");
             Program.VerifyNativeFontReuse();
             var realRoot = Environment.GetEnvironmentVariable("MACEXPLORER_MEMORY_REAL_ROOT");
             var fixtures = await Task.Run(() => string.IsNullOrEmpty(realRoot) ? CreateFixtures(root) : DiscoverRealFixtures(realRoot));

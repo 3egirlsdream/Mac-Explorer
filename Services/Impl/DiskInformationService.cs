@@ -12,8 +12,16 @@ public sealed class DiskInformationService : IDiskInformationService
         await _queryLock.WaitAsync(cancellationToken);
         try
         {
-            var result = await Task.Run(() => OperatingSystem.IsMacOS()
-                ? MacDiskNative.GetMountedDisks() : Array.Empty<DiskInfo>(), cancellationToken);
+            var result = await Task.Run(() =>
+            {
+                if (OperatingSystem.IsMacOS())
+                    return MacDiskNative.GetMountedDisks();
+#if WINDOWS
+                if (OperatingSystem.IsWindows())
+                    return Platforms.Windows.Native.WindowsDiskNative.GetMountedDisks();
+#endif
+                return Array.Empty<DiskInfo>();
+            }, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             return result;
         }

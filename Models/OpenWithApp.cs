@@ -8,7 +8,10 @@ public class OpenWithApp
     public string DisplayLabel => BuiltInOpenWithActions.IsRevealInFinder(BundleId)
         ? Services.Impl.LocalizationText.Get(BuiltInOpenWithActions.RevealInFinderLabel)
         : BuiltInOpenWithActions.IsOpenInTerminal(BundleId)
-            ? Services.Impl.LocalizationText.Get(BuiltInOpenWithActions.OpenInTerminalLabel) : Label;
+            ? (OperatingSystem.IsWindows()
+                ? BuiltInOpenWithActions.WindowsTerminalLabel
+                : Services.Impl.LocalizationText.Get(BuiltInOpenWithActions.OpenInTerminalLabel))
+            : Label;
     public bool IsTopLevel { get; set; } = true;
     public int SortOrder { get; set; }
     public string? IconBase64 { get; set; }

@@ -192,8 +192,7 @@ public sealed class TagClipboardInteractionTests : FileListViewModelTestBase
         new NavigationViewModel(files) { CurrentPath = root, IsHomePage = false },
         new FileOpsViewModel(clipboard, files, fileTagService: tags),
         new SearchViewModel(), new ArchiveViewModel(fileService: files), new AiViewModel(),
-        new PinnedFoldersViewModel(), new SortFilterViewModel(), files, new FakeFileIndex(),
-        new FakeFileIndexWriter(), new IndexConfiguration(), fileTagService: tags, clipboardService: clipboard);
+        new PinnedFoldersViewModel(), new SortFilterViewModel(), files, fileTagService: tags, clipboardService: clipboard);
 
     private sealed class GatedQuery : IFinderTagQueryService
     {

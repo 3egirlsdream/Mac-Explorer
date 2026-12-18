@@ -56,7 +56,9 @@ internal static class Program
         foreach (var name in new[] { "samples.json", "verification.json", "error.txt" }) File.Delete(Path.Combine(Output, name));
         var builder = AppBuilder.Configure<MacExplorer.App>().UsePlatformDetect();
         if (args.Contains("--software-rendering", StringComparer.Ordinal))
-            builder.With(new AvaloniaNativePlatformOptions { RenderingMode = [AvaloniaNativeRenderingMode.Software] });
+            builder.With(new AvaloniaNativePlatformOptions { RenderingMode = [AvaloniaNativeRenderingMode.Software], OverlayPopups = true });
+        else
+            builder.With(new AvaloniaNativePlatformOptions { OverlayPopups = true });
         builder
             .AfterSetup(_ =>
             {
@@ -97,8 +99,6 @@ internal static class Program
             var quick = Environment.GetEnvironmentVariable("MACEXPLORER_MEMORY_QUICK") == "1";
             var window = (MainWindow)lifetime.MainWindow!;
             var model = (MainWindowViewModel)window.DataContext!;
-            Require(MacExplorer.Platforms.MacOS.MacAutomationLifetime.NativeChildrenFixActive,
-                "The pinned native accessibility reference fix was not installed.");
             VerifyNativeFontReuse();
             await Task.Delay(quick ? 100 : 5000); Sample("startup", false);
             await Task.Delay(quick ? 100 : 20000); Sample("idle", false); Sample("baseline-gc");

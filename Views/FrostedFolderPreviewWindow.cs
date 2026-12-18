@@ -182,7 +182,14 @@ public sealed class FrostedFolderPreviewWindow : Window
             Margin = new Thickness(20, 16, 20, 0)
         };
 
-        var toolbarBlur = new FrostedBackdropSurface { Sigma = 14, Radius = 16, MirrorEdges = true };
+        var toolbarBlur = new Border
+        {
+            CornerRadius = new CornerRadius(16),
+            ClipToBounds = true,
+            IsHitTestVisible = false,
+            BackdropEffectBoundsSource = BackdropEffectBoundsSource.Layout,
+            BackdropEffect = new BlurEffect { Radius = 28 }
+        };
         var toolbarCard = this.toolbarCard = new Border
         {
             CornerRadius = new CornerRadius(16),
@@ -296,7 +303,13 @@ public sealed class FrostedFolderPreviewWindow : Window
             IsHitTestVisible = false,
             Opacity = 0
         };
-        modalBackdrop.Children.Add(new FrostedBackdropSurface { Sigma = 5, Radius = 0, MirrorEdges = false });
+        modalBackdrop.Children.Add(new Border
+        {
+            ClipToBounds = true,
+            IsHitTestVisible = false,
+            BackdropEffectBoundsSource = BackdropEffectBoundsSource.Layout,
+            BackdropEffect = new BlurEffect { Radius = 10 }
+        });
         modalScrim = new Border { Background = new SolidColorBrush(Color.FromArgb(115, 0, 0, 0)) };
         modalScrim.PointerPressed += (_, e) =>
         {

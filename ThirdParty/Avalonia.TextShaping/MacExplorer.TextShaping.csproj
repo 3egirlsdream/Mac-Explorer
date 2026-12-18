@@ -7,8 +7,8 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Avalonia" Version="[12.0.4]" GeneratePathProperty="true" />
-    <PackageReference Include="Avalonia.HarfBuzz" Version="[12.0.4]" />
+    <PackageReference Include="Avalonia" Version="[12.2.2]" GeneratePathProperty="true" />
+    <PackageReference Include="Avalonia.HarfBuzz" Version="[12.2.2]" />
     <InternalsVisibleTo Include="MacExplorer.Tests" />
     <InternalsVisibleTo Include="MemoryBench" />
   </ItemGroup>

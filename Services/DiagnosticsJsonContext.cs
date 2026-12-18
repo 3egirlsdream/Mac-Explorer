@@ -29,7 +29,6 @@ namespace MacExplorer.Services;
 [JsonSerializable(typeof(MemorySample))]
 [JsonSerializable(typeof(MemorySourceFailure))]
 [JsonSerializable(typeof(MemoryUiSample))]
-[JsonSerializable(typeof(NativeNodesReleased))]
 [JsonSerializable(typeof(RawDecodeReport))]
 [JsonSerializable(typeof(RetainedLifetime))]
 [JsonSerializable(typeof(RetainedLifetimes))]

@@ -43,6 +43,7 @@ public partial class MarkdownEditorView : UserControl, IDisposable
 
     public MarkdownEditorView()
     {
+        Styles.Add(new Assets.MarkdownEditorButtonStyles());
         _language = LocalizationService.Current;
         if (_language != null) _language.LanguageChanged += OnInterfaceLanguageChanged;
         _lifetimeToken = _lifetime.Token;
@@ -246,6 +247,8 @@ public partial class MarkdownEditorView : UserControl, IDisposable
                 }
             }
             else saved = await document.SaveAsync(text, _lifetimeToken);
+            if (!saved.IsArchiveEntry && App.Services?.GetService(typeof(HomeWorkspaceService)) is HomeWorkspaceService homeWorkspace)
+                await homeWorkspace.RecordFileModifiedAsync(saved.FilePath);
             if (_disposed) return true;
             _document = saved;
             // Edits made while disk I/O was in flight remain dirty; only the captured text was saved.

@@ -1,11 +1,10 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.VisualTree;
-using LiquidGlassAvaloniaUI;
 
 namespace MacExplorer.Controls;
 
-// Adds the shared material without replacing menu/ComboBox templates or their input behavior.
+// Adds the shared GPU backdrop material without replacing menu/ComboBox templates or their input behavior.
 public sealed class PopupGlass : AvaloniaObject
 {
     public static readonly AttachedProperty<bool> IsEnabledProperty =
@@ -24,13 +23,11 @@ public sealed class PopupGlass : AvaloniaObject
         {
             if (change.GetNewValue<bool>())
             {
-                LiquidGlassBackdrop.SetIsExcludedFromForegroundCapture(border, true);
                 border.AttachedToVisualTree += OnAttached;
                 if (border.IsAttachedToVisualTree()) Install(border);
             }
             else
             {
-                LiquidGlassBackdrop.SetIsExcludedFromForegroundCapture(border, false);
                 border.AttachedToVisualTree -= OnAttached;
                 if (border.Child is GlassPanel panel)
                 {
@@ -58,10 +55,9 @@ public sealed class PopupGlass : AvaloniaObject
 
         public GlassPanel(Border owner, Control? content)
         {
-            var glass = new LiquidGlassSurface { Classes = { "popup-glass" }, CaptureForeground = true, IsHitTestVisible = false };
-            glass.Bind(LiquidGlassSurface.CornerRadiusProperty, owner.GetObservable(Border.CornerRadiusProperty));
+            var glass = new BackdropGlassSurface { Classes = { "popup-glass" }, IsHitTestVisible = false };
+            glass.Bind(BackdropGlassSurface.CornerRadiusProperty, owner.GetObservable(Border.CornerRadiusProperty));
             ContentHost = new Border { Child = content };
-            LiquidGlassBackdrop.SetIsExcludedFromCapture(ContentHost, true);
             Children.Add(glass);
             Children.Add(ContentHost);
             // Cover the outer padding while preserving the original content bounds and popup size.
@@ -76,9 +72,9 @@ public sealed class PopupGlass : AvaloniaObject
             {
                 var floating = GetIsFloating(owner);
                 glass.Classes.Set("floating-glass", floating);
-                // Native popups can retain a resolved resource across detach/reopen.
+                // Popups can retain a resolved resource across detach/reopen.
                 if (renderer != null && !floating) glass.SurfaceColor = renderer.PopupColor;
-                else glass.ClearValue(LiquidGlassSurface.SurfaceColorProperty);
+                else glass.ClearValue(BackdropGlassSurface.SurfaceColorProperty);
             }
             DetachedFromVisualTree += (_, _) =>
             {

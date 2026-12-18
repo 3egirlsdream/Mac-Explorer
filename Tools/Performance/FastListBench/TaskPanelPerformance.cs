@@ -5,7 +5,6 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Threading;
-using LiquidGlassAvaloniaUI;
 using MacExplorer.Models;
 using MacExplorer.Services;
 using MacExplorer.ViewModels;
@@ -72,7 +71,6 @@ internal static class TaskPanelPerformance
                     panel.LayoutUpdated += Layout;
                     var transform = panel.RenderTransform as AvaloniaObject;
                     if (transform != null) transform.PropertyChanged += Changed;
-                    LiquidGlassDiagnostics.Reset();
                     var process = Process.GetCurrentProcess();
                     var cpu = process.TotalProcessorTime;
                     var clock = Stopwatch.StartNew();
@@ -91,12 +89,11 @@ internal static class TaskPanelPerformance
                     panel.LayoutUpdated -= Layout;
                     if (transform != null) transform.PropertyChanged -= Changed;
                     var ordered = frames.Order().ToArray();
-                    var glass = LiquidGlassDiagnostics.Snapshot;
                     records.Add(new { count, busy, stress, updateIntervalMs, aborted, maximumStepMs, elapsedMs = clock.Elapsed.TotalMilliseconds,
                         cpuMs = (process.TotalProcessorTime - cpu).TotalMilliseconds, layouts, uiTransformChanges = samples,
                         openingTimes, closingTimes,
                         frameCallbacks = frames.Count, frameCallbackP95Ms = ordered.Length == 0 ? 0 : ordered[(int)((ordered.Length - 1) * .95)],
-                        frameCallbackMaxMs = ordered.LastOrDefault(), glass.CapturesStarted, glass.RendererInvalidations });
+                        frameCallbackMaxMs = ordered.LastOrDefault() });
                     if (active != null) manager.CompleteTask(active.Id);
                     if (aborted) break;
                 }

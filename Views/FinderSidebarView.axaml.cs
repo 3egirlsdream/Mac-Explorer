@@ -50,6 +50,9 @@ public partial class FinderSidebarView : UserControl
     private readonly Dictionary<Control, RailSecondaryState> _railSecondaryStates = [];
     private bool _isRailMode;
     private bool _applyingSectionOrder;
+    private VolumeInfo[] _renderedExternalVolumes = [];
+    private NetworkLocationRow[] _renderedNetworkLocations = [];
+    private int _scrollRestoreGeneration;
 
     internal bool IsRailMode => _isRailMode;
     internal event Action? SidebarToggleRequested;
@@ -173,6 +176,8 @@ public partial class FinderSidebarView : UserControl
 
     protected override void OnDataContextChanged(EventArgs e)
     {
+        var preservedScrollOffset = SidebarScroll?.Offset ?? default;
+        var restoreGeneration = ++_scrollRestoreGeneration;
         CancelPinDrag();
         CancelPluginItemDrag();
         CancelGroupDrag();
@@ -196,6 +201,15 @@ public partial class FinderSidebarView : UserControl
             ApplySidebarSectionOrder();
             UpdateActiveStates();
             RefreshNetworkLocations();
+            if (preservedScrollOffset.Y > 0 && SidebarScroll != null)
+            {
+                SidebarScroll.Offset = preservedScrollOffset;
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (_scrollRestoreGeneration == restoreGeneration && SidebarScroll != null)
+                        SidebarScroll.Offset = preservedScrollOffset;
+                }, DispatcherPriority.Loaded);
+            }
         }
         else
         {
@@ -343,17 +357,19 @@ public partial class FinderSidebarView : UserControl
     {
         UpdateAccessStatus();
         if (ViewModel == null) return;
-        var current = ViewModel.CurrentPath;
-        var home = ViewModel.HomeDirectory;
+        var current = Platforms.Abstractions.PlatformPath.Normalize(ViewModel.CurrentPath);
+        var home = Platforms.Abstractions.PlatformPath.Normalize(ViewModel.HomeDirectory);
+        var cmp = Platforms.Abstractions.PlatformPath.Comparison;
+        var rootDir = Platforms.Abstractions.PlatformPath.Normalize(OperatingSystem.IsWindows() ? (Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\") : "/");
 
-        ToggleClass(UsernameItem, current == home);
-        ToggleClass(DesktopItem, current == home + "/Desktop");
-        ToggleClass(DocumentsItem, current == home + "/Documents");
-        ToggleClass(DownloadsItem, current == home + "/Downloads");
-        ToggleClass(PicturesItem, current == home + "/Pictures");
-        ToggleClass(MusicItem, current == home + "/Music");
-        ToggleClass(VolumeItem, current == "/");
-        ToggleClass(ApplicationsItem, current == "/Applications");
+        ToggleClass(UsernameItem, string.Equals(current, home, cmp));
+        ToggleClass(DesktopItem, string.Equals(current, Platforms.Abstractions.PlatformPath.GetUserFolder(home, "Desktop"), cmp));
+        ToggleClass(DocumentsItem, string.Equals(current, Platforms.Abstractions.PlatformPath.GetUserFolder(home, "Documents"), cmp));
+        ToggleClass(DownloadsItem, string.Equals(current, Platforms.Abstractions.PlatformPath.GetUserFolder(home, "Downloads"), cmp));
+        ToggleClass(PicturesItem, string.Equals(current, Platforms.Abstractions.PlatformPath.GetUserFolder(home, "Pictures"), cmp));
+        ToggleClass(MusicItem, string.Equals(current, Platforms.Abstractions.PlatformPath.GetUserFolder(home, "Music"), cmp));
+        ToggleClass(VolumeItem, string.Equals(current, rootDir, cmp));
+        ToggleClass(ApplicationsItem, !OperatingSystem.IsWindows() && string.Equals(current, "/Applications", cmp));
         ToggleClass(TrashItem, ViewModel.IsTrashActive);
         ToggleClass(NetworkItem, ViewModel.IsNetworkPage);
 
@@ -537,13 +553,13 @@ public partial class FinderSidebarView : UserControl
     {
         if (border == null || ViewModel == null) return null;
         if (border == UsernameItem) return ViewModel.HomeDirectory;
-        if (border == DesktopItem) return ViewModel.HomeDirectory + "/Desktop";
-        if (border == DocumentsItem) return ViewModel.HomeDirectory + "/Documents";
-        if (border == DownloadsItem) return ViewModel.HomeDirectory + "/Downloads";
-        if (border == PicturesItem) return ViewModel.HomeDirectory + "/Pictures";
-        if (border == MusicItem) return ViewModel.HomeDirectory + "/Music";
-        if (border == VolumeItem) return "/";
-        if (border == ApplicationsItem) return "/Applications";
+        if (border == DesktopItem) return Platforms.Abstractions.PlatformPath.GetUserFolder(ViewModel.HomeDirectory, "Desktop");
+        if (border == DocumentsItem) return Platforms.Abstractions.PlatformPath.GetUserFolder(ViewModel.HomeDirectory, "Documents");
+        if (border == DownloadsItem) return Platforms.Abstractions.PlatformPath.GetUserFolder(ViewModel.HomeDirectory, "Downloads");
+        if (border == PicturesItem) return Platforms.Abstractions.PlatformPath.GetUserFolder(ViewModel.HomeDirectory, "Pictures");
+        if (border == MusicItem) return Platforms.Abstractions.PlatformPath.GetUserFolder(ViewModel.HomeDirectory, "Music");
+        if (border == VolumeItem) return OperatingSystem.IsWindows() ? (Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\") : "/";
+        if (border == ApplicationsItem) return OperatingSystem.IsWindows() ? null : "/Applications";
         return border.Tag switch
         {
             string path => path,
@@ -805,17 +821,52 @@ public partial class FinderSidebarView : UserControl
     private void RefreshNetworkLocations()
     {
         var local = ViewModel?.ExternalVolumes.Where(v => !v.IsNetwork).ToArray() ?? [];
-        ExternalVolumesControl.ItemsSource = local;
+        if (!ExternalVolumesEqual(_renderedExternalVolumes, local))
+        {
+            _renderedExternalVolumes = local;
+            ExternalVolumesControl.ItemsSource = local;
+        }
         ExternalVolumesControl.IsVisible = local.Length > 0;
         var rows = (_networkLocations?.GetLocations()
             ?? MacExplorer.Services.Impl.NetworkLocationService.Build([], ViewModel?.ExternalVolumes ?? [], [], null))
             .Where(row => row.IsConnected).ToArray();
-        NetworkLocationsList.ItemsSource = rows;
+        if (!NetworkLocationsEqual(_renderedNetworkLocations, rows))
+        {
+            _renderedNetworkLocations = rows;
+            NetworkLocationsList.ItemsSource = rows;
+        }
         NetworkLocationsList.IsVisible = rows.Length > 0;
         var mountCount = local.Length + rows.Length;
         MountedLocationsHeader.IsVisible = mountCount > 0;
         MountsCountText.Text = mountCount.ToString();
         UpdateFirstSectionHeaderClass();
         Dispatcher.UIThread.Post(UpdateActiveStates);
+    }
+
+    private static bool ExternalVolumesEqual(VolumeInfo[] a, VolumeInfo[] b)
+    {
+        if (a.Length != b.Length) return false;
+        for (int i = 0; i < a.Length; i++)
+        {
+            if (!string.Equals(a[i].Path, b[i].Path, StringComparison.Ordinal) ||
+                !string.Equals(a[i].DisplayName, b[i].DisplayName, StringComparison.Ordinal) ||
+                a[i].IsRemovable != b[i].IsRemovable)
+                return false;
+        }
+        return true;
+    }
+
+    private static bool NetworkLocationsEqual(NetworkLocationRow[] a, NetworkLocationRow[] b)
+    {
+        if (a.Length != b.Length) return false;
+        for (int i = 0; i < a.Length; i++)
+        {
+            if (!string.Equals(a[i].DisplayName, b[i].DisplayName, StringComparison.Ordinal) ||
+                a[i].IsConnected != b[i].IsConnected ||
+                !string.Equals(a[i].Server?.Id, b[i].Server?.Id, StringComparison.Ordinal) ||
+                !string.Equals(a[i].Volume?.Path, b[i].Volume?.Path, StringComparison.Ordinal))
+                return false;
+        }
+        return true;
     }
 }

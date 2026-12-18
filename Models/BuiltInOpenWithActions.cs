@@ -14,6 +14,7 @@ public static class BuiltInOpenWithActions
 
     public const string RevealInFinderLabel = "在 Finder 中显示";
     public const string OpenInTerminalLabel = "在终端中打开";
+    public const string WindowsTerminalLabel = "在 Windows Terminal 中打开";
 
     public static bool IsBuiltIn(string bundleId)
         => IsRevealInFinder(bundleId) || IsOpenInTerminal(bundleId);

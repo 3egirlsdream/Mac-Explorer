@@ -316,24 +316,72 @@ public partial class BreadcrumbBar : UserControl
             EndPathEditing();
     }
 
+    private static readonly TimeSpan SearchSuggestionDebounce = TimeSpan.FromMilliseconds(70);
+
     private async Task RefreshSuggestionsAsync(string? value)
     {
         _suggestionCancellation?.Cancel();
         PathSuggestionList.SelectedIndex = -1;
-        PathSuggestionList.ItemsSource = null;
-        PathSuggestionsPopup.IsOpen = false;
         _suggestionInput = null;
         _suggestionCancellation?.Dispose();
         _suggestionCancellation = new CancellationTokenSource();
         var token = _suggestionCancellation.Token;
 
         if (ViewModel == null)
+        {
+            PathSuggestionList.ItemsSource = null;
+            PathSuggestionsPopup.IsOpen = false;
             return;
+        }
 
-        IReadOnlyList<OmniboxSuggestion> suggestions;
         try
         {
-            suggestions = await GetInputSuggestionsAsync(value, token);
+            var commands = GetApplicationCommands();
+            if (ApplicationOpenCommandService.TryParse(value, out _))
+            {
+                var appSuggestions = commands == null
+                    ? (IReadOnlyList<OmniboxSuggestion>)[]
+                    : await commands.GetSuggestionsAsync(ViewModel, value ?? string.Empty, token);
+                if (token.IsCancellationRequested || _activeInput == null || _activeInput.Text != value)
+                    return;
+                ShowSuggestions(appSuggestions, value);
+                return;
+            }
+
+            var isPath = PathOmniboxProvider.IsExplicitPathInput(value);
+            var applicationTask = commands == null || isPath
+                ? Task.FromResult<IReadOnlyList<OmniboxSuggestion>>([])
+                : commands.GetSuggestionsAsync(ViewModel, value ?? string.Empty, token);
+
+            IReadOnlyList<OmniboxSuggestion> latestFileSuggestions = [];
+            var showedAny = false;
+
+            await foreach (var snapshot in OmniboxService.GetSuggestionsProgressiveAsync(
+                ViewModel, value, token, SearchSuggestionDebounce))
+            {
+                if (token.IsCancellationRequested || _activeInput == null || _activeInput.Text != value)
+                    return;
+
+                latestFileSuggestions = snapshot;
+                IReadOnlyList<OmniboxSuggestion> combined = applicationTask.IsCompletedSuccessfully
+                    ? [.. applicationTask.Result, .. latestFileSuggestions]
+                    : latestFileSuggestions;
+                if (combined.Count > 0)
+                {
+                    showedAny = true;
+                    ShowSuggestions(combined, value);
+                }
+            }
+
+            var appResults = await applicationTask;
+            if (token.IsCancellationRequested || _activeInput == null || _activeInput.Text != value)
+                return;
+
+            IReadOnlyList<OmniboxSuggestion> finalSuggestions = appResults.Count > 0
+                ? [.. appResults, .. latestFileSuggestions]
+                : latestFileSuggestions;
+            if (appResults.Count > 0 || !showedAny || finalSuggestions.Count == 0)
+                ShowSuggestions(finalSuggestions, value);
         }
         catch (OperationCanceledException)
         {
@@ -343,13 +391,7 @@ public partial class BreadcrumbBar : UserControl
         {
             if (!token.IsCancellationRequested)
                 ViewModel.StatusText = LocalizationText.Get("打开应用失败：{0}", ex.Message);
-            return;
         }
-
-        if (token.IsCancellationRequested || _activeInput == null || _activeInput.Text != value)
-            return;
-
-        ShowSuggestions(suggestions, value);
     }
 
     private void ShowSuggestions(IReadOnlyList<OmniboxSuggestion> suggestions, string? input)

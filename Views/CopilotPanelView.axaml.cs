@@ -20,6 +20,7 @@ public partial class CopilotPanelView : UserControl
 
     public CopilotPanelView()
     {
+        Styles.Add(new Assets.CopilotButtonStyles());
         InitializeComponent();
     }
 

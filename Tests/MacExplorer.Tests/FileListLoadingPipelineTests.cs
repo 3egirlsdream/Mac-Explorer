@@ -443,76 +443,16 @@ public sealed class FileListLoadingPipelineTests : IDisposable
         }
     }
 
-    [AvaloniaFact(Explicit = true)]
-    [Trait("Kind", "UI")]
-    public async Task SuccessfulEmptyDirectoryStillUpdatesItsIndex()
-    {
-        var root = Path.Combine("/tmp", "fkfinder-empty-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(root);
-        try
-        {
-            var writer = new FakeFileIndexWriter();
-            using var vm = CreateViewModel(new StreamingFakeFileService(root, []), indexWriter: writer);
-            await vm.RefreshAsync();
-            var updated = await writer.Updated.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
-            Assert.Equal(root, updated.Path);
-            Assert.Empty(updated.Entries);
-        }
-        finally { Directory.Delete(root, true); }
-    }
-
-    [AvaloniaFact(Explicit = true)]
-    [Trait("Kind", "UI")]
-    public async Task VirtualTrashListingDoesNotRequireAPhysicalSentinelDirectory()
-    {
-        var writer = new FakeFileIndexWriter();
-        var service = new StreamingFakeFileService(TestHome, []);
-        using var vm = CreateViewModel(service, indexWriter: writer);
-        await vm.NavigateToAsync(service.TrashDirectory);
-        var updated = await writer.Updated.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
-        Assert.Equal(service.TrashDirectory, updated.Path);
-    }
-
-    [AvaloniaTheory(Explicit = true)]
-    [InlineData(false)]
-    [InlineData(true)]
-    [Trait("Kind", "UI")]
-    public async Task MissingOrFailedDirectoryDoesNotClearIndex(bool failEnumeration)
-    {
-        var root = Path.Combine("/tmp", "fkfinder-failed-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(root);
-        try
-        {
-            var writer = new FakeFileIndexWriter();
-            var service = new StreamingFakeFileService(root, []);
-            using var vm = CreateViewModel(service, indexWriter: writer);
-            await vm.RefreshAsync();
-            await writer.Updated.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
-            writer.Updated = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            if (failEnumeration) service.EnumerationError = new UnauthorizedAccessException("test denied");
-            else Directory.Delete(root);
-            await vm.RefreshAsync();
-            // The queue runs off-thread; allow an incorrectly queued empty write to reach the spy.
-            await Task.Delay(200, TestContext.Current.CancellationToken);
-            Assert.False(writer.Updated.Task.IsCompleted);
-            if (failEnumeration) Assert.Contains("test denied", vm.ReadErrorMessage);
-        }
-        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
-    }
-
     private static FileListViewModel CreateViewModel(
         IFileService fileService,
         IRemoteFileService? remoteFileService = null,
-        IRemoteConnectionService? remoteConnectionService = null,
-        FakeFileIndexWriter? indexWriter = null)
+        IRemoteConnectionService? remoteConnectionService = null)
     {
         var navigation = new NavigationViewModel(fileService)
         {
             CurrentPath = fileService.HomeDirectory,
             IsHomePage = false
         };
-        var index = new FakeFileIndex();
-        var writer = indexWriter ?? new FakeFileIndexWriter();
         var fileOps = new FileOpsViewModel(
             fileService: fileService,
             directoryChangeNotifier: null);
@@ -522,13 +462,10 @@ public sealed class FileListLoadingPipelineTests : IDisposable
             fileOps,
             new SearchViewModel(),
             new ArchiveViewModel(fileService: fileService),
-            new AiViewModel(fileIndex: index),
+            new AiViewModel(fileService: fileService),
             new PinnedFoldersViewModel(),
             new SortFilterViewModel(),
             fileService,
-            index,
-            writer,
-            new IndexConfiguration(),
             directoryChangeNotifier: null,
             remoteConnectionService: remoteConnectionService,
             sftpFileService: remoteFileService);
@@ -682,35 +619,6 @@ public sealed class FileListLoadingPipelineTests : IDisposable
         public event EventHandler<string>? ConnectionLost { add { } remove { } }
         public event EventHandler<string>? Reconnecting { add { } remove { } }
         public event EventHandler<string>? ReconnectFailed { add { } remove { } }
-    }
-
-    private sealed class FakeFileIndex : IFileIndex
-    {
-        public Task<IReadOnlyList<FileSystemEntry>> GetDirectoryContentsAsync(string parentPath)
-            => Task.FromResult<IReadOnlyList<FileSystemEntry>>([]);
-
-        public Task<FileSystemEntry?> GetEntryAsync(string path)
-            => Task.FromResult<FileSystemEntry?>(null);
-
-        public Task<IReadOnlyList<FileSystemEntry>> SearchByNameAsync(string pattern, int limit = 100)
-            => Task.FromResult<IReadOnlyList<FileSystemEntry>>([]);
-
-        public Task<bool> IsDirectoryFreshAsync(string path, TimeSpan freshnessThreshold)
-            => Task.FromResult(false);
-    }
-
-    private sealed class FakeFileIndexWriter : IFileIndexWriter
-    {
-        public TaskCompletionSource<(string Path, IReadOnlyList<FileSystemEntry> Entries)> Updated = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public Task UpdateDirectoryAsync(string directoryPath, IReadOnlyList<FileSystemEntry> entries, CancellationToken cancellationToken = default)
-        {
-            Updated.TrySetResult((directoryPath, entries));
-            return Task.CompletedTask;
-        }
-        public Task InvalidateDirectoriesAsync(IEnumerable<string> directoryPaths) => Task.CompletedTask;
-        public Task RenameEntryAsync(string oldPath, string newPath, string newName) => Task.CompletedTask;
-        public Task RemoveEntryAsync(string path) => Task.CompletedTask;
-        public Task AddEntryAsync(FileSystemEntry entry) => Task.CompletedTask;
     }
 
 }

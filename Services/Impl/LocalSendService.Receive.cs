@@ -4,8 +4,6 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using MacExplorer.Models;
-using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Logging;
 
 namespace MacExplorer.Services.Impl;
@@ -49,18 +47,20 @@ public sealed partial class LocalSendService
         }
     }
 
-    private async Task<IResult> PrepareUploadAsync(HttpContext context, CancellationToken receiveLifetime)
+    private async Task<LocalSendHttpResult> PrepareUploadAsync(LocalSendHttpContext context, CancellationToken receiveLifetime)
     {
-        if (!Enabled || receiveLifetime.IsCancellationRequested) return Results.StatusCode(503);
-        context.Features.Get<IHttpMaxRequestBodySizeFeature>()!.MaxRequestBodySize = 4 * 1024 * 1024;
+        if (!Enabled || receiveLifetime.IsCancellationRequested) return LocalSendHttpResult.Status(503);
+        try { context.SetMaxRequestBodySize(4 * 1024 * 1024); }
+        catch (LocalSendBadHttpRequestException ex) { return LocalSendHttpResult.Status(ex.StatusCode); }
         PrepareRequest? request;
-        try { request = await context.Request.ReadFromJsonAsync(LocalSendJsonContext.Default.PrepareRequest, context.RequestAborted); }
-        catch (JsonException) { return Results.BadRequest(); }
+        try { request = await context.ReadJsonAsync(LocalSendJsonContext.Default.PrepareRequest, context.RequestAborted); }
+        catch (JsonException) { return LocalSendHttpResult.BadRequest(); }
+        catch (LocalSendBadHttpRequestException ex) { return LocalSendHttpResult.Status(ex.StatusCode); }
         if (request?.Info == null || request.Files == null || request.Files.Count is < 1 or > 10000
             || request.Info.Version is null || !request.Info.Version.StartsWith("2.", StringComparison.Ordinal))
-            return Results.BadRequest();
-        var sourceIp = (context.Connection.RemoteIpAddress is { } remoteIp ? (remoteIp.IsIPv4MappedToIPv6 ? remoteIp.MapToIPv4() : remoteIp).ToString() : null);
-        if (sourceIp == null) return Results.BadRequest();
+            return LocalSendHttpResult.BadRequest();
+        var sourceIp = (context.RemoteIpAddress is { } remoteIp ? (remoteIp.IsIPv4MappedToIPv6 ? remoteIp.MapToIPv4() : remoteIp).ToString() : null);
+        if (sourceIp == null) return LocalSendHttpResult.BadRequest();
         var files = new Dictionary<string, IncomingFile>(StringComparer.Ordinal);
         long totalBytes = 0;
         try
@@ -68,17 +68,17 @@ public sealed partial class LocalSendService
             foreach (var (id, file) in request.Files)
             {
                 if (string.IsNullOrWhiteSpace(id) || file == null || file.Id != id || file.Size < 0 || file.Size > long.MaxValue / 2)
-                    return Results.BadRequest();
+                    return LocalSendHttpResult.BadRequest();
                 ValidateRelativePath(file.FileName);
                 if (file.Sha256 != null && (file.Sha256.Length != 64 || !file.Sha256.All(Uri.IsHexDigit)))
-                    return Results.BadRequest();
+                    return LocalSendHttpResult.BadRequest();
                 totalBytes = checked(totalBytes + file.Size);
                 files.Add(id, new IncomingFile(file, Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant()));
             }
         }
-        catch (OverflowException) { return Results.BadRequest(); }
-        catch (ArgumentException) { return Results.BadRequest(); }
-        catch (InvalidDataException) { return Results.BadRequest(); }
+        catch (OverflowException) { return LocalSendHttpResult.BadRequest(); }
+        catch (ArgumentException) { return LocalSendHttpResult.BadRequest(); }
+        catch (InvalidDataException) { return LocalSendHttpResult.BadRequest(); }
 
         var reservation = new IncomingSession(Guid.NewGuid().ToString("N"), sourceIp, request.Info.Alias, files,
             ReceiveDirectory, _tasks.AddTask("接收自 " + request.Info.Alias)) { IsPending = true };
@@ -92,7 +92,7 @@ public sealed partial class LocalSendService
         {
             reservation.Cts.Dispose();
             _tasks.RemoveTask(reservation.Task.Id);
-            return Results.StatusCode(unavailable);
+            return LocalSendHttpResult.Status(unavailable);
         }
         var confirmed = false;
         try
@@ -105,19 +105,19 @@ public sealed partial class LocalSendService
                     files.Values.Select(item => new LocalSendIncomingFile(item.Info.Id, item.Info.FileName, item.Info.Size)).ToArray(), ReceiveDirectory), pending.Token);
             // A dialog can complete with a decision after its cancellation was requested.
             pending.Token.ThrowIfCancellationRequested();
-            if (!decision.Accepted) return Results.StatusCode(403);
+            if (!decision.Accepted) return LocalSendHttpResult.Status(403);
             var directory = Path.GetFullPath(decision.Directory);
-            if (RuntimePaths.TestRoot is { } root && !IsWithin(directory, root)) return Results.StatusCode(403);
+            if (RuntimePaths.TestRoot is { } root && !IsWithin(directory, root)) return LocalSendHttpResult.Status(403);
             AccessGrants.EnsureAccess(directory);
             EnsureSafeDirectory(directory, create: true);
             var acceptedFiles = decision.AcceptedFileIds == null ? files : files
                 .Where(item => decision.AcceptedFileIds.Contains(item.Key, StringComparer.Ordinal))
                 .ToDictionary(item => item.Key, item => item.Value, StringComparer.Ordinal);
-            if (acceptedFiles.Count == 0) return Results.NoContent();
+            if (acceptedFiles.Count == 0) return LocalSendHttpResult.NoContent();
             IncomingSession session;
             lock (_receiveLock)
             {
-                if (!ReferenceEquals(_incoming, reservation) || !Enabled) return Results.StatusCode(409);
+                if (!ReferenceEquals(_incoming, reservation) || !Enabled) return LocalSendHttpResult.Status(409);
                 pending.Token.ThrowIfCancellationRequested();
                 session = new IncomingSession(reservation.Id, sourceIp, request.Info.Alias, acceptedFiles, directory, reservation.Task);
                 _incoming = session;
@@ -136,14 +136,14 @@ public sealed partial class LocalSendService
             confirmed = true;
             _tasks.UpdateProgress(session.Task.Id, 0, acceptedFiles.Count + " 个文件，等待上传");
             _ = ExpireSessionAsync(session);
-            return Results.Json(new PrepareResponse(session.Id,
+            return LocalSendHttpResult.Json(new PrepareResponse(session.Id,
                 acceptedFiles.ToDictionary(item => item.Key, item => item.Value.Token, StringComparer.Ordinal)), LocalSendJsonContext.Default.PrepareResponse);
         }
-        catch (OperationCanceledException) { return Results.StatusCode(403); }
+        catch (OperationCanceledException) { return LocalSendHttpResult.Status(403); }
         catch (Exception ex)
         {
             _logger?.LogWarning(ex, "LocalSend receive preparation failed");
-            return Results.StatusCode(500);
+            return LocalSendHttpResult.Status(500);
         }
         finally
         {
@@ -158,34 +158,33 @@ public sealed partial class LocalSendService
         }
     }
 
-    private async Task<IResult> UploadAsync(HttpContext context, CancellationToken receiveLifetime)
+    private async Task<LocalSendHttpResult> UploadAsync(LocalSendHttpContext context, CancellationToken receiveLifetime)
     {
-        if (!Enabled || receiveLifetime.IsCancellationRequested) return Results.StatusCode(503);
-        var query = context.Request.Query;
-        var sessionId = query["sessionId"].ToString();
-        var fileId = query["fileId"].ToString();
-        var token = query["token"].ToString();
-        if (sessionId.Length == 0 || fileId.Length == 0 || token.Length == 0) return Results.BadRequest();
-        var ip = (context.Connection.RemoteIpAddress is { } remoteIp ? (remoteIp.IsIPv4MappedToIPv6 ? remoteIp.MapToIPv4() : remoteIp).ToString() : null);
+        if (!Enabled || receiveLifetime.IsCancellationRequested) return LocalSendHttpResult.Status(503);
+        var sessionId = context.GetQuery("sessionId");
+        var fileId = context.GetQuery("fileId");
+        var token = context.GetQuery("token");
+        if (sessionId.Length == 0 || fileId.Length == 0 || token.Length == 0) return LocalSendHttpResult.BadRequest();
+        var ip = (context.RemoteIpAddress is { } remoteIp ? (remoteIp.IsIPv4MappedToIPv6 ? remoteIp.MapToIPv4() : remoteIp).ToString() : null);
         IncomingSession session;
         IncomingFile file;
         lock (_receiveLock)
         {
             var current = _incoming;
-            if (current == null || current.Id != sessionId) return Results.StatusCode(409);
+            if (current == null || current.Id != sessionId) return LocalSendHttpResult.Status(409);
             if (ip != current.SourceIp || !current.Files.TryGetValue(fileId, out var found)
-                || !TokenEquals(token, found.Token)) return Results.StatusCode(403);
-            if (found.Completed || Interlocked.CompareExchange(ref found.Active, 1, 0) != 0) return Results.StatusCode(409);
+                || !TokenEquals(token, found.Token)) return LocalSendHttpResult.Status(403);
+            if (found.Completed || Interlocked.CompareExchange(ref found.Active, 1, 0) != 0) return LocalSendHttpResult.Status(409);
             session = current;
             file = found;
             Interlocked.Increment(ref session.ActiveUploads);
         }
-        context.Features.Get<IHttpMaxRequestBodySizeFeature>()!.MaxRequestBodySize = null;
+        context.SetMaxRequestBodySize(null);
         string? temp = null;
         try
         {
-            if (context.Request.ContentLength is { } declared && declared != file.Info.Size)
-            { FinishIncoming(session, "上传长度不符。"); return Results.StatusCode(422); }
+            if (context.ContentLength is { } declared && declared != file.Info.Size)
+            { FinishIncoming(session, "上传长度不符。"); return LocalSendHttpResult.Status(422); }
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, session.Cts.Token, receiveLifetime, session.Task.Cts.Token);
             var cancellationToken = linked.Token;
             var components = ValidateRelativePath(file.Info.FileName);
@@ -200,11 +199,11 @@ public sealed partial class LocalSendService
             {
                 var buffer = new byte[64 * 1024];
                 int read;
-                while ((read = await context.Request.Body.ReadAsync(buffer, cancellationToken)) > 0)
+                while ((read = await context.Body.ReadAsync(buffer, cancellationToken)) > 0)
                 {
                     length += read;
                     if (length > file.Info.Size)
-                    { FinishIncoming(session, "上传长度超过声明值。"); return Results.StatusCode(422); }
+                    { FinishIncoming(session, "上传长度超过声明值。"); return LocalSendHttpResult.Status(422); }
                     await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
                     hash?.AppendData(buffer.AsSpan(0, read));
                     var aggregate = Interlocked.Add(ref session.ProgressBytes, read);
@@ -219,40 +218,42 @@ public sealed partial class LocalSendService
                 await output.FlushAsync(cancellationToken);
             }
             if (length != file.Info.Size)
-            { FinishIncoming(session, "上传长度不符。"); return Results.StatusCode(422); }
+            { FinishIncoming(session, "上传长度不符。"); return LocalSendHttpResult.Status(422); }
             if (file.Info.Sha256 != null && !Convert.ToHexString(hash!.GetHashAndReset()).Equals(file.Info.Sha256, StringComparison.OrdinalIgnoreCase))
-            { FinishIncoming(session, "文件校验失败。"); return Results.StatusCode(422); }
+            { FinishIncoming(session, "文件校验失败。"); return LocalSendHttpResult.Status(422); }
             EnsureSafeDirectory(parent, create: false);
             cancellationToken.ThrowIfCancellationRequested();
-            MoveWithUniqueName(temp, parent, components[^1]);
+            var savedPath = MoveWithUniqueName(temp, parent, components[^1]);
             temp = null;
+            if (_homeWorkspace != null)
+                await _homeWorkspace.RecordFileModifiedAsync(savedPath);
             // Serialize completion with the duplicate-upload check before Active is released.
             lock (_receiveLock) file.Completed = true;
             _tasks.UpdateProgress(session.Task.Id, session.TotalBytes == 0 ? 0 :
                 100d * Interlocked.Read(ref session.ProgressBytes) / session.TotalBytes, file.Info.FileName);
             if (Interlocked.Increment(ref session.CompletedCount) == session.Files.Count)
                 FinishIncoming(session);
-            return Results.Ok();
+            return LocalSendHttpResult.Ok();
         }
         catch (OperationCanceledException)
         {
             if (context.RequestAborted.IsCancellationRequested && !session.Cts.IsCancellationRequested)
                 FinishIncoming(session, "上传连接中断。");
-            return Results.StatusCode(409);
+            return LocalSendHttpResult.Status(409);
         }
         catch (IOException ex)
         {
-            if (context.RequestAborted.IsCancellationRequested || ex is BadHttpRequestException)
+            if (context.RequestAborted.IsCancellationRequested || ex is LocalSendBadHttpRequestException)
             {
                 FinishIncoming(session, "上传连接中断。");
-                return Results.StatusCode(409);
+                return LocalSendHttpResult.Status(409);
             }
             _logger?.LogWarning(ex, "LocalSend write failed for {File}", file.Info.FileName);
             FinishIncoming(session, "保存文件失败：" + ex.Message);
-            return Results.StatusCode(500);
+            return LocalSendHttpResult.Status(500);
         }
         catch (UnauthorizedAccessException ex)
-        { FinishIncoming(session, "没有写入权限：" + ex.Message); return Results.StatusCode(500); }
+        { FinishIncoming(session, "没有写入权限：" + ex.Message); return LocalSendHttpResult.Status(500); }
         finally
         {
             Interlocked.Exchange(ref file.Active, 0);
@@ -262,25 +263,25 @@ public sealed partial class LocalSendService
         }
     }
 
-    private IResult CancelIncomingAsync(HttpContext context)
+    private LocalSendHttpResult CancelIncomingAsync(LocalSendHttpContext context)
     {
-        var id = context.Request.Query["sessionId"].ToString();
+        var id = context.GetQuery("sessionId");
         IncomingSession? session;
         lock (_receiveLock)
         {
             session = _incoming;
             if (session == null || (id != session.Id && !(id.Length == 0 && session.IsPending)))
-                return Results.StatusCode(409);
-            if ((context.Connection.RemoteIpAddress is { } remoteIp ? (remoteIp.IsIPv4MappedToIPv6 ? remoteIp.MapToIPv4() : remoteIp).ToString() : null) != session.SourceIp) return Results.StatusCode(403);
+                return LocalSendHttpResult.Status(409);
+            if ((context.RemoteIpAddress is { } remoteIp ? (remoteIp.IsIPv4MappedToIPv6 ? remoteIp.MapToIPv4() : remoteIp).ToString() : null) != session.SourceIp) return LocalSendHttpResult.Status(403);
             _incoming = null;
         }
         if (session.IsPending)
         {
             session.Cancel();
-            return Results.Ok();
+            return LocalSendHttpResult.Ok();
         }
         FinishIncoming(session, "对方已取消。");
-        return Results.Ok();
+        return LocalSendHttpResult.Ok();
     }
 
     private async Task ExpireSessionAsync(IncomingSession session)
@@ -366,14 +367,14 @@ public sealed partial class LocalSendService
         }
     }
 
-    private static void MoveWithUniqueName(string temp, string directory, string name)
+    private static string MoveWithUniqueName(string temp, string directory, string name)
     {
         var stem = Path.GetFileNameWithoutExtension(name);
         var extension = Path.GetExtension(name);
         for (var number = 1; number <= 10000; number++)
         {
             var candidate = Path.Combine(directory, number == 1 ? name : $"{stem} {number}{extension}");
-            try { File.Move(temp, candidate); return; }
+            try { File.Move(temp, candidate); return candidate; }
             catch (IOException) when (File.Exists(candidate) || Directory.Exists(candidate)) { }
         }
         throw new IOException("同名文件过多，无法保存。");

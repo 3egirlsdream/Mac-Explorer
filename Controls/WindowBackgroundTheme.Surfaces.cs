@@ -28,9 +28,9 @@ public sealed partial class WindowBackgroundTheme
         SetActionBrush("WorkspacePrimaryHoverBrush", "AccentHoverBrush", 240);
         SetActionBrush("WorkspaceDangerBrush", "DangerBrush", 230);
         SetActionBrush("WorkspaceDangerHoverBrush", "DangerHoverBrush", 240);
-        SetGroup(["GlassMenuBg", "GlassPanelBg", "GlassEffectBg", "GlassEffectBgSubmenu"], dark ? "#B81B1D21" : "#A6FFFFFF");
-        // Retain the popup lens and enough neutral wash to keep text readable over photos.
-        _window.Resources["PopupGlassColor"] = Color.Parse(dark ? "#B81B1D21" : "#A6FFFFFF");
+        SetGroup(["GlassMenuBg", "GlassPanelBg", "GlassEffectBg", "GlassEffectBgSubmenu"], dark ? "#CC30302F" : "#48FFFFFF");
+        // Match the left sidebar's translucent GPU frosted glass over background themes.
+        _window.Resources["PopupGlassColor"] = Color.Parse(dark ? "#CC30302F" : "#48FFFFFF");
         _surfaceResources.Add("PopupGlassColor");
     }
 

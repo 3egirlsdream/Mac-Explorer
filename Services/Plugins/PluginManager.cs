@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using MacExplorer.PluginSdk;
+using MacExplorer.Services.Plugins.Capabilities;
 using MacExplorer.Services.Impl;
 
 namespace MacExplorer.Services.Plugins;
@@ -125,8 +126,11 @@ public sealed class PluginManager : IAsyncDisposable, IIdleMemoryCache
     private readonly Dictionary<string, string?> _lastErrors = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, PluginLogBuffer> _logs = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<Task, byte> _pendingDisposals = new();
+    private readonly PluginSurfaceSnapshotCache _surfaceSnapshots;
+    private readonly PluginManagedProcessRegistry _managedProcesses = new();
 
     private InstalledPlugin[] _plugins = [];
+    private Dictionary<string, string> _enabledPluginSha256s = new(StringComparer.Ordinal);
     private bool _initialized;
     private bool _stopping;
     private int _serviceReapRunning;
@@ -154,6 +158,7 @@ public sealed class PluginManager : IAsyncDisposable, IIdleMemoryCache
     {
         _workRoot = workRoot;
         _store = store;
+        _surfaceSnapshots = new PluginSurfaceSnapshotCache(store.Storage);
         _workerExecutableOverride = workerExecutableOverride;
         _clipboardReadOverride = clipboardReadOverride;
         _clipboardWriteOverride = clipboardWriteOverride;
@@ -171,7 +176,20 @@ public sealed class PluginManager : IAsyncDisposable, IIdleMemoryCache
 
     public IReadOnlyList<InstalledPlugin> Plugins => Volatile.Read(ref _plugins);
     public PluginStorageService Storage => _store.Storage;
+    internal PluginSurfaceSnapshotCache SurfaceSnapshots => _surfaceSnapshots;
     public event Action? Changed;
+
+    internal bool TryGetEnabledPluginSha256(string id, out string sha256)
+    {
+        var map = Volatile.Read(ref _enabledPluginSha256s);
+        if (map.TryGetValue(id, out var found) && !string.IsNullOrWhiteSpace(found))
+        {
+            sha256 = found;
+            return true;
+        }
+        sha256 = "";
+        return false;
+    }
 
     internal static NotSupportedException ExternalPluginsUnavailable() =>
         new(LocalizationText.Get("plugin.nativeOnly"));
@@ -255,6 +273,7 @@ public sealed class PluginManager : IAsyncDisposable, IIdleMemoryCache
                 pending = null;
                 _descriptors[desc.Manifest.Id] = desc;
                 _lastErrors[desc.Manifest.Id] = null;
+                _surfaceSnapshots.InvalidatePlugin(desc.Manifest.Id);
                 PublishLocked();
                 installed = Plugins.First(p => p.Manifest.Id == desc.Manifest.Id);
                 changed = true;
@@ -290,6 +309,7 @@ public sealed class PluginManager : IAsyncDisposable, IIdleMemoryCache
                 throw new InvalidOperationException("插件正在运行，请先关闭相关页面或取消任务再卸载。");
             if (_serviceSessions.Remove(id, out var svc)) serviceToDispose = svc.Session;
             _store.Uninstall(id, clearData);
+            _surfaceSnapshots.InvalidatePlugin(id);
             _descriptors.Remove(id);
             _lastErrors.Remove(id);
             _logs.TryRemove(id, out _);
@@ -298,6 +318,7 @@ public sealed class PluginManager : IAsyncDisposable, IIdleMemoryCache
         finally { _gate.Release(); }
         if (serviceToDispose != null)
             await DisposeSessionBoundedAsync(serviceToDispose).ConfigureAwait(false);
+        _managedProcesses.StopAllForPlugin(id);
         Changed?.Invoke();
     }
 
@@ -311,15 +332,20 @@ public sealed class PluginManager : IAsyncDisposable, IIdleMemoryCache
             if (!_descriptors.TryGetValue(id, out var desc)) return;
             if (!enabled && _serviceSessions.Remove(id, out var svc))
                 serviceToDispose = svc.Session;
+            if (!enabled)
+                _surfaceSnapshots.InvalidatePlugin(id);
             _store.SetEnabled(id, enabled, desc.Source, desc.Sha256);
             _descriptors[id] = desc with { Enabled = enabled };
             PublishLocked();
         }
         finally { _gate.Release(); }
+        if (!enabled)
+            _managedProcesses.StopAllForPlugin(id);
         if (!enabled && _logs.TryGetValue(id, out var logs))
             logs.TrimTo(64);
         if (serviceToDispose != null)
             await DisposeSessionBoundedAsync(serviceToDispose).ConfigureAwait(false);
+        _managedProcesses.StopAllForPlugin(id);
         Changed?.Invoke();
     }
 
@@ -372,7 +398,8 @@ public sealed class PluginManager : IAsyncDisposable, IIdleMemoryCache
                 _workerExecutableOverride,
                 _clipboardReadOverride,
                 _clipboardWriteOverride,
-                _uiBridge);
+                _uiBridge,
+                _managedProcesses);
             _activeSessions[id] = session;
             _lastErrors[id] = null;
             PublishLocked();
@@ -390,6 +417,7 @@ public sealed class PluginManager : IAsyncDisposable, IIdleMemoryCache
         {
             if (_activeSessions.TryGetValue(id, out var existing) && ReferenceEquals(existing, session))
                 _activeSessions.Remove(id);
+            session.RebindOnDisposed(() => ReleaseSurfaceAsync(key));
             _surfaceSessions[key] = (id, session);
             PublishLocked();
         }
@@ -400,6 +428,8 @@ public sealed class PluginManager : IAsyncDisposable, IIdleMemoryCache
     /// <summary>
     /// Opens an independent long-lived session for a declarative Surface (tab or dialog),
     /// allowing multiple surfaces and background service calls to coexist safely.
+    /// Reuses an idle, healthy warm service worker when <paramref name="files"/> is empty
+    /// to eliminate cold process spawn and WAMR module load latency.
     /// </summary>
     public async Task<PluginSession> OpenSurfaceSessionAsync(string id, PluginFile[] files, CancellationToken token = default)
     {
@@ -412,21 +442,73 @@ public sealed class PluginManager : IAsyncDisposable, IIdleMemoryCache
             ObjectDisposedException.ThrowIf(_stopping, this);
             if (!_descriptors.TryGetValue(id, out var desc) || !desc.Enabled || _pendingInstalls.Contains(id))
                 throw new InvalidOperationException($"插件不可用：{id}");
-            var work = Path.Combine(_workRoot, "surface-" + sessionKey.ToString("N"));
-            session = new PluginSession(
-                desc, files, work, _store.Storage,
-                () => ReleaseSurfaceAsync(sessionKey),
-                msg => AppendLog(id, msg),
-                _workerExecutableOverride,
-                _clipboardReadOverride,
-                _clipboardWriteOverride,
-                _uiBridge);
+            if (files.Length == 0 &&
+                _serviceSessions.TryGetValue(id, out var warmEntry) &&
+                warmEntry.ActiveCalls == 0 &&
+                warmEntry.Session.IsHealthy &&
+                _serviceSessions.Remove(id))
+            {
+                session = warmEntry.Session;
+                session.RebindOnDisposed(() => ReleaseSurfaceAsync(sessionKey));
+            }
+            else
+            {
+                var work = Path.Combine(_workRoot, "surface-" + sessionKey.ToString("N"));
+                session = new PluginSession(
+                    desc, files, work, _store.Storage,
+                    () => ReleaseSurfaceAsync(sessionKey),
+                    msg => AppendLog(id, msg),
+                    _workerExecutableOverride,
+                    _clipboardReadOverride,
+                    _clipboardWriteOverride,
+                    _uiBridge,
+                    _managedProcesses);
+            }
             _surfaceSessions[sessionKey] = (id, session);
             PublishLocked();
         }
         finally { _gate.Release(); }
         Changed?.Invoke();
         return session;
+    }
+
+    /// <summary>
+    /// Pre-warms a plugin's background service worker so the first Surface open avoids OS process-launch
+    /// and WAMR module initialization latency. Bounded by the service session pool and idle reaper.
+    /// </summary>
+    public async Task PrewarmServiceSessionAsync(string id, CancellationToken token = default)
+    {
+        if (string.IsNullOrWhiteSpace(id) || _stopping) return;
+        await InitializeAsync(token).ConfigureAwait(false);
+        await _gate.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            if (_stopping) return;
+            if (!_descriptors.TryGetValue(id, out var desc) || !desc.Enabled || _pendingInstalls.Contains(id) || desc.WasmEntryPath == null)
+                return;
+            if (_serviceSessions.TryGetValue(id, out var existing) &&
+                existing.Session.IsHealthy &&
+                existing.Session.IsWasmInitialized)
+            {
+                existing.LastUsedUtc = DateTime.UtcNow;
+                return;
+            }
+        }
+        finally { _gate.Release(); }
+
+        try
+        {
+            await InvokeServiceAsync(
+                id,
+                async (session, ct) =>
+                {
+                    await session.WarmUpAsync(ct).ConfigureAwait(false);
+                    return true;
+                },
+                token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) { }
+        catch { }
     }
 
     /// <summary>
@@ -514,7 +596,8 @@ public sealed class PluginManager : IAsyncDisposable, IIdleMemoryCache
             _workerExecutableOverride,
             _clipboardReadOverride,
             _clipboardWriteOverride,
-            _uiBridge);
+            _uiBridge,
+            _managedProcesses);
         return created;
     }
 
@@ -740,6 +823,13 @@ public sealed class PluginManager : IAsyncDisposable, IIdleMemoryCache
                 _surfaceSessions.Values.Any(s => string.Equals(s.PluginId, d.Manifest.Id, StringComparison.Ordinal)) ||
                 _serviceSessions.ContainsKey(d.Manifest.Id)))
             .ToArray();
+        var shaMap = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var d in _descriptors.Values)
+        {
+            if (d.Enabled && !string.IsNullOrWhiteSpace(d.Sha256))
+                shaMap[d.Manifest.Id] = d.Sha256;
+        }
+        Volatile.Write(ref _enabledPluginSha256s, shaMap);
         Volatile.Write(ref _plugins, list);
     }
 
@@ -786,6 +876,7 @@ public sealed class PluginManager : IAsyncDisposable, IIdleMemoryCache
         }
         finally { _gate.Release(); }
 
+        _managedProcesses.StopAll();
         await DisposeSessionsBoundedAsync(sessions).ConfigureAwait(false);
         var pendingDisposals = _pendingDisposals.Keys.ToArray();
         if (pendingDisposals.Length > 0)

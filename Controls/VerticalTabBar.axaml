@@ -25,6 +25,7 @@
                                 Margin="3,0,0,0"
                                 VerticalAlignment="Center"
                                 Background="Transparent"
+                                IsVisible="{OnPlatform Default=False, macOS=True}"
                                 chrome:WindowDecorationProperties.ElementRole="User">
                         <controls:AppButton x:Name="CloseButton" Classes="vertical-window-control"
                                             ToolTip.Tip="关闭" AutomationProperties.Name="关闭窗口">

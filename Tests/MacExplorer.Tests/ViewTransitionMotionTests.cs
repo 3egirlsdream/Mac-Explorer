@@ -6,7 +6,6 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Rendering.Composition;
 using Avalonia.VisualTree;
-using LiquidGlassAvaloniaUI;
 using MacExplorer.Controls;
 using MacExplorer.Models;
 using MacExplorer.Services;
@@ -313,37 +312,6 @@ public sealed class ViewTransitionMotionTests : FileListViewModelTestBase
         finally
         {
             ViewMotion.ForceReducedMotionForTesting = previous;
-            window.Close();
-        }
-    }
-
-    [AvaloniaFact]
-    public void LiquidGlassExcludedSceneSuppressionOnlyAppliesToExcludedSubtree()
-    {
-        var excludedChild = new Border { Width = 100, Height = 100 };
-        var excludedHost = new Grid { Children = { excludedChild } };
-        LiquidGlassBackdrop.SetIsExcludedFromCapture(excludedHost, true);
-        var normalChild = new Border { Width = 100, Height = 100 };
-
-        var window = new Window
-        {
-            Width = 400,
-            Height = 300,
-            Content = new StackPanel { Children = { excludedHost, normalChild } }
-        };
-        window.Show();
-        try
-        {
-            window.UpdateLayout();
-            Assert.Null(LiquidGlassBackdrop.BeginExcludedSceneSuppression(normalChild));
-
-            var token = LiquidGlassBackdrop.BeginExcludedSceneSuppression(excludedChild);
-            Assert.NotNull(token);
-            token!.Dispose();
-            token.Dispose(); // Idempotent double-dispose must not throw or underflow.
-        }
-        finally
-        {
             window.Close();
         }
     }

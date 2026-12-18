@@ -16,11 +16,19 @@ public partial class SettingsView
     private Border GeneralStatusBorder => GetPageControl<Border>("general", "GeneralStatusBorder");
     private ToggleSwitch AiAnalysisToggle => GetPageControl<ToggleSwitch>("general", "AiAnalysisToggle");
     private ToggleSwitch DefaultManagerToggle => GetPageControl<ToggleSwitch>("general", "DefaultManagerToggle");
+    private TextBlock DefaultManagerDescription => GetPageControl<TextBlock>("general", "DefaultManagerDescription");
     private TextBlock DefaultManagerStatus => GetPageControl<TextBlock>("general", "DefaultManagerStatus");
     private Border DefaultManagerRow => GetPageControl<Border>("general", "DefaultManagerRow");
     private ComboBox LanguageCombo => GetPageControl<ComboBox>("general", "LanguageCombo");
     private TextBlock DatabaseStorageStatusText => GetPageControl<TextBlock>("general", "DatabaseStorageStatusText");
     private Button OptimizeDatabaseButton => GetPageControl<Button>("general", "OptimizeDatabaseButton");
+    private StackPanel WindowsOptionalComponentsGroup => GetPageControl<StackPanel>("general", "WindowsOptionalComponentsGroup");
+    private TextBlock FfmpegComponentStatus => GetPageControl<TextBlock>("general", "FfmpegComponentStatus");
+    private Button FfmpegDownloadButton => GetPageControl<Button>("general", "FfmpegDownloadButton");
+    private Button FfmpegRemoveButton => GetPageControl<Button>("general", "FfmpegRemoveButton");
+    private TextBlock OnnxComponentStatus => GetPageControl<TextBlock>("general", "OnnxComponentStatus");
+    private Button OnnxDownloadButton => GetPageControl<Button>("general", "OnnxDownloadButton");
+    private Button OnnxRemoveButton => GetPageControl<Button>("general", "OnnxRemoveButton");
 
     // appearance
     private TextBlock InteractionStyleStatusText => GetPageControl<TextBlock>("appearance", "InteractionStyleStatusText");

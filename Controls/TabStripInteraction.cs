@@ -26,7 +26,6 @@ internal sealed class TabStripInteraction : IDisposable
     private object[] _snapshot = [];
     private bool _dragging;
     private int _outsideEdge;
-    private bool _releaseQueued;
     private bool _scrollQueued;
     private ScrollViewer? _scroller;
     private TabDragSurface? _dragSurface;
@@ -215,13 +214,6 @@ internal sealed class TabStripInteraction : IDisposable
     {
         _groupMotion.OnStripChanged();
         Cancel();
-        if (_releaseQueued) return;
-        _releaseQueued = true;
-        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-        {
-            _releaseQueued = false;
-            Platforms.MacOS.MacAutomationLifetime.ReleaseDetached();
-        }, Avalonia.Threading.DispatcherPriority.Background);
     }
 
     internal void FinishGroupMotion() => _groupMotion.Finish();

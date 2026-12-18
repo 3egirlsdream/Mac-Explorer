@@ -1,9 +1,9 @@
 <Project>
   <PropertyGroup>
-    <PluginSdkVersion>2.1.1</PluginSdkVersion>
+    <PluginSdkVersion>2.2.0</PluginSdkVersion>
     <Version>$(PluginSdkVersion)</Version>
-    <AssemblyVersion>2.1.1.0</AssemblyVersion>
-    <MinimumHostVersion>2.0.34</MinimumHostVersion>
+    <AssemblyVersion>2.2.0.0</AssemblyVersion>
+    <MinimumHostVersion>2.0.35</MinimumHostVersion>
     <Authors>Mac Explorer contributors</Authors>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <RepositoryUrl>https://github.com/3egirlsdream/Mac-Explorer</RepositoryUrl>

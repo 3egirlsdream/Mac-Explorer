@@ -41,6 +41,7 @@ internal static class Program
             if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("MACEXPLORER_TEST_ROOT")))
                 throw new InvalidOperationException("Run native checks through Tools/Testing/run-isolated.sh.");
             AppBuilder.Configure<MacExplorer.App>().UsePlatformDetect()
+                .With(new AvaloniaNativePlatformOptions { OverlayPopups = true })
                 .AfterSetup(_ => Dispatcher.UIThread.Post(async () =>
                 {
                     if (args.Contains("--interaction-only", StringComparer.Ordinal))

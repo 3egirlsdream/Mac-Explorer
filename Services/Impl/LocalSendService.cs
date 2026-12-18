@@ -2,13 +2,6 @@ using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Routing;
-using Microsoft.AspNetCore.Hosting.Server;
-using Microsoft.AspNetCore.Hosting.Server.Features;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace MacExplorer.Services.Impl;
@@ -19,12 +12,13 @@ public sealed partial class LocalSendService : ILocalSendService, IAsyncDisposab
     private readonly ISettingsService _settings;
     private readonly IBackgroundTaskManager _tasks;
     private readonly ILogger<LocalSendService>? _logger;
+    private readonly HomeWorkspaceService? _homeWorkspace;
     private readonly SemaphoreSlim _lifecycle = new(1, 1);
     private readonly SemaphoreSlim _sendGate = new(1, 1);
     private readonly object _receiveLock = new();
     private CancellationTokenSource? _outboundLifetime;
     private CancellationTokenSource? _receiveLifetime;
-    private WebApplication? _host;
+    private LocalSendHttpsServer? _host;
     private X509Certificate2? _certificate;
     private string? _fingerprint;
     private IncomingSession? _incoming;
@@ -39,11 +33,13 @@ public sealed partial class LocalSendService : ILocalSendService, IAsyncDisposab
     internal string? Fingerprint => _fingerprint;
     public string? LastError => _lastError;
 
-    public LocalSendService(ISettingsService settings, IBackgroundTaskManager tasks, ILogger<LocalSendService>? logger = null)
+    public LocalSendService(ISettingsService settings, IBackgroundTaskManager tasks, ILogger<LocalSendService>? logger = null,
+        HomeWorkspaceService? homeWorkspace = null)
     {
         _settings = settings;
         _tasks = tasks;
         _logger = logger;
+        _homeWorkspace = homeWorkspace;
     }
 
     public bool Enabled => !_disableRequested && _settings.Get(ILocalSendService.EnabledKey, true);
@@ -91,13 +87,10 @@ public sealed partial class LocalSendService : ILocalSendService, IAsyncDisposab
             EnsureIdentity();
             _receiveLifetime = new CancellationTokenSource();
             var preferredPort = ListeningPortOverride ?? (CanBindDefaultPort() ? DefaultPort : 0);
-            try { _host = await CreateHostAsync(preferredPort, _receiveLifetime.Token, cancellationToken); }
-            catch (IOException ex) when (preferredPort == DefaultPort && IsAddressInUse(ex))
-            { _host = await CreateHostAsync(0, _receiveLifetime.Token, cancellationToken); }
-            var server = _host.Services.GetRequiredService<IServer>();
-            var addresses = server.Features.Get<IServerAddressesFeature>()?.Addresses;
-            var port = addresses?.Select(address => Uri.TryCreate(address, UriKind.Absolute, out var uri) ? uri.Port : 0)
-                .FirstOrDefault(value => value > 0) ?? 0;
+            try { _host = CreateHost(preferredPort, _receiveLifetime.Token); }
+            catch (Exception ex) when (preferredPort == DefaultPort && ex is IOException or SocketException && IsAddressInUse(ex))
+            { _host = CreateHost(0, _receiveLifetime.Token); }
+            var port = _host.Port;
             if (port == 0) throw new IOException(LocalizationText.Get("app.localsend_network_error", AppBranding.Name));
             cancellationToken.ThrowIfCancellationRequested();
             Volatile.Write(ref _port, port);
@@ -236,49 +229,40 @@ public sealed partial class LocalSendService : ILocalSendService, IAsyncDisposab
         finally { _lifecycle.Release(); }
     }
 
-    private async Task<WebApplication> CreateHostAsync(int port, CancellationToken receiveLifetime, CancellationToken cancellationToken)
+    private LocalSendHttpsServer CreateHost(int port, CancellationToken receiveLifetime)
     {
-        // The embedded server uses code configuration only.
-        var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions { ContentRootPath = AppContext.BaseDirectory });
-        builder.WebHost.UseKestrelCore().ConfigureKestrel(options =>
-            options.ListenAnyIP(port, listen => listen.UseHttps(_certificate!)));
-        builder.Services.AddRouting();
-        var app = builder.Build();
-        MapEndpoints(app, receiveLifetime);
-        try { await app.StartAsync(cancellationToken); return app; }
-        catch { await app.DisposeAsync(); throw; }
+        var server = new LocalSendHttpsServer(port, _certificate!, context => HandleRequestAsync(context, receiveLifetime));
+        try { server.Start(); return server; }
+        catch { _ = server.DisposeAsync(); throw; }
     }
 
-    private void MapEndpoints(IEndpointRouteBuilder app, CancellationToken receiveLifetime)
+    private Task<LocalSendHttpResult> HandleRequestAsync(LocalSendHttpContext context, CancellationToken receiveLifetime)
     {
         const string prefix = "/api/localsend/v2";
-        RequestDelegate infoEndpoint = context =>
+        if (context.Method == "GET" && (context.Path == "/api/localsend/v1/info" || context.Path == prefix + "/info"))
         {
-            if (receiveLifetime.IsCancellationRequested) return Results.StatusCode(503).ExecuteAsync(context);
+            if (receiveLifetime.IsCancellationRequested)
+                return Task.FromResult(LocalSendHttpResult.Status(503));
             var info = SelfInfo();
-            var result = string.Equals(context.Request.Query["fingerprint"].ToString(), info.Fingerprint, StringComparison.OrdinalIgnoreCase)
-                ? Results.StatusCode(412)
-                : Results.Json(info, LocalSendJsonContext.Default.PeerInfo);
-            return result.ExecuteAsync(context);
-        };
-        app.MapGet("/api/localsend/v1/info", infoEndpoint);
-        app.MapGet(prefix + "/info", infoEndpoint);
-        app.MapPost(prefix + "/register", (RequestDelegate)(async context =>
+            var result = string.Equals(context.GetQuery("fingerprint"), info.Fingerprint, StringComparison.OrdinalIgnoreCase)
+                ? LocalSendHttpResult.Status(412)
+                : LocalSendHttpResult.Json(info, LocalSendJsonContext.Default.PeerInfo);
+            return Task.FromResult(result);
+        }
+
+        if (context.Method == "POST")
         {
-            var result = await RegisterAsync(context, receiveLifetime);
-            await result.ExecuteAsync(context);
-        }));
-        app.MapPost(prefix + "/prepare-upload", (RequestDelegate)(async context =>
-        {
-            var result = await PrepareUploadAsync(context, receiveLifetime);
-            await result.ExecuteAsync(context);
-        }));
-        app.MapPost(prefix + "/upload", (RequestDelegate)(async context =>
-        {
-            var result = await UploadAsync(context, receiveLifetime);
-            await result.ExecuteAsync(context);
-        }));
-        app.MapPost(prefix + "/cancel", (RequestDelegate)(context => CancelIncomingAsync(context).ExecuteAsync(context)));
+            return context.Path switch
+            {
+                prefix + "/register" => RegisterAsync(context, receiveLifetime),
+                prefix + "/prepare-upload" => PrepareUploadAsync(context, receiveLifetime),
+                prefix + "/upload" => UploadAsync(context, receiveLifetime),
+                prefix + "/cancel" => Task.FromResult(CancelIncomingAsync(context)),
+                _ => Task.FromResult(LocalSendHttpResult.Status(404))
+            };
+        }
+
+        return Task.FromResult(LocalSendHttpResult.Status(404));
     }
 
     private X509Certificate2 LoadCertificate()

@@ -142,7 +142,8 @@ public partial class FileListViewModel
         if (_pluginManager == null)
             return Task.FromResult(new PluginCommandExecutionResult(false, "插件服务不可用。", [], []));
         IsContextMenuVisible = false;
-        var executor = new PluginCommandExecutor(_pluginManager, _conversionTaskManager, _directoryChangeNotifier);
+        var executor = new PluginCommandExecutor(_pluginManager, _conversionTaskManager, _directoryChangeNotifier,
+            App.Services?.GetService(typeof(MacExplorer.Services.Impl.HomeWorkspaceService)) as MacExplorer.Services.Impl.HomeWorkspaceService);
         var host = new PluginExecutionHost(_topLevelWindow, this, () => _disposed,
             () => CurrentPath, RefreshAsync, outputs =>
             {

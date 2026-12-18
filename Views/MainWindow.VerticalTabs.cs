@@ -2,7 +2,6 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Threading;
-using LiquidGlassAvaloniaUI;
 using MacExplorer.Assets;
 using MacExplorer.Controls;
 using MacExplorer.Services;
@@ -37,7 +36,6 @@ public partial class MainWindow
             VerticalAlignment = Avalonia.Layout.VerticalAlignment.Stretch,
             IsVisible = false
         };
-        LiquidGlassBackdrop.SetIsExcludedFromCapture(bar, true);
 
         _verticalTabInteraction = new VerticalTabStripInteraction(
             bar,
@@ -184,8 +182,9 @@ public partial class MainWindow
         ClosePaneLayoutPopup();
         _tabContextMenu?.Close();
 
-        ShowTitleBar = !_isVerticalTabsEnabled;
-        ExtendClientAreaTitleBarHeightHint = _isVerticalTabsEnabled ? 0 : 40;
+        var hideTitleBar = _isVerticalTabsEnabled && OperatingSystem.IsMacOS();
+        ShowTitleBar = !hideTitleBar;
+        ExtendClientAreaTitleBarHeightHint = hideTitleBar ? 0 : (OperatingSystem.IsWindows() ? 44 : 40);
         TabContentJoin.IsVisible = !_isVerticalTabsEnabled;
         VerticalTabSlot.IsVisible = _isVerticalTabsEnabled;
         UpdateVerticalTabSlotWidth();

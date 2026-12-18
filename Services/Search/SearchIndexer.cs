@@ -471,7 +471,7 @@ public sealed partial class SearchIndexer : IAsyncDisposable
                     || persisted.Phase == SearchIndexPhase.Partial && persisted.Failures.Length > 0
                        && persisted.Failures.All(error => IsRetryablePermissionFailure(state, error));
                 canResume = !hasQueuedFullScan
-                    && !state.IncludeHiddenFolders
+                    && (!state.IncludeHiddenFolders || persisted.IncludeHidden)
                     && persisted.Checkpoint > 0
                     && hasResumableCoverage
                     && persisted.HasEntries
@@ -700,6 +700,7 @@ public sealed partial class SearchIndexer : IAsyncDisposable
         SearchIndexPhase phase;
         DirectoryError[]? failures;
         long failureRevision;
+        bool persistedIncludeHidden;
         lock (_gate)
         {
             if (generation.Work.Count != 0 || !state.Generations.Contains(generation)) return;
@@ -738,8 +739,9 @@ public sealed partial class SearchIndexer : IAsyncDisposable
             phase = !canPersistCheckpoint && workOutstanding ? SearchIndexPhase.Building : completed.Phase;
             failureRevision = state.DirectoryErrorsRevision;
             failures = failureRevision != state.PersistedDirectoryErrorsRevision ? state.DirectoryErrors.Values.ToArray() : null;
+            persistedIncludeHidden = state.IncludeHiddenFolders;
         }
-        await _catalog.SaveRootStateAsync(state.Root, checkpoint, phase, failures, ct).ConfigureAwait(false);
+        await _catalog.SaveRootStateAsync(state.Root, checkpoint, phase, failures, ct, persistedIncludeHidden).ConfigureAwait(false);
         lock (_gate)
         {
             state.PersistedDirectoryErrorsRevision = failureRevision;

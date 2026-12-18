@@ -10,8 +10,9 @@ public class AppUpdateService : IAppUpdateService
 {
     private readonly HttpClient _http;
     private const string DefaultBundleIdentifier = "com.thankful.top.macexplorer";
-    private const string VersionApiUrl =
-        "http://thankful.top:4396/api/CloudSync/GetVersion?Client=MacExplorer";
+    private static string VersionApiUrl => OperatingSystem.IsWindows()
+        ? "http://thankful.top:4396/api/CloudSync/GetVersion?Client=MExplorer"
+        : "http://thankful.top:4396/api/CloudSync/GetVersion?Client=MacExplorer";
 
     public AppUpdateService(HttpClient http)
     {
@@ -60,6 +61,11 @@ public class AppUpdateService : IAppUpdateService
         CancellationToken ct = default)
     {
         DistributionChannel.RequireWebsite("安装官网更新");
+        if (OperatingSystem.IsWindows())
+        {
+            await DownloadAndInstallWindowsAsync(versionInfo, progress, ct).ConfigureAwait(false);
+            return;
+        }
         var currentAppPath = GetCurrentAppBundlePath();
         var currentInfoPlist = Path.Combine(currentAppPath, "Contents", "Info.plist");
         var currentBundleIdentifier = ReadBundleValue(currentInfoPlist, "CFBundleIdentifier");
@@ -311,7 +317,138 @@ echo ""[$(date)] Update completed""
                 Path = uri.AbsolutePath[..(uri.AbsolutePath.LastIndexOf('/') + 1)] + selected
             }.Uri;
         }
+
+        foreach (var suffix in new[] { "-setup.exe", "-portable.zip", ".exe", ".zip" })
+        {
+            var x64Name = $"MExplorer-{version}-win-x64{suffix}";
+            var arm64Name = $"MExplorer-{version}-win-arm64{suffix}";
+            if (!fileName.Equals(x64Name, StringComparison.OrdinalIgnoreCase)
+                && !fileName.Equals(arm64Name, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var selected = architecture == Architecture.Arm64 ? arm64Name : x64Name;
+            if (fileName.Equals(selected, StringComparison.OrdinalIgnoreCase))
+                return uri;
+            return new UriBuilder(uri)
+            {
+                Path = uri.AbsolutePath[..(uri.AbsolutePath.LastIndexOf('/') + 1)] + selected
+            }.Uri;
+        }
         return uri;
+    }
+
+    private async Task DownloadAndInstallWindowsAsync(
+        VersionInfo versionInfo,
+        IProgress<(double Progress, string Status)>? progress,
+        CancellationToken ct)
+    {
+        var downloadUri = ResolveDownloadUri(versionInfo.Path, versionInfo.Version, RuntimeInformation.ProcessArchitecture);
+        var tempDir = Path.Combine(Path.GetTempPath(), $"MExplorer_Update_{Environment.ProcessId}");
+        TryDeleteDirectory(tempDir);
+        Directory.CreateDirectory(tempDir);
+
+        var urlFileName = Path.GetFileName(downloadUri.AbsolutePath);
+        if (string.IsNullOrWhiteSpace(urlFileName))
+            urlFileName = "MExplorer-Update.exe";
+
+        var downloadPath = Path.Combine(tempDir, urlFileName);
+        var tmpDownloadPath = downloadPath + ".part";
+        var handoffStarted = false;
+
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            using var response = await _http.GetAsync(downloadUri, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+
+            var total = response.Content.Headers.ContentLength ?? -1L;
+            await using (var contentStream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
+            await using (var fileStream = new FileStream(tmpDownloadPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true))
+            {
+                var buffer = new byte[81920];
+                long downloaded = 0;
+                int read;
+                while ((read = await contentStream.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+                {
+                    await fileStream.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+                    downloaded += read;
+                    var mbDown = downloaded / 1024.0 / 1024.0;
+                    if (total > 0)
+                    {
+                        var pct = (double)downloaded / total * 100;
+                        progress?.Report((pct, $"下载中 {mbDown:F1} / {total / 1024.0 / 1024.0:F1} MB"));
+                    }
+                    else
+                    {
+                        progress?.Report((-1, $"下载中 {mbDown:F1} MB"));
+                    }
+                }
+            }
+
+            if (File.Exists(downloadPath)) File.Delete(downloadPath);
+            File.Move(tmpDownloadPath, downloadPath);
+            ct.ThrowIfCancellationRequested();
+
+            if (downloadPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            {
+                progress?.Report((100, "正在启动更新安装程序..."));
+                var psi = new ProcessStartInfo(downloadPath)
+                {
+                    UseShellExecute = true,
+                    Arguments = "/SILENT /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS"
+                };
+                using var proc = Process.Start(psi) ?? throw new InvalidOperationException("无法启动 Windows 更新安装程序");
+                handoffStarted = true;
+                Environment.Exit(0);
+                return;
+            }
+
+            if (downloadPath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) || IsZipFile(downloadPath))
+            {
+                progress?.Report((100, "正在解压更新包..."));
+                var extractDir = Path.Combine(tempDir, "extracted");
+                System.IO.Compression.ZipFile.ExtractToDirectory(downloadPath, extractDir, overwriteFiles: true);
+                var currentDir = AppContext.BaseDirectory.TrimEnd('\\');
+                var currentExe = Environment.ProcessPath ?? Path.Combine(currentDir, "MacExplorer.exe");
+                var updaterScript = Path.Combine(Path.GetTempPath(), $"mexplorer_update_{Environment.ProcessId}.ps1");
+                var scriptContent = $$"""
+                    $ErrorActionPreference = 'SilentlyContinue'
+                    $parentPid = {{Environment.ProcessId}}
+                    for ($i = 0; $i -lt 60; $i++) {
+                        if (-not (Get-Process -Id $parentPid -ErrorAction SilentlyContinue)) { break }
+                        Start-Sleep -Milliseconds 500
+                    }
+                    Start-Sleep -Milliseconds 500
+                    Copy-Item -Path "{{extractDir}}\*" -Destination "{{currentDir}}" -Recurse -Force
+                    Start-Process -FilePath "{{currentExe}}"
+                    Remove-Item -Path "{{tempDir}}" -Recurse -Force -ErrorAction SilentlyContinue
+                    Remove-Item -Path $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
+                    """;
+                await File.WriteAllTextAsync(updaterScript, scriptContent, System.Text.Encoding.UTF8, ct).ConfigureAwait(false);
+                var psi = new ProcessStartInfo("powershell.exe")
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                psi.ArgumentList.Add("-NoProfile");
+                psi.ArgumentList.Add("-ExecutionPolicy");
+                psi.ArgumentList.Add("Bypass");
+                psi.ArgumentList.Add("-File");
+                psi.ArgumentList.Add(updaterScript);
+                using var proc = Process.Start(psi) ?? throw new InvalidOperationException("无法启动更新脚本");
+                handoffStarted = true;
+                progress?.Report((100, "更新已下载，正在重启应用..."));
+                Environment.Exit(0);
+                return;
+            }
+
+            throw new InvalidOperationException($"无法识别的 Windows 更新包格式: {urlFileName}");
+        }
+        finally
+        {
+            if (!handoffStarted)
+                TryDeleteDirectory(tempDir);
+        }
     }
 
     private static string GetMacOSArchitecture(Architecture architecture) => architecture switch

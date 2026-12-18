@@ -24,7 +24,6 @@ using Avalonia.Rendering.Composition;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
-using LiquidGlassAvaloniaUI;
 using MacExplorer.Controls;
 using MacExplorer.Converters;
 using MacExplorer.Platforms.MacOS;
@@ -74,6 +73,7 @@ public partial class MainWindow : AppWindow
     private readonly IDragDropBridge _dragDropBridge;
     private readonly IBackgroundTaskManager _taskManager;
     private readonly ILocalizationService? _taskLocalization;
+    private readonly Services.Plugins.PluginManager? _pluginManager;
     private readonly IGlobalSearchScopeService _globalSearchScopeService;
     private bool _changingGlobalSearchScope;
     private bool _dialogSyncRunning;
@@ -148,7 +148,6 @@ public partial class MainWindow : AppWindow
             Name = "SuperPreviewControl",
             IsVisible = false
         };
-        LiquidGlassBackdrop.SetIsExcludedFromCapture(preview, true);
         preview.RequestClose += OnSuperPreviewClosed;
         _superPreviewControl = preview;
         AttachLazyHost(SuperPreviewHost, preview);
@@ -415,8 +414,9 @@ public partial class MainWindow : AppWindow
         if (_updateMonitor != null)
             _updateMonitor.AvailableUpdateChanged += OnAvailableUpdateChanged;
         ApplyAvailableUpdate(_updateMonitor?.AvailableUpdate);
-        _taskHistory = App.Services.GetService<IFileOperationHistoryService>();
-        if (_taskHistory != null) _taskHistory.HistoryChanged += OnTasksChanged;
+        _pluginManager = App.Services.GetService<Services.Plugins.PluginManager>();
+        if (_pluginManager != null)
+            _pluginManager.Changed += OnPluginsChanged;
         App.Services.GetRequiredService<ISettingsService>().SettingChanged += OnCopilotSettingChanged;
         ApplyCopilotEnabled();
         ApplyAppearanceSettings();
@@ -1104,6 +1104,7 @@ public partial class MainWindow : AppWindow
 
     private async void OnOpened(object? sender, EventArgs e)
     {
+        EnsureTaskHistorySubscribed();
         ApplyAppearanceSettings();
         if (_initialized || _vm == null) return;
         _initialized = true;
@@ -1250,6 +1251,8 @@ public partial class MainWindow : AppWindow
         SetWindowOccluded(false);
         try { _hibernationCts.Cancel(); } catch { }
         _hibernationCts.Dispose();
+        if (_pluginManager != null)
+            _pluginManager.Changed -= OnPluginsChanged;
         App.Services.GetRequiredService<ISettingsService>().SettingChanged -= OnCopilotSettingChanged;
         _copilot?.Dispose();
         _copilot = null;
@@ -1416,6 +1419,12 @@ public partial class MainWindow : AppWindow
 
     private FileTaskPanelPresenter? _fileTaskPresenter;
     private IFileOperationHistoryService? _taskHistory;
+    private void EnsureTaskHistorySubscribed()
+    {
+        if (_taskHistory != null || _shutdownStarted) return;
+        _taskHistory = App.Services?.GetService<IFileOperationHistoryService>();
+        if (_taskHistory != null) _taskHistory.HistoryChanged += OnTasksChanged;
+    }
     private int _taskRefreshPending;
     private IDisposable? _taskRefreshTimer;
 
@@ -1681,6 +1690,7 @@ public partial class MainWindow : AppWindow
         ClearCompletedButton.IsVisible = hasTerminal;
         if (_fileTaskPresenter == null)
         {
+            EnsureTaskHistorySubscribed();
             _fileTaskPresenter = new FileTaskPanelPresenter(_taskManager, _taskHistory, async path =>
             {
                 if (_vm == null) return;
@@ -1769,19 +1779,29 @@ public partial class MainWindow : AppWindow
     }
 
     private async Task<ExplorerTabViewModel?> AddTabAsync(bool select = true, string? directoryPath = null, int? insertIndex = null, bool loadDirectory = true,
-        TabGroupViewModel? group = null, bool inheritGroup = false)
+        TabGroupViewModel? group = null, bool inheritGroup = false, PendingPluginSurfaceLaunch? pluginLaunch = null)
     {
         if (_vm == null)
+        {
+            if (pluginLaunch?.ExistingSession is { } abandonedBeforeCreate)
+                await abandonedBeforeCreate.DisposeAsync();
             return null;
+        }
 
         _tabInteraction.Cancel();
         _verticalTabInteraction?.Cancel();
         var sourcePath = directoryPath ?? _vm.FileList.CurrentPath;
         var navigate = directoryPath != null || (!string.IsNullOrWhiteSpace(sourcePath)
             && Path.IsPathFullyQualified(sourcePath) && await Task.Run(() => Directory.Exists(sourcePath)));
-        if (_shutdownStarted || _vm == null) return null;
+        if (_shutdownStarted || _vm == null)
+        {
+            if (pluginLaunch?.ExistingSession is { } abandonedShutdown)
+                await abandonedShutdown.DisposeAsync();
+            return null;
+        }
         var scope = App.Services.CreateScope();
         ExplorerTabViewModel? tab = null;
+        bool launchStaged = false;
         try
         {
             var fileList = scope.ServiceProvider.GetRequiredService<FileListViewModel>();
@@ -1794,6 +1814,11 @@ public partial class MainWindow : AppWindow
                 fileList.PrepareInitialDirectoryView();
             if (navigate && !loadDirectory)
                 await fileList.PrepareRestoredDirectoryViewAsync(sourcePath);
+            if (pluginLaunch != null)
+            {
+                fileList.StagePendingPluginSurfaceLaunch(pluginLaunch);
+                launchStaged = true;
+            }
             tab = _vm.AddTab(fileList, select, insertIndex, group, inheritGroup);
             _tabScopes[tab] = scope;
 
@@ -1806,6 +1831,8 @@ public partial class MainWindow : AppWindow
         }
         catch (Exception ex)
         {
+            if (!launchStaged && pluginLaunch?.ExistingSession is { } failedSession)
+                _ = failedSession.DisposeAsync();
             if (tab != null)
             {
                 _vm.RemoveTab(tab);
@@ -1862,13 +1889,11 @@ public partial class MainWindow : AppWindow
         _verticalTabInteraction?.Cancel();
         var activeTabList = _isVerticalTabsEnabled && _verticalTabBarControl != null ? _verticalTabBarControl.TabList : TabList;
         var header = activeTabList.ContainerFromItem(tab);
-        var releaseHeader = Platforms.MacOS.MacAutomationLifetime.Capture(header, tab);
         tab.FileList.StopDirectoryWork();
         if (_vm.RemoveTab(tab) != true)
             return;
         if (header is ContentControl content) content.Content = null;
         if (header != null) header.DataContext = null;
-        releaseHeader?.Invoke();
 
         // If any slot is still bound to the closed tab (e.g. layout rebuild suppressed), detach it.
         if (FindWorkspace(tab) is { } residualSlot)
@@ -1884,8 +1909,6 @@ public partial class MainWindow : AppWindow
         ReleaseUnusedWorkspacePages();
         EvictClosedTabDirectoryCache(closedPath);
         MemoryPressureRelief.Current.NotifyTabClosed(closedTabs: 1, reclaimedSlots: 0);
-        await Dispatcher.UIThread.InvokeAsync(Platforms.MacOS.MacAutomationLifetime.ReleaseDetached,
-            DispatcherPriority.Background);
     }
 
     private void EvictClosedTabDirectoryCache(string? closedPath)
@@ -2113,7 +2136,6 @@ public partial class MainWindow : AppWindow
         PaneLayoutHost.Classes.Set("split", _vm.IsMultiPane);
         PaneLayoutRoot.ApplyLayout(_vm.PaneLayout, definition, _vm.SelectedTab?.Group);
 
-        var reboundAny = false;
         for (var index = 0; index < visible.Length; index++)
         {
             var tab = visible[index];
@@ -2126,15 +2148,15 @@ public partial class MainWindow : AppWindow
                 {
                     workspace = reusable[0];
                     reusable.RemoveAt(0);
-                    var releaseNative = Platforms.MacOS.MacAutomationLifetime.Capture(workspace);
+                    TransferRetainedPluginSurfaceIfNeeded(tab.FileList, workspace);
                     workspace.DataContext = tab;
-                    releaseNative?.Invoke();
-                    reboundAny = true;
                 }
                 else
                 {
                     workspace = new ExplorerWorkspaceView(App.Services.GetRequiredService<ISettingsService>())
-                        { DataContext = tab, IsVisible = false };
+                        { IsVisible = false };
+                    TransferRetainedPluginSurfaceIfNeeded(tab.FileList, workspace);
+                    workspace.DataContext = tab;
                     workspace.SetSingleSidebarOpen(_singleSidebarOpen);
                     workspace.WorkspaceActivated += OnWorkspaceActivated;
                     workspace.TaskPanelRequested += OnWorkspaceTaskPanelRequested;
@@ -2166,9 +2188,6 @@ public partial class MainWindow : AppWindow
                     workspace.FileListView.RestoreTabViewState(tab);
             }
         }
-
-        if (reboundAny)
-            Dispatcher.UIThread.Post(Platforms.MacOS.MacAutomationLifetime.ReleaseDetached, DispatcherPriority.Background);
 
         if (previousPaneRects is { Count: > 0 })
         {
@@ -2228,11 +2247,40 @@ public partial class MainWindow : AppWindow
         }
     }
 
+    private void TransferRetainedPluginSurfaceIfNeeded(FileListViewModel fileList, ExplorerWorkspaceView targetWorkspace)
+    {
+        if (!fileList.IsPluginPage) return;
+        foreach (var candidate in _paneSlots)
+        {
+            if (ReferenceEquals(candidate, targetWorkspace)) continue;
+            if (candidate.TryTakePluginSurfaceSlot(fileList, out var slot) && slot != null)
+            {
+                targetWorkspace.AttachPluginSurfaceSlot(slot);
+                return;
+            }
+        }
+    }
+
+    private void OnPluginsChanged()
+    {
+        if (_shutdownStarted || _pluginManager == null) return;
+        var enabledIds = new HashSet<string>(
+            _pluginManager.Plugins.Where(p => p.Enabled).Select(p => p.Manifest.Id),
+            StringComparer.Ordinal);
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (_shutdownStarted) return;
+            foreach (var workspace in _paneSlots)
+                workspace.DisposePluginSurfacesExceptEnabled(enabledIds);
+        });
+    }
+
     private void ReleaseUnusedWorkspacePages()
     {
         if (_vm == null || _paneSlots.Count == 0) return;
         bool keepHome = false, keepAi = false, keepNetwork = false, keepDisk = false, keepGit = false, keepSettings = false;
         var keepPluginRoutes = new HashSet<string>(StringComparer.Ordinal);
+        var keepPluginFileLists = new HashSet<FileListViewModel>();
         foreach (var openTab in _vm.Tabs)
         {
             var fl = openTab.FileList;
@@ -2242,10 +2290,14 @@ public partial class MainWindow : AppWindow
             if (fl.IsDiskManagementPage) keepDisk = true;
             if (fl.IsGitWorkspacePage) keepGit = true;
             if (fl.IsSettingsPage) keepSettings = true;
-            if (fl.IsPluginPage) keepPluginRoutes.Add(fl.CurrentPath);
+            if (fl.IsPluginPage)
+            {
+                keepPluginRoutes.Add(fl.CurrentPath);
+                keepPluginFileLists.Add(fl);
+            }
         }
         foreach (var workspace in _paneSlots)
-            workspace.ReleaseUnusedPages(keepHome, keepAi, keepNetwork, keepDisk, keepGit, keepSettings, keepPluginRoutes);
+            workspace.ReleaseUnusedPages(keepHome, keepAi, keepNetwork, keepDisk, keepGit, keepSettings, keepPluginRoutes, keepPluginFileLists);
     }
 
     private async Task ActivateSelectedWorkspaceAsync()
@@ -2277,7 +2329,6 @@ public partial class MainWindow : AppWindow
         if (!_paneSlots.Remove(workspace))
             return Task.CompletedTask;
 
-        var releaseNative = Platforms.MacOS.MacAutomationLifetime.Capture(workspace);
         if (workspace.Tab is { } tab)
         {
             if (workspace.IsVisible) workspace.FileListView.SaveTabViewState(tab);
@@ -2287,7 +2338,6 @@ public partial class MainWindow : AppWindow
         workspace.IsVisible = false;
         workspace.FileListView.SetWorkspaceVisible(false);
         PaneLayoutRoot.Children.Remove(workspace);
-        releaseNative?.Invoke();
         workspace.WorkspaceActivated -= OnWorkspaceActivated;
         workspace.TaskPanelRequested -= OnWorkspaceTaskPanelRequested;
         workspace.SingleSidebarOpenChanged -= OnWorkspaceSingleSidebarOpenChanged;
@@ -2543,26 +2593,30 @@ public partial class MainWindow : AppWindow
 
         try
         {
-            // A short debounce makes results feel instant without issuing an index
-            // query for every intermediate composition character.
-            await Task.Delay(TimeSpan.FromMilliseconds(90), cancellationToken);
-            var suggestions = await OmniboxService.GetSuggestionsAsync(
-                _vm.FileList, query, cancellationToken);
-            if (cancellationToken.IsCancellationRequested || _shutdownStarted || !IsGlobalSearchOpen)
-                return;
+            // Fast providers (exact paths, commands) respond immediately with zero
+            // debounce; only slow index queries wait a short composition debounce.
+            await foreach (var suggestions in OmniboxService.GetSuggestionsProgressiveAsync(
+                _vm.FileList, query, cancellationToken, TimeSpan.FromMilliseconds(75)))
+            {
+                if (cancellationToken.IsCancellationRequested || _shutdownStarted || !IsGlobalSearchOpen)
+                    return;
 
-            _globalSearchSuggestions.Clear();
-            foreach (var suggestion in suggestions.Take(40))
-                _globalSearchSuggestions.Add(suggestion);
+                _globalSearchSuggestions.Clear();
+                foreach (var suggestion in suggestions.Take(40))
+                    _globalSearchSuggestions.Add(suggestion);
 
-            GlobalSearchResults.SelectedIndex = _globalSearchSuggestions.Count > 0 ? 0 : -1;
-            GlobalSearchResults.IsVisible = _globalSearchSuggestions.Count > 0;
-            GlobalSearchEmptyHint.IsVisible = _globalSearchSuggestions.Count == 0;
-            if (_globalSearchSuggestions.Count == 0)
-                GlobalSearchEmptyHint.Text = MacExplorer.Services.Impl.LocalizationText.Get("没有找到匹配项");
-            GlobalSearchResultCount.Text = _globalSearchSuggestions.Count == 0
-                ? MacExplorer.Services.Impl.LocalizationText.Get("可换用更短的文件名或路径片段")
-                : MacExplorer.Services.Impl.LocalizationText.Get("找到 {0} 项（范围：{1}）", _globalSearchSuggestions.Count, GetGlobalSearchScopeDisplay());
+                GlobalSearchResults.SelectedIndex = _globalSearchSuggestions.Count > 0 ? 0 : -1;
+                GlobalSearchResults.IsVisible = _globalSearchSuggestions.Count > 0;
+                GlobalSearchEmptyHint.IsVisible = _globalSearchSuggestions.Count == 0;
+                if (_globalSearchSuggestions.Count == 0)
+                    GlobalSearchEmptyHint.Text = MacExplorer.Services.Impl.LocalizationText.Get("没有找到匹配项");
+                var indexingSuffix = IsActiveGlobalSearchIndexing()
+                    ? " · " + MacExplorer.Services.Impl.LocalizationText.Get("search.indexing-updating")
+                    : string.Empty;
+                GlobalSearchResultCount.Text = _globalSearchSuggestions.Count == 0
+                    ? MacExplorer.Services.Impl.LocalizationText.Get("可换用更短的文件名或路径片段") + indexingSuffix
+                    : MacExplorer.Services.Impl.LocalizationText.Get("找到 {0} 项（范围：{1}）", _globalSearchSuggestions.Count, GetGlobalSearchScopeDisplay()) + indexingSuffix;
+            }
         }
         catch (OperationCanceledException)
         {
@@ -2753,6 +2807,35 @@ public partial class MainWindow : AppWindow
             : $"自定义位置（{_globalSearchScopeService.CustomFolders.Count} 个）",
         _ => "这台 Mac"
     };
+
+    private bool IsActiveGlobalSearchIndexing()
+    {
+        var indexer = App.Services?.GetService<Services.Search.SearchIndexer>();
+        if (indexer == null || _vm?.FileList == null)
+            return false;
+
+        IEnumerable<string> roots = _globalSearchScopeService.Scope switch
+        {
+            GlobalSearchScope.CurrentFolder => [_vm.FileList.CurrentPath],
+            GlobalSearchScope.UserFolder => [_vm.FileList.HomeDirectory],
+            GlobalSearchScope.CustomFolders => _globalSearchScopeService.CustomFolders,
+            _ => [Path.GetPathRoot(_vm.FileList.CurrentPath) ?? Path.DirectorySeparatorChar.ToString()]
+        };
+
+        foreach (var root in roots)
+        {
+            if (string.IsNullOrWhiteSpace(root) || !Path.IsPathFullyQualified(root))
+                continue;
+            try
+            {
+                var resolved = RuntimePaths.ResolveSearchRoot(root);
+                if (indexer.Observe(resolved).Status.IsBusy)
+                    return true;
+            }
+            catch { }
+        }
+        return false;
+    }
 
     private void OnGlobalSearchSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
@@ -3013,36 +3096,40 @@ public partial class MainWindow : AppWindow
         var group = _vm.SelectedTab?.Group;
         var existing = _vm.Tabs.FirstOrDefault(tab => tab.Group == group && string.Equals(tab.FileList.CurrentPath, route, StringComparison.Ordinal))
             ?? _vm.Tabs.FirstOrDefault(tab => string.Equals(tab.FileList.CurrentPath, route, StringComparison.Ordinal));
-        ExplorerTabViewModel? targetTab;
         if (existing != null)
         {
             if (existing.Group is { IsCollapsed: true } existingGroup)
                 existingGroup.IsCollapsed = false;
-            if (!ReferenceEquals(_vm.SelectedTab, existing))
+            var wasSelected = ReferenceEquals(_vm.SelectedTab, existing);
+            if (launch != null)
+            {
+                try
+                {
+                    if (wasSelected)
+                    {
+                        existing.FileList.ApplyPendingPluginSurfaceLaunch(launch);
+                    }
+                    else
+                    {
+                        existing.FileList.StagePendingPluginSurfaceLaunch(launch);
+                        _vm.SelectedTab = existing;
+                    }
+                }
+                catch
+                {
+                    if (launch.ExistingSession is { } failedSession)
+                        await failedSession.DisposeAsync();
+                    throw;
+                }
+            }
+            else if (!wasSelected)
+            {
                 _vm.SelectedTab = existing;
-            targetTab = existing;
+            }
         }
         else
         {
-            targetTab = await AddTabAsync(directoryPath: route, group: group);
-        }
-
-        if (targetTab != null && launch != null)
-        {
-            try
-            {
-                targetTab.FileList.ApplyPendingPluginSurfaceLaunch(launch);
-            }
-            catch
-            {
-                if (launch.ExistingSession is { } failedSession)
-                    await failedSession.DisposeAsync();
-                throw;
-            }
-        }
-        else if (launch?.ExistingSession is { } abandoned)
-        {
-            await abandoned.DisposeAsync();
+            await AddTabAsync(directoryPath: route, group: group, pluginLaunch: launch);
         }
     }
 }

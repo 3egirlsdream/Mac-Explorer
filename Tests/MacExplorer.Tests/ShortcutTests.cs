@@ -102,11 +102,11 @@ public sealed class ShortcutTests
             Assert.Equal(new Avalonia.Thickness(16), hint.Padding);
             Assert.Equal(new Avalonia.Thickness(12), hint.Margin);
             Assert.Equal(new Avalonia.CornerRadius(10), hint.CornerRadius);
-            var glass = Assert.Single(hint.GetVisualDescendants().OfType<LiquidGlassAvaloniaUI.LiquidGlassSurface>());
+            var glass = Assert.Single(hint.GetVisualDescendants().OfType<BackdropGlassSurface>());
             Assert.Equal(hint.CornerRadius, glass.CornerRadius);
-            Assert.Equal(8, glass.BlurRadius);
-            Assert.Equal(Avalonia.Media.Color.Parse(dark ? "#F230302F" : "#F2FFFFFF"), glass.SurfaceColor);
-            Assert.True(glass.CaptureForeground);
+            Assert.Equal(dark ? 24 : 18, glass.BlurRadius);
+            Assert.Equal(Avalonia.Media.Color.Parse(dark ? "#CC30302F" : "#66FFFFFF"), glass.SurfaceColor);
+            Assert.IsType<Avalonia.Media.BlurEffect>(glass.BackdropLayer?.BackdropEffect);
             Assert.False(glass.IsHitTestVisible);
             var scroll = Assert.Single(hint.GetVisualDescendants().OfType<ScrollViewer>());
             var inset = scroll.TranslatePoint(default, hint)!.Value;
