@@ -19,6 +19,8 @@ name: Mac Explorer build and release
       - 'Tools/Website/**'
       - 'Plugins/**'
       - 'docs/**'
+      - 'app.manifest'
+      - 'CHANGELOG.md'
       - '.github/workflows/release.yml'
   pull_request:
     paths:
@@ -36,6 +38,8 @@ name: Mac Explorer build and release
       - 'Tools/Website/**'
       - 'Plugins/**'
       - 'docs/**'
+      - 'app.manifest'
+      - 'CHANGELOG.md'
       - '.github/workflows/release.yml'
   workflow_dispatch:
     inputs:
@@ -71,6 +75,7 @@ env:
   PROJECT_FILE: MacExplorer.csproj
   BACKEND_BASE_URL: http://thankful.top:4396
   BACKEND_CLIENT: MacExplorer
+  BACKEND_WINDOWS_CLIENT: MExplorer
 
 jobs:
   changes:
@@ -128,7 +133,7 @@ jobs:
               docs/*|Tools/Website/*) website=true ;;
             esac
             case "$file" in
-              *.cs|*.axaml|*.csproj|Directory.Build.props|global.json|Platforms/*|Assets/*|ThirdParty/*|Languages/*|Tools/Distribution/*|Tools/Testing/*) code=true ;;
+              *.cs|*.axaml|*.csproj|Directory.Build.props|global.json|app.manifest|Platforms/*|Assets/*|ThirdParty/*|Languages/*|Tools/Distribution/*|Tools/Testing/*) code=true ;;
             esac
           done <<< "$files"
 
@@ -250,6 +255,48 @@ jobs:
             ${{ runner.temp }}/bundle-*.json
             ${{ runner.temp }}/notices-*.json
             /private/tmp/fkfinder-test.*/**/*.log
+
+  windows-qa:
+    name: Windows / win-x64 QA
+    needs:
+      - changes
+      - detect-version
+    if: >-
+      always() &&
+      needs.changes.outputs.code == 'true' &&
+      (github.event_name == 'pull_request' ||
+       (needs.detect-version.result == 'success' && needs.detect-version.outputs.mode == 'noop'))
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Set up .NET SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build Windows unit tests (win-x64)
+        shell: pwsh
+        run: dotnet build Tests/MacExplorer.UnitTests/MacExplorer.UnitTests.csproj -c Release -r win-x64 /nodeReuse:false --nologo
+
+      - name: Run Windows platform unit tests
+        shell: pwsh
+        run: |
+          $exe = "Tests\MacExplorer.UnitTests\bin\Release\net10.0-windows10.0.19041.0\win-x64\MacExplorer.UnitTests.exe"
+          & $exe `
+            -class MacExplorer.UnitTests.PlatformAbstractionsTests `
+            -class MacExplorer.UnitTests.WindowsMilestone2Tests `
+            -class MacExplorer.UnitTests.WindowsMilestone3Tests `
+            -class MacExplorer.UnitTests.WindowsMilestone4Tests `
+            -verbose
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   deploy-website:
     name: Deploy docs website
@@ -493,11 +540,80 @@ jobs:
           path: ${{ runner.temp }}/mac-explorer-${{ matrix.rid }}.zip
           retention-days: 3
 
+  build-windows:
+    name: Build ${{ matrix.rid }}
+    needs: detect-version
+    if: >-
+      needs.detect-version.outputs.mode == 'publish' ||
+      needs.detect-version.outputs.mode == 'republish' ||
+      needs.detect-version.outputs.mode == 'verify_only'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        rid: [win-x64, win-arm64]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Set up .NET SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Run Windows platform unit tests (win-x64)
+        if: matrix.rid == 'win-x64'
+        shell: pwsh
+        run: |
+          dotnet build Tests/MacExplorer.UnitTests/MacExplorer.UnitTests.csproj -c Release -r win-x64 /nodeReuse:false --nologo
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = "Tests\MacExplorer.UnitTests\bin\Release\net10.0-windows10.0.19041.0\win-x64\MacExplorer.UnitTests.exe"
+          & $exe `
+            -class MacExplorer.UnitTests.PlatformAbstractionsTests `
+            -class MacExplorer.UnitTests.WindowsMilestone2Tests `
+            -class MacExplorer.UnitTests.WindowsMilestone3Tests `
+            -class MacExplorer.UnitTests.WindowsMilestone4Tests `
+            -verbose
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Package Windows single-file executable (${{ matrix.rid }})
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.detect-version.outputs.version }}
+          RID: ${{ matrix.rid }}
+        run: |
+          & Tools/Distribution/package-windows-release.ps1 `
+            -RuntimeIdentifier "$env:RID" `
+            -Version "$env:VERSION" `
+            -PublishMode ReadyToRun
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exePath = "publish/windows/MExplorer-$($env:VERSION)-$($env:RID).exe"
+          $shaPath = "$exePath.sha256"
+          if (-not (Test-Path $exePath)) { throw "Missing packaged executable: $exePath" }
+          if (-not (Test-Path $shaPath)) { throw "Missing checksum file: $shaPath" }
+
+      - name: Upload Windows single-file artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mexplorer-windows-${{ matrix.rid }}
+          path: |
+            publish/windows/MExplorer-${{ needs.detect-version.outputs.version }}-${{ matrix.rid }}.exe
+            publish/windows/MExplorer-${{ needs.detect-version.outputs.version }}-${{ matrix.rid }}.exe.sha256
+          if-no-files-found: error
+          retention-days: 3
+
   publish-release:
     name: Package and publish release
     needs:
       - detect-version
       - build
+      - build-windows
     if: >-
       needs.detect-version.outputs.mode == 'publish' ||
       needs.detect-version.outputs.mode == 'republish' ||
@@ -599,11 +715,29 @@ jobs:
             xcrun stapler validate "$zipped_app"
           done
 
+          win_x64_name="MExplorer-${VERSION}-win-x64.exe"
+          win_x64_sha="${win_x64_name}.sha256"
+          win_arm64_name="MExplorer-${VERSION}-win-arm64.exe"
+          win_arm64_sha="${win_arm64_name}.sha256"
+
+          cp "${RUNNER_TEMP}/published/mexplorer-windows-win-x64/${win_x64_name}" "${dist_dir}/${win_x64_name}"
+          cp "${RUNNER_TEMP}/published/mexplorer-windows-win-x64/${win_x64_sha}" "${dist_dir}/${win_x64_sha}"
+          cp "${RUNNER_TEMP}/published/mexplorer-windows-win-arm64/${win_arm64_name}" "${dist_dir}/${win_arm64_name}"
+          cp "${RUNNER_TEMP}/published/mexplorer-windows-win-arm64/${win_arm64_sha}" "${dist_dir}/${win_arm64_sha}"
+          test -s "${dist_dir}/${win_x64_name}"
+          test -s "${dist_dir}/${win_x64_sha}"
+          test -s "${dist_dir}/${win_arm64_name}"
+          test -s "${dist_dir}/${win_arm64_sha}"
+
           echo "dist_dir=$dist_dir" >> "$GITHUB_OUTPUT"
           echo "dmg_name=$dmg_name" >> "$GITHUB_OUTPUT"
           echo "zip_name=$zip_name" >> "$GITHUB_OUTPUT"
           echo "intel_dmg_name=$intel_dmg_name" >> "$GITHUB_OUTPUT"
           echo "intel_zip_name=$intel_zip_name" >> "$GITHUB_OUTPUT"
+          echo "win_x64_name=$win_x64_name" >> "$GITHUB_OUTPUT"
+          echo "win_x64_sha=$win_x64_sha" >> "$GITHUB_OUTPUT"
+          echo "win_arm64_name=$win_arm64_name" >> "$GITHUB_OUTPUT"
+          echo "win_arm64_sha=$win_arm64_sha" >> "$GITHUB_OUTPUT"
 
       - name: Publish GitHub Release
         if: needs.detect-version.outputs.mode != 'verify_only'
@@ -619,6 +753,10 @@ jobs:
           ZIP_NAME: ${{ steps.package.outputs.zip_name }}
           INTEL_DMG_NAME: ${{ steps.package.outputs.intel_dmg_name }}
           INTEL_ZIP_NAME: ${{ steps.package.outputs.intel_zip_name }}
+          WIN_X64_NAME: ${{ steps.package.outputs.win_x64_name }}
+          WIN_X64_SHA: ${{ steps.package.outputs.win_x64_sha }}
+          WIN_ARM64_NAME: ${{ steps.package.outputs.win_arm64_name }}
+          WIN_ARM64_SHA: ${{ steps.package.outputs.win_arm64_sha }}
         run: |
           set -euo pipefail
 
@@ -627,6 +765,10 @@ jobs:
             "${DIST_DIR}/${ZIP_NAME}"
             "${DIST_DIR}/${INTEL_DMG_NAME}"
             "${DIST_DIR}/${INTEL_ZIP_NAME}"
+            "${DIST_DIR}/${WIN_X64_NAME}"
+            "${DIST_DIR}/${WIN_X64_SHA}"
+            "${DIST_DIR}/${WIN_ARM64_NAME}"
+            "${DIST_DIR}/${WIN_ARM64_SHA}"
           )
           notes_file="${RUNNER_TEMP}/release-notes.txt"
           python3 Tools/Release/generate_memo.py --tag "$GITHUB_SHA" \
@@ -644,10 +786,11 @@ jobs:
           fi
 
           release_json=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets)
-          jq -e --arg name "$DMG_NAME" '.assets | any(.name == $name)' <<< "$release_json"
-          jq -e --arg name "$ZIP_NAME" '.assets | any(.name == $name)' <<< "$release_json"
-          jq -e --arg name "$INTEL_DMG_NAME" '.assets | any(.name == $name)' <<< "$release_json"
-          jq -e --arg name "$INTEL_ZIP_NAME" '.assets | any(.name == $name)' <<< "$release_json"
+          for asset_name in \
+            "$DMG_NAME" "$ZIP_NAME" "$INTEL_DMG_NAME" "$INTEL_ZIP_NAME" \
+            "$WIN_X64_NAME" "$WIN_X64_SHA" "$WIN_ARM64_NAME" "$WIN_ARM64_SHA"; do
+            jq -e --arg name "$asset_name" '.assets | any(.name == $name)' <<< "$release_json"
+          done
 
   sync-backend:
     name: Sync release to update backend
@@ -666,7 +809,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Resolve and validate release asset
+      - name: Resolve and validate release assets
         id: release
         shell: bash
         env:
@@ -677,21 +820,34 @@ jobs:
           set -euo pipefail
 
           zip_name="MacExplorer-${VERSION}-macos.zip"
+          win_x64_name="MExplorer-${VERSION}-win-x64.exe"
+          win_arm64_name="MExplorer-${VERSION}-win-arm64.exe"
           release_json=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets,isDraft,isPrerelease)
 
           jq -e '.isDraft == false and .isPrerelease == false' <<< "$release_json" > /dev/null
-          zip_url=$(jq -r --arg name "$zip_name" '.assets[] | select(.name == $name) | .url' <<< "$release_json")
-          if [[ -z "$zip_url" || "$zip_url" == "null" ]]; then
-            echo "Release $TAG does not contain $zip_name" >&2
-            exit 1
-          fi
 
-          curl --fail --silent --show-error --location --head \
-            --connect-timeout 10 --max-time 60 \
-            "$zip_url" > /dev/null
+          resolve_url() {
+            local asset="$1"
+            local url
+            url=$(jq -r --arg name "$asset" '.assets[] | select(.name == $name) | .url' <<< "$release_json")
+            if [[ -z "$url" || "$url" == "null" ]]; then
+              echo "Release $TAG does not contain $asset" >&2
+              exit 1
+            fi
+            curl --fail --silent --show-error --location --head \
+              --connect-timeout 10 --max-time 60 \
+              "$url" > /dev/null
+            printf '%s' "$url"
+          }
+
+          zip_url=$(resolve_url "$zip_name")
+          win_x64_url=$(resolve_url "$win_x64_name")
+          win_arm64_url=$(resolve_url "$win_arm64_name")
 
           echo "zip_name=$zip_name" >> "$GITHUB_OUTPUT"
           echo "zip_url=$zip_url" >> "$GITHUB_OUTPUT"
+          echo "win_x64_url=$win_x64_url" >> "$GITHUB_OUTPUT"
+          echo "win_arm64_url=$win_arm64_url" >> "$GITHUB_OUTPUT"
 
       - name: Extract numbered changelog for backend memo
         id: memo
@@ -712,95 +868,109 @@ jobs:
 
           echo "memo_file=$memo_file" >> "$GITHUB_OUTPUT"
 
-      - name: Insert and verify backend version
+      - name: Insert and verify backend versions (macOS + Windows)
         shell: bash
         env:
           VERSION: ${{ needs.detect-version.outputs.version }}
           ZIP_URL: ${{ steps.release.outputs.zip_url }}
+          WIN_X64_URL: ${{ steps.release.outputs.win_x64_url }}
+          WIN_ARM64_URL: ${{ steps.release.outputs.win_arm64_url }}
           MEMO_FILE: ${{ steps.memo.outputs.memo_file }}
         run: |
           set -euo pipefail
 
-          current_response=$(curl --fail --silent --show-error --get \
-            --connect-timeout 10 --max-time 60 \
-            --data-urlencode "Client=${BACKEND_CLIENT}" \
-            "${BACKEND_BASE_URL}/api/CloudSync/GetVersion")
+          sync_client() {
+            local client="$1"
+            local package_url="$2"
 
-          jq -e '.success == true and .data != null' \
-            <<< "$current_response" > /dev/null
+            local current_response
+            current_response=$(curl --fail --silent --show-error --get \
+              --connect-timeout 10 --max-time 60 \
+              --data-urlencode "Client=${client}" \
+              "${BACKEND_BASE_URL}/api/CloudSync/GetVersion")
 
-          backend_version=$(jq -r '.data.VERSION // empty' <<< "$current_response")
-          backend_path=$(jq -r '.data.PATH // empty' <<< "$current_response")
+            jq -e '.success == true' <<< "$current_response" > /dev/null
 
-          if [[ "$backend_version" == "$VERSION" && "$backend_path" == "$ZIP_URL" ]]; then
-            if jq -e --rawfile memo "$MEMO_FILE" '.data.MEMO == $memo' <<< "$current_response" > /dev/null; then
-              echo "Backend version, ZIP URL and full memo already match; skipping write."
-              exit 0
-            fi
-          else
+            local backend_version backend_path
+            backend_version=$(jq -r '.data.VERSION // empty' <<< "$current_response")
+            backend_path=$(jq -r '.data.PATH // empty' <<< "$current_response")
 
-          python3 - "$backend_version" "$VERSION" <<'PY'
+            if [[ "$backend_version" == "$VERSION" && "$backend_path" == "$package_url" ]]; then
+              if jq -e --rawfile memo "$MEMO_FILE" '.data.MEMO == $memo' <<< "$current_response" > /dev/null; then
+                echo "[$client] Backend version, package URL and full memo already match; skipping write."
+                return 0
+              fi
+            else
+              python3 - "$backend_version" "$VERSION" "$client" <<'PY'
           import re
           import sys
 
-          current, target = sys.argv[1:]
+          current, target, client = sys.argv[1:]
           pattern = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
           if not current:
               raise SystemExit(0)
           if not pattern.fullmatch(current):
-              raise SystemExit(f"Backend returned an invalid version: {current!r}")
+              raise SystemExit(f"[{client}] Backend returned an invalid version: {current!r}")
           if tuple(map(int, current.split("."))) >= tuple(map(int, target.split("."))):
               raise SystemExit(
-                  f"Backend version {current} is not lower than target {target}; refusing duplicate insert"
+                  f"[{client}] Backend version {current} is not lower than target {target}; refusing duplicate insert"
               )
           PY
-          fi
+            fi
 
-          payload_file="${RUNNER_TEMP}/save-version-payload.json"
-          jq -n --arg client "$BACKEND_CLIENT" --arg version "$VERSION" \
-            --arg path "$ZIP_URL" --rawfile memo "$MEMO_FILE" \
-            '{Client: $client, Version: $version, Path: $path, Memo: $memo}' > "$payload_file"
+            local payload_file="${RUNNER_TEMP}/save-version-payload-${client}.json"
+            jq -n --arg client "$client" --arg version "$VERSION" \
+              --arg path "$package_url" --rawfile memo "$MEMO_FILE" \
+              '{Client: $client, Version: $version, Path: $path, Memo: $memo}' > "$payload_file"
 
-          response_file="${RUNNER_TEMP}/save-version-response.json"
-          http_code=$(curl --silent --show-error \
-            --connect-timeout 10 --max-time 60 \
-            --output "$response_file" \
-            --write-out '%{http_code}' \
-            --header 'Content-Type: application/json' \
-            --data-binary "@${payload_file}" \
-            "${BACKEND_BASE_URL}/api/CloudSync/SaveVersion")
+            local response_file="${RUNNER_TEMP}/save-version-response-${client}.json"
+            local http_code
+            http_code=$(curl --silent --show-error \
+              --connect-timeout 10 --max-time 60 \
+              --output "$response_file" \
+              --write-out '%{http_code}' \
+              --header 'Content-Type: application/json' \
+              --data-binary "@${payload_file}" \
+              "${BACKEND_BASE_URL}/api/CloudSync/SaveVersion")
 
-          if [[ ! "$http_code" =~ ^2[0-9][0-9]$ ]]; then
-            echo "SaveVersion returned HTTP $http_code; full memo was not confirmed saved." >&2
-            cat "$response_file" >&2
-            exit 1
-          fi
+            if [[ ! "$http_code" =~ ^2[0-9][0-9]$ ]]; then
+              echo "[$client] SaveVersion returned HTTP $http_code; full memo was not confirmed saved." >&2
+              cat "$response_file" >&2
+              exit 1
+            fi
 
-          jq -e --arg client "$BACKEND_CLIENT" --arg version "$VERSION" \
-            --arg path "$ZIP_URL" --rawfile memo "$MEMO_FILE" \
-            '.success == true and .data.CLIENT == $client and .data.VERSION == $version and
-             .data.PATH == $path and .data.MEMO == $memo' "$response_file" > /dev/null
+            jq -e --arg client "$client" --arg version "$VERSION" \
+              --arg path "$package_url" --rawfile memo "$MEMO_FILE" \
+              '.success == true and .data.CLIENT == $client and .data.VERSION == $version and
+               .data.PATH == $path and .data.MEMO == $memo' "$response_file" > /dev/null
 
-          verify_response=$(curl --fail --silent --show-error --get \
-            --connect-timeout 10 --max-time 60 \
-            --data-urlencode "Client=${BACKEND_CLIENT}" \
-            "${BACKEND_BASE_URL}/api/CloudSync/GetVersion")
+            local verify_response
+            verify_response=$(curl --fail --silent --show-error --get \
+              --connect-timeout 10 --max-time 60 \
+              --data-urlencode "Client=${client}" \
+              "${BACKEND_BASE_URL}/api/CloudSync/GetVersion")
 
-          jq -e \
-            --arg client "$BACKEND_CLIENT" \
-            --arg version "$VERSION" \
-            --arg path "$ZIP_URL" \
-            --rawfile memo "$MEMO_FILE" \
-            '.success == true and
-             .data.CLIENT == $client and
-             .data.VERSION == $version and
-             .data.PATH == $path and
-             .data.MEMO == $memo' \
-            <<< "$verify_response" > /dev/null
+            jq -e \
+              --arg client "$client" \
+              --arg version "$VERSION" \
+              --arg path "$package_url" \
+              --rawfile memo "$MEMO_FILE" \
+              '.success == true and
+               .data.CLIENT == $client and
+               .data.VERSION == $version and
+               .data.PATH == $path and
+               .data.MEMO == $memo' \
+              <<< "$verify_response" > /dev/null
+          }
+
+          sync_client "$BACKEND_CLIENT" "$ZIP_URL"
+          sync_client "$BACKEND_WINDOWS_CLIENT" "$WIN_X64_URL"
 
           {
             echo "## Backend synchronization"
             echo
             echo "- Version: \`${VERSION}\`"
-            echo "- Update package: ${ZIP_URL}"
+            echo "- macOS (${BACKEND_CLIENT}): ${ZIP_URL}"
+            echo "- Windows x64 (${BACKEND_WINDOWS_CLIENT}): ${WIN_X64_URL}"
+            echo "- Windows arm64 (${BACKEND_WINDOWS_CLIENT}): ${WIN_ARM64_URL}"
           } >> "$GITHUB_STEP_SUMMARY"

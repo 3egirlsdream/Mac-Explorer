@@ -1,4 +1,5 @@
 using MacExplorer.Controls;
+using MacExplorer.Platforms.Abstractions;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -840,9 +841,10 @@ public partial class FileListView : UserControl
         if (owner?.SelectedEntries.FirstOrDefault() is not { } first) return;
         _snapshotAnchorVersion++;
         _snapshotAnchor = null;
-        Dispatcher.UIThread.Post(() =>
+        void ApplyScroll(int remainingRetries)
         {
-            if (!ReferenceEquals(owner, ViewModel) || owner.SelectionAnchorPath != first.FullPath) return;
+            if (!ReferenceEquals(owner, ViewModel) || !PlatformPath.PathsEqual(owner.SelectionAnchorPath ?? string.Empty, first.FullPath))
+                return;
             _fastFocusedPath = FastList.KeyboardFocusPath = first.FullPath;
             if (IsGalleryVisible)
             {
@@ -850,10 +852,17 @@ public partial class FileListView : UserControl
                 FocusSelectionIfNotTyping();
                 return;
             }
+            if (remainingRetries > 0 && FastListActive && (FastList.Bounds.Height <= 1 || FastList.Viewport.Height <= 0))
+            {
+                var nextPriority = remainingRetries > 1 ? DispatcherPriority.Loaded : DispatcherPriority.Background;
+                Dispatcher.UIThread.Post(() => ApplyScroll(remainingRetries - 1), nextPriority);
+                return;
+            }
             BringSelectedEntryIntoView();
             FocusSelectionIfNotTyping();
             Dispatcher.UIThread.Post(SynchronizeSelectionControls, DispatcherPriority.Background);
-        }, DispatcherPriority.Background);
+        }
+        Dispatcher.UIThread.Post(() => ApplyScroll(remainingRetries: 2), DispatcherPriority.Background);
     }
 
     private void FocusSelectionIfNotTyping()

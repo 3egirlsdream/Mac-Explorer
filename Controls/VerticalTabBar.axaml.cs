@@ -3,6 +3,7 @@ using System.Diagnostics;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Chrome;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
@@ -95,6 +96,9 @@ public partial class VerticalTabBar : UserControl
     {
         Styles.Add(new VerticalTabBarButtonStyles());
         InitializeComponent();
+        WindowDecorationProperties.SetElementRole(HeaderDragArea,
+            OperatingSystem.IsWindows() ? WindowDecorationsElementRole.TitleBar : WindowDecorationsElementRole.User);
+        WindowDecorationProperties.SetElementRole(PinToggleButton, WindowDecorationsElementRole.User);
 
         CloseButton.Click += (_, _) =>
         {
@@ -107,6 +111,16 @@ public partial class VerticalTabBar : UserControl
                 window.WindowState = WindowState.Minimized;
         };
         FullScreenButton.Click += (_, _) => _ownerWindow?.ToggleFullScreen();
+        WinVerticalMinimizeButton.Click += (_, _) =>
+        {
+            if (_ownerWindow is { CanMinimize: true, IsModalInteractionBlocked: false } window)
+                window.WindowState = WindowState.Minimized;
+        };
+        WinVerticalCloseButton.Click += (_, _) =>
+        {
+            if (_ownerWindow is { IsModalInteractionBlocked: false } window)
+                window.Close();
+        };
 
         VerticalTabList.Items.CollectionChanged += OnTabItemsChanged;
         VerticalTabList.ContainerPrepared += OnTabContainerPrepared;
@@ -419,6 +433,8 @@ public partial class VerticalTabBar : UserControl
         CloseButton.IsEnabled = !blocked;
         MinimizeButton.IsEnabled = window.CanMinimize && !blocked;
         FullScreenButton.IsEnabled = window.CanMaximize && !blocked;
+        WinVerticalCloseButton.IsEnabled = !blocked;
+        WinVerticalMinimizeButton.IsEnabled = window.CanMinimize && !blocked;
 
         var isFullScreen = window.WindowState == WindowState.FullScreen;
         var fullScreenLabel = isFullScreen ? "退出全屏" : "进入全屏";

@@ -407,9 +407,15 @@ public sealed class FileConversionService
     internal static void RenderSvg(string input, string output, ConversionImageSize size, bool jpeg = false, int quality = 90)
     {
         size.Validate();
-        using var svg = new SKSvg();
         using var stream = new MemoryStream(Encoding.UTF8.GetBytes(ReadSvg(input).Xml));
-        svg.Load(stream);
+        using var reader = XmlReader.Create(stream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
+        var document = Svg.SvgDocument.Open<Svg.SvgDocument>(reader)
+            ?? throw new InvalidDataException(ConversionLocalization.Get("无法渲染 SVG。"));
+        SanitizeSelfReferentialColors(document);
+        using var svg = new SKSvg();
+        svg.Settings.EnableJavaScript = false;
+        svg.Settings.EnableExternalJavaScript = false;
+        svg.FromSvgDocument(document);
         var picture = svg.Picture ?? throw new InvalidDataException(ConversionLocalization.Get("无法渲染 SVG。"));
         var bounds = picture.CullRect;
         if (bounds.Width <= 0 || bounds.Height <= 0) throw new InvalidDataException(ConversionLocalization.Get("SVG 画布为空。"));
@@ -422,5 +428,26 @@ public sealed class FileConversionService
         using var data = image.Encode(jpeg ? SKEncodedImageFormat.Jpeg : SKEncodedImageFormat.Png, jpeg ? Math.Clamp(quality, 10, 100) : 100);
         using var file = File.Create(output);
         data.SaveTo(file);
+    }
+
+    private static void SanitizeSelfReferentialColors(Svg.SvgDocument document)
+    {
+        var stack = new Stack<Svg.SvgElement>();
+        stack.Push(document);
+        while (stack.Count > 0)
+        {
+            var element = stack.Pop();
+            if (element.TryGetAttribute("color", out var rawColor) && !string.IsNullOrWhiteSpace(rawColor))
+            {
+                var trimmed = rawColor.AsSpan().Trim();
+                const string important = "!important";
+                if (trimmed.EndsWith(important, StringComparison.OrdinalIgnoreCase))
+                    trimmed = trimmed[..^important.Length].TrimEnd();
+                if (trimmed.Equals("currentColor", StringComparison.OrdinalIgnoreCase))
+                    element.Color = Svg.SvgPaintServer.Inherit;
+            }
+            foreach (var child in element.Children)
+                stack.Push(child);
+        }
     }
 }

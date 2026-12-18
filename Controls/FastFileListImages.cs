@@ -168,7 +168,10 @@ internal sealed class FastFileListImages : IIdleMemoryCache, IMemoryDiagnosticSo
     private void PumpThumbnailQueue()
     {
         if (!_workspaceVisible) return;
-        while (_requests.Count < MaxConcurrentThumbnailRequests && _thumbnailQueue.Count > 0)
+        var activeFileRequests = 0;
+        foreach (var activeKey in _requests.Keys)
+            if (!activeKey.IsFolderCover) activeFileRequests++;
+        while (activeFileRequests < MaxConcurrentThumbnailRequests && _thumbnailQueue.Count > 0)
         {
             var (entry, key) = _thumbnailQueue.Dequeue();
             _queuedKeys.Remove(key);
@@ -177,6 +180,7 @@ internal sealed class FastFileListImages : IIdleMemoryCache, IMemoryDiagnosticSo
                 continue;
             var cancellation = new CancellationTokenSource();
             _requests[key] = cancellation;
+            activeFileRequests++;
             _ = LoadThumbnailAsync(entry, key, cancellation, 60);
         }
     }

@@ -135,6 +135,19 @@
                                         <Border Classes="settings-row settings-divider">
                                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
                                                 <StackPanel Spacing="2" VerticalAlignment="Center">
+                                                    <TextBlock Classes="settings-label" Text="QuickLook 快速预览"/>
+                                                    <TextBlock x:Name="QuickLookComponentStatus" Classes="settings-description"
+                                                               Text="按需下载，按空格键快速预览 PDF、Office、视频、音频等各类文件" TextWrapping="Wrap"/>
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                    <controls:AppButton x:Name="QuickLookDownloadButton" Content="下载" Classes="secondary compact" Click="OnDownloadQuickLookComponent"/>
+                                                    <controls:AppButton x:Name="QuickLookRemoveButton" Content="移除" Classes="ghost compact" IsVisible="False" Click="OnRemoveQuickLookComponent"/>
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+                                        <Border Classes="settings-row settings-divider">
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                                <StackPanel Spacing="2" VerticalAlignment="Center">
                                                     <TextBlock Classes="settings-label" Text="FFmpeg 音视频扩展"/>
                                                     <TextBlock x:Name="FfmpegComponentStatus" Classes="settings-description"
                                                                Text="按需下载，用于完整音视频转码与高级格式支持" TextWrapping="Wrap"/>
@@ -1458,7 +1471,7 @@
                                     <Image Source="/Assets/appicon.ico" Width="64" Height="64" VerticalAlignment="Top"/>
                                     <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
                                         <TextBlock Text="{loc:Loc app.name}" FontSize="{DynamicResource FontSizeTitle}" FontWeight="{StaticResource FontWeightSemibold}" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
-                                        <TextBlock Text="{loc:Loc ui.138}" Classes="settings-description" TextWrapping="Wrap"/>
+                                        <TextBlock x:Name="AboutTagline" Text="{loc:Loc ui.138}" Classes="settings-description" TextWrapping="Wrap"/>
                                         <TextBlock x:Name="AboutVersion" Classes="settings-description"/>
                                         <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,6,0,0">
                                             <controls:AppButton x:Name="ReviewButton" Classes="secondary compact"

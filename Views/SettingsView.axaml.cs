@@ -655,6 +655,12 @@ public partial class SettingsView : UserControl, IDisposable
 
         WindowsOptionalComponentsGroup.IsVisible = true;
         UpdateOptionalComponentRow(
+            OptionalComponentId.QuickLook,
+            QuickLookComponentStatus,
+            QuickLookDownloadButton,
+            QuickLookRemoveButton,
+            "按需下载，按空格键快速预览 PDF、Office、视频、音频等各类文件");
+        UpdateOptionalComponentRow(
             OptionalComponentId.Ffmpeg,
             FfmpegComponentStatus,
             FfmpegDownloadButton,
@@ -691,6 +697,15 @@ public partial class SettingsView : UserControl, IDisposable
             removeBtn.IsVisible = false;
         }
         downloadBtn.IsEnabled = true;
+    }
+
+    private async void OnDownloadQuickLookComponent(object? sender, RoutedEventArgs e)
+        => await DownloadOptionalComponentAsync(OptionalComponentId.QuickLook, QuickLookComponentStatus, QuickLookDownloadButton, QuickLookRemoveButton);
+
+    private void OnRemoveQuickLookComponent(object? sender, RoutedEventArgs e)
+    {
+        _optionalComponents.Remove(OptionalComponentId.QuickLook);
+        RefreshWindowsOptionalComponents();
     }
 
     private async void OnDownloadFfmpegComponent(object? sender, RoutedEventArgs e)
@@ -1193,6 +1208,7 @@ public partial class SettingsView : UserControl, IDisposable
 
     private void RefreshAboutVersion()
     {
+        AboutTagline.Text = _localizationService[OperatingSystem.IsWindows() ? "about.tagline.windows" : "ui.138"];
         var channel = DistributionChannel.IsAppStore
             ? _localizationService["about.channel.store"]
             : _localizationService["about.channel.website"];

@@ -125,11 +125,12 @@ public partial class WindowTitleBar : UserControl
 
     private void UpdateTitleBarContentState()
     {
-        PseudoClasses.Set(":overlay", _ownerWindow?.ExtendContentToTop == true);
-        var hasContent = TitleBarContent is not null;
+        var captionOnly = Classes.Contains("caption-only");
+        PseudoClasses.Set(":overlay", captionOnly || _ownerWindow?.ExtendContentToTop == true);
+        var hasContent = !captionOnly && TitleBarContent is not null;
         TitleBarContentRow.IsVisible = hasContent;
-        TitleText.IsVisible = !hasContent && _ownerWindow?.ExtendContentToTop != true;
-        TitleBarDivider.IsVisible = ShowDivider && (hasContent || TitleText.IsVisible && !string.IsNullOrWhiteSpace(Title));
+        TitleText.IsVisible = !captionOnly && !hasContent && _ownerWindow?.ExtendContentToTop != true;
+        TitleBarDivider.IsVisible = !captionOnly && ShowDivider && (hasContent || TitleText.IsVisible && !string.IsNullOrWhiteSpace(Title));
     }
 
     private void UpdateWindowControlState()

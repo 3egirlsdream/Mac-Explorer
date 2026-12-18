@@ -13,7 +13,7 @@
     <AppStoreBundleId Condition="'$(AppStoreBundleId)' == ''">com.thankful.top.macexplorer.store</AppStoreBundleId>
     <AppStoreSubscriptionProductId Condition="'$(DistributionChannel)' == 'AppStore' and '$(AppStoreSubscriptionProductId)' == ''">001</AppStoreSubscriptionProductId>
     <ApplicationId Condition="'$(DistributionChannel)' == 'AppStore'">$(AppStoreBundleId)</ApplicationId>
-    <Version>2.0.35</Version>
+    <Version>2.0.36</Version>
     <MacOSBuildNumber Condition="'$(MacOSBuildNumber)' == ''">$(Version)</MacOSBuildNumber>
     <Nullable>enable</Nullable>
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">$(DefaultRuntimeIdentifier)</RuntimeIdentifier>
@@ -82,8 +82,8 @@
     <None Include="ThirdParty/LibRaw/$(RuntimeIdentifier)/libraw.dll" TargetPath="libraw.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="'$(IsWindowsTarget)' == 'true' and Exists('ThirdParty/LibRaw/$(RuntimeIdentifier)/libraw.dll')" />
     <None Include="ThirdParty/LibZip/$(RuntimeIdentifier)/zip.dll" TargetPath="zip.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="'$(IsWindowsTarget)' == 'true' and Exists('ThirdParty/LibZip/$(RuntimeIdentifier)/zip.dll')" />
     <None Update="Plugins/FileConversion/plugin.json" TargetPath="BuiltInConversion/plugin.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <None Include="Plugins/FileConversionWasm/dist/plugin.json" TargetPath="BuiltInPlugins/com.macexplorer.file-conversion/plugin.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <None Include="Plugins/FileConversionWasm/dist/file_conversion.wasm" TargetPath="BuiltInPlugins/com.macexplorer.file-conversion/file_conversion.wasm" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="Plugins/FileConversionWasm/dist/plugin.json" TargetPath="BuiltInPlugins/com.macexplorer.file-conversion/plugin.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="$([MSBuild]::IsOSPlatform('osx')) or Exists('Plugins/FileConversionWasm/dist/plugin.json')" />
+    <None Include="Plugins/FileConversionWasm/dist/file_conversion.wasm" TargetPath="BuiltInPlugins/com.macexplorer.file-conversion/file_conversion.wasm" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="$([MSBuild]::IsOSPlatform('osx')) or Exists('Plugins/FileConversionWasm/dist/file_conversion.wasm')" />
     <None Update="Copilot/Skills/**/SKILL.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
@@ -123,7 +123,6 @@
     <PackageReference Include="SharpCompress" Version="0.49.1" />
     <PackageReference Include="Svg.Skia" Version="5.0.0" />
     <PackageReference Include="SSH.NET" Version="2026.0.0" />
-    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3179.45" Condition="'$(IsWindowsTarget)' == 'true'" />
   </ItemGroup>
 
   <!-- Language files are discovered at build time. Runtime lookups never read or parse files. -->

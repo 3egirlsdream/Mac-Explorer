@@ -46,6 +46,17 @@
         <Style Selector="local|WindowTitleBar:overlay Grid#TitleBarSurface">
             <Setter Property="Background" Value="Transparent"/>
         </Style>
+        <Style Selector="local|WindowTitleBar.caption-only">
+            <Setter Property="MinHeight" Value="40"/>
+            <Setter Property="Height" Value="40"/>
+        </Style>
+        <Style Selector="local|WindowTitleBar.caption-only Grid#TitleBarSurface">
+            <Setter Property="Height" Value="40"/>
+            <Setter Property="Background" Value="Transparent"/>
+        </Style>
+        <Style Selector="local|WindowTitleBar.caption-only TextBlock#TitleText, local|WindowTitleBar.caption-only Border#TitleBarContentRow, local|WindowTitleBar.caption-only Border#WindowControlsReserve">
+            <Setter Property="IsVisible" Value="False"/>
+        </Style>
 
         <Style Selector="Path.fullscreen-symbol">
             <Setter Property="Data" Value="{StaticResource TrafficLightEnterFullScreenGeometry}"/>

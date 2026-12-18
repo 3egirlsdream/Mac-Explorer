@@ -143,4 +143,16 @@ public sealed class SvgThumbnailTests
         cancellation.Cancel();
         Assert.Throws<OperationCanceledException>(() => SvgThumbnailRenderer.RenderPng([], 128, cancellation.Token));
     }
+
+    [Theory]
+    [InlineData("""<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 100 100"><path fill="currentColor" d="M0 0h100v100H0z" color="currentColor"/></svg>""", 0, 0, 0)]
+    [InlineData("""<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" color="red"><path fill="currentColor" style="color: currentColor" d="M0 0h64v64H0z"/></svg>""", 255, 0, 0)]
+    [InlineData("""<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" color="blue"><style>path { color: currentColor; }</style><path fill="currentColor" d="M0 0h64v64H0z"/></svg>""", 0, 0, 255)]
+    public void SelfReferentialCurrentColorRendersWithoutStackOverflow(string svg, byte r, byte g, byte b)
+    {
+        var png = SvgThumbnailRenderer.RenderPng(Encoding.UTF8.GetBytes(svg), 32, TestContext.Current.CancellationToken);
+        Assert.NotNull(png);
+        using var bitmap = SKBitmap.Decode(png);
+        Assert.Equal(new SKColor(r, g, b, 255), bitmap.GetPixel(bitmap.Width / 2, bitmap.Height / 2));
+    }
 }

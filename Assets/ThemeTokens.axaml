@@ -147,6 +147,9 @@
                     <SolidColorBrush x:Key="ButtonPrimaryForegroundBrush" Color="#FFFFFF"/>
                     <SolidColorBrush x:Key="ButtonDangerForegroundBrush" Color="#FFFFFF"/>
                     <SolidColorBrush x:Key="DangerHoverBrush" Color="#A32E38"/>
+                    <SolidColorBrush x:Key="WinCaptionPressedBrush" Color="#E2E5EC"/>
+                    <SolidColorBrush x:Key="WinCaptionCloseHoverBrush" Color="#BF3B43"/>
+                    <SolidColorBrush x:Key="WinCaptionClosePressedBrush" Color="#A32E38"/>
                     <BoxShadows x:Key="SelectionOutlineShadow">none</BoxShadows>
                     <BoxShadows x:Key="FocusOutlineShadow">inset 0 0 0 2 #2463D4</BoxShadows>
                     <BoxShadows x:Key="InactiveSelectionOutlineShadow">none</BoxShadows>
@@ -563,6 +566,9 @@
                     <SolidColorBrush x:Key="ButtonPrimaryForegroundBrush" Color="#17253D"/>
                     <SolidColorBrush x:Key="ButtonDangerForegroundBrush" Color="#381A20"/>
                     <SolidColorBrush x:Key="DangerHoverBrush" Color="#FFA6AC"/>
+                    <SolidColorBrush x:Key="WinCaptionPressedBrush" Color="#353B45"/>
+                    <SolidColorBrush x:Key="WinCaptionCloseHoverBrush" Color="#C42B1C"/>
+                    <SolidColorBrush x:Key="WinCaptionClosePressedBrush" Color="#A32E38"/>
                     <BoxShadows x:Key="SelectionOutlineShadow">none</BoxShadows>
                     <BoxShadows x:Key="FocusOutlineShadow">inset 0 0 0 2 #8AB4FF</BoxShadows>
                     <BoxShadows x:Key="InactiveSelectionOutlineShadow">none</BoxShadows>

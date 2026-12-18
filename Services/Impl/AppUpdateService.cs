@@ -391,14 +391,72 @@ echo ""[$(date)] Update completed""
 
             if (downloadPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
             {
-                progress?.Report((100, "正在启动更新安装程序..."));
-                var psi = new ProcessStartInfo(downloadPath)
+                progress?.Report((100, "正在校验更新文件..."));
+                if (!IsWindowsPeExecutable(downloadPath))
+                    throw new InvalidOperationException("下载的更新文件不是有效的 Windows 可执行程序。");
+
+                var currentExe = Environment.ProcessPath;
+                if (string.IsNullOrWhiteSpace(currentExe) || !File.Exists(currentExe))
+                    throw new InvalidOperationException("无法定位当前运行的程序路径。");
+
+                var isLegacyInstaller = urlFileName.EndsWith("-setup.exe", StringComparison.OrdinalIgnoreCase);
+                if (isLegacyInstaller)
                 {
-                    UseShellExecute = true,
-                    Arguments = "/SILENT /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS"
+                    progress?.Report((100, "正在启动更新安装程序..."));
+                    var installerPsi = new ProcessStartInfo(downloadPath)
+                    {
+                        UseShellExecute = true,
+                        Arguments = "/SILENT /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS"
+                    };
+                    using var installerProc = Process.Start(installerPsi) ?? throw new InvalidOperationException("无法启动 Windows 更新安装程序");
+                    handoffStarted = true;
+                    Environment.Exit(0);
+                    return;
+                }
+
+                // Single-file portable exe: stage beside the running executable and swap atomically after exit.
+                progress?.Report((100, "正在准备替换并重启..."));
+                var stagedExe = currentExe + ".new";
+                try
+                {
+                    if (File.Exists(stagedExe)) File.Delete(stagedExe);
+                    File.Move(downloadPath, stagedExe);
+                }
+                catch
+                {
+                    // Cross-volume or protected folder: keep staged file in tempDir and copy during handoff.
+                    stagedExe = downloadPath;
+                }
+
+                var backupExe = currentExe + ".update-backup";
+                var updaterScript = Path.Combine(Path.GetTempPath(), $"mexplorer_update_{Environment.ProcessId}.ps1");
+                var logPath = Path.Combine(Path.GetTempPath(), $"mexplorer_update_{Environment.ProcessId}.log");
+                var scriptContent = BuildWindowsSingleFileUpdateScript(
+                    Environment.ProcessId,
+                    currentExe,
+                    stagedExe,
+                    backupExe,
+                    tempDir,
+                    logPath);
+
+                await File.WriteAllTextAsync(
+                    updaterScript,
+                    scriptContent,
+                    new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true),
+                    ct).ConfigureAwait(false);
+                var psi = new ProcessStartInfo("powershell.exe")
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true
                 };
-                using var proc = Process.Start(psi) ?? throw new InvalidOperationException("无法启动 Windows 更新安装程序");
+                psi.ArgumentList.Add("-NoProfile");
+                psi.ArgumentList.Add("-ExecutionPolicy");
+                psi.ArgumentList.Add("Bypass");
+                psi.ArgumentList.Add("-File");
+                psi.ArgumentList.Add(updaterScript);
+                using var proc = Process.Start(psi) ?? throw new InvalidOperationException("无法启动 Windows 更新脚本");
                 handoffStarted = true;
+                progress?.Report((100, "更新已下载，正在重启应用..."));
                 Environment.Exit(0);
                 return;
             }
@@ -633,6 +691,103 @@ echo ""[$(date)] Update completed""
 
     private static string ShellQuote(string value) =>
         "'" + value.Replace("'", "'\\''", StringComparison.Ordinal) + "'";
+
+    private static string PowerShellSingleQuote(string value) =>
+        value.Replace("'", "''", StringComparison.Ordinal);
+
+    internal static string BuildWindowsSingleFileUpdateScript(
+        int parentPid,
+        string currentExe,
+        string stagedExe,
+        string backupExe,
+        string tempDir,
+        string logPath,
+        string? relaunchArguments = null)
+    {
+        var startLine = string.IsNullOrEmpty(relaunchArguments)
+            ? "Start-Process -FilePath $currentExe"
+            : $"Start-Process -FilePath $currentExe -ArgumentList '{PowerShellSingleQuote(relaunchArguments)}'";
+        return $$"""
+            $ErrorActionPreference = 'Stop'
+            $parentPid = {{parentPid}}
+            $currentExe = '{{PowerShellSingleQuote(currentExe)}}'
+            $stagedExe = '{{PowerShellSingleQuote(stagedExe)}}'
+            $backupExe = '{{PowerShellSingleQuote(backupExe)}}'
+            $tempDir = '{{PowerShellSingleQuote(tempDir)}}'
+            $logPath = '{{PowerShellSingleQuote(logPath)}}'
+
+            function Write-Log([string]$msg) {
+                try { Add-Content -Path $logPath -Value "[$(Get-Date -Format 's')] $msg" } catch {}
+            }
+
+            Write-Log "Starting MExplorer single-file update"
+            for ($i = 0; $i -lt 60; $i++) {
+                if (-not (Get-Process -Id $parentPid -ErrorAction SilentlyContinue)) { break }
+                Start-Sleep -Milliseconds 500
+            }
+            Start-Sleep -Milliseconds 400
+
+            if (-not (Test-Path $stagedExe)) {
+                Write-Log "Staged exe missing: $stagedExe"
+                exit 1
+            }
+
+            try {
+                if (Test-Path $backupExe) { Remove-Item -Path $backupExe -Force -ErrorAction SilentlyContinue }
+                $moved = $false
+                for ($attempt = 0; $attempt -lt 8; $attempt++) {
+                    try {
+                        Move-Item -Path $currentExe -Destination $backupExe -Force
+                        $moved = $true
+                        break
+                    } catch {
+                        Start-Sleep -Milliseconds 300
+                    }
+                }
+                if (-not $moved) { throw "Unable to move running executable to backup: $currentExe" }
+
+                try {
+                    Move-Item -Path $stagedExe -Destination $currentExe -Force
+                } catch {
+                    Copy-Item -Path $stagedExe -Destination $currentExe -Force
+                }
+                {{startLine}}
+                Start-Sleep -Milliseconds 600
+                Remove-Item -Path $backupExe -Force -ErrorAction SilentlyContinue
+                Write-Log "Update completed successfully"
+            } catch {
+                Write-Log "Update failed: $_"
+                try {
+                    if (Test-Path $backupExe) {
+                        if (Test-Path $currentExe) { Remove-Item -Path $currentExe -Force -ErrorAction SilentlyContinue }
+                        Move-Item -Path $backupExe -Destination $currentExe -Force
+                        {{startLine}}
+                    }
+                } catch {}
+            } finally {
+                Remove-Item -Path $stagedExe -Force -ErrorAction SilentlyContinue
+                Remove-Item -Path $tempDir -Recurse -Force -ErrorAction SilentlyContinue
+                Remove-Item -Path $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
+            }
+            """;
+    }
+
+    internal static bool IsWindowsPeExecutable(string path)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists || info.Length < 64)
+                return false;
+            using var fs = File.OpenRead(path);
+            Span<byte> header = stackalloc byte[2];
+            return fs.Read(header) == 2 && header[0] == 0x4D && header[1] == 0x5A; // "MZ"
+        }
+        catch
+        {
+            return false;
+        }
+    }
 
     private static bool IsZipFile(string path)
     {

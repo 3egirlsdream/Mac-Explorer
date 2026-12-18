@@ -1499,8 +1499,8 @@
     <Style Selector="controls|WindowTitleBar Button.window-control:pressed Ellipse.traffic-fullscreen, controls|VerticalTabBar Button.window-control:pressed Ellipse.traffic-fullscreen">
         <Setter Property="Fill" Value="{DynamicResource TrafficLightFullScreenPressedBrush}"/>
     </Style>
-    <!-- Windows top-right caption buttons (aligned with Watermark.Win DesktopWindowTitleBar). -->
-    <Style Selector="controls|WindowTitleBar Button.win-caption-btn">
+    <!-- Windows top-right & vertical-tab caption buttons (aligned with Watermark.Win DesktopWindowTitleBar). -->
+    <Style Selector="controls|WindowTitleBar Button.win-caption-btn, controls|VerticalTabBar Button.win-caption-btn">
         <Setter Property="Theme" Value="{StaticResource SurfaceButtonTheme}"/>
         <Setter Property="Width" Value="32"/>
         <Setter Property="MinWidth" Value="32"/>
@@ -1518,34 +1518,40 @@
         <Setter Property="RenderTransform" Value="scale(1)"/>
         <Setter Property="Transitions" Value="{x:Null}"/>
     </Style>
-    <Style Selector="controls|WindowTitleBar Button.win-caption-btn Path.win-caption-glyph">
+    <Style Selector="controls|VerticalTabBar Button.win-caption-btn.compact">
+        <Setter Property="Width" Value="24"/>
+        <Setter Property="MinWidth" Value="24"/>
+        <Setter Property="Height" Value="24"/>
+        <Setter Property="MinHeight" Value="24"/>
+    </Style>
+    <Style Selector="controls|WindowTitleBar Button.win-caption-btn Path.win-caption-glyph, controls|VerticalTabBar Button.win-caption-btn Path.win-caption-glyph">
         <Setter Property="Fill" Value="{DynamicResource TextSecondaryBrush}"/>
     </Style>
-    <Style Selector="controls|WindowTitleBar Button.win-caption-btn:pointerover">
+    <Style Selector="controls|WindowTitleBar Button.win-caption-btn:pointerover, controls|VerticalTabBar Button.win-caption-btn:pointerover">
         <Setter Property="Background" Value="{DynamicResource InteractionHoverBrush}"/>
         <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
         <Setter Property="RenderTransform" Value="scale(1)"/>
     </Style>
-    <Style Selector="controls|WindowTitleBar Button.win-caption-btn:pointerover Path.win-caption-glyph, controls|WindowTitleBar Button.win-caption-btn:pressed Path.win-caption-glyph">
+    <Style Selector="controls|WindowTitleBar Button.win-caption-btn:pointerover Path.win-caption-glyph, controls|WindowTitleBar Button.win-caption-btn:pressed Path.win-caption-glyph, controls|VerticalTabBar Button.win-caption-btn:pointerover Path.win-caption-glyph, controls|VerticalTabBar Button.win-caption-btn:pressed Path.win-caption-glyph">
         <Setter Property="Fill" Value="{DynamicResource TextPrimaryBrush}"/>
     </Style>
-    <Style Selector="controls|WindowTitleBar Button.win-caption-btn:pressed">
+    <Style Selector="controls|WindowTitleBar Button.win-caption-btn:pressed, controls|VerticalTabBar Button.win-caption-btn:pressed">
         <Setter Property="Background" Value="{DynamicResource WinCaptionPressedBrush}"/>
         <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
         <Setter Property="RenderTransform" Value="scale(1)"/>
     </Style>
-    <Style Selector="controls|WindowTitleBar Button.win-caption-close:pointerover">
+    <Style Selector="controls|WindowTitleBar Button.win-caption-close:pointerover, controls|VerticalTabBar Button.win-caption-close:pointerover">
         <Setter Property="Background" Value="{DynamicResource WinCaptionCloseHoverBrush}"/>
         <Setter Property="Foreground" Value="#FFFFFF"/>
     </Style>
-    <Style Selector="controls|WindowTitleBar Button.win-caption-close:pointerover Path.win-caption-glyph, controls|WindowTitleBar Button.win-caption-close:pressed Path.win-caption-glyph">
+    <Style Selector="controls|WindowTitleBar Button.win-caption-close:pointerover Path.win-caption-glyph, controls|WindowTitleBar Button.win-caption-close:pressed Path.win-caption-glyph, controls|VerticalTabBar Button.win-caption-close:pointerover Path.win-caption-glyph, controls|VerticalTabBar Button.win-caption-close:pressed Path.win-caption-glyph">
         <Setter Property="Fill" Value="#FFFFFF"/>
     </Style>
-    <Style Selector="controls|WindowTitleBar Button.win-caption-close:pressed">
+    <Style Selector="controls|WindowTitleBar Button.win-caption-close:pressed, controls|VerticalTabBar Button.win-caption-close:pressed">
         <Setter Property="Background" Value="{DynamicResource WinCaptionClosePressedBrush}"/>
         <Setter Property="Foreground" Value="#FFFFFF"/>
     </Style>
-    <Style Selector="controls|WindowTitleBar:inactive Button.win-caption-btn:not(:pointerover)">
+    <Style Selector="controls|WindowTitleBar:inactive Button.win-caption-btn:not(:pointerover), controls|VerticalTabBar:inactive Button.win-caption-btn:not(:pointerover)">
         <Setter Property="Opacity" Value="0.6"/>
     </Style>
     <!-- Application-wide sizes and roles. Pages only supply content and layout. -->

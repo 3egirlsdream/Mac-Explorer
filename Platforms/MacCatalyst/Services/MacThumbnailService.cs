@@ -369,10 +369,10 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
         float bx, float by, float bw, float bh, int maxPixelSize, CancellationToken ct)
     {
         if (DistributionChannel.IsAppStore)
-            return await GenerateWithNativeHelperAsync(filePath, outputPath, maxPixelSize,
+            return (await GenerateWithNativeHelperAsync(filePath, outputPath, maxPixelSize,
                 _diskCacheDirectory, ct, ["face", bx.ToString(System.Globalization.CultureInfo.InvariantCulture),
                     by.ToString(System.Globalization.CultureInfo.InvariantCulture), bw.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                    bh.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+                    bh.ToString(System.Globalization.CultureInfo.InvariantCulture)]).ConfigureAwait(false)).Bytes;
         var dimensions = await GetDimensionsAsync(filePath, ct).ConfigureAwait(false);
         if (dimensions == null) return null;
 
@@ -447,8 +447,8 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
         CancellationToken ct)
     {
         if (AudioArtworkExtensions.Contains(extension))
-            return await GenerateWithNativeHelperAsync(sourcePath, cachePath, maxPixelSize,
-                _diskCacheDirectory, ct, ["artwork"]).ConfigureAwait(false);
+            return (await GenerateWithNativeHelperAsync(sourcePath, cachePath, maxPixelSize,
+                _diskCacheDirectory, ct, ["artwork"]).ConfigureAwait(false)).Bytes;
 
         if (SvgThumbnailRenderer.Supports(extension) || EmbeddedThumbnailReader.Supports(extension))
         {
@@ -542,8 +542,8 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
     {
         if (DistributionChannel.IsAppStore)
         {
-            var nativeResult = await GenerateWithNativeHelperAsync(sourcePath, cachePath, maxPixelSize,
-                _diskCacheDirectory, ct, ["image"]);
+            var nativeResult = (await GenerateWithNativeHelperAsync(sourcePath, cachePath, maxPixelSize,
+                _diskCacheDirectory, ct, ["image"]).ConfigureAwait(false)).Bytes;
             if (nativeResult != null) return nativeResult;
         }
         else
@@ -582,6 +582,11 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
         return normalized;
     }
 
+    internal static bool ShouldFallbackToQlManage(bool helperAttempted, bool allowQlManageFallback, bool isAppStore)
+        => !helperAttempted && allowQlManageFallback && !isAppStore;
+
+    private readonly record struct NativeHelperResult(bool Attempted, byte[]? Bytes);
+
     private async Task<byte[]?> GenerateQuickLookThumbnailAsync(
         string sourcePath,
         string cachePath,
@@ -593,8 +598,9 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
         Directory.CreateDirectory(outputDirectory);
         try
         {
-            var nativeResult = await GenerateWithNativeHelperAsync(sourcePath, cachePath, maxPixelSize, outputDirectory, ct);
-            if (nativeResult != null || !allowQlManageFallback || DistributionChannel.IsAppStore) return nativeResult;
+            var native = await GenerateWithNativeHelperAsync(sourcePath, cachePath, maxPixelSize, outputDirectory, ct).ConfigureAwait(false);
+            if (native.Bytes != null || !ShouldFallbackToQlManage(native.Attempted, allowQlManageFallback, DistributionChannel.IsAppStore))
+                return native.Bytes;
 
             var startInfo = new ProcessStartInfo
             {
@@ -655,7 +661,7 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
         }
     }
 
-    private static async Task<byte[]?> GenerateWithNativeHelperAsync(
+    private static async Task<NativeHelperResult> GenerateWithNativeHelperAsync(
         string sourcePath,
         string cachePath,
         int maxPixelSize,
@@ -664,10 +670,11 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
         IReadOnlyList<string>? imageArguments = null)
     {
         var helperPath = Path.Combine(RuntimePaths.BundleExecutableDirectory, "MacExplorer.Thumbnail");
-        if (!File.Exists(helperPath)) return null;
+        if (!File.Exists(helperPath)) return new(false, null);
 
         var generatedPath = Path.Combine(outputDirectory, ".thumbnail-" + Guid.NewGuid().ToString("N") + ".png");
         Process? process = null;
+        var attempted = false;
         try
         {
             var startInfo = new ProcessStartInfo
@@ -685,7 +692,8 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
                 foreach (var argument in imageArguments) startInfo.ArgumentList.Add(argument);
             DirectoryAccess.Current.ConfigureHelper(startInfo, sourcePath, generatedPath);
             process = Process.Start(startInfo);
-            if (process == null) return null;
+            if (process == null) return new(false, null);
+            attempted = true;
             TrySetBelowNormalPriority(process);
             var stdout = process.StandardOutput.ReadToEndAsync(ct);
             var stderr = process.StandardError.ReadToEndAsync(ct);
@@ -696,13 +704,13 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
                 if (process.ExitCode != 4 || imageArguments?.FirstOrDefault() != "artwork")
                     MemoryDiagnostics.Record("image.helper_failed", new ThumbnailHelperFailure("thumbnail-helper",
                                                                         process.ExitCode, maxPixelSize));
-                return null;
+                return new(true, null);
             }
 
             PromoteTemporaryFile(generatedPath, cachePath);
             var bytes = await File.ReadAllBytesAsync(cachePath, ct);
             TouchCacheFile(cachePath);
-            return bytes;
+            return new(true, bytes);
         }
         catch (OperationCanceledException)
         {
@@ -713,7 +721,7 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
         }
         catch
         {
-            return null;
+            return new(attempted, null);
         }
         finally
         {

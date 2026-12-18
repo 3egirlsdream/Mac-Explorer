@@ -327,21 +327,24 @@ internal static class PluginCanvasRenderer
     {
         var vpath = GetString(layer, "path");
         var svgText = GetString(layer, "svgText");
-        using var svg = new SKSvg();
+        SKSvg? svg;
         if (!string.IsNullOrWhiteSpace(vpath))
         {
             var path = resolveVirtualPath(vpath, false);
             if (!File.Exists(path)) return;
             using var stream = File.OpenRead(path);
-            svg.Load(stream);
+            svg = SafeSvgLoader.Load(stream);
         }
         else if (!string.IsNullOrWhiteSpace(svgText))
         {
-            svg.FromSvg(svgText);
+            svg = SafeSvgLoader.LoadFromText(svgText);
         }
         else return;
 
-        var picture = svg.Picture;
+        if (svg == null) return;
+        using var ownedSvg = svg;
+
+        var picture = ownedSvg.Picture;
         if (picture == null || picture.CullRect.Width <= 0 || picture.CullRect.Height <= 0) return;
 
         var dest = SKRect.Create(GetFloat(layer, "x", 0), GetFloat(layer, "y", 0),

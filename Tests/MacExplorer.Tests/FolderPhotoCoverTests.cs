@@ -479,6 +479,114 @@ public sealed class FolderPhotoCoverTests : IDisposable
         finally { images.Clear(); }
     }
 
+    [Fact]
+    [Trait("Kind", "Unit")]
+    public async Task PortfolioHoverReusesCachedCardsFromCoverWithoutRequeryingThumbnails()
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(_root, "PortfolioCache")).FullName;
+        foreach (var name in new[] { "a.cs", "b.md", "c.txt", "d.cs" })
+            File.WriteAllBytes(Path.Combine(folder, name), [1]);
+        var thumbnails = new StubThumbnails();
+        var service = new FolderPhotoCoverService(thumbnails);
+
+        var cover = await service.CreateAsync(folder, 192, CancellationToken.None, Models.FolderPhotoCoverStyle.Portfolio);
+        Assert.NotNull(cover);
+        Assert.Equal(new[] { "a.cs", "b.md", "c.txt" }, thumbnails.Requested.Select(Path.GetFileName));
+
+        var cards = await service.LoadPortfolioCardsAsync(folder, 192, CancellationToken.None);
+        try
+        {
+            Assert.NotNull(cards);
+            Assert.Equal(3, cards.Count);
+            Assert.All(cards, card => Assert.NotNull(card.Image));
+            Assert.Equal(3, thumbnails.Requested.Count);
+        }
+        finally
+        {
+            if (cards != null) foreach (var card in cards) card.Image?.Dispose();
+        }
+
+        service.ClearPortfolioCache();
+        var reloaded = await service.LoadPortfolioCardsAsync(folder, 192, CancellationToken.None);
+        try
+        {
+            Assert.NotNull(reloaded);
+            Assert.Equal(3, reloaded.Count);
+            Assert.Equal(6, thumbnails.Requested.Count);
+        }
+        finally
+        {
+            if (reloaded != null) foreach (var card in reloaded) card.Image?.Dispose();
+        }
+    }
+
+    [Fact]
+    [Trait("Kind", "Unit")]
+    public void NativeHelperAttemptPreventsQlManageFallback()
+    {
+        Assert.False(MacExplorer.Platforms.MacCatalyst.Services.MacThumbnailService.ShouldFallbackToQlManage(
+            helperAttempted: true, allowQlManageFallback: true, isAppStore: false));
+        Assert.True(MacExplorer.Platforms.MacCatalyst.Services.MacThumbnailService.ShouldFallbackToQlManage(
+            helperAttempted: false, allowQlManageFallback: true, isAppStore: false));
+        Assert.False(MacExplorer.Platforms.MacCatalyst.Services.MacThumbnailService.ShouldFallbackToQlManage(
+            helperAttempted: false, allowQlManageFallback: true, isAppStore: true));
+        Assert.False(MacExplorer.Platforms.MacCatalyst.Services.MacThumbnailService.ShouldFallbackToQlManage(
+            helperAttempted: false, allowQlManageFallback: false, isAppStore: false));
+    }
+
+    [Fact]
+    [Trait("Kind", "Unit")]
+    public async Task FolderCoverRequestsDoNotStarveRegularFileThumbnailQueue()
+    {
+        var folders = Enumerable.Range(0, 12).Select(i =>
+        {
+            var path = Directory.CreateDirectory(Path.Combine(_root, $"Dir-{i:D2}")).FullName;
+            return new MacExplorer.Models.FileSystemEntry { FullPath = path, Name = $"Dir-{i:D2}", IsDirectory = true };
+        }).ToList();
+        var filePath = Path.Combine(_root, "sample.png");
+        File.WriteAllBytes(filePath, [1]);
+        var fileEntry = new MacExplorer.Models.FileSystemEntry { FullPath = filePath, Name = "sample.png" };
+
+        var coversStarted = 0;
+        var allCoversStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fileRequested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var images = new FastFileListImages
+        {
+            FolderCoverProvider = async (_, _, token) =>
+            {
+                if (Interlocked.Increment(ref coversStarted) == folders.Count)
+                    allCoversStarted.TrySetResult();
+                try { await Task.Delay(Timeout.Infinite, token); }
+                catch (OperationCanceledException) { }
+                return null;
+            },
+            ThumbnailProvider = (_, _, _) =>
+            {
+                fileRequested.TrySetResult();
+                return Task.FromResult<ThumbnailResult?>(null);
+            }
+        };
+        try
+        {
+            images.UpdateVisible(folders, 64, folderCoversEnabled: true);
+            await allCoversStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            var combined = folders.Concat([fileEntry]).ToArray();
+            images.UpdateVisible(combined, 64, folderCoversEnabled: true);
+            await fileRequested.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally { images.Clear(); }
+    }
+
+    [Fact]
+    [Trait("Kind", "Unit")]
+    public void LargeStandardGridUsesSamePixelBucketForCoversAndPortfolioHover()
+    {
+        var expected = FileThumbnailSizing.GetGridThumbnailPixelSize(160, 2.0, isCardGrid: false);
+        Assert.Equal(expected, FastFileList.ComputeGridThumbnailPixelSize(160, isCardGrid: false, 2.0));
+        Assert.True(expected > FileThumbnailSizing.GetPixelSize(160, 2.0));
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);

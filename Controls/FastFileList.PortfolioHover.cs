@@ -87,6 +87,14 @@ public sealed partial class FastFileList
         InvalidateVisual();
     }
 
+    internal static int ComputeGridThumbnailPixelSize(int gridIconSize, bool isCardGrid, double scale)
+        => isCardGrid || gridIconSize > 128
+            ? FileThumbnailSizing.GetGridThumbnailPixelSize(gridIconSize, scale, isCardGrid)
+            : FileThumbnailSizing.GetPixelSize(gridIconSize, scale);
+
+    private int GetGridThumbnailPixelSize(double scale)
+        => ComputeGridThumbnailPixelSize(GridIconSize, IsCardGrid, scale);
+
     private async Task LoadPortfolioCardsAsync(FileSystemEntry entry)
     {
         var load = _portfolioLoad = new CancellationTokenSource();
@@ -94,12 +102,15 @@ public sealed partial class FastFileList
         try
         {
             var scale = _topLevel?.RenderScaling ?? 1;
-            var pixels = IsCardGrid
-                ? FileThumbnailSizing.GetGridThumbnailPixelSize(GridIconSize, scale, isCardGrid: true)
-                : FileThumbnailSizing.GetPixelSize(GridIconSize, scale);
+            var pixels = GetGridThumbnailPixelSize(scale);
             cards = await PortfolioCardsProvider!(entry, pixels, load.Token);
         }
         catch (OperationCanceledException) { return; }
+        catch (Exception)
+        {
+            if (entry.FullPath == _portfolioPath) ClearPortfolioPath();
+            return;
+        }
         finally { if (ReferenceEquals(_portfolioLoad, load)) _portfolioLoad = null; load.Dispose(); }
 
         _portfolioCardCache.RemoveAll(item => item.Path == entry.FullPath);

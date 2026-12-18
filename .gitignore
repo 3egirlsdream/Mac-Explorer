@@ -42,6 +42,8 @@ playwright-report/
 
 # Local publishing output
 /outputs/
+/publish/
+/.playwright-cli/
 
 # Rust build caches and generated Wasm plugin artifacts
 Plugins/**/target/

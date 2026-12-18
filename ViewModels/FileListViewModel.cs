@@ -10,6 +10,7 @@ using CommunityToolkit.Mvvm.Input;
 using MacExplorer.Views.Dialogs;
 using MacExplorer.Indexing;
 using MacExplorer.Models;
+using MacExplorer.Platforms.Abstractions;
 using MacExplorer.Services;
 using MacExplorer.Services.Impl;
 using Microsoft.Extensions.Logging;
@@ -1561,30 +1562,32 @@ public partial class FileListViewModel : ObservableObject, IDisposable
 
     public async Task RevealEntryInParentAsync(FileSystemEntry entry)
     {
-        var parentPath = Path.GetDirectoryName(entry.FullPath);
+        var fullPath = Path.IsPathFullyQualified(entry.FullPath) ? Path.GetFullPath(entry.FullPath) : entry.FullPath;
+        var parentPath = Path.GetDirectoryName(fullPath);
         if (entry.IsVirtual || string.IsNullOrEmpty(parentPath)
-            || !Directory.Exists(parentPath) || (!File.Exists(entry.FullPath) && !Directory.Exists(entry.FullPath)))
+            || !Directory.Exists(parentPath) || (!File.Exists(fullPath) && !Directory.Exists(fullPath)))
         {
             StatusText = MacExplorer.Services.Impl.LocalizationText.Get("项目或所在目录已不存在");
             return;
         }
 
-        if (!string.Equals(CurrentPath, parentPath, StringComparison.Ordinal)
+        if (IsHomePage || IsSettingsPage || IsNetworkPage || IsDiskManagementPage || IsGitWorkspacePage
+            || !PlatformPath.PathsEqual(CurrentPath, parentPath)
             || IsSearchMode || IsAiView || IsArchiveView || IsRemoteView
-            || !Entries.Any(candidate => string.Equals(candidate.FullPath, entry.FullPath, StringComparison.Ordinal)))
+            || !Entries.Any(candidate => PlatformPath.PathsEqual(candidate.FullPath, fullPath)))
             await NavigateToAsync(parentPath);
 
-        if (!string.Equals(CurrentPath, parentPath, StringComparison.Ordinal) || IsSearchMode
+        if (!PlatformPath.PathsEqual(CurrentPath, parentPath) || IsSearchMode
             || !string.IsNullOrEmpty(ReadErrorMessage))
             return;
-        var target = Entries.FirstOrDefault(candidate =>
-            string.Equals(candidate.FullPath, entry.FullPath, StringComparison.Ordinal));
-        if (target == null || (!File.Exists(entry.FullPath) && !Directory.Exists(entry.FullPath)))
+        var target = Entries.FirstOrDefault(candidate => PlatformPath.PathsEqual(candidate.FullPath, fullPath));
+        if (target == null || (!File.Exists(fullPath) && !Directory.Exists(fullPath)))
         {
             ClearSelection();
             StatusText = MacExplorer.Services.Impl.LocalizationText.Get("项目或所在目录已不存在");
             return;
         }
+        ScrollBehaviorAfterLoad = ScrollMode.PreservePosition;
         SetSelection([target], target);
         ScrollToSelectionRequested?.Invoke();
     }
@@ -2836,11 +2839,11 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         if (!entry.IsVirtual && !isRemote && Path.IsPathFullyQualified(entry.FullPath)
             && (IsTagView || (IsSearchMode && !_search.WasHomePageBeforeSearch
             && Path.IsPathFullyQualified(CurrentPath) && Path.IsPathFullyQualified(SearchScopePath)
-            && !string.Equals(Path.GetDirectoryName(entry.FullPath),
-                Path.TrimEndingDirectorySeparator(SearchScopePath), StringComparison.Ordinal)
+            && !PlatformPath.PathsEqual(Path.GetDirectoryName(entry.FullPath) ?? string.Empty,
+                Path.TrimEndingDirectorySeparator(SearchScopePath))
             && entry.FullPath.StartsWith(Path.EndsInDirectorySeparator(SearchScopePath)
                     ? SearchScopePath : SearchScopePath + Path.DirectorySeparatorChar,
-                StringComparison.Ordinal))))
+                PlatformPath.Comparison))))
         {
             actions.Add(new ContextMenuAction
             {
@@ -2855,7 +2858,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             actions.Add(ContextMenuAction.Separator);
             if (_launcherService != null)
             {
-                if (builtInStates.RevealInFinder)
+                if (!OperatingSystem.IsWindows() && builtInStates.RevealInFinder)
                     actions.Add(BuildRevealInFinderAction(entry.FullPath, contextPaths));
                 if (DistributionChannel.SupportsSystemIntegration && builtInStates.OpenInTerminal)
                     actions.Add(BuildOpenInTerminalAction(GetTerminalDirectoryPath(entry)));
@@ -2904,11 +2907,11 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     private async Task<(bool RevealInFinder, bool OpenInTerminal)> GetBuiltInOpenWithStatesAsync()
     {
         if (_openWithAppService == null)
-            return (true, true);
+            return (!OperatingSystem.IsWindows(), true);
 
         var topLevel = await _openWithAppService.GetTopLevelAppsAsync();
         return (
-            topLevel.Any(app => BuiltInOpenWithActions.IsRevealInFinder(app.BundleId)),
+            !OperatingSystem.IsWindows() && topLevel.Any(app => BuiltInOpenWithActions.IsRevealInFinder(app.BundleId)),
             topLevel.Any(app => BuiltInOpenWithActions.IsOpenInTerminal(app.BundleId)));
     }
 
@@ -2917,13 +2920,15 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         (bool RevealInFinder, bool OpenInTerminal) states,
         IReadOnlyList<string>? allPaths = null)
     {
-        if (states is { RevealInFinder: true, OpenInTerminal: true })
+        var includeRevealInFinder = !OperatingSystem.IsWindows() && !states.RevealInFinder;
+        var includeOpenInTerminal = DistributionChannel.SupportsSystemIntegration && !states.OpenInTerminal;
+        if (!includeRevealInFinder && !includeOpenInTerminal)
             return [];
 
         var actions = new List<ContextMenuAction>();
-        if (!states.RevealInFinder)
+        if (includeRevealInFinder)
             actions.Add(BuildRevealInFinderAction(entry.FullPath, allPaths));
-        if (DistributionChannel.SupportsSystemIntegration && !states.OpenInTerminal)
+        if (includeOpenInTerminal)
             actions.Add(BuildOpenInTerminalAction(GetTerminalDirectoryPath(entry)));
         return actions;
     }
@@ -2946,7 +2951,9 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     {
         return new ContextMenuAction
         {
-            Label = LocalizationText.Get(BuiltInOpenWithActions.OpenInTerminalLabel),
+            Label = OperatingSystem.IsWindows()
+                ? BuiltInOpenWithActions.WindowsTerminalLabel
+                : LocalizationText.Get(BuiltInOpenWithActions.OpenInTerminalLabel),
             IconSvg = Icons.Terminal,
             LoadIconBase64Async = _openWithAppService == null
                 ? null
@@ -5046,7 +5053,11 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         }
         if (!IsCurrentDirectoryWork(work)) { operation?.Complete(DiagnosticOutcome.Cancelled); return; }
 
-        if (forceRefresh || showPlaceholder) FolderCoversRefreshRequested?.Invoke();
+        if (forceRefresh || showPlaceholder)
+        {
+            _folderPhotoCoverService?.ClearPortfolioCache();
+            FolderCoversRefreshRequested?.Invoke();
+        }
         StartDirectoryBackgroundWork(entries, work, includeAnalysis: true);
         _ = RefreshOpenTreeBranchesAsync();
         _ = RefreshOpenColumnBranchesAsync();

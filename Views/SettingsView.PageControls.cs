@@ -23,6 +23,9 @@ public partial class SettingsView
     private TextBlock DatabaseStorageStatusText => GetPageControl<TextBlock>("general", "DatabaseStorageStatusText");
     private Button OptimizeDatabaseButton => GetPageControl<Button>("general", "OptimizeDatabaseButton");
     private StackPanel WindowsOptionalComponentsGroup => GetPageControl<StackPanel>("general", "WindowsOptionalComponentsGroup");
+    private TextBlock QuickLookComponentStatus => GetPageControl<TextBlock>("general", "QuickLookComponentStatus");
+    private Button QuickLookDownloadButton => GetPageControl<Button>("general", "QuickLookDownloadButton");
+    private Button QuickLookRemoveButton => GetPageControl<Button>("general", "QuickLookRemoveButton");
     private TextBlock FfmpegComponentStatus => GetPageControl<TextBlock>("general", "FfmpegComponentStatus");
     private Button FfmpegDownloadButton => GetPageControl<Button>("general", "FfmpegDownloadButton");
     private Button FfmpegRemoveButton => GetPageControl<Button>("general", "FfmpegRemoveButton");
@@ -122,6 +125,7 @@ public partial class SettingsView
     private ProgressBar UpdateProgress => GetPageControl<ProgressBar>("about", "UpdateProgress");
     private Button UpdateButton => GetPageControl<Button>("about", "UpdateButton");
     private TextBlock UpdateStatus => GetPageControl<TextBlock>("about", "UpdateStatus");
+    private TextBlock AboutTagline => GetPageControl<TextBlock>("about", "AboutTagline");
     private TextBlock AboutVersion => GetPageControl<TextBlock>("about", "AboutVersion");
     private Button IssueReportToggleButton => GetPageControl<Button>("about", "IssueReportToggleButton");
     private Border IssueReportBody => GetPageControl<Border>("about", "IssueReportBody");

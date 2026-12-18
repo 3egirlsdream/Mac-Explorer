@@ -529,6 +529,66 @@ public sealed class WasmPluginSystemTests : IDisposable
 
     [Fact]
     [Trait("Kind", "Unit")]
+    public void CanvasRendererSvgLayerHandlesSelfReferentialCurrentColorWithoutStackOverflow()
+    {
+        var iconSvg = """<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 100 100"><path fill="currentColor" d="M10 10h80v80H10z" color="currentColor"/></svg>""";
+        var inheritedCssSvg = """<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100" color="#1D4ED8"><style>path { color: currentColor !important; }</style><path fill="currentColor" d="M0 0h100v100H0z"/></svg>""";
+
+        var svgPath = Path.Combine(_root, "ico_gis_arrow.svg");
+        File.WriteAllText(svgPath, iconSvg);
+        var outFromFile = Path.Combine(_root, "ico_gis_arrow.png");
+        var outFromCss = Path.Combine(_root, "ico_css_inherited.png");
+
+        string Resolve(string vpath, bool _) => vpath switch
+        {
+            "/work/ico_gis_arrow.svg" => svgPath,
+            "/work/ico_gis_arrow.png" => outFromFile,
+            "/work/ico_css_inherited.png" => outFromCss,
+            _ => throw new InvalidOperationException(vpath)
+        };
+
+        var payloadFile = JsonDocument.Parse(JsonSerializer.Serialize(new
+        {
+            width = 64,
+            height = 64,
+            backgroundColor = "#00000000",
+            format = "png",
+            output = "/work/ico_gis_arrow.png",
+            layers = new object[]
+            {
+                new { type = "svg", path = "/work/ico_gis_arrow.svg", x = 0, y = 0, width = 64, height = 64 }
+            }
+        })).RootElement;
+        MacExplorer.Services.Plugins.Capabilities.PluginCanvasRenderer.Render(payloadFile, Resolve);
+
+        using var bmpFile = SkiaSharp.SKBitmap.Decode(outFromFile);
+        var centerFile = bmpFile.GetPixel(32, 32);
+        Assert.Equal(255, centerFile.Alpha);
+        Assert.Equal(0, centerFile.Red);
+        Assert.Equal(0, centerFile.Green);
+        Assert.Equal(0, centerFile.Blue);
+
+        var payloadCss = JsonDocument.Parse(JsonSerializer.Serialize(new
+        {
+            width = 64,
+            height = 64,
+            backgroundColor = "#00000000",
+            format = "png",
+            output = "/work/ico_css_inherited.png",
+            layers = new object[]
+            {
+                new { type = "svg", svgText = inheritedCssSvg, x = 0, y = 0, width = 64, height = 64 }
+            }
+        })).RootElement;
+        MacExplorer.Services.Plugins.Capabilities.PluginCanvasRenderer.Render(payloadCss, Resolve);
+
+        using var bmpCss = SkiaSharp.SKBitmap.Decode(outFromCss);
+        var centerCss = bmpCss.GetPixel(32, 32);
+        Assert.Equal(new SkiaSharp.SKColor(0x1D, 0x4E, 0xD8, 0xFF), centerCss);
+    }
+
+    [Fact]
+    [Trait("Kind", "Unit")]
     public void PluginInstallDownsamplesOversizedIconToUnderTenKilobytes()
     {
         // Build a noisy 256x256 PNG that is guaranteed > 25 KB

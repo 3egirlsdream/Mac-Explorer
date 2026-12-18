@@ -23,12 +23,9 @@ public partial class SuperPreviewView
 
     private bool TryShowDocumentPreview(string path, string name)
     {
-        if (!IsDocumentFile(name))
-            return false;
-        var supportedPlatform = (OperatingSystem.IsMacOS()
-            && TopLevel.GetTopLevel(this)?.TryGetPlatformHandle() is IMacOSTopLevelPlatformHandle)
-            || OperatingSystem.IsWindows();
-        if (!supportedPlatform)
+        if (!IsDocumentFile(name)
+            || !OperatingSystem.IsMacOS()
+            || TopLevel.GetTopLevel(this)?.TryGetPlatformHandle() is not IMacOSTopLevelPlatformHandle)
             return false;
 
         var host = new DocumentPreviewHost(key =>

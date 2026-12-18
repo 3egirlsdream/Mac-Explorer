@@ -550,6 +550,12 @@ public partial class SuperPreviewView : UserControl
                 return;
             }
 
+            if (OperatingSystem.IsWindows() && ShouldUseExternalQuickLookOnWindows(entry))
+            {
+                ShowPlaceholder("未安装 QuickLook，请在「设置 → 通用 → 可选扩展组件」一键下载以快速预览此文件");
+                return;
+            }
+
             ShowPlaceholder(LocalizationText.Get(extension == ".emmx" ? "preview.mind-map.unavailable"
                 : IsVideoFile(entry) ? "preview.video.unavailable" : "preview.unavailable"));
         }
@@ -838,6 +844,28 @@ public partial class SuperPreviewView : UserControl
 
     private static bool IsVideoFile(FileSystemEntry entry)
         => MacExplorer.Services.Impl.FileIconResolver.ResolveIconKey(Path.GetExtension(entry.Name), entry.Name) == "file-video";
+
+    internal static bool ShouldUseExternalQuickLookOnWindows(FileSystemEntry entry)
+    {
+        if (entry.IsDirectory || entry.IsVirtual)
+            return false;
+
+        var ext = Path.GetExtension(entry.Name).ToLowerInvariant();
+        if (IsDocumentFile(entry.Name) || IsVideoFile(entry))
+            return true;
+
+        if (MindMapReader.Supports(ext)
+            || MacExplorer.Services.Markdown.MarkdownDocument.IsMarkdown(entry.Name)
+            || DiffPreviewDocument.IsDiff(entry.Name)
+            || IsTextFile(entry))
+            return false;
+
+        var iconKey = MacExplorer.Services.Impl.FileIconResolver.ResolveIconKey(ext, entry.Name);
+        if (iconKey is "file-image" or "file-archive")
+            return false;
+
+        return true;
+    }
 
     internal void ToggleGalleryZoom()
     {

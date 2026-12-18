@@ -35,6 +35,11 @@ public partial class App : Application
     private static WeakReference<MainWindow>? _lastActiveMainWindow;
     private readonly System.Threading.CancellationTokenSource _startupUpdateCancellation = new();
     private Task _startupServicesTask = Task.CompletedTask;
+#if WINDOWS
+    private Platforms.Windows.Services.WindowsSingleInstanceBridge? _windowsSingleInstance;
+    private TrayIcon? _windowsResidentTrayIcon;
+    private static Platforms.Windows.Native.WindowsShellWindowsBridge? _windowsShellWindowsBridge;
+#endif
 
     public override void Initialize()
     {
@@ -123,24 +128,58 @@ public partial class App : Application
             }
 
             _desktop = desktop;
-            desktop.ShutdownMode = OperatingSystem.IsMacOS()
+            var startInBackground = OperatingSystem.IsWindows()
+                && desktop.Args != null
+                && Array.Exists(desktop.Args, static a => string.Equals(a, "--background", StringComparison.OrdinalIgnoreCase));
+            var isWindowsDefaultFm = false;
+#if WINDOWS
+            if (RuntimePaths.TestRoot == null
+                && Services.GetService<IDefaultAppService>() is Platforms.Windows.Services.WindowsDefaultAppService startupDefaultApp)
+            {
+                isWindowsDefaultFm = startupDefaultApp.IsDefaultFolderHandler();
+            }
+#endif
+            desktop.ShutdownMode = OperatingSystem.IsMacOS() || isWindowsDefaultFm || startInBackground
                 ? ShutdownMode.OnExplicitShutdown
                 : ShutdownMode.OnLastWindowClose;
-            var startupPath = RuntimePaths.TestRoot
-                ?? desktop.Args?.FirstOrDefault(path => Directory.Exists(path) || File.Exists(path));
+            var launchTarget = RuntimePaths.TestRoot != null
+                ? (Path: RuntimePaths.TestRoot, RevealInParent: false)
+                : ParseLaunchTarget(desktop.Args);
+            var startupPath = launchTarget.Path;
+            var startupReveal = launchTarget.RevealInParent;
 #if DEBUG
             Tools.Testing.FolderTabRestoreSmoke.Prepare();
-            if (Tools.Testing.FolderTabRestoreSmoke.UseSavedSession) startupPath = null;
+            if (Tools.Testing.FolderTabRestoreSmoke.UseSavedSession) { startupPath = null; startupReveal = false; }
 #endif
-            mainWindow = CreateWindow(
-                string.IsNullOrEmpty(startupPath) ? null : Path.GetFullPath(startupPath),
-                isPrimary: true);
+            if (!startInBackground)
+            {
+                mainWindow = CreateWindow(
+                    string.IsNullOrEmpty(startupPath) || VirtualPath.IsHomePath(startupPath) ? startupPath : Path.GetFullPath(startupPath),
+                    isPrimary: true,
+                    revealInParent: startupReveal);
+            }
+#if WINDOWS
+            if (RuntimePaths.TestRoot == null)
+            {
+                _windowsSingleInstance = new Platforms.Windows.Services.WindowsSingleInstanceBridge();
+                _windowsSingleInstance.StartListening(HandleWindowsLaunchArgs);
+                if (Services.GetService<IDefaultAppService>() is Platforms.Windows.Services.WindowsDefaultAppService winDefaultApp)
+                {
+                    winDefaultApp.SyncRuntimeHook();
+                    winDefaultApp.DefaultStateChanged += enabled => Dispatcher.UIThread.Post(() => UpdateWindowsTrayResidency(enabled));
+                    UpdateWindowsTrayResidency(winDefaultApp.IsDefaultFolderHandler() || startInBackground);
+                }
+            }
+#endif
             _ = Task.Run(() => TabHibernationStore.Default.CleanupOrphanedSessions());
             MemoryPressureRelief.Current.Start();
-            desktop.MainWindow = mainWindow;
+            if (mainWindow != null)
+            {
+                desktop.MainWindow = mainWindow;
+                mainWindow.Opened += OnStartupWindowOpened;
+            }
             if (Services.GetRequiredService<IBackgroundTaskManager>() is BackgroundTaskManager operations)
                 operations.OperationQueued += task => FileOperationWindow.Observe(operations, task, desktop);
-            mainWindow.Opened += OnStartupWindowOpened;
             var stoppingPlugins = false;
             var pluginsStopped = false;
             desktop.ShutdownRequested += async (_, e) =>
@@ -189,6 +228,16 @@ public partial class App : Application
                 Services.GetRequiredService<BackgroundThemeService>().Dispose();
                 Services.GetRequiredService<FolderIconStyleService>().Dispose();
                 DirectoryAccess.Current.Dispose();
+#if WINDOWS
+                _windowsShellWindowsBridge?.Dispose();
+                _windowsShellWindowsBridge = null;
+                _windowsResidentTrayIcon?.Dispose();
+                _windowsResidentTrayIcon = null;
+                _windowsSingleInstance?.Dispose();
+                _windowsSingleInstance = null;
+                if (Services.GetService<IDefaultAppService>() is IDisposable disposableDefaultApp)
+                    disposableDefaultApp.Dispose();
+#endif
             };
 
             if (TryGetFeature(typeof(IActivatableLifetime)) is IActivatableLifetime activatable)
@@ -610,10 +659,10 @@ public partial class App : Application
         }
     }
 
-    private static MainWindow CreateWindow(string? path, bool isPrimary, MainWindow? source = null, FolderTabSession? folderTabs = null)
+    private static MainWindow CreateWindow(string? path, bool isPrimary, MainWindow? source = null, FolderTabSession? folderTabs = null, bool revealInParent = false)
     {
         var scope = Services.CreateScope();
-        var window = new MainWindow { InitialNavigationPath = path, RestoreFolderTabsOnOpen = isPrimary, InitialFolderTabSession = folderTabs };
+        var window = new MainWindow { InitialNavigationPath = path, InitialRevealInParent = revealInParent, RestoreFolderTabsOnOpen = isPrimary, InitialFolderTabSession = folderTabs };
         var model = scope.ServiceProvider.GetRequiredService<MainWindowViewModel>();
         var restoreEnabled = Services.GetRequiredService<ISettingsService>().Get(FolderTabSession.EnabledKey, false);
         var initialPath = path ?? folderTabs?.Paths.FirstOrDefault()
@@ -633,6 +682,9 @@ public partial class App : Application
         if (sender is Window window)
         {
             window.Closed -= OnMainWindowClosed;
+#if WINDOWS
+            NotifyWindowsShellWindowClosed(window);
+#endif
             ReleaseClosedMainWindow(_desktop, window);
         }
     }
@@ -719,6 +771,213 @@ public partial class App : Application
         if (string.IsNullOrWhiteSpace(localPath)) return null;
         return Path.GetFullPath(localPath);
     }
+
+    internal static (string? Path, bool RevealInParent) ParseLaunchTarget(string[]? args)
+    {
+        if (args == null || args.Length == 0)
+            return (null, false);
+
+        for (var i = 0; i < args.Length; i++)
+        {
+            var raw = args[i]?.Trim();
+            if (string.IsNullOrEmpty(raw))
+                continue;
+
+            if (raw.StartsWith("/select,", StringComparison.OrdinalIgnoreCase)
+                || raw.StartsWith("--select=", StringComparison.OrdinalIgnoreCase))
+            {
+                var sep = raw.StartsWith("/select,", StringComparison.OrdinalIgnoreCase) ? 8 : 9;
+                var candidate = raw[sep..].Trim().Trim('"');
+                if (!string.IsNullOrEmpty(candidate) && (File.Exists(candidate) || Directory.Exists(candidate)))
+                    return (Path.GetFullPath(candidate), true);
+                continue;
+            }
+
+            if ((raw.Equals("/select", StringComparison.OrdinalIgnoreCase)
+                 || raw.Equals("--select", StringComparison.OrdinalIgnoreCase))
+                && i + 1 < args.Length)
+            {
+                var candidate = args[++i]?.Trim().Trim('"');
+                if (!string.IsNullOrEmpty(candidate) && (File.Exists(candidate) || Directory.Exists(candidate)))
+                    return (Path.GetFullPath(candidate), true);
+                continue;
+            }
+
+#if WINDOWS
+            if (Platforms.Windows.Services.WindowsDefaultAppService.IsHomeShellTarget(raw))
+                return (VirtualPath.Home, false);
+#endif
+
+            var cleaned = raw.Trim('"');
+            if (Directory.Exists(cleaned))
+                return (Path.GetFullPath(cleaned), false);
+            if (File.Exists(cleaned))
+                return (Path.GetFullPath(cleaned), true);
+        }
+
+        return (null, false);
+    }
+
+    internal static async Task<bool> RevealPathInMainWindowAsync(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || _desktop == null || IsShuttingDown)
+            return false;
+
+        var fullPath = Path.GetFullPath(path);
+        if (!File.Exists(fullPath) && !Directory.Exists(fullPath))
+            return false;
+
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Dispatcher.UIThread.Post(async () =>
+        {
+            try
+            {
+                var window = _desktop.Windows.OfType<MainWindow>().LastOrDefault(w => w.IsActive)
+                             ?? _desktop.Windows.OfType<MainWindow>().LastOrDefault(w => w.IsVisible)
+                             ?? _desktop.Windows.OfType<MainWindow>().LastOrDefault();
+                if (window == null)
+                {
+                    tcs.TrySetResult(false);
+                    return;
+                }
+
+                if (window.WindowState == WindowState.Minimized)
+                    window.WindowState = WindowState.Normal;
+                window.ShowAndActivate();
+#if WINDOWS
+                if (window.TryGetPlatformHandle() is { Handle: var hwnd } && hwnd != IntPtr.Zero)
+                    Platforms.Windows.Native.WindowsWinEHook.BringWindowToFront(hwnd);
+#endif
+                await window.RevealPathAsync(fullPath);
+                tcs.TrySetResult(true);
+            }
+            catch
+            {
+                tcs.TrySetResult(false);
+            }
+        });
+        return await tcs.Task.ConfigureAwait(false);
+    }
+
+#if WINDOWS
+    private void UpdateWindowsTrayResidency(bool enabled)
+    {
+        if (_desktop == null || IsShuttingDown)
+            return;
+
+        _desktop.ShutdownMode = enabled ? ShutdownMode.OnExplicitShutdown : ShutdownMode.OnLastWindowClose;
+        if (enabled)
+        {
+            _windowsShellWindowsBridge ??= new Platforms.Windows.Native.WindowsShellWindowsBridge(path => _ = RevealPathInMainWindowAsync(path));
+            if (_windowsResidentTrayIcon != null)
+                return;
+
+            var menu = new NativeMenu();
+            var openItem = new NativeMenuItem("打开 MExplorer");
+            openItem.Click += (_, _) =>
+            {
+                var window = ShowMainWindow();
+                if (window.TryGetPlatformHandle() is { Handle: var hwnd } && hwnd != IntPtr.Zero)
+                    Platforms.Windows.Native.WindowsWinEHook.BringWindowToFront(hwnd);
+            };
+            var exitItem = new NativeMenuItem("退出 MExplorer");
+            exitItem.Click += (_, _) => _desktop?.Shutdown();
+            menu.Items.Add(openItem);
+            menu.Items.Add(new NativeMenuItemSeparator());
+            menu.Items.Add(exitItem);
+
+            WindowIcon? trayIconImage = null;
+            try
+            {
+                using var iconStream = Avalonia.Platform.AssetLoader.Open(new Uri("avares://MacExplorer/Assets/appicon.ico"));
+                trayIconImage = new WindowIcon(iconStream);
+            }
+            catch { }
+
+            _windowsResidentTrayIcon = new TrayIcon
+            {
+                Icon = trayIconImage,
+                ToolTipText = "MExplorer（Win+E 快速打开）",
+                Menu = menu,
+                IsVisible = true
+            };
+            _windowsResidentTrayIcon.Clicked += (_, _) =>
+            {
+                var window = ShowMainWindow();
+                if (window.TryGetPlatformHandle() is { Handle: var hwnd } && hwnd != IntPtr.Zero)
+                    Platforms.Windows.Native.WindowsWinEHook.BringWindowToFront(hwnd);
+            };
+        }
+        else
+        {
+            _windowsShellWindowsBridge?.Dispose();
+            _windowsShellWindowsBridge = null;
+            if (_windowsResidentTrayIcon != null)
+            {
+                _windowsResidentTrayIcon.IsVisible = false;
+                _windowsResidentTrayIcon.Dispose();
+                _windowsResidentTrayIcon = null;
+            }
+        }
+    }
+
+    internal static void NotifyWindowsShellWindowNavigated(Window window, string? directoryPath)
+    {
+        if (_windowsShellWindowsBridge == null || string.IsNullOrWhiteSpace(directoryPath))
+            return;
+
+        if (window.TryGetPlatformHandle() is { Handle: var hwnd } && hwnd != IntPtr.Zero)
+            _windowsShellWindowsBridge.NotifyNavigated(hwnd, directoryPath);
+    }
+
+    internal static void NotifyWindowsShellWindowClosed(Window window)
+    {
+        if (_windowsShellWindowsBridge == null)
+            return;
+
+        if (window.TryGetPlatformHandle() is { Handle: var hwnd } && hwnd != IntPtr.Zero)
+            _windowsShellWindowsBridge.NotifyWindowClosed(hwnd);
+    }
+
+    internal static void HandleWindowsLaunchArgs(string[] args)
+    {
+        Dispatcher.UIThread.Post(async () =>
+        {
+            try
+            {
+                if (_desktop == null || IsShuttingDown)
+                    return;
+
+                var (path, revealInParent) = ParseLaunchTarget(args);
+                var window = ShowMainWindow() as MainWindow;
+                if (window == null)
+                    return;
+
+                if (window.TryGetPlatformHandle() is { Handle: var hwnd } && hwnd != IntPtr.Zero)
+                    Platforms.Windows.Native.WindowsWinEHook.BringWindowToFront(hwnd);
+
+                if (string.IsNullOrEmpty(path))
+                    return;
+
+                if (VirtualPath.IsHomePath(path))
+                {
+                    await window.OpenNewTabAsync(VirtualPath.Home);
+                    return;
+                }
+
+                if (revealInParent)
+                    await window.RevealPathAsync(path);
+                else
+                {
+                    if (Directory.Exists(path))
+                        NotifyWindowsShellWindowNavigated(window, path);
+                    await window.OpenNewTabAsync(path);
+                }
+            }
+            catch { }
+        });
+    }
+#endif
 
     internal static void CloseDatabaseConnections()
     {

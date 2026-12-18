@@ -182,9 +182,8 @@ public partial class MainWindow
         ClosePaneLayoutPopup();
         _tabContextMenu?.Close();
 
-        var hideTitleBar = _isVerticalTabsEnabled && OperatingSystem.IsMacOS();
-        ShowTitleBar = !hideTitleBar;
-        ExtendClientAreaTitleBarHeightHint = hideTitleBar ? 0 : (OperatingSystem.IsWindows() ? 44 : 40);
+        ShowTitleBar = !_isVerticalTabsEnabled;
+        ExtendClientAreaTitleBarHeightHint = _isVerticalTabsEnabled ? 0 : (OperatingSystem.IsWindows() ? 44 : 40);
         TabContentJoin.IsVisible = !_isVerticalTabsEnabled;
         VerticalTabSlot.IsVisible = _isVerticalTabsEnabled;
         UpdateVerticalTabSlotWidth();

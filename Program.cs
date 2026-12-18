@@ -21,8 +21,21 @@ sealed class Program
             Environment.ExitCode = ok ? 0 : 1;
             return;
         }
+        if (Array.Exists(args, static a => string.Equals(a, Platforms.Windows.Native.WindowsDelegateExecuteServer.DelegateExecuteCliArgument, StringComparison.OrdinalIgnoreCase)))
+        {
+            Environment.ExitCode = Platforms.Windows.Native.WindowsDelegateExecuteServer.RunStandaloneServer();
+            return;
+        }
         if (Platforms.Windows.Services.WindowsDefaultAppService.TryForwardVirtualShellArgument(args))
             return;
+        if (RuntimePaths.TestRoot == null
+            && !Array.Exists(args, static a => a is Tools.Testing.NativeBundleSmoke.Argument
+                or Services.Impl.StartupUpdateChecker.WorkerArgument
+                or "--folder-preview" or "--control-preview")
+            && Platforms.Windows.Services.WindowsSingleInstanceBridge.TryForwardToRunningInstance(args))
+        {
+            return;
+        }
 #endif
 #if DEMO_AUTOMATION
         Tools.DemoRecord.DemoAutomation.ValidateStartup();

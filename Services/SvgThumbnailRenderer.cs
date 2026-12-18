@@ -1,8 +1,5 @@
 using System.IO.Compression;
-using System.Xml;
 using SkiaSharp;
-using Svg;
-using Svg.Skia;
 
 namespace MacExplorer.Services;
 
@@ -45,19 +42,9 @@ internal static class SvgThumbnailRenderer
         if (source.Length == 0 || source.Length > BoundedImageDecoder.MaxEncodedBytes) return null;
         try
         {
-            using var stream = new MemoryStream(source);
-            using var reader = XmlReader.Create(stream, new XmlReaderSettings
-            {
-                DtdProcessing = DtdProcessing.Ignore,
-                XmlResolver = null,
-                MaxCharactersInDocument = BoundedImageDecoder.MaxEncodedBytes
-            });
-            using var svg = new SKSvg();
-            svg.Settings.EnableJavaScript = false;
-            svg.Settings.EnableExternalJavaScript = false;
-            svg.FromSvgDocument(SvgDocument.Open<ThumbnailSvgDocument>(reader));
+            using var svg = SafeSvgLoader.LoadFromBytes(source);
             ct.ThrowIfCancellationRequested();
-            if (svg.SourceDocument is not { } document || document.Width.Value <= 0 || document.Height.Value <= 0)
+            if (svg?.SourceDocument is not { } document || document.Width.Value <= 0 || document.Height.Value <= 0)
                 return null;
             if (svg.Picture is not { } picture) return null;
             var bounds = picture.CullRect;
@@ -80,17 +67,5 @@ internal static class SvgThumbnailRenderer
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception) { return null; }
-    }
-
-    private sealed class ThumbnailSvgDocument : SvgDocument
-    {
-        public ThumbnailSvgDocument()
-        {
-            LoadOptions = new SvgDocumentLoadOptions
-            {
-                ProcessingMode = SvgProcessingMode.SecureStatic,
-                ExternalResources = SvgExternalResourcePolicy.SameDocumentAndDataOnly
-            };
-        }
     }
 }

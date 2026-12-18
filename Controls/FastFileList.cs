@@ -959,9 +959,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
             ObserveRows(visible);
             var scale = _topLevel?.RenderScaling ?? 1;
             var pixels = IsGrid
-                ? (IsCardGrid || GridIconSize > 128
-                    ? FileThumbnailSizing.GetGridThumbnailPixelSize(GridIconSize, scale, IsCardGrid)
-                    : FileThumbnailSizing.GetPixelSize(GridIconSize, scale))
+                ? GetGridThumbnailPixelSize(scale)
                 : FileThumbnailSizing.GetPixelSize(18, scale);
             var typePixels = IsGrid ? Math.Clamp(pixels, 128, 256) : 48;
             _images.UpdateVisible(DetailTextProvider == null ? visible : [], pixels,

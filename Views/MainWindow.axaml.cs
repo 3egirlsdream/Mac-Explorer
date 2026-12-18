@@ -331,6 +331,7 @@ public partial class MainWindow : AppWindow
     private ExplorerWorkspaceView? ActiveWorkspace => FindWorkspace(_vm?.SelectedTab);
 
     public string? InitialNavigationPath { get; init; }
+    public bool InitialRevealInParent { get; init; }
     internal bool RestoreFolderTabsOnOpen { get; init; }
     internal FolderTabSession? InitialFolderTabSession { get; init; }
     internal bool IsClosingForSession { get; private set; }
@@ -555,8 +556,20 @@ public partial class MainWindow : AppWindow
 
     private void OnTitleBarBlankPointerPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (!OperatingSystem.IsMacOS() || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
             return;
+        if (!OperatingSystem.IsMacOS())
+        {
+            if (sender is VerticalTabBar)
+            {
+                e.Handled = true;
+                if (e.ClickCount >= 2)
+                    ToggleMaximize("titlebar-double-click");
+                else
+                    BeginMoveDrag(e);
+            }
+            return;
+        }
 
         e.Handled = true;
         // Avalonia counts consecutive downs even after a drag; AppKit resets its click count.
@@ -873,11 +886,30 @@ public partial class MainWindow : AppWindow
         if (Directory.Exists(path))
             await _vm.FileList.NavigateToAsync(path);
         else if (File.Exists(path))
-            await _vm.FileList.RevealFileAsync(new FileSystemEntry
-            {
-                FullPath = Path.GetFullPath(path),
-                Name = Path.GetFileName(path)
-            });
+            await RevealPathAsync(path);
+    }
+
+    public async Task RevealPathAsync(string path)
+    {
+        if (_vm?.FileList == null || string.IsNullOrWhiteSpace(path)) return;
+        var fullPath = Path.GetFullPath(path);
+        var isDir = Directory.Exists(fullPath);
+        if (!isDir && !File.Exists(fullPath)) return;
+
+        // If the current tab is Settings or another non-file virtual page, switch or open a regular tab first.
+        if (_vm.FileList.IsSettingsPage)
+        {
+            var parentDir = Path.GetDirectoryName(fullPath);
+            if (!string.IsNullOrEmpty(parentDir) && Directory.Exists(parentDir))
+                await OpenNewTabAsync(parentDir);
+        }
+
+        await _vm.FileList.RevealEntryInParentAsync(new FileSystemEntry
+        {
+            FullPath = fullPath,
+            Name = Path.GetFileName(fullPath),
+            IsDirectory = isDir
+        });
     }
 
     public void ApplyAppearanceSettings()
@@ -1005,6 +1037,9 @@ public partial class MainWindow : AppWindow
         WireCommandPaletteEvents(fileList);
         _dragDropBridge.SetActive(fileList);
         QueuePendingDialogs(fileList);
+#if WINDOWS
+        App.NotifyWindowsShellWindowNavigated(this, fileList.CurrentPath);
+#endif
     }
 
     private void DeactivateFileList()
@@ -1019,12 +1054,20 @@ public partial class MainWindow : AppWindow
 
     private void OnFileListPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (sender is FileListViewModel vm
-            && e.PropertyName is nameof(FileListViewModel.IsDeleteConfirmDialogVisible)
+        if (sender is FileListViewModel vm)
+        {
+            if (e.PropertyName is nameof(FileListViewModel.IsDeleteConfirmDialogVisible)
                 or nameof(FileListViewModel.IsTagDeleteConfirmDialogVisible)
                 or nameof(FileListViewModel.IsCompressDialogVisible))
-        {
-            Dispatcher.UIThread.Post(() => QueuePendingDialogs(vm));
+            {
+                Dispatcher.UIThread.Post(() => QueuePendingDialogs(vm));
+            }
+#if WINDOWS
+            else if (e.PropertyName == nameof(FileListViewModel.CurrentPath))
+            {
+                App.NotifyWindowsShellWindowNavigated(this, vm.CurrentPath);
+            }
+#endif
         }
     }
 
@@ -1135,10 +1178,17 @@ public partial class MainWindow : AppWindow
         }
         if (!string.IsNullOrEmpty(path))
         {
-            if (File.Exists(path))
-                await NavigateToPathAsync(path);
+            SchedulePaneLayoutRebuild();
+            if (InitialRevealInParent || File.Exists(path))
+                await RevealPathAsync(path);
             else
+            {
+#if WINDOWS
+                if (Directory.Exists(path))
+                    App.NotifyWindowsShellWindowNavigated(this, path);
+#endif
                 await _vm.FileList.NavigateToAsync(path);
+            }
         }
         SchedulePaneLayoutRebuild();
     }
@@ -1328,6 +1378,16 @@ public partial class MainWindow : AppWindow
     {
         if (IsMarkdownEditorOpen || IsSuperPreviewOpen)
             return;
+
+        if (OperatingSystem.IsWindows()
+            && !entry.IsDirectory
+            && !ArchivePathHelper.IsArchivePath(entry.FullPath)
+            && SuperPreviewView.ShouldUseExternalQuickLookOnWindows(entry)
+            && App.Services.GetService<IQuickLookService>() is { } quickLook
+            && await quickLook.TryPreviewFileAsync(entry.FullPath))
+        {
+            return;
+        }
 
         var preview = EnsureSuperPreview();
         var fileList = _vm?.FileList;
