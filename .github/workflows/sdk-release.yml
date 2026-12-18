@@ -9,7 +9,6 @@ on:
       - 'Plugins/PackTool/**'
       - 'Tools/PluginSdk/**'
       - 'docs/plugins.md'
-      - 'docs/developers/sdk*'
       - '.github/workflows/sdk-release.yml'
       - 'global.json'
   workflow_dispatch:
@@ -40,7 +39,6 @@ jobs:
         id: version
         run: |
           python3 -m unittest discover -s Tools/PluginSdk -p 'test_*.py' -v
-          node --test Tools/PluginSdk/test_*.mjs
           python3 Tools/PluginSdk/sdk_release.py check
       - name: Build complete SDK
         run: python3 Tools/PluginSdk/build_sdk.py
@@ -49,34 +47,3 @@ jobs:
       - name: Publish verified SDK release
         if: steps.version.outputs.mode == 'publish'
         run: python3 Tools/PluginSdk/sdk_release.py publish --archive 'artifacts/sdk/MacExplorer-PluginSDK-${{ steps.version.outputs.version }}.zip'
-  deploy-website:
-    name: Deploy SDK download
-    needs: sdk
-    if: needs.sdk.outputs.mode == 'publish'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - uses: actions/checkout@v6
-      - name: Refresh latest SDK manifest
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 Tools/PluginSdk/sdk_release.py manifest --output docs/developers/sdk-latest.json
-      - name: Configure Pages
-        uses: actions/configure-pages@v5
-      - name: Upload static site
-        uses: actions/upload-pages-artifact@v3
-        with:
-          name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
-          path: docs
-      - name: Deploy Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
-        with:
-          artifact_name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}

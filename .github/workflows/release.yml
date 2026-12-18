@@ -16,9 +16,7 @@ name: Mac Explorer build and release
       - 'Languages/**'
       - 'Tools/Distribution/**'
       - 'Tools/Testing/**'
-      - 'Tools/Website/**'
       - 'Plugins/**'
-      - 'docs/**'
       - 'app.manifest'
       - 'CHANGELOG.md'
       - '.github/workflows/release.yml'
@@ -35,9 +33,7 @@ name: Mac Explorer build and release
       - 'Languages/**'
       - 'Tools/Distribution/**'
       - 'Tools/Testing/**'
-      - 'Tools/Website/**'
       - 'Plugins/**'
-      - 'docs/**'
       - 'app.manifest'
       - 'CHANGELOG.md'
       - '.github/workflows/release.yml'
@@ -55,11 +51,6 @@ name: Mac Explorer build and release
         type: boolean
       verify_only:
         description: Build and verify the release pipeline without QA, publishing assets or updating backend
-        required: true
-        default: false
-        type: boolean
-      deploy_website:
-        description: Deploy the docs website even when no website files changed
         required: true
         default: false
         type: boolean
@@ -84,7 +75,6 @@ jobs:
     timeout-minutes: 5
     outputs:
       code: ${{ steps.filter.outputs.code }}
-      website: ${{ steps.filter.outputs.website }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v6
@@ -99,7 +89,6 @@ jobs:
           PUSH_BEFORE: ${{ github.event.before }}
           PULL_BASE: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.sha }}
-          DEPLOY_WEBSITE: ${{ github.event_name == 'workflow_dispatch' && inputs.deploy_website == true }}
           SYNC_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.sync_backend_only == true }}
           VERIFY_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_only == true }}
         run: |
@@ -109,7 +98,6 @@ jobs:
             code=true
             [[ "$SYNC_ONLY" == "true" || "$VERIFY_ONLY" == "true" ]] && code=false
             echo "code=$code" >> "$GITHUB_OUTPUT"
-            echo "website=$DEPLOY_WEBSITE" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -126,19 +114,14 @@ jobs:
           fi
 
           code=false
-          website=false
           while IFS= read -r file; do
             [[ -z "$file" ]] && continue
-            case "$file" in
-              docs/*|Tools/Website/*) website=true ;;
-            esac
             case "$file" in
               *.cs|*.axaml|*.csproj|Directory.Build.props|global.json|app.manifest|Platforms/*|Assets/*|ThirdParty/*|Languages/*|Tools/Distribution/*|Tools/Testing/*) code=true ;;
             esac
           done <<< "$files"
 
           echo "code=$code" >> "$GITHUB_OUTPUT"
-          echo "website=$website" >> "$GITHUB_OUTPUT"
 
   qa:
     name: ${{ matrix.channel }} / arm64 QA
@@ -297,45 +280,6 @@ jobs:
             -class MacExplorer.UnitTests.WindowsMilestone4Tests `
             -verbose
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-  deploy-website:
-    name: Deploy docs website
-    needs: changes
-    if: github.event_name != 'pull_request' && needs.changes.outputs.website == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v6
-
-      - name: Refresh latest SDK manifest
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          python3 Tools/PluginSdk/sdk_release.py manifest --output docs/developers/sdk-latest.json ||
-            { echo "::warning::Could not refresh SDK manifest; keeping the checked-in version."; test -s docs/developers/sdk-latest.json; }
-
-      - name: Configure Pages
-        uses: actions/configure-pages@v5
-
-      - name: Upload static site
-        uses: actions/upload-pages-artifact@v3
-        with:
-          name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
-          path: docs
-
-      - name: Deploy Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
-        with:
-          artifact_name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
 
   detect-version:
     name: Detect release version
