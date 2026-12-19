@@ -106,6 +106,7 @@ public partial class SettingsView : UserControl, IDisposable
         _settingsService = settingsService;
         _settingsService.SettingChanged += OnFolderCoverSettingChanged;
         _settingsService.SettingChanged += OnDirectoryDefaultsSettingChanged;
+        _settingsService.SettingChanged += OnSidebarConfigSettingChanged;
         _themeService = themeService;
         _typographyService = typographyService;
         _interactionStyleService = interactionStyleService ?? new InteractionStyleService(settingsService);
@@ -164,6 +165,8 @@ public partial class SettingsView : UserControl, IDisposable
         _updateCancellation.Cancel();
         _settingsService.SettingChanged -= OnFolderCoverSettingChanged;
         _settingsService.SettingChanged -= OnDirectoryDefaultsSettingChanged;
+        _settingsService.SettingChanged -= OnSidebarConfigSettingChanged;
+        DetachSidebarConfigViewModel();
         DisposePlugins();
         DisposeFolderCoverPreviews();
     }
@@ -321,6 +324,8 @@ public partial class SettingsView : UserControl, IDisposable
                 RebuildConfiguredApps();
                 if (_installedAppsLoaded) RebuildInstalledApps();
             }
+            if (IsPageLoaded("sidebar"))
+                RebuildSidebarConfigCards();
         }
         finally { _initializing = initializing; }
     }

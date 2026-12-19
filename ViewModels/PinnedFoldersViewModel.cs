@@ -221,6 +221,13 @@ public partial class PinnedFoldersViewModel : ObservableObject, IDisposable
         await LoadPinnedFoldersAsync();
     }
 
+    public async Task PinFolderAtAsync(string path, string displayName, int groupId, int? anchorId, bool afterAnchor)
+    {
+        if (_pinnedFolderService == null) return;
+        await _pinnedFolderService.PinAtAsync(path, displayName, groupId, anchorId, afterAnchor);
+        await LoadPinnedFoldersAsync();
+    }
+
     [RelayCommand]
     public async Task UnpinFolderAsync(string path)
     {

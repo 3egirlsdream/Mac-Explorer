@@ -375,11 +375,10 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         + (ShowSidebarPictures ? 1 : 0)
         + (ShowSidebarMusic ? 1 : 0)
         + PinnedFolders.Count;
-    public bool ShowAdditionalLocalVolumes => ShowSidebarMacintoshHd && LocalVolumes.Count > 0;
+    public bool ShowAdditionalLocalVolumes => VisibleLocalDiskTreeItems.Any(d => !d.IsSystemDisk);
     public int VisibleSidebarLocationsCount =>
-        (ShowSidebarMacintoshHd ? 1 + LocalVolumes.Count : 0)
-        + 1 // Network
-        + (ShowSidebarGitWorkspace ? 1 : 0)
+        VisibleLocalDiskCount
+        + (ShowSidebarNetwork ? 1 : 0)
         + (ShowSidebarApplications ? 1 : 0)
         + (ShowSidebarTrash ? 1 : 0);
     public int VisibleSidebarAiCount =>
@@ -435,7 +434,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     // ── Sidebar section ordering ──
     internal const string SidebarSectionOrderSettingKey = "sidebar_section_order";
     internal const string SidebarPluginItemOrderSettingKey = "sidebar_plugin_item_order";
-    public static readonly string[] DefaultSidebarSectionOrder = ["favorites", "locations", "mounts", "plugins", "ai", "custom_groups"];
+    public static readonly string[] DefaultSidebarSectionOrder = ["favorites", "recent_files", "locations", "mounts", "plugins", "ai", "custom_groups"];
     private IReadOnlyList<string> _sidebarSectionOrder = DefaultSidebarSectionOrder;
     public IReadOnlyList<string> SidebarSectionOrder
     {
@@ -710,12 +709,15 @@ public partial class FileListViewModel : ObservableObject, IDisposable
 
         // Load collapse states from settings
         _isFavoritesCollapsed = _settingsService?.Get("sidebar_favorites_collapsed", false) ?? false;
+        _isRecentFilesCollapsed = _settingsService?.Get(SidebarRecentFilesCollapsedSettingKey, false) ?? false;
         _isLocationsCollapsed = _settingsService?.Get("sidebar_locations_collapsed", false) ?? false;
         _isMountsCollapsed = _settingsService?.Get("sidebar_mounts_collapsed", false) ?? false;
         _isPluginsCollapsed = _settingsService?.Get("sidebar_plugins_collapsed", false) ?? false;
         _isAiCollapsed = _settingsService?.Get("sidebar_ai_collapsed", true) ?? true;
         _isTagsCollapsed = _settingsService?.Get("sidebar_tags_collapsed", false) ?? false;
         LoadSidebarSectionOrder();
+        LoadSidebarItemOrdersAndFilters();
+        SubscribeRecentFilesHistory();
 
         // Initialize external volumes and subscribe to changes
         RefreshExternalVolumes();
@@ -1147,6 +1149,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         }
         if (locationsChanged)
         {
+            RefreshLocalDiskTreeItems();
             _sidebarLocations = BuildSidebarLocations();
             OnPropertyChanged(nameof(SidebarLocations));
         }
@@ -1161,6 +1164,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             MacExplorer.Services.Impl.LocalizationText.Get("桌面"), MacExplorer.Services.Impl.LocalizationText.Get("文稿"), MacExplorer.Services.Impl.LocalizationText.Get("下载"),
             MacExplorer.Services.Impl.LocalizationText.Get("图片"), MacExplorer.Services.Impl.LocalizationText.Get("音乐"), MacExplorer.Services.Impl.LocalizationText.Get("应用程序"), VolumeName,
             trashLabel));
+        OnPropertyChanged(nameof(LocationsSectionTitle));
     }
 
     private sealed record SidebarDisplayNames(
@@ -1304,7 +1308,10 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         {
             OnPropertyChanged(e.PropertyName);
             if (e.PropertyName == nameof(PinnedFoldersViewModel.PinnedFolders))
+            {
                 OnPropertyChanged(nameof(VisibleSidebarFavoritesCount));
+                OnPropertyChanged(nameof(ShowSidebarFavoritesSection));
+            }
         }
     }
 
@@ -4681,6 +4688,8 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         if (_settingsService == null) return;
         var favorites = _settingsService.Get("sidebar_favorites_collapsed", false);
         if (_isFavoritesCollapsed != favorites) { _isFavoritesCollapsed = favorites; OnPropertyChanged(nameof(IsFavoritesSectionCollapsed)); }
+        var recent = _settingsService.Get(SidebarRecentFilesCollapsedSettingKey, false);
+        if (_isRecentFilesCollapsed != recent) { _isRecentFilesCollapsed = recent; OnPropertyChanged(nameof(IsRecentFilesSectionCollapsed)); }
         var locations = _settingsService.Get("sidebar_locations_collapsed", false);
         if (_isLocationsCollapsed != locations) { _isLocationsCollapsed = locations; OnPropertyChanged(nameof(IsLocationsSectionCollapsed)); }
         var mounts = _settingsService.Get("sidebar_mounts_collapsed", false);
@@ -4746,8 +4755,14 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         ShowSidebarDownloads = _settingsService.Get("sidebar_show_downloads", true);
         ShowSidebarPictures = _settingsService.Get("sidebar_show_pictures", true);
         ShowSidebarMusic = _settingsService.Get("sidebar_show_music", true);
+        var wasRecentShown = ShowSidebarRecentFiles;
+        ShowSidebarRecentFiles = _settingsService.Get(SidebarShowRecentFilesSettingKey, false);
+        if (ShowSidebarRecentFiles && (!wasRecentShown || RecentOpenedFiles.Count == 0))
+            _ = RefreshRecentOpenedFilesAsync();
         ShowSidebarMacintoshHd = _settingsService.Get("sidebar_show_macintosh_hd", true);
+        ShowSidebarNetwork = _settingsService.Get(SidebarShowNetworkSettingKey, true);
         ShowSidebarGitWorkspace = _settingsService.Get("sidebar_show_git_workspace", true);
+        ShowSidebarMountsSectionEnabled = _settingsService.Get(SidebarShowMountsSectionSettingKey, true);
         ShowSidebarApplications = !OperatingSystem.IsWindows() && _settingsService.Get("sidebar_show_applications", true);
         ShowSidebarTrash = DistributionChannel.SupportsSystemIntegration && _settingsService.Get("sidebar_show_trash", true);
         var aiSupported = AiViewModel.IsSupportedOnCurrentPlatform;
@@ -4757,6 +4772,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         ShowSidebarAiDates = aiSupported && _settingsService.Get("sidebar_show_ai_dates", true);
         ShowSidebarAiTextSearch = aiSupported && _settingsService.Get("sidebar_show_ai_text_search", true);
         ShowSidebarFolderTreeExpandButton = _settingsService.Get("sidebar_show_folder_tree_expand_button", true);
+        RefreshLocalDiskTreeItems();
         OnPropertyChanged(nameof(ShowSidebarUsername));
         OnPropertyChanged(nameof(ShowSidebarDesktop));
         OnPropertyChanged(nameof(ShowSidebarDocuments));
@@ -4764,6 +4780,8 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ShowSidebarPictures));
         OnPropertyChanged(nameof(ShowSidebarMusic));
         OnPropertyChanged(nameof(ShowSidebarMacintoshHd));
+        OnPropertyChanged(nameof(ShowSidebarNetwork));
+        OnPropertyChanged(nameof(ShowSidebarMountsSectionEnabled));
         OnPropertyChanged(nameof(ShowAdditionalLocalVolumes));
         OnPropertyChanged(nameof(ShowSidebarGitWorkspace));
         OnPropertyChanged(nameof(ShowSidebarApplications));
@@ -4774,10 +4792,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ShowSidebarAiDates));
         OnPropertyChanged(nameof(ShowSidebarAiTextSearch));
         OnPropertyChanged(nameof(ShowSidebarFolderTreeExpandButton));
-        OnPropertyChanged(nameof(ShowSidebarAiSection));
-        OnPropertyChanged(nameof(VisibleSidebarFavoritesCount));
-        OnPropertyChanged(nameof(VisibleSidebarLocationsCount));
-        OnPropertyChanged(nameof(VisibleSidebarAiCount));
+        RefreshSidebarComputedVisibilityProperties();
     }
 
     private void RefreshExternalVolumes()
@@ -4794,10 +4809,12 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             foreach (var vol in _volumeMonitorService.ExternalVolumes)
                 ExternalVolumes.Add(vol);
         }
+        RefreshLocalDiskTreeItems();
         _sidebarLocations = BuildSidebarLocations();
         OnPropertyChanged(nameof(SidebarLocations));
         OnPropertyChanged(nameof(ShowAdditionalLocalVolumes));
         OnPropertyChanged(nameof(VisibleSidebarLocationsCount));
+        OnPropertyChanged(nameof(ShowSidebarLocationsSection));
         OnPropertyChanged(nameof(CurrentLocationIcon));
     }
 
@@ -5370,6 +5387,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         if (_gitStatusService != null) _gitStatusService.RepositoryChanged -= OnGitRepositoryChanged;
         if (_gitWorkspaceService != null) _gitWorkspaceService.Changed -= OnGitWorkspaceChanged;
         UnsubscribePluginContributions();
+        UnsubscribeRecentFilesHistory();
         _memoryLifetime?.SetState(DiagnosticObjectState.Disposed);
         _navigation.ReleaseDiagnosticLifetime();
         if (_localizationService != null) _localizationService.LanguageChanged -= OnInterfaceLanguageChanged;

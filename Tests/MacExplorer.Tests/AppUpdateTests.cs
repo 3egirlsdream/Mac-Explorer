@@ -408,7 +408,7 @@ public sealed class AppUpdateTests
         var sidebar = new FinderSidebarView { DataContext = vm };
         var sidebarWindow = new Window { Content = sidebar, Width = 280, Height = 600 };
         var gitItem = sidebar.FindControl<Border>("GitWorkspaceItem")!;
-        var initialCount = vm.VisibleSidebarLocationsCount;
+        var initialPluginsCount = vm.VisibleSidebarPluginsCount;
 
         var dialog = new SettingsDialog(new DefaultAppServiceStub(), settings, new ThemeServiceStub(),
             new TypographyServiceStub(), new OpenWithAppServiceStub(), new FailingUpdateService(),
@@ -424,20 +424,23 @@ public sealed class AppUpdateTests
             var toggle = dialog.FindControl<ToggleSwitch>("ShowSidebarGitWorkspaceToggle")!;
             Assert.True(toggle.IsChecked);
             Assert.True(vm.ShowSidebarGitWorkspace);
+            Assert.True(vm.ShowSidebarPluginsSection);
             Assert.True(gitItem.IsVisible);
 
             toggle.IsChecked = false;
             Dispatcher.UIThread.RunJobs();
             Assert.False(settings.Get("sidebar_show_git_workspace", true));
             Assert.False(vm.ShowSidebarGitWorkspace);
-            Assert.Equal(initialCount - 1, vm.VisibleSidebarLocationsCount);
+            Assert.Equal(initialPluginsCount - 1, vm.VisibleSidebarPluginsCount);
             Assert.False(gitItem.IsVisible);
+            Assert.Equal(vm.PluginSidebarItems.Count > 0, vm.ShowSidebarPluginsSection);
 
             toggle.IsChecked = true;
             Dispatcher.UIThread.RunJobs();
             Assert.True(settings.Get("sidebar_show_git_workspace", false));
             Assert.True(vm.ShowSidebarGitWorkspace);
-            Assert.Equal(initialCount, vm.VisibleSidebarLocationsCount);
+            Assert.Equal(initialPluginsCount, vm.VisibleSidebarPluginsCount);
+            Assert.True(vm.ShowSidebarPluginsSection);
             Assert.True(gitItem.IsVisible);
         }
         finally { dialog.Close(); sidebarWindow.Close(); Avalonia.Application.Current!.Styles.Remove(theme); }

@@ -69,7 +69,7 @@ public sealed class SidebarRedesignFeatureTests : FileListViewModelTestBase, IDi
         Assert.False(vm.IsMountsSectionCollapsed);
         Assert.True(vm.IsAiSectionCollapsed);
         Assert.False(vm.IsPluginsSectionCollapsed);
-        Assert.Equal(new[] { "favorites", "locations", "mounts", "plugins", "ai", "custom_groups" }, vm.SidebarSectionOrder);
+        Assert.Equal(new[] { "favorites", "recent_files", "locations", "mounts", "plugins", "ai", "custom_groups" }, vm.SidebarSectionOrder);
 
         // Toggle collapse states and reorder sections
         vm.ToggleFavoritesCollapsedCommand.Execute(null);
@@ -86,7 +86,7 @@ public sealed class SidebarRedesignFeatureTests : FileListViewModelTestBase, IDi
         Assert.True(vm.IsMountsSectionCollapsed);
         Assert.True(vm.IsPluginsSectionCollapsed);
         Assert.False(vm.IsAiSectionCollapsed);
-        Assert.Equal(new[] { "custom_groups", "favorites", "locations", "mounts", "plugins", "ai" }, vm.SidebarSectionOrder);
+        Assert.Equal(new[] { "custom_groups", "favorites", "recent_files", "locations", "mounts", "plugins", "ai" }, vm.SidebarSectionOrder);
 
         // New ViewModel backed by the same SettingsService restores everything
         using var restored = CreateViewModel(files, settingsService: settings);
@@ -96,7 +96,7 @@ public sealed class SidebarRedesignFeatureTests : FileListViewModelTestBase, IDi
         Assert.True(restored.IsMountsSectionCollapsed);
         Assert.True(restored.IsPluginsSectionCollapsed);
         Assert.False(restored.IsAiSectionCollapsed);
-        Assert.Equal(new[] { "custom_groups", "favorites", "locations", "mounts", "plugins", "ai" }, restored.SidebarSectionOrder);
+        Assert.Equal(new[] { "custom_groups", "favorites", "recent_files", "locations", "mounts", "plugins", "ai" }, restored.SidebarSectionOrder);
     }
 
     [AvaloniaFact]
@@ -317,7 +317,7 @@ public sealed class SidebarRedesignFeatureTests : FileListViewModelTestBase, IDi
 
             Assert.Equal("custom_groups", vm1.SidebarSectionOrder[0]);
             Assert.Equal("custom_groups", vm2.SidebarSectionOrder[0]);
-            Assert.Equal("custom_groups,favorites,locations,mounts,plugins,ai", settings.Get(FileListViewModel.SidebarSectionOrderSettingKey));
+            Assert.Equal("custom_groups,favorites,recent_files,locations,mounts,plugins,ai", settings.Get(FileListViewModel.SidebarSectionOrderSettingKey));
 
             // Verify actual visual Y coordinate moved above Favorites in-place
             var newGroupY = sidebar.GetVisualDescendants().OfType<Grid>()
@@ -364,7 +364,8 @@ public sealed class SidebarRedesignFeatureTests : FileListViewModelTestBase, IDi
             Assert.Contains("rail-dot", gitBadge.Classes);
             Assert.Equal(0, Grid.GetColumn(gitBadge));
             Assert.Equal(CenterX(networkIcon), CenterX(gitIcon), precision: 2);
-            Assert.Equal(CenterX(appsIcon), CenterX(gitIcon), precision: 2);
+            if (appsItem.IsVisible)
+                Assert.Equal(CenterX(appsIcon), CenterX(gitIcon), precision: 2);
             Assert.Equal(CenterX(gitItem), CenterX(gitIcon), precision: 2);
 
             // Also verify with dirty-repo badge visible in collapsed rail mode

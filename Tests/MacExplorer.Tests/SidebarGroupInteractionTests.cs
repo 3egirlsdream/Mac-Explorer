@@ -411,7 +411,8 @@ public sealed class SidebarGroupInteractionTests : FileListViewModelTestBase
             naming.Close();
             await fixture.Store.PinAsync(fixture.Root, "Root", id);
             RenderIssue11(dialog);
-            var list = page.FindContentControl<ItemsControl>("SidebarGroupsList")!;
+            var list = dialog.GetVisualDescendants().OfType<ItemsControl>()
+                .Single(control => control.Name == "SidebarGroupsList");
             foreach (var code in new[] { "zh-CN", "zh-Hant", "en", "fr" })
             {
                 language.SetLanguage(code);
@@ -419,18 +420,25 @@ public sealed class SidebarGroupInteractionTests : FileListViewModelTestBase
                 Assert.Equal(language.Get("sidebar.groups.add"), Avalonia.Automation.AutomationProperties.GetName(add));
                 Assert.Equal("My 资料", vm.CustomGroups.Single().Name);
             }
-            var rename = list.GetVisualDescendants().OfType<Button>().First();
+            list = dialog.GetVisualDescendants().OfType<ItemsControl>()
+                .Single(control => control.Name == "SidebarGroupsList");
+            var rename = list.GetVisualDescendants().OfType<Button>()
+                .Single(b => Avalonia.Automation.AutomationProperties.GetName(b) == language.Get("sidebar.groups.rename"));
             Click(rename);
             naming = dialog.OwnedWindows.OfType<TabGroupNameDialog>().Single();
             naming.GetVisualDescendants().OfType<TextBox>().Single().Text = "Changed";
             Click(naming.GetVisualDescendants().OfType<Button>().Single(button => button.Name == "SaveButton"));
             await WaitForIssue11Async(() => vm.CustomGroups.Single().Name == "Changed" && !naming.IsVisible);
             RenderIssue11(dialog);
-            Click(list.GetVisualDescendants().OfType<Button>().Last());
+            list = dialog.GetVisualDescendants().OfType<ItemsControl>()
+                .Single(control => control.Name == "SidebarGroupsList");
+            Button FindDelete() => list.GetVisualDescendants().OfType<Button>()
+                .Single(b => Avalonia.Automation.AutomationProperties.GetName(b) == language.Get("sidebar.groups.delete"));
+            Click(FindDelete());
             var confirmation = dialog.OwnedWindows.OfType<ConfirmDialog>().Single();
             confirmation.Close(false);
             Assert.Single(await fixture.Store.GetGroupsAsync());
-            Click(list.GetVisualDescendants().OfType<Button>().Last());
+            Click(FindDelete());
             confirmation = dialog.OwnedWindows.OfType<ConfirmDialog>().Single();
             confirmation.Close(true);
             await WaitForIssue11Async(() => vm.CustomGroups.Count == 0);

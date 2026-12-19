@@ -991,6 +991,7 @@ public partial class App : Application
             services.AddSingleton(_ => new SubscriptionService(Tools.Testing.FeatureAccessSmoke.Store, true, Tools.Testing.FeatureAccessSmoke.Clock));
 #endif
         var indexConfig = new IndexConfiguration();
+        var databaseExistedBeforeStartup = File.Exists(indexConfig.DatabasePath);
         services.AddSingleton(indexConfig);
         services.AddSingleton(_ => new ApplicationStorageMaintenance());
         services.AddSingleton(sp =>
@@ -1008,6 +1009,7 @@ public partial class App : Application
         services.AddSingleton<INetworkDiscoveryService, NetworkDiscoveryService>();
         services.AddSingleton<INetworkLocationService, NetworkLocationService>();
         services.AddSingleton<SftpFileService>();
+        services.AddSingleton(new Services.Impl.StartupDatabaseState(databaseExistedBeforeStartup));
         services.AddSingleton<IRemoteFileService>(sp => sp.GetRequiredService<SftpFileService>());
         services.AddSingleton<IRemoteFileEditService, Services.Impl.RemoteFileEditService>();
         services.AddSingleton<IFileConflictResolver, UiFileConflictResolver>();

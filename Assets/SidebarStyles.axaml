@@ -137,7 +137,7 @@
     <!-- Sidebar item — non-ListBox, for single items with inline buttons -->
     <Style Selector="Border.sidebar-item">
         <Setter Property="HorizontalAlignment" Value="Stretch"/>
-        <Setter Property="Padding" Value="10,3"/>
+        <Setter Property="Padding" Value="10,3,8,3"/>
         <Setter Property="CornerRadius" Value="{DynamicResource InteractionCornerRadius}"/>
         <Setter Property="Margin" Value="4,1"/>
         <Setter Property="MinHeight" Value="{DynamicResource TypographyListRowMinHeight}"/>
@@ -237,16 +237,16 @@
         <Setter Property="Foreground" Value="{DynamicResource SidebarBrandFolderBrush}"/>
     </Style>
 
-    <!-- Folder tree expand chevron (clickable Border, not Button, to preserve Unpin Button selector) -->
+    <!-- Folder tree expand chevron (aligns flush with section title when visible; collapses so icon aligns with title otherwise) -->
     <Style Selector="Border.sidebar-tree-chevron">
-        <Setter Property="Width" Value="16"/>
-        <Setter Property="Height" Value="18"/>
+        <Setter Property="Width" Value="10"/>
+        <Setter Property="Height" Value="16"/>
         <Setter Property="CornerRadius" Value="4"/>
         <Setter Property="Background" Value="Transparent"/>
         <Setter Property="VerticalAlignment" Value="Center"/>
-        <Setter Property="HorizontalAlignment" Value="Center"/>
+        <Setter Property="HorizontalAlignment" Value="Left"/>
         <Setter Property="Cursor" Value="Hand"/>
-        <Setter Property="Margin" Value="-4,0,2,0"/>
+        <Setter Property="Margin" Value="0,0,4,0"/>
     </Style>
 
     <Style Selector="Border.sidebar-tree-chevron:pointerover">
@@ -258,7 +258,7 @@
         <Setter Property="Height" Value="10"/>
         <Setter Property="Foreground" Value="{DynamicResource SidebarChevronBrush}"/>
         <Setter Property="VerticalAlignment" Value="Center"/>
-        <Setter Property="HorizontalAlignment" Value="Center"/>
+        <Setter Property="HorizontalAlignment" Value="Left"/>
         <Setter Property="Transitions">
             <Transitions>
                 <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.14"/>
@@ -272,6 +272,45 @@
 
     <Style Selector="Border.sidebar-tree-chevron.expanded PathIcon">
         <Setter Property="RenderTransform" Value="rotate(0.25turn)"/>
+    </Style>
+
+    <!-- Pin insertion slot opened when dragging folders into Favorites or custom groups -->
+    <Style Selector="Border.sidebar-pin-slot">
+        <Setter Property="Height" Value="30"/>
+        <Setter Property="Margin" Value="4,2"/>
+        <Setter Property="CornerRadius" Value="{DynamicResource InteractionCornerRadius}"/>
+        <Setter Property="Background" Value="{DynamicResource SidebarPinSlotBgBrush}"/>
+        <Setter Property="ClipToBounds" Value="True"/>
+        <Setter Property="Transitions">
+            <Transitions>
+                <DoubleTransition Property="Opacity" Duration="0:0:0.12"/>
+            </Transitions>
+        </Setter>
+    </Style>
+
+    <Style Selector="Border.sidebar-pin-slot TextBlock.sidebar-pin-slot-text">
+        <Setter Property="FontFamily" Value="{StaticResource FontFamilySidebar}"/>
+        <Setter Property="FontSize" Value="{DynamicResource FontSizeCaption}"/>
+        <Setter Property="FontWeight" Value="{StaticResource FontWeightMedium}"/>
+        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+    </Style>
+
+    <Style Selector="Border.sidebar-pin-slot PathIcon.sidebar-pin-slot-icon">
+        <Setter Property="Width" Value="13"/>
+        <Setter Property="Height" Value="13"/>
+        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+
+    <Style Selector="Border.sidebar-pin-slot Rectangle.sidebar-pin-slot-border">
+        <Setter Property="Stroke" Value="{DynamicResource SidebarPinSlotBorderBrush}"/>
+        <Setter Property="StrokeThickness" Value="1.2"/>
+        <Setter Property="StrokeDashArray" Value="3,2"/>
+        <Setter Property="RadiusX" Value="6"/>
+        <Setter Property="RadiusY" Value="6"/>
+        <Setter Property="IsHitTestVisible" Value="False"/>
     </Style>
 
     <!-- Folder tree child row -->

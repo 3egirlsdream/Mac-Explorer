@@ -764,7 +764,7 @@
             </controls:LazyTabItem.PageTemplate>
         </controls:LazyTabItem>
 
-        <!-- 4. 侧边栏 -->
+        <!-- 4. 侧边栏（紧凑双栏重设计） -->
         <controls:LazyTabItem AutomationProperties.Name="{loc:Loc ui.147}" PageKey="sidebar">
             <TabItem.Header>
                 <StackPanel Orientation="Horizontal" Spacing="10">
@@ -775,100 +775,104 @@
             <controls:LazyTabItem.PageTemplate>
                 <ControlTemplate>
                     <ScrollViewer HorizontalScrollBarVisibility="Disabled">
-                        <StackPanel x:Name="PanelSidebar" Classes="settings-page">
-                            <StackPanel Classes="settings-header">
-                                <TextBlock Classes="settings-title" Text="{loc:Loc ui.147}"/>
-                                <TextBlock Classes="settings-description" Text="{loc:Loc ui.259}"/>
-                            </StackPanel>
-
-                            <StackPanel Spacing="6">
-                                <TextBlock Classes="settings-section-title" Text="{loc:Loc ui.192}"/>
-                                <Border Classes="settings-group">
-                                    <StackPanel>
-                                        <Border Classes="settings-compact-row settings-divider"><Grid ColumnDefinitions="20,*,Auto" ColumnSpacing="12"><PathIcon Classes="settings-row-icon" Data="{x:Static icons:Icons.Person}"/><TextBlock Grid.Column="1" x:Name="UsernameSettingLabel" Classes="settings-label" FontWeight="{StaticResource FontWeightRegular}"/><ToggleSwitch Grid.Column="2" Classes="settings-toggle compact" AutomationProperties.Name="{loc:Loc ui.213}" Tag="sidebar_show_username" IsCheckedChanged="OnSidebarSettingChanged"/></Grid></Border>
-                                        <Border Classes="settings-compact-row settings-divider"><Grid ColumnDefinitions="20,*,Auto" ColumnSpacing="12"><PathIcon Classes="settings-row-icon" Data="{x:Static icons:Icons.Desktop}"/><TextBlock Grid.Column="1" Classes="settings-label" FontWeight="{StaticResource FontWeightRegular}" Text="{loc:Loc ui.219}"/><ToggleSwitch Grid.Column="2" Classes="settings-toggle compact" AutomationProperties.Name="{loc:Loc ui.212}" Tag="sidebar_show_desktop" IsCheckedChanged="OnSidebarSettingChanged"/></Grid></Border>
-                                        <Border Classes="settings-compact-row settings-divider"><Grid ColumnDefinitions="20,*,Auto" ColumnSpacing="12"><PathIcon Classes="settings-row-icon" Data="{x:Static icons:Icons.FileText}"/><TextBlock Grid.Column="1" Classes="settings-label" FontWeight="{StaticResource FontWeightRegular}" Text="{loc:Loc ui.199}"/><ToggleSwitch Grid.Column="2" Classes="settings-toggle compact" AutomationProperties.Name="{loc:Loc ui.210}" Tag="sidebar_show_documents" IsCheckedChanged="OnSidebarSettingChanged"/></Grid></Border>
-                                        <Border Classes="settings-compact-row settings-divider"><Grid ColumnDefinitions="20,*,Auto" ColumnSpacing="12"><PathIcon Classes="settings-row-icon" Data="{x:Static icons:Icons.Download}"/><TextBlock Grid.Column="1" Classes="settings-label" FontWeight="{StaticResource FontWeightRegular}" Text="{loc:Loc ui.137}"/><ToggleSwitch Grid.Column="2" Classes="settings-toggle compact" AutomationProperties.Name="{loc:Loc ui.202}" Tag="sidebar_show_downloads" IsCheckedChanged="OnSidebarSettingChanged"/></Grid></Border>
-                                        <Border Classes="settings-compact-row settings-divider"><Grid ColumnDefinitions="20,*,Auto" ColumnSpacing="12"><PathIcon Classes="settings-row-icon" Data="{x:Static icons:Icons.Image}"/><TextBlock Grid.Column="1" Classes="settings-label" FontWeight="{StaticResource FontWeightRegular}" Text="{loc:Loc ui.160}"/><ToggleSwitch Grid.Column="2" Classes="settings-toggle compact" AutomationProperties.Name="{loc:Loc ui.205}" Tag="sidebar_show_pictures" IsCheckedChanged="OnSidebarSettingChanged"/></Grid></Border>
-                                        <Border Classes="settings-compact-row"><Grid ColumnDefinitions="20,*,Auto" ColumnSpacing="12"><PathIcon Classes="settings-row-icon" Data="{x:Static icons:Icons.Music}"/><TextBlock Grid.Column="1" Classes="settings-label" FontWeight="{StaticResource FontWeightRegular}" Text="{loc:Loc ui.271}"/><ToggleSwitch Grid.Column="2" Classes="settings-toggle compact" AutomationProperties.Name="{loc:Loc ui.214}" Tag="sidebar_show_music" IsCheckedChanged="OnSidebarSettingChanged"/></Grid></Border>
-                                    </StackPanel>
-                                </Border>
-                            </StackPanel>
-
-                            <StackPanel Spacing="6">
-                                <TextBlock Classes="settings-section-title" Text="{loc:Loc ui.145}"/>
-                                <Border Classes="settings-group">
-                                    <StackPanel>
-                                        <Border Classes="settings-compact-row settings-divider"><Grid ColumnDefinitions="20,*,Auto" ColumnSpacing="12"><PathIcon Classes="settings-row-icon" Data="{x:Static icons:Icons.ExternalDrive}"/><TextBlock x:Name="SidebarSystemDiskLabel" Grid.Column="1" Classes="settings-label" FontWeight="{StaticResource FontWeightRegular}" Text="Macintosh HD"/><ToggleSwitch Grid.Column="2" Classes="settings-toggle compact" AutomationProperties.Name="{loc:Loc ui.201}" Tag="sidebar_show_macintosh_hd" IsCheckedChanged="OnSidebarSettingChanged"/></Grid></Border>
-                                        <Border x:Name="SidebarApplicationsRow" Classes="settings-compact-row settings-divider"><Grid ColumnDefinitions="20,*,Auto" ColumnSpacing="12"><PathIcon Classes="settings-row-icon" Data="{x:Static icons:Icons.Apps}"/><TextBlock Grid.Column="1" Classes="settings-label" FontWeight="{StaticResource FontWeightRegular}" Text="{loc:Loc ui.172}"/><ToggleSwitch Grid.Column="2" Classes="settings-toggle compact" AutomationProperties.Name="{loc:Loc ui.207}" Tag="sidebar_show_applications" IsCheckedChanged="OnSidebarSettingChanged"/></Grid></Border>
-                                        <Border Classes="settings-compact-row"><Grid ColumnDefinitions="20,*,Auto" ColumnSpacing="12"><PathIcon Classes="settings-row-icon" Data="{x:Static icons:Icons.Trash}"/><TextBlock x:Name="SidebarTrashLabel" Grid.Column="1" Classes="settings-label" FontWeight="{StaticResource FontWeightRegular}" Text="{loc:Loc ui.173}"/><ToggleSwitch Grid.Column="2" Classes="settings-toggle compact" AutomationProperties.Name="{loc:Loc ui.208}" Tag="sidebar_show_trash" IsCheckedChanged="OnSidebarSettingChanged"/></Grid></Border>
-                                    </StackPanel>
-                                </Border>
-                            </StackPanel>
-
-                            <StackPanel x:Name="SidebarAiSection" Spacing="6">
-                                <TextBlock Classes="settings-section-title" Text="{loc:Loc ui.131}"/>
-                                <Border Classes="settings-group">
-                                    <StackPanel>
-                                        <Border Classes="settings-compact-row settings-divider"><Grid ColumnDefinitions="20,*,Auto" ColumnSpacing="12"><PathIcon Classes="settings-row-icon" Data="{x:Static icons:Icons.People}"/><TextBlock Grid.Column="1" Classes="settings-label" FontWeight="{StaticResource FontWeightRegular}" Text="{loc:Loc ui.143}"/><ToggleSwitch Grid.Column="2" Classes="settings-toggle compact" AutomationProperties.Name="{loc:Loc ui.203}" Tag="sidebar_show_ai_people" IsCheckedChanged="OnSidebarSettingChanged"/></Grid></Border>
-                                        <Border Classes="settings-compact-row settings-divider"><Grid ColumnDefinitions="20,*,Auto" ColumnSpacing="12"><PathIcon Classes="settings-row-icon" Data="{x:Static icons:Icons.Grid}"/><TextBlock Grid.Column="1" Classes="settings-label" FontWeight="{StaticResource FontWeightRegular}" Text="{loc:Loc ui.152}"/><ToggleSwitch Grid.Column="2" Classes="settings-toggle compact" AutomationProperties.Name="{loc:Loc ui.204}" Tag="sidebar_show_ai_categories" IsCheckedChanged="OnSidebarSettingChanged"/></Grid></Border>
-                                        <Border Classes="settings-compact-row settings-divider"><Grid ColumnDefinitions="20,*,Auto" ColumnSpacing="12"><PathIcon Classes="settings-row-icon" Data="{x:Static icons:Icons.Location}"/><TextBlock Grid.Column="1" Classes="settings-label" FontWeight="{StaticResource FontWeightRegular}" Text="{loc:Loc ui.163}"/><ToggleSwitch Grid.Column="2" Classes="settings-toggle compact" AutomationProperties.Name="{loc:Loc ui.206}" Tag="sidebar_show_ai_locations" IsCheckedChanged="OnSidebarSettingChanged"/></Grid></Border>
-                                        <Border Classes="settings-compact-row settings-divider"><Grid ColumnDefinitions="20,*,Auto" ColumnSpacing="12"><PathIcon Classes="settings-row-icon" Data="{x:Static icons:Icons.Calendar}"/><TextBlock Grid.Column="1" Classes="settings-label" FontWeight="{StaticResource FontWeightRegular}" Text="{loc:Loc ui.200}"/><ToggleSwitch Grid.Column="2" Classes="settings-toggle compact" AutomationProperties.Name="{loc:Loc ui.211}" Tag="sidebar_show_ai_dates" IsCheckedChanged="OnSidebarSettingChanged"/></Grid></Border>
-                                        <Border Classes="settings-compact-row"><Grid ColumnDefinitions="20,*,Auto" ColumnSpacing="12"><PathIcon Classes="settings-row-icon" Data="{x:Static icons:Icons.Search}"/><TextBlock Grid.Column="1" Classes="settings-label" FontWeight="{StaticResource FontWeightRegular}" Text="{loc:Loc ui.196}"/><ToggleSwitch Grid.Column="2" Classes="settings-toggle compact" AutomationProperties.Name="{loc:Loc ui.209}" Tag="sidebar_show_ai_text_search" IsCheckedChanged="OnSidebarSettingChanged"/></Grid></Border>
-                                    </StackPanel>
-                                </Border>
-                            </StackPanel>
-                            <StackPanel Spacing="6">
-                                <Grid ColumnDefinitions="Auto,Auto" ColumnSpacing="4" HorizontalAlignment="Left">
-                                    <TextBlock Classes="settings-section-title" Text="{loc:Loc sidebar.groups.title}"
-                                               VerticalAlignment="Center"/>
-                                    <controls:AppButton Grid.Column="1" Name="AddSidebarGroupButton" Classes="icon-action small"
-                                                        Click="OnAddSidebarGroup" ToolTip.Tip="{loc:Loc sidebar.groups.add}"
-                                                        AutomationProperties.Name="{loc:Loc sidebar.groups.add}">
-                                        <PathIcon Data="{x:Static icons:Icons.Plus}" Width="12" Height="12"/>
+                        <StackPanel x:Name="PanelSidebar" Classes="settings-page sidebar-settings-page"
+                                    SizeChanged="OnSidebarPageSizeChanged">
+                            <!-- Header -->
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                <StackPanel Classes="settings-header">
+                                    <TextBlock Classes="settings-title" Text="{loc:Loc ui.147}"/>
+                                    <TextBlock Classes="settings-description" Text="{loc:Loc ui.259}"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <controls:AppButton x:Name="OpenSidebarGuideButton" Classes="ghost compact"
+                                                        Click="OnOpenSidebarGuide"
+                                                        ToolTip.Tip="{loc:Loc sidebar.settings.open_guide}"
+                                                        AutomationProperties.Name="{loc:Loc sidebar.settings.open_guide}">
+                                        <StackPanel Orientation="Horizontal" Spacing="5">
+                                            <PathIcon Data="{x:Static icons:Icons.Eye}" Width="14" Height="14"/>
+                                            <TextBlock Text="{loc:Loc sidebar.settings.open_guide}" VerticalAlignment="Center"/>
+                                        </StackPanel>
                                     </controls:AppButton>
-                                </Grid>
-                                <Border Classes="settings-group">
-                                    <Border Classes="settings-row">
-                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
-                                            <StackPanel Spacing="2" VerticalAlignment="Center">
-                                                <TextBlock Classes="settings-label" Text="{loc:Loc sidebar.groups.show_tree_expand_button}"/>
-                                                <TextBlock Classes="settings-description" Text="{loc:Loc sidebar.groups.show_tree_expand_button_desc}"/>
-                                            </StackPanel>
-                                            <ToggleSwitch Grid.Column="1" x:Name="ShowSidebarFolderTreeExpandToggle"
-                                                          Classes="settings-toggle compact"
-                                                          AutomationProperties.Name="{loc:Loc sidebar.groups.show_tree_expand_button}"
-                                                          Tag="sidebar_show_folder_tree_expand_button"
-                                                          VerticalAlignment="Center"
-                                                          IsCheckedChanged="OnSidebarSettingChanged"/>
-                                        </Grid>
-                                    </Border>
+                                    <controls:AppButton x:Name="ResetSidebarDefaultsButton" Classes="ghost compact"
+                                                        Click="OnResetSidebarDefaults"
+                                                        ToolTip.Tip="{loc:Loc sidebar.settings.reset_defaults}"
+                                                        AutomationProperties.Name="{loc:Loc sidebar.settings.reset_defaults}">
+                                        <StackPanel Orientation="Horizontal" Spacing="5">
+                                            <PathIcon Data="{x:Static icons:Icons.RotateClockwise}" Width="14" Height="14"/>
+                                            <TextBlock Text="{loc:Loc sidebar.settings.reset_defaults}" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </controls:AppButton>
+                                </StackPanel>
+                            </Grid>
+
+                            <!-- Priority #1: Global File Tree Expand Button (applies across the entire sidebar) -->
+                            <Border Classes="settings-group" ToolTip.Tip="{loc:Loc sidebar.settings.tree_priority_hint}">
+                                <Border Classes="settings-compact-row" Padding="14,8" MinHeight="44">
+                                    <Grid ColumnDefinitions="22,*,Auto" ColumnSpacing="10">
+                                        <PathIcon Classes="settings-row-icon" Width="17" Height="17"
+                                                  Data="{x:Static icons:Icons.ListTree}"/>
+                                        <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                            <TextBlock Classes="settings-label" FontWeight="{StaticResource FontWeightSemibold}"
+                                                       Text="{loc:Loc sidebar.groups.show_tree_expand_button}"/>
+                                            <TextBlock Classes="settings-description"
+                                                       Text="{loc:Loc sidebar.groups.show_tree_expand_button_desc}"/>
+                                        </StackPanel>
+                                        <ToggleSwitch Grid.Column="2" x:Name="ShowSidebarFolderTreeExpandToggle"
+                                                      Classes="settings-toggle compact"
+                                                      AutomationProperties.Name="{loc:Loc sidebar.groups.show_tree_expand_button}"
+                                                      Tag="sidebar_show_folder_tree_expand_button"
+                                                      VerticalAlignment="Center"
+                                                      IsCheckedChanged="OnSidebarSettingChanged"/>
+                                    </Grid>
                                 </Border>
-                                <Border Classes="settings-group" IsVisible="{Binding CustomGroups.Count, FallbackValue=0}">
-                                    <ItemsControl ItemsSource="{Binding CustomGroups}" x:Name="SidebarGroupsList">
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate DataType="models:PinnedFolderGroup" x:DataType="models:PinnedFolderGroup">
-                                                <Border Classes="settings-compact-row settings-divider">
-                                                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-                                                        <TextBlock Classes="settings-label" Text="{Binding Name}" TextTrimming="CharacterEllipsis"
-                                                                   ToolTip.Tip="{Binding Name}" VerticalAlignment="Center"/>
-                                                        <controls:AppButton Grid.Column="1" Classes="icon-action compact" Tag="{Binding .}"
-                                                                            Click="OnRenameSidebarGroup" ToolTip.Tip="{loc:Loc sidebar.groups.rename}"
-                                                                            AutomationProperties.Name="{loc:Loc sidebar.groups.rename}">
-                                                            <PathIcon Data="{x:Static icons:Icons.Rename}" Width="16" Height="16"/>
-                                                        </controls:AppButton>
-                                                        <controls:AppButton Grid.Column="2" Classes="icon-action compact" Tag="{Binding .}"
-                                                                            Click="OnDeleteSidebarGroup" ToolTip.Tip="{loc:Loc sidebar.groups.delete}"
-                                                                            AutomationProperties.Name="{loc:Loc sidebar.groups.delete}">
-                                                            <PathIcon Data="{x:Static icons:Icons.Delete}" Width="16" Height="16"/>
-                                                        </controls:AppButton>
-                                                    </Grid>
+                            </Border>
+
+                            <!-- Responsive 2-column workspace: left editor cards, right live preview -->
+                            <Grid x:Name="SidebarEditorGrid" ColumnDefinitions="*,228" ColumnSpacing="14">
+                                <StackPanel Grid.Column="0" Spacing="10">
+                                    <!-- Dynamically rendered section cards ordered by SidebarSectionOrder -->
+                                    <StackPanel x:Name="SidebarSectionsEditorHost" Spacing="10"/>
+
+                                    <!-- Prominent card-style Add Custom Group entry -->
+                                    <controls:AppButton x:Name="AddSidebarGroupButton"
+                                                        Classes="sidebar-add-group-card"
+                                                        Click="OnAddSidebarGroup"
+                                                        ToolTip.Tip="{loc:Loc sidebar.groups.add}"
+                                                        AutomationProperties.Name="{loc:Loc sidebar.groups.add}">
+                                        <Grid>
+                                            <Rectangle Classes="add-card-dash"/>
+                                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12" Margin="14,10">
+                                                <Border Width="32" Height="32" CornerRadius="8"
+                                                        Background="{DynamicResource SidebarPinSlotBgBrush}"
+                                                        VerticalAlignment="Center">
+                                                    <PathIcon Data="{x:Static icons:Icons.CollectionAdd}"
+                                                              Width="16" Height="16"
+                                                              Foreground="{DynamicResource AccentBrush}"
+                                                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                                 </Border>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                </Border>
-                            </StackPanel>
+                                                <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                                    <TextBlock Classes="settings-label"
+                                                               FontWeight="{StaticResource FontWeightSemibold}"
+                                                               Text="{loc:Loc sidebar.groups.add_card_title}"/>
+                                                    <TextBlock Classes="settings-description"
+                                                               Text="{loc:Loc sidebar.groups.add_card_subtitle}"/>
+                                                </StackPanel>
+                                                <PathIcon Grid.Column="2" Data="{x:Static icons:Icons.Plus}"
+                                                          Width="16" Height="16"
+                                                          Foreground="{DynamicResource AccentBrush}"
+                                                          VerticalAlignment="Center"/>
+                                            </Grid>
+                                        </Grid>
+                                    </controls:AppButton>
+                                </StackPanel>
+
+                                <!-- Right live miniature preview -->
+                                <StackPanel x:Name="SidebarPreviewPane" Grid.Column="1" Spacing="6" VerticalAlignment="Top">
+                                    <TextBlock Classes="settings-section-title" Margin="4,0,0,0"
+                                               Text="{loc:Loc sidebar.settings.preview}"/>
+                                    <controls:SidebarMiniPreviewControl x:Name="SidebarSettingsPreview"/>
+                                </StackPanel>
+                            </Grid>
                         </StackPanel>
                     </ScrollViewer>
                 </ControlTemplate>

@@ -51,10 +51,10 @@
                             <Border Grid.Column="0"
                                     Classes="sidebar-tree-chevron"
                                     Classes.expanded="{Binding IsExpanded}"
+                                    Classes.can-expand="{Binding CanExpand}"
                                     IsHitTestVisible="{Binding CanExpand}"
                                     PointerPressed="OnFolderTreeChevronPressed">
-                                <PathIcon Data="{x:Static icons:Icons.ChevronRight}"
-                                          IsVisible="{Binding CanExpand}"/>
+                                <PathIcon Data="{x:Static icons:Icons.ChevronRight}"/>
                             </Border>
                             <PathIcon Grid.Column="1"
                                       Data="{x:Static icons:Icons.FolderSolid}"
@@ -75,6 +75,42 @@
                 </StackPanel>
             </DataTemplate>
 
+            <DataTemplate x:Key="SidebarDiskTreeTemplate" x:DataType="models:SidebarDiskTreeItem">
+                <StackPanel Background="Transparent">
+                    <Border Classes="sidebar-item"
+                            Tag="{Binding .}"
+                            ToolTip.Tip="{Binding DisplayName}"
+                            AutomationProperties.Name="{Binding DisplayName}"
+                            PointerPressed="OnVolumePressed"
+                            Loaded="OnPinnedFolderLoaded">
+                        <Grid ColumnDefinitions="Auto,16,*" Background="Transparent">
+                            <Border Grid.Column="0"
+                                    Classes="sidebar-tree-chevron"
+                                    Classes.expanded="{Binding IsExpanded}"
+                                    Classes.can-expand="{Binding CanExpand}"
+                                    IsHitTestVisible="{Binding CanExpand}"
+                                    PointerPressed="OnDiskTreeChevronPressed">
+                                <PathIcon Data="{x:Static icons:Icons.ChevronRight}"/>
+                            </Border>
+                            <PathIcon Grid.Column="1"
+                                      Data="{x:Static icons:Icons.ExternalDrive}"
+                                      Classes="sidebar-icon sidebar-icon-volume"/>
+                            <TextBlock Grid.Column="2"
+                                       Text="{Binding DisplayName}"
+                                       Margin="8,0,0,0"
+                                       VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis"/>
+                        </Grid>
+                    </Border>
+                    <Panel Classes="sidebar-tree-host">
+                        <ItemsControl Classes="sidebar-items rail-secondary"
+                                      IsVisible="{Binding IsExpanded}"
+                                      ItemsSource="{Binding Children}"
+                                      ItemTemplate="{StaticResource SidebarFolderTreeNodeTemplate}"/>
+                    </Panel>
+                </StackPanel>
+            </DataTemplate>
+
             <DataTemplate x:Key="PinnedFolderTemplate" x:DataType="models:PinnedFolder">
                 <StackPanel Background="Transparent">
                     <Border Classes="sidebar-item"
@@ -86,10 +122,10 @@
                                 <Border Grid.Column="0"
                                         Classes="sidebar-tree-chevron"
                                         Classes.expanded="{Binding IsExpanded}"
+                                        Classes.can-expand="{Binding CanExpand}"
                                         IsHitTestVisible="{Binding CanExpand}"
                                         PointerPressed="OnPinnedFolderChevronPressed">
-                                    <PathIcon Data="{x:Static icons:Icons.ChevronRight}"
-                                              IsVisible="{Binding CanExpand}"/>
+                                    <PathIcon Data="{x:Static icons:Icons.ChevronRight}"/>
                                 </Border>
                                 <PathIcon Grid.Column="1"
                                           Data="{x:Static icons:Icons.FolderSolid}"
@@ -139,6 +175,12 @@
         </Style>
         <Style Selector="Button#SidebarToggleButton:not(.expand) PathIcon.expand-icon, Button#SidebarToggleButton.expand PathIcon.contract-icon">
             <Setter Property="IsVisible" Value="False"/>
+        </Style>
+        <Style Selector="Border.sidebar-tree-chevron">
+            <Setter Property="IsVisible" Value="False"/>
+        </Style>
+        <Style Selector="views|FinderSidebarView:not(.hide-folder-tree) Border.sidebar-tree-chevron.can-expand">
+            <Setter Property="IsVisible" Value="True"/>
         </Style>
         <Style Selector="views|FinderSidebarView.hide-folder-tree Border.sidebar-tree-chevron">
             <Setter Property="IsVisible" Value="False"/>
@@ -252,10 +294,13 @@
     <Grid RowDefinitions="*,Auto,Auto">
     <ScrollViewer x:Name="SidebarScroll">
         <StackPanel x:Name="SidebarRoot" Margin="4,8,4,6">
+            <Grid x:Name="SidebarFallbackToggleRow" MinHeight="28" Margin="4,0,4,2"
+                  ColumnDefinitions="*,Auto" IsVisible="False"/>
             <StackPanel x:Name="SidebarSectionsHost" Background="Transparent">
 
                 <!-- ═══ 常用位置 Favorites ═══ -->
-                <StackPanel x:Name="FavoritesSection" Tag="favorites" Background="Transparent">
+                <StackPanel x:Name="FavoritesSection" Tag="favorites"
+                            IsVisible="{Binding ShowSidebarFavoritesSection}" Background="Transparent">
                     <Grid x:Name="PinnedFoldersHeaderRow"
                           Classes="sidebar-section-header sidebar-section-header-first sidebar-category-header sidebar-draggable-section-header"
                           Tag="favorites"
@@ -289,230 +334,294 @@
                     </Grid>
 
                     <StackPanel x:Name="FavoritesContent">
-                        <!-- Username -->
-                        <Border Classes="sidebar-item"
-                                IsVisible="{Binding ShowSidebarUsername}"
-                                x:Name="UsernameItem"
-                                ToolTip.Tip="{Binding UserName}"
-                                AutomationProperties.Name="{Binding UserName}"
-                                PointerPressed="OnSidebarItemPressed">
-                            <StackPanel Orientation="Horizontal" Background="Transparent">
-                                <PathIcon Data="{x:Static icons:Icons.Person}"
-                                          Classes="sidebar-icon sidebar-icon-home"/>
-                                <TextBlock Text="{Binding UserName}"
-                                           Margin="8,0,0,0"
-                                           VerticalAlignment="Center"/>
-                            </StackPanel>
-                        </Border>
+                        <StackPanel x:Name="FavoritesSystemItemsHost" Background="Transparent">
+                            <!-- Username -->
+                            <Border Classes="sidebar-item"
+                                    Tag="username"
+                                    IsVisible="{Binding ShowSidebarUsername}"
+                                    x:Name="UsernameItem"
+                                    ToolTip.Tip="{Binding UserName}"
+                                    AutomationProperties.Name="{Binding UserName}"
+                                    PointerPressed="OnSidebarItemPressed">
+                                <StackPanel Orientation="Horizontal" Background="Transparent">
+                                    <PathIcon Data="{x:Static icons:Icons.Person}"
+                                              Classes="sidebar-icon sidebar-icon-home"/>
+                                    <TextBlock Text="{Binding UserName}"
+                                               Margin="8,0,0,0"
+                                               VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Border>
 
-                        <!-- Desktop -->
-                        <Border Classes="sidebar-item"
-                                IsVisible="{Binding ShowSidebarDesktop}"
-                                x:Name="DesktopItem"
-                                ToolTip.Tip="{Binding DesktopName}"
-                                AutomationProperties.Name="{loc:Loc ui.219}"
-                                PointerPressed="OnSidebarItemPressed">
-                            <StackPanel Orientation="Horizontal" Background="Transparent">
-                                <PathIcon Data="{x:Static icons:Icons.Desktop}"
-                                          Classes="sidebar-icon sidebar-icon-desktop"/>
-                                <TextBlock Text="{Binding DesktopName}"
-                                           Margin="8,0,0,0"
-                                           VerticalAlignment="Center"/>
-                            </StackPanel>
-                        </Border>
+                            <!-- Desktop -->
+                            <Border Classes="sidebar-item"
+                                    Tag="desktop"
+                                    IsVisible="{Binding ShowSidebarDesktop}"
+                                    x:Name="DesktopItem"
+                                    ToolTip.Tip="{Binding DesktopName}"
+                                    AutomationProperties.Name="{loc:Loc ui.219}"
+                                    PointerPressed="OnSidebarItemPressed">
+                                <StackPanel Orientation="Horizontal" Background="Transparent">
+                                    <PathIcon Data="{x:Static icons:Icons.Desktop}"
+                                              Classes="sidebar-icon sidebar-icon-desktop"/>
+                                    <TextBlock Text="{Binding DesktopName}"
+                                               Margin="8,0,0,0"
+                                               VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Border>
 
-                        <!-- Documents -->
-                        <Border Classes="sidebar-item"
-                                IsVisible="{Binding ShowSidebarDocuments}"
-                                x:Name="DocumentsItem"
-                                ToolTip.Tip="{Binding DocumentsName}"
-                                AutomationProperties.Name="{loc:Loc ui.199}"
-                                PointerPressed="OnSidebarItemPressed">
-                            <StackPanel Orientation="Horizontal" Background="Transparent">
-                                <PathIcon Data="{x:Static icons:Icons.FileText}"
-                                          Classes="sidebar-icon sidebar-icon-documents"/>
-                                <TextBlock Text="{Binding DocumentsName}"
-                                           Margin="8,0,0,0"
-                                           VerticalAlignment="Center"/>
-                            </StackPanel>
-                        </Border>
+                            <!-- Documents -->
+                            <Border Classes="sidebar-item"
+                                    Tag="documents"
+                                    IsVisible="{Binding ShowSidebarDocuments}"
+                                    x:Name="DocumentsItem"
+                                    ToolTip.Tip="{Binding DocumentsName}"
+                                    AutomationProperties.Name="{loc:Loc ui.199}"
+                                    PointerPressed="OnSidebarItemPressed">
+                                <StackPanel Orientation="Horizontal" Background="Transparent">
+                                    <PathIcon Data="{x:Static icons:Icons.FileText}"
+                                              Classes="sidebar-icon sidebar-icon-documents"/>
+                                    <TextBlock Text="{Binding DocumentsName}"
+                                               Margin="8,0,0,0"
+                                               VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Border>
 
-                        <!-- Downloads -->
-                        <Border Classes="sidebar-item"
-                                IsVisible="{Binding ShowSidebarDownloads}"
-                                x:Name="DownloadsItem"
-                                ToolTip.Tip="{Binding DownloadsName}"
-                                AutomationProperties.Name="{loc:Loc ui.137}"
-                                PointerPressed="OnSidebarItemPressed">
-                            <StackPanel Orientation="Horizontal" Background="Transparent">
-                                <PathIcon Data="{x:Static icons:Icons.Download}"
-                                          Classes="sidebar-icon sidebar-icon-downloads"/>
-                                <TextBlock Text="{Binding DownloadsName}"
-                                           Margin="8,0,0,0"
-                                           VerticalAlignment="Center"/>
-                            </StackPanel>
-                        </Border>
+                            <!-- Downloads -->
+                            <Border Classes="sidebar-item"
+                                    Tag="downloads"
+                                    IsVisible="{Binding ShowSidebarDownloads}"
+                                    x:Name="DownloadsItem"
+                                    ToolTip.Tip="{Binding DownloadsName}"
+                                    AutomationProperties.Name="{loc:Loc ui.137}"
+                                    PointerPressed="OnSidebarItemPressed">
+                                <StackPanel Orientation="Horizontal" Background="Transparent">
+                                    <PathIcon Data="{x:Static icons:Icons.Download}"
+                                              Classes="sidebar-icon sidebar-icon-downloads"/>
+                                    <TextBlock Text="{Binding DownloadsName}"
+                                               Margin="8,0,0,0"
+                                               VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Border>
 
-                        <!-- Pictures -->
-                        <Border Classes="sidebar-item"
-                                IsVisible="{Binding ShowSidebarPictures}"
-                                x:Name="PicturesItem"
-                                ToolTip.Tip="{Binding PicturesName}"
-                                AutomationProperties.Name="{loc:Loc ui.160}"
-                                PointerPressed="OnSidebarItemPressed">
-                            <StackPanel Orientation="Horizontal" Background="Transparent">
-                                <PathIcon Data="{x:Static icons:Icons.Image}"
-                                          Classes="sidebar-icon sidebar-icon-pictures"/>
-                                <TextBlock Text="{Binding PicturesName}"
-                                           Margin="8,0,0,0"
-                                           VerticalAlignment="Center"/>
-                            </StackPanel>
-                        </Border>
+                            <!-- Pictures -->
+                            <Border Classes="sidebar-item"
+                                    Tag="pictures"
+                                    IsVisible="{Binding ShowSidebarPictures}"
+                                    x:Name="PicturesItem"
+                                    ToolTip.Tip="{Binding PicturesName}"
+                                    AutomationProperties.Name="{loc:Loc ui.160}"
+                                    PointerPressed="OnSidebarItemPressed">
+                                <StackPanel Orientation="Horizontal" Background="Transparent">
+                                    <PathIcon Data="{x:Static icons:Icons.Image}"
+                                              Classes="sidebar-icon sidebar-icon-pictures"/>
+                                    <TextBlock Text="{Binding PicturesName}"
+                                               Margin="8,0,0,0"
+                                               VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Border>
 
-                        <!-- Music -->
-                        <Border Classes="sidebar-item"
-                                IsVisible="{Binding ShowSidebarMusic}"
-                                x:Name="MusicItem"
-                                ToolTip.Tip="{Binding MusicName}"
-                                AutomationProperties.Name="{loc:Loc ui.271}"
-                                PointerPressed="OnSidebarItemPressed">
-                            <StackPanel Orientation="Horizontal" Background="Transparent">
-                                <PathIcon Data="{x:Static icons:Icons.Music}"
-                                          Classes="sidebar-icon sidebar-icon-music"/>
-                                <TextBlock Text="{Binding MusicName}"
-                                           Margin="8,0,0,0"
-                                           VerticalAlignment="Center"/>
-                            </StackPanel>
-                        </Border>
+                            <!-- Music -->
+                            <Border Classes="sidebar-item"
+                                    Tag="music"
+                                    IsVisible="{Binding ShowSidebarMusic}"
+                                    x:Name="MusicItem"
+                                    ToolTip.Tip="{Binding MusicName}"
+                                    AutomationProperties.Name="{loc:Loc ui.271}"
+                                    PointerPressed="OnSidebarItemPressed">
+                                <StackPanel Orientation="Horizontal" Background="Transparent">
+                                    <PathIcon Data="{x:Static icons:Icons.Music}"
+                                              Classes="sidebar-icon sidebar-icon-music"/>
+                                    <TextBlock Text="{Binding MusicName}"
+                                               Margin="8,0,0,0"
+                                               VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
 
                         <!-- Subtle divider between system favorites and pinned folders -->
-                        <Border Classes="sidebar-divider rail-secondary"
+                        <Border x:Name="FavoritesPinDivider" Classes="sidebar-divider rail-secondary"
                                 IsVisible="{Binding PinnedFolders.Count}"/>
+
+                        <!-- Slot host above pinned folders (opened when dragging into Favorites header/top) -->
+                        <StackPanel x:Name="FavoritesTopSlotHost" Background="Transparent"/>
 
                         <!-- Pinned folders -->
                         <ItemsControl x:Name="PinnedFoldersControl" Classes="sidebar-items rail-secondary"
                                       ItemsSource="{Binding PinnedFolders}"
                                       ItemTemplate="{StaticResource PinnedFolderTemplate}"
-                                      MinHeight="8" Padding="0,0,0,4" Background="Transparent"/>
+                                      MinHeight="8" Padding="0,0,0,2" Background="Transparent"/>
+
+                        <!-- Slot host at tail of pinned folders -->
+                        <StackPanel x:Name="FavoritesTailSlotHost" Background="Transparent" Margin="0,0,0,2"/>
                     </StackPanel>
                 </StackPanel>
 
-                <!-- ═══ 位置 Locations ═══ -->
-                <StackPanel x:Name="LocationsSection" Tag="locations" Background="Transparent">
-                    <Grid x:Name="LocationsSectionHeader"
+                <!-- ═══ 最近打开的文件 Recent Files ═══ -->
+                <StackPanel x:Name="RecentFilesSection" Tag="recent_files" Classes="rail-secondary"
+                            IsVisible="{Binding ShowSidebarRecentFilesSection}" Background="Transparent">
+                    <Grid x:Name="RecentFilesSectionHeader"
                           Classes="sidebar-section-header sidebar-category-header sidebar-draggable-section-header rail-secondary"
-                          Tag="locations"
+                          Tag="recent_files"
+                          ColumnDefinitions="*,Auto"
                           Focusable="True" FocusAdorner="{StaticResource SidebarGlassFocusAdorner}"
-                          AutomationProperties.Name="{loc:Loc ui.145}"
+                          AutomationProperties.Name="{loc:Loc sidebar.recent_files.title}"
                           PointerPressed="OnSectionHeaderPressed">
-                        <Border Classes="sidebar-section-header-bg">
-                            <Grid ColumnDefinitions="*,Auto,Auto" Background="Transparent">
-                                <TextBlock Grid.Column="0" Classes="sidebar-section-title" Text="{loc:Loc ui.145}"/>
-                                <Border Grid.Column="1" Classes="sidebar-count-pill"
-                                        IsVisible="{Binding IsLocationsSectionCollapsed}">
-                                    <TextBlock Text="{Binding VisibleSidebarLocationsCount}"/>
-                                </Border>
-                                <PathIcon Grid.Column="2" x:Name="LocationsChevron"
-                                          Data="{x:Static icons:Icons.ChevronRight}"
-                                          Classes="sidebar-header-reveal sidebar-collapse-icon"
-                                          Classes.expanded="{Binding !IsLocationsSectionCollapsed}"/>
-                            </Grid>
-                        </Border>
+                        <Border Grid.Column="0" Grid.ColumnSpan="2" Classes="sidebar-section-header-bg"/>
+                        <Grid Grid.Column="0" ColumnDefinitions="*,Auto,Auto" Margin="10,3,8,3" Background="Transparent">
+                            <TextBlock Grid.Column="0" Classes="sidebar-section-title"
+                                       Text="{loc:Loc sidebar.recent_files.title}"
+                                       TextTrimming="CharacterEllipsis"/>
+                            <Border Grid.Column="1" Classes="sidebar-count-pill"
+                                    IsVisible="{Binding IsRecentFilesSectionCollapsed}">
+                                <TextBlock Text="{Binding VisibleSidebarRecentFilesCount}"/>
+                            </Border>
+                            <PathIcon Grid.Column="2" x:Name="RecentFilesChevron"
+                                      Data="{x:Static icons:Icons.ChevronRight}"
+                                      Classes="sidebar-header-reveal sidebar-collapse-icon"
+                                      Classes.expanded="{Binding !IsRecentFilesSectionCollapsed}"/>
+                        </Grid>
                     </Grid>
 
-                    <StackPanel x:Name="LocationsContent">
-                        <!-- Macintosh HD -->
-                        <Border Classes="sidebar-item"
-                                IsVisible="{Binding ShowSidebarMacintoshHd}"
-                                x:Name="VolumeItem"
-                                ToolTip.Tip="{Binding VolumeName}"
-                                AutomationProperties.Name="Macintosh HD"
-                                PointerPressed="OnSidebarItemPressed">
-                            <StackPanel Orientation="Horizontal" Background="Transparent">
-                                <PathIcon Data="{x:Static icons:Icons.ExternalDrive}"
-                                          Classes="sidebar-icon sidebar-icon-volume"/>
-                                <TextBlock Text="{Binding VolumeName}"
-                                           Margin="8,0,0,0"
-                                           VerticalAlignment="Center"/>
-                            </StackPanel>
-                        </Border>
-
-                        <!-- Additional local disks (e.g. Windows D:, E:) -->
-                        <ItemsControl x:Name="LocalVolumesControl"
-                                      Classes="sidebar-items"
-                                      ItemsSource="{Binding LocalVolumes}"
-                                      IsVisible="{Binding ShowAdditionalLocalVolumes}">
+                    <StackPanel x:Name="RecentFilesContent" Classes="rail-secondary"
+                                IsVisible="{Binding !IsRecentFilesSectionCollapsed}">
+                        <ItemsControl x:Name="RecentFilesControl" Classes="sidebar-items rail-secondary"
+                                      ItemsSource="{Binding RecentOpenedFiles}">
                             <ItemsControl.ItemTemplate>
-                                <DataTemplate x:DataType="models:VolumeInfo">
+                                <DataTemplate x:DataType="vm:SidebarRecentFileItem">
                                     <Border Classes="sidebar-item"
-                                            Tag="{Binding .}"
-                                            ToolTip.Tip="{Binding DisplayName}"
-                                            AutomationProperties.Name="{Binding DisplayName}"
-                                            PointerPressed="OnVolumePressed">
+                                            Tag="{Binding Path}"
+                                            ToolTip.Tip="{Binding Path}"
+                                            AutomationProperties.Name="{Binding Name}"
+                                            PointerPressed="OnRecentFilePressed">
                                         <StackPanel Orientation="Horizontal" Background="Transparent">
-                                            <PathIcon Data="{x:Static icons:Icons.ExternalDrive}"
-                                                      Classes="sidebar-icon sidebar-icon-volume"/>
-                                            <TextBlock Text="{Binding DisplayName}"
+                                            <PathIcon Data="{x:Static icons:Icons.History}"
+                                                      Classes="sidebar-icon"/>
+                                            <TextBlock Text="{Binding Name}"
                                                        Margin="8,0,0,0"
-                                                       VerticalAlignment="Center"/>
+                                                       VerticalAlignment="Center"
+                                                       TextTrimming="CharacterEllipsis"/>
                                         </StackPanel>
                                     </Border>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
+                    </StackPanel>
+                </StackPanel>
 
-                        <Border x:Name="NetworkItem" Classes="sidebar-item" Tag="__network__"
-                                ToolTip.Tip="{loc:Loc network.title}" AutomationProperties.Name="{loc:Loc network.title}" PointerPressed="OnSidebarItemPressed">
-                            <StackPanel Orientation="Horizontal" Background="Transparent">
-                                <PathIcon Data="{x:Static icons:Icons.Network}" Classes="sidebar-icon sidebar-icon-network"/>
-                                <TextBlock Text="{loc:Loc network.title}" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                <!-- ═══ 这台电脑 / 这台 Mac Locations ═══ -->
+                <StackPanel x:Name="LocationsSection" Tag="locations"
+                            IsVisible="{Binding ShowSidebarLocationsSection}" Background="Transparent">
+                    <Grid x:Name="LocationsSectionHeader"
+                          Classes="sidebar-section-header sidebar-category-header sidebar-draggable-section-header rail-secondary"
+                          Tag="locations"
+                          ColumnDefinitions="*,Auto"
+                          Focusable="True" FocusAdorner="{StaticResource SidebarGlassFocusAdorner}"
+                          AutomationProperties.Name="{Binding LocationsSectionTitle}"
+                          PointerPressed="OnSectionHeaderPressed">
+                        <Border Grid.Column="0" Grid.ColumnSpan="2" Classes="sidebar-section-header-bg"/>
+                        <Grid Grid.Column="0" ColumnDefinitions="*,Auto,Auto" Margin="10,3,8,3" Background="Transparent">
+                            <TextBlock Grid.Column="0" x:Name="LocationsSectionTitleText" Classes="sidebar-section-title"
+                                       Text="{Binding LocationsSectionTitle}"/>
+                            <Border Grid.Column="1" Classes="sidebar-count-pill"
+                                    IsVisible="{Binding IsLocationsSectionCollapsed}">
+                                <TextBlock Text="{Binding VisibleSidebarLocationsCount}"/>
+                            </Border>
+                            <PathIcon Grid.Column="2" x:Name="LocationsChevron"
+                                      Data="{x:Static icons:Icons.ChevronRight}"
+                                      Classes="sidebar-header-reveal sidebar-collapse-icon"
+                                      Classes.expanded="{Binding !IsLocationsSectionCollapsed}"/>
+                        </Grid>
+                    </Grid>
+
+                    <StackPanel x:Name="LocationsContent">
+                        <StackPanel x:Name="LocationsItemsHost" Background="Transparent">
+                            <!-- Local Disks (system disk + additional local disks with inline tree expansion) -->
+                            <StackPanel x:Name="LocationsDisksHost" Tag="disks" Background="Transparent">
+                                <!-- Primary system disk (C:\ on Windows, Macintosh HD on macOS) -->
+                                <StackPanel Background="Transparent" IsVisible="{Binding ShowSidebarMacintoshHd}">
+                                    <Border Classes="sidebar-item"
+                                            x:Name="VolumeItem"
+                                            ToolTip.Tip="{Binding VolumeName}"
+                                            AutomationProperties.Name="{Binding VolumeName}"
+                                            PointerPressed="OnSidebarItemPressed">
+                                        <Grid ColumnDefinitions="Auto,16,*" Background="Transparent">
+                                            <Border Grid.Column="0"
+                                                    x:Name="SystemDiskChevron"
+                                                    Classes="sidebar-tree-chevron"
+                                                    Classes.expanded="{Binding SystemDiskTreeItem.IsExpanded, FallbackValue=False}"
+                                                    Classes.can-expand="{Binding SystemDiskTreeItem.CanExpand, FallbackValue=True}"
+                                                    IsHitTestVisible="{Binding SystemDiskTreeItem.CanExpand, FallbackValue=True}"
+                                                    PointerPressed="OnSystemDiskChevronPressed">
+                                                <PathIcon Data="{x:Static icons:Icons.ChevronRight}"/>
+                                            </Border>
+                                            <PathIcon Grid.Column="1"
+                                                      Data="{x:Static icons:Icons.ExternalDrive}"
+                                                      Classes="sidebar-icon sidebar-icon-volume"/>
+                                            <TextBlock Grid.Column="2" Text="{Binding VolumeName}"
+                                                       Margin="8,0,0,0"
+                                                       VerticalAlignment="Center"
+                                                       TextTrimming="CharacterEllipsis"/>
+                                        </Grid>
+                                    </Border>
+                                    <Panel Classes="sidebar-tree-host">
+                                        <ItemsControl Classes="sidebar-items rail-secondary"
+                                                      IsVisible="{Binding SystemDiskTreeItem.IsExpanded, FallbackValue=False}"
+                                                      ItemsSource="{Binding SystemDiskTreeItem.Children}"
+                                                      ItemTemplate="{StaticResource SidebarFolderTreeNodeTemplate}"/>
+                                    </Panel>
+                                </StackPanel>
+
+                                <!-- Additional local disks (e.g. Windows D:, E:) -->
+                                <ItemsControl x:Name="LocalVolumesControl"
+                                              Classes="sidebar-items"
+                                              ItemsSource="{Binding AdditionalLocalDiskTreeItems}"
+                                              IsVisible="{Binding ShowAdditionalLocalVolumes}"
+                                              ItemTemplate="{StaticResource SidebarDiskTreeTemplate}"/>
                             </StackPanel>
-                        </Border>
 
-                        <Border x:Name="GitWorkspaceItem" Classes="sidebar-item" Tag="__git__"
-                                IsVisible="{Binding ShowSidebarGitWorkspace}"
-                                ToolTip.Tip="{loc:Loc gitw.title}" AutomationProperties.Name="{loc:Loc gitw.title}" PointerPressed="OnSidebarItemPressed">
-                            <Grid ColumnDefinitions="Auto,*,Auto" Background="Transparent">
-                                <PathIcon Data="{x:Static icons:Icons.GitBranch}" Classes="sidebar-icon sidebar-icon-git"/>
-                                <TextBlock Grid.Column="1" Text="{loc:Loc gitw.title}" Margin="8,0,0,0" VerticalAlignment="Center"/>
-                                <Border Classes="sidebar-badge" IsVisible="{Binding HasGitDirtyRepositories}"
-                                        ToolTip.Tip="{loc:Loc gitw.badge-hint}" AutomationProperties.Name="{loc:Loc gitw.badge-hint}">
-                                    <TextBlock Text="{Binding GitDirtyRepositoryCount}"/>
-                                </Border>
-                            </Grid>
-                        </Border>
+                            <Border x:Name="NetworkItem" Classes="sidebar-item" Tag="__network__"
+                                    IsVisible="{Binding ShowSidebarNetwork}"
+                                    ToolTip.Tip="{loc:Loc network.title}" AutomationProperties.Name="{loc:Loc network.title}" PointerPressed="OnSidebarItemPressed">
+                                <StackPanel Orientation="Horizontal" Background="Transparent">
+                                    <PathIcon Data="{x:Static icons:Icons.Network}" Classes="sidebar-icon sidebar-icon-network"/>
+                                    <TextBlock Text="{loc:Loc network.title}" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Border>
 
-                        <!-- Applications -->
-                        <Border Classes="sidebar-item"
-                                IsVisible="{Binding ShowSidebarApplications}"
-                                x:Name="ApplicationsItem"
-                                ToolTip.Tip="{Binding ApplicationsName}"
-                                AutomationProperties.Name="{loc:Loc ui.172}"
-                                PointerPressed="OnSidebarItemPressed">
-                            <StackPanel Orientation="Horizontal" Background="Transparent">
-                                <PathIcon Data="{x:Static icons:Icons.Apps}"
-                                          Classes="sidebar-icon sidebar-icon-apps"/>
-                                <TextBlock Text="{Binding ApplicationsName}"
-                                           Margin="8,0,0,0"
-                                           VerticalAlignment="Center"/>
-                            </StackPanel>
-                        </Border>
+                            <!-- Applications (macOS only) -->
+                            <Border Classes="sidebar-item"
+                                    Tag="applications"
+                                    IsVisible="{Binding ShowSidebarApplications}"
+                                    x:Name="ApplicationsItem"
+                                    ToolTip.Tip="{Binding ApplicationsName}"
+                                    AutomationProperties.Name="{loc:Loc ui.172}"
+                                    PointerPressed="OnSidebarItemPressed">
+                                <StackPanel Orientation="Horizontal" Background="Transparent">
+                                    <PathIcon Data="{x:Static icons:Icons.Apps}"
+                                              Classes="sidebar-icon sidebar-icon-apps"/>
+                                    <TextBlock Text="{Binding ApplicationsName}"
+                                               Margin="8,0,0,0"
+                                               VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Border>
 
-                        <!-- Trash -->
-                        <Border Classes="sidebar-item"
-                                IsVisible="{Binding ShowSidebarTrash}"
-                                x:Name="TrashItem"
-                                ToolTip.Tip="{Binding TrashName}"
-                                AutomationProperties.Name="{loc:Loc ui.173}"
-                                PointerPressed="OnSidebarItemPressed">
-                            <StackPanel Orientation="Horizontal" Background="Transparent">
-                                <PathIcon Data="{x:Static icons:Icons.Trash}"
-                                          Classes="sidebar-icon sidebar-icon-trash"/>
-                                <TextBlock Text="{Binding TrashName}"
-                                           Margin="8,0,0,0"
-                                           VerticalAlignment="Center"/>
-                            </StackPanel>
-                        </Border>
+                            <!-- Trash / Recycle Bin -->
+                            <Border Classes="sidebar-item"
+                                    Tag="trash"
+                                    IsVisible="{Binding ShowSidebarTrash}"
+                                    x:Name="TrashItem"
+                                    ToolTip.Tip="{Binding TrashName}"
+                                    AutomationProperties.Name="{loc:Loc ui.173}"
+                                    PointerPressed="OnSidebarItemPressed">
+                                <StackPanel Orientation="Horizontal" Background="Transparent">
+                                    <PathIcon Data="{x:Static icons:Icons.Trash}"
+                                              Classes="sidebar-icon sidebar-icon-trash"/>
+                                    <TextBlock Text="{Binding TrashName}"
+                                               Margin="8,0,0,0"
+                                               VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
                     </StackPanel>
                 </StackPanel>
 
@@ -521,31 +630,31 @@
                     <Grid x:Name="MountedLocationsHeader"
                           Classes="sidebar-section-header sidebar-category-header sidebar-draggable-section-header rail-secondary"
                           Tag="mounts"
+                          ColumnDefinitions="*,Auto"
                           Focusable="True" FocusAdorner="{StaticResource SidebarGlassFocusAdorner}"
                           AutomationProperties.Name="{loc:Loc network.mounts}"
                           IsVisible="False"
                           PointerPressed="OnSectionHeaderPressed">
-                        <Border Classes="sidebar-section-header-bg">
-                            <Grid ColumnDefinitions="*,Auto,Auto,Auto" Background="Transparent">
-                                <TextBlock Grid.Column="0" Classes="sidebar-section-title" Text="{loc:Loc network.mounts}"/>
-                                <controls:AppButton Grid.Column="1" x:Name="DiskManagementButton" Classes="ghost sidebar-header-action"
-                                                    Margin="0,0,4,0" VerticalAlignment="Center"
-                                                    PointerPressed="OnUnpinPointerPressed"
-                                                    ToolTip.Tip="{loc:Loc disk.title}" AutomationProperties.Name="{loc:Loc disk.title}"
-                                                    Click="OnOpenDiskManagement">
-                                    <PathIcon Data="{x:Static icons:Icons.Settings}" Width="12" Height="12"
-                                              Foreground="{DynamicResource TextMutedBrush}"/>
-                                </controls:AppButton>
-                                <Border Grid.Column="2" Classes="sidebar-count-pill"
-                                        IsVisible="{Binding IsMountsSectionCollapsed}">
-                                    <TextBlock x:Name="MountsCountText" Text="0"/>
-                                </Border>
-                                <PathIcon Grid.Column="3" x:Name="MountsChevron"
-                                          Data="{x:Static icons:Icons.ChevronRight}"
-                                          Classes="sidebar-header-reveal sidebar-collapse-icon"
-                                          Classes.expanded="{Binding !IsMountsSectionCollapsed}"/>
-                            </Grid>
-                        </Border>
+                        <Border Grid.Column="0" Grid.ColumnSpan="2" Classes="sidebar-section-header-bg"/>
+                        <Grid Grid.Column="0" ColumnDefinitions="*,Auto,Auto,Auto" Margin="10,3,8,3" Background="Transparent">
+                            <TextBlock Grid.Column="0" Classes="sidebar-section-title" Text="{loc:Loc network.mounts}"/>
+                            <controls:AppButton Grid.Column="1" x:Name="DiskManagementButton" Classes="ghost sidebar-header-action"
+                                                Margin="0,0,4,0" VerticalAlignment="Center"
+                                                PointerPressed="OnUnpinPointerPressed"
+                                                ToolTip.Tip="{loc:Loc disk.title}" AutomationProperties.Name="{loc:Loc disk.title}"
+                                                Click="OnOpenDiskManagement">
+                                <PathIcon Data="{x:Static icons:Icons.Settings}" Width="12" Height="12"
+                                          Foreground="{DynamicResource TextMutedBrush}"/>
+                            </controls:AppButton>
+                            <Border Grid.Column="2" Classes="sidebar-count-pill"
+                                    IsVisible="{Binding IsMountsSectionCollapsed}">
+                                <TextBlock x:Name="MountsCountText" Text="0"/>
+                            </Border>
+                            <PathIcon Grid.Column="3" x:Name="MountsChevron"
+                                      Data="{x:Static icons:Icons.ChevronRight}"
+                                      Classes="sidebar-header-reveal sidebar-collapse-icon"
+                                      Classes.expanded="{Binding !IsMountsSectionCollapsed}"/>
+                        </Grid>
                     </Grid>
 
                     <StackPanel x:Name="MountsContent" IsVisible="{Binding !IsMountsSectionCollapsed}">
@@ -613,33 +722,69 @@
                 </StackPanel>
 
                 <!-- ═══ 插件 Plugins ═══ -->
-                <StackPanel x:Name="PluginsSection" Tag="plugins" Classes="rail-secondary"
+                <StackPanel x:Name="PluginsSection" Tag="plugins"
                             IsVisible="{Binding ShowSidebarPluginsSection}" Background="Transparent">
                     <Grid Classes="sidebar-section-header sidebar-category-header sidebar-draggable-section-header rail-secondary"
                           x:Name="PluginsSectionHeader"
                           Tag="plugins"
+                          ColumnDefinitions="*,Auto"
                           Focusable="True" FocusAdorner="{StaticResource SidebarGlassFocusAdorner}"
                           AutomationProperties.Name="{loc:Loc ui.183}"
                           PointerPressed="OnSectionHeaderPressed">
-                        <Border Classes="sidebar-section-header-bg">
-                            <Grid ColumnDefinitions="*,Auto,Auto" Background="Transparent">
-                                <TextBlock Grid.Column="0" Text="{loc:Loc ui.183}"
-                                           Classes="sidebar-section-title"/>
-                                <Border Grid.Column="1" Classes="sidebar-count-pill"
-                                        IsVisible="{Binding IsPluginsSectionCollapsed}">
-                                    <TextBlock Text="{Binding VisibleSidebarPluginsCount}"/>
-                                </Border>
-                                <PathIcon Grid.Column="2" Data="{x:Static icons:Icons.ChevronRight}"
-                                          Classes="sidebar-header-reveal sidebar-collapse-icon"
-                                          Classes.expanded="{Binding !IsPluginsSectionCollapsed}"
-                                          x:Name="PluginsChevron"/>
-                            </Grid>
-                        </Border>
+                        <Border Grid.Column="0" Grid.ColumnSpan="2" Classes="sidebar-section-header-bg"/>
+                        <Grid Grid.Column="0" ColumnDefinitions="*,Auto,Auto" Margin="10,3,8,3" Background="Transparent">
+                            <TextBlock Grid.Column="0" Text="{loc:Loc ui.183}"
+                                       Classes="sidebar-section-title"/>
+                            <Border Grid.Column="1" Classes="sidebar-count-pill"
+                                    IsVisible="{Binding IsPluginsSectionCollapsed}">
+                                <TextBlock Text="{Binding VisibleSidebarPluginsCount}"/>
+                            </Border>
+                            <PathIcon Grid.Column="2" Data="{x:Static icons:Icons.ChevronRight}"
+                                      Classes="sidebar-header-reveal sidebar-collapse-icon"
+                                      Classes.expanded="{Binding !IsPluginsSectionCollapsed}"
+                                      x:Name="PluginsChevron"/>
+                        </Grid>
                     </Grid>
 
-                    <StackPanel x:Name="PluginsContent" Classes="rail-secondary" IsVisible="{Binding !IsPluginsSectionCollapsed}">
-                        <ItemsControl x:Name="PluginSidebarItemsList" Classes="sidebar-items rail-secondary"
-                                      ItemsSource="{Binding PluginSidebarItems}">
+                    <StackPanel x:Name="PluginsContent" Background="Transparent">
+                        <ItemsControl x:Name="PluginSidebarItemsBeforeGitList" Classes="sidebar-items rail-secondary">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="plugins:PluginSidebarItemModel">
+                                    <Border Classes="sidebar-item sidebar-plugin-item" Tag="{Binding VirtualRoute}"
+                                            ToolTip.Tip="{Binding Title}" AutomationProperties.Name="{Binding Title}"
+                                            Loaded="OnPinnedFolderLoaded"
+                                            PointerEntered="OnPluginSidebarItemPointerEntered"
+                                            PointerPressed="OnPluginSidebarItemPressed">
+                                        <Grid ColumnDefinitions="Auto,*,Auto" Background="Transparent">
+                                            <PathIcon Data="{Binding IconData}" Classes="sidebar-icon sidebar-icon-git"/>
+                                            <TextBlock Grid.Column="1" Text="{Binding Title}" Margin="8,0,0,0" VerticalAlignment="Center"
+                                                       TextTrimming="CharacterEllipsis"/>
+                                            <Border Classes="sidebar-badge" IsVisible="{Binding HasBadge}"
+                                                    ToolTip.Tip="{Binding BadgeTooltip}">
+                                                <TextBlock Text="{Binding BadgeCount}"/>
+                                            </Border>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <!-- Built-in Git workspace (default visible inside Plugins section) -->
+                        <Border x:Name="GitWorkspaceItem" Classes="sidebar-item" Tag="__git__"
+                                IsVisible="{Binding ShowSidebarGitWorkspace}"
+                                ToolTip.Tip="{loc:Loc gitw.title}" AutomationProperties.Name="{loc:Loc gitw.title}"
+                                PointerPressed="OnSidebarItemPressed">
+                            <Grid ColumnDefinitions="Auto,*,Auto" Background="Transparent">
+                                <PathIcon Data="{x:Static icons:Icons.GitBranch}" Classes="sidebar-icon sidebar-icon-git"/>
+                                <TextBlock Grid.Column="1" Text="{loc:Loc gitw.title}" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                                <Border Classes="sidebar-badge" IsVisible="{Binding HasGitDirtyRepositories}"
+                                        ToolTip.Tip="{loc:Loc gitw.badge-hint}" AutomationProperties.Name="{loc:Loc gitw.badge-hint}">
+                                    <TextBlock Text="{Binding GitDirtyRepositoryCount}"/>
+                                </Border>
+                            </Grid>
+                        </Border>
+
+                        <ItemsControl x:Name="PluginSidebarItemsList" Classes="sidebar-items rail-secondary">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate x:DataType="plugins:PluginSidebarItemModel">
                                     <Border Classes="sidebar-item sidebar-plugin-item" Tag="{Binding VirtualRoute}"
@@ -669,29 +814,30 @@
                     <Grid Classes="sidebar-section-header sidebar-category-header sidebar-draggable-section-header rail-secondary"
                           x:Name="AiSectionHeader"
                           Tag="ai"
+                          ColumnDefinitions="*,Auto"
                           Focusable="True" FocusAdorner="{StaticResource SidebarGlassFocusAdorner}"
                           AutomationProperties.Name="{loc:Loc ui.316}"
                           PointerPressed="OnSectionHeaderPressed">
-                        <Border Classes="sidebar-section-header-bg">
-                            <Grid ColumnDefinitions="*,Auto,Auto" Background="Transparent">
-                                <TextBlock Grid.Column="0" Text="{loc:Loc ui.131}"
-                                           Classes="sidebar-section-title"/>
-                                <Border Grid.Column="1" Classes="sidebar-count-pill"
-                                        IsVisible="{Binding IsAiSectionCollapsed}">
-                                    <TextBlock Text="{Binding VisibleSidebarAiCount}"/>
-                                </Border>
-                                <PathIcon Grid.Column="2" Data="{x:Static icons:Icons.ChevronRight}"
-                                          Classes="sidebar-header-reveal sidebar-collapse-icon"
-                                          Classes.expanded="{Binding !IsAiSectionCollapsed}"
-                                          x:Name="AiChevron"/>
-                            </Grid>
-                        </Border>
+                        <Border Grid.Column="0" Grid.ColumnSpan="2" Classes="sidebar-section-header-bg"/>
+                        <Grid Grid.Column="0" ColumnDefinitions="*,Auto,Auto" Margin="10,3,8,3" Background="Transparent">
+                            <TextBlock Grid.Column="0" Text="{loc:Loc ui.131}"
+                                       Classes="sidebar-section-title"/>
+                            <Border Grid.Column="1" Classes="sidebar-count-pill"
+                                    IsVisible="{Binding IsAiSectionCollapsed}">
+                                <TextBlock Text="{Binding VisibleSidebarAiCount}"/>
+                            </Border>
+                            <PathIcon Grid.Column="2" Data="{x:Static icons:Icons.ChevronRight}"
+                                      Classes="sidebar-header-reveal sidebar-collapse-icon"
+                                      Classes.expanded="{Binding !IsAiSectionCollapsed}"
+                                      x:Name="AiChevron"/>
+                        </Grid>
                     </Grid>
 
                     <StackPanel Classes="rail-secondary" IsVisible="{Binding !IsAiSectionCollapsed}"
                                 x:Name="AiPanel">
                         <!-- People -->
                         <Border Classes="sidebar-item"
+                                Tag="people"
                                 IsVisible="{Binding ShowSidebarAiPeople}"
                                 x:Name="AiPeopleItem"
                                 PointerPressed="OnSidebarItemPressed">
@@ -705,6 +851,7 @@
 
                         <!-- Categories -->
                         <Border Classes="sidebar-item"
+                                Tag="categories"
                                 IsVisible="{Binding ShowSidebarAiCategories}"
                                 x:Name="AiCategoriesItem"
                                 PointerPressed="OnSidebarItemPressed">
@@ -718,6 +865,7 @@
 
                         <!-- Locations -->
                         <Border Classes="sidebar-item"
+                                Tag="locations"
                                 IsVisible="{Binding ShowSidebarAiLocations}"
                                 x:Name="AiLocationsItem"
                                 PointerPressed="OnSidebarItemPressed">
@@ -731,6 +879,7 @@
 
                         <!-- Dates -->
                         <Border Classes="sidebar-item"
+                                Tag="dates"
                                 IsVisible="{Binding ShowSidebarAiDates}"
                                 x:Name="AiDatesItem"
                                 PointerPressed="OnSidebarItemPressed">
@@ -744,6 +893,7 @@
 
                         <!-- Text Search -->
                         <Border Classes="sidebar-item"
+                                Tag="textsearch"
                                 IsVisible="{Binding ShowSidebarAiTextSearch}"
                                 x:Name="AiTextSearchItem"
                                 PointerPressed="OnSidebarItemPressed">
@@ -765,26 +915,28 @@
                             <DataTemplate x:DataType="models:PinnedFolderGroup">
                                 <StackPanel Classes="pinned-folder-group" Background="Transparent">
                                     <Grid Classes="sidebar-section-header sidebar-category-header custom-group-header"
+                                          ColumnDefinitions="*,Auto"
                                           Focusable="True" FocusAdorner="{StaticResource SidebarGlassFocusAdorner}"
                                           AutomationProperties.Name="{Binding Name}"
                                           PointerPressed="OnCustomGroupHeaderPressed">
-                                        <Border Classes="sidebar-section-header-bg">
-                                            <Grid ColumnDefinitions="*,Auto,Auto" Background="Transparent">
-                                                <TextBlock Grid.Column="0" Classes="sidebar-section-title"
-                                                           Text="{Binding Name}" TextTrimming="CharacterEllipsis"
-                                                           ToolTip.Tip="{Binding Name}"/>
-                                                <Border Grid.Column="1" Classes="sidebar-count-pill" IsVisible="{Binding IsCollapsed}">
-                                                    <TextBlock Text="{Binding Folders.Count}"/>
-                                                </Border>
-                                                <PathIcon Grid.Column="2" Data="{x:Static icons:Icons.ChevronRight}"
-                                                          Classes="sidebar-header-reveal sidebar-collapse-icon"
-                                                          Classes.expanded="{Binding !IsCollapsed}"/>
-                                            </Grid>
-                                        </Border>
+                                        <Border Grid.Column="0" Grid.ColumnSpan="2" Classes="sidebar-section-header-bg"/>
+                                        <Grid Grid.Column="0" ColumnDefinitions="*,Auto,Auto" Margin="10,3,8,3" Background="Transparent">
+                                            <TextBlock Grid.Column="0" Classes="sidebar-section-title"
+                                                       Text="{Binding Name}" TextTrimming="CharacterEllipsis"
+                                                       ToolTip.Tip="{Binding Name}"/>
+                                            <Border Grid.Column="1" Classes="sidebar-count-pill" IsVisible="{Binding IsCollapsed}">
+                                                <TextBlock Text="{Binding Folders.Count}"/>
+                                            </Border>
+                                            <PathIcon Grid.Column="2" Data="{x:Static icons:Icons.ChevronRight}"
+                                                      Classes="sidebar-header-reveal sidebar-collapse-icon"
+                                                      Classes.expanded="{Binding !IsCollapsed}"/>
+                                        </Grid>
                                     </Grid>
-                                    <StackPanel IsVisible="{Binding !IsCollapsed}">
+                                    <StackPanel Classes="custom-group-body" IsVisible="{Binding !IsCollapsed}">
+                                        <StackPanel Classes="custom-group-top-slot" Background="Transparent"/>
                                         <ItemsControl Classes="sidebar-items" ItemsSource="{Binding Folders}"
                                                       ItemTemplate="{StaticResource PinnedFolderTemplate}"/>
+                                        <StackPanel Classes="custom-group-tail-slot" Background="Transparent"/>
                                         <Border Height="8" Background="Transparent"/>
                                     </StackPanel>
                                 </StackPanel>

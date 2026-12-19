@@ -267,6 +267,8 @@ public partial class FinderSidebarView
                     vm.ToggleCustomGroupCollapsed(customGroup.Id);
                 else if (sectionKey == "favorites")
                     vm.ToggleFavoritesCollapsedCommand.Execute(null);
+                else if (sectionKey == "recent_files")
+                    vm.ToggleRecentFilesCollapsedCommand.Execute(null);
                 else if (sectionKey == "locations")
                     vm.ToggleLocationsCollapsedCommand.Execute(null);
                 else if (sectionKey == "mounts")

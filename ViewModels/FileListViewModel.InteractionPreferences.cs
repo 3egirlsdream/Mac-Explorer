@@ -74,7 +74,7 @@ public partial class FileListViewModel
                 Avalonia.Threading.Dispatcher.UIThread.Post(() => { if (!_disposed) LoadSidebarVisibility(); });
             return;
         }
-        if (key is "sidebar_ai_collapsed" or "sidebar_favorites_collapsed" or "sidebar_locations_collapsed"
+        if (key is "sidebar_ai_collapsed" or "sidebar_favorites_collapsed" or "sidebar_recent_files_collapsed" or "sidebar_locations_collapsed"
             or "sidebar_mounts_collapsed" or "sidebar_plugins_collapsed" or "sidebar_tags_collapsed" && !_disposed)
         {
             if (Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
@@ -97,6 +97,16 @@ public partial class FileListViewModel
                 SyncPluginSidebarItems();
             else
                 Avalonia.Threading.Dispatcher.UIThread.Post(() => { if (!_disposed) SyncPluginSidebarItems(); });
+            return;
+        }
+        if (key is SidebarHiddenVolumesSettingKey or SidebarHiddenPluginItemsSettingKey
+            or SidebarFavoritesItemOrderSettingKey or SidebarLocationsItemOrderSettingKey
+            or SidebarAiItemOrderSettingKey && !_disposed)
+        {
+            if (Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
+                LoadSidebarItemOrdersAndFilters();
+            else
+                Avalonia.Threading.Dispatcher.UIThread.Post(() => { if (!_disposed) LoadSidebarItemOrdersAndFilters(); });
             return;
         }
         if (key == "show_toolbar_tags" && !_disposed)

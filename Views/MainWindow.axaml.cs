@@ -1191,6 +1191,31 @@ public partial class MainWindow : AppWindow
             }
         }
         SchedulePaneLayoutRebuild();
+        _ = TryShowSidebarOnboardingAsync();
+    }
+
+    private async Task TryShowSidebarOnboardingAsync()
+    {
+        try
+        {
+            if (_shutdownStarted || _vm == null || App.Services == null) return;
+            var settings = App.Services.GetService<ISettingsService>();
+            if (settings == null) return;
+            var dbState = App.Services.GetService<MacExplorer.Services.Impl.StartupDatabaseState>();
+            var dbExisted = dbState?.ExistedBeforeStartup ?? true;
+            var count = settings is MacExplorer.Services.Impl.SettingsService concrete ? concrete.InitialKeyCount : 0;
+            if (!MacExplorer.Services.Impl.SidebarOnboardingService.ShouldShowOnStartup(dbExisted, count, settings))
+                return;
+
+            await WaitForInitialFrameAsync();
+            if (_shutdownStarted || !IsVisible) return;
+            var dialog = new MacExplorer.Views.Dialogs.SidebarOnboardingDialog(settings, _vm.FileList);
+            using var modalBlock = BlockModalParentInteraction();
+            var openSidebarSettings = await dialog.ShowDialog<bool>(this);
+            if (openSidebarSettings && !_shutdownStarted)
+                await OpenSettingsPageAsync("sidebar");
+        }
+        catch { }
     }
 
     private void OnActivated(object? sender, EventArgs e)
@@ -3117,10 +3142,12 @@ public partial class MainWindow : AppWindow
 
     internal void ShowAbout() => _ = OpenSettingsAsync(showAbout: true);
 
-    internal async Task OpenSettingsAsync(VersionInfo? availableVersion = null, bool showAbout = false)
+    internal Task OpenSettingsPageAsync(string pageKey) => OpenSettingsAsync(targetPageKey: pageKey);
+
+    internal async Task OpenSettingsAsync(VersionInfo? availableVersion = null, bool showAbout = false, string? targetPageKey = null)
     {
         if (_vm == null) return;
-        var targetPage = showAbout || availableVersion != null ? "about" : null;
+        var targetPage = targetPageKey ?? (showAbout || availableVersion != null ? "about" : null);
         var group = _vm.SelectedTab?.Group;
         var existing = _vm.Tabs.FirstOrDefault(tab => tab.Group == group && tab.FileList.IsSettingsPage)
             ?? _vm.Tabs.FirstOrDefault(tab => tab.FileList.IsSettingsPage);

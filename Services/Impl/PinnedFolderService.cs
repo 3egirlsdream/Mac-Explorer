@@ -81,6 +81,88 @@ public class PinnedFolderService : IPinnedFolderService, IDisposable
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
+    public async Task PinAtAsync(string folderPath, string displayName, int groupId, int? anchorId, bool afterAnchor)
+    {
+        await _connectionLock.WaitAsync();
+        try
+        {
+            await RequireGroupAsync(groupId);
+            using var transaction = _connection.BeginTransaction();
+
+            int pinId;
+            using (var existingCmd = _connection.CreateCommand())
+            {
+                existingCmd.Transaction = transaction;
+                existingCmd.CommandText = "SELECT id FROM pinned_folders WHERE folder_path = @path AND group_id = @group";
+                existingCmd.Parameters.AddWithValue("@path", folderPath);
+                existingCmd.Parameters.AddWithValue("@group", groupId);
+                var existing = await existingCmd.ExecuteScalarAsync();
+                if (existing != null && existing != DBNull.Value)
+                {
+                    pinId = Convert.ToInt32(existing);
+                }
+                else
+                {
+                    using var insertCmd = _connection.CreateCommand();
+                    insertCmd.Transaction = transaction;
+                    insertCmd.CommandText = """
+                        INSERT INTO pinned_folders (folder_path, display_name, sort_order, pinned_at, group_id)
+                        VALUES (@path, @displayName, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM pinned_folders WHERE group_id = @group), @pinnedAt, @group);
+                        SELECT last_insert_rowid();
+                        """;
+                    insertCmd.Parameters.AddWithValue("@path", folderPath);
+                    insertCmd.Parameters.AddWithValue("@displayName", displayName);
+                    insertCmd.Parameters.AddWithValue("@pinnedAt", DateTime.UtcNow.Ticks);
+                    insertCmd.Parameters.AddWithValue("@group", groupId);
+                    pinId = Convert.ToInt32(await insertCmd.ExecuteScalarAsync());
+                }
+            }
+
+            if (anchorId != pinId)
+            {
+                using var read = _connection.CreateCommand();
+                read.Transaction = transaction;
+                read.CommandText = "SELECT id FROM pinned_folders WHERE group_id = @group ORDER BY sort_order, pinned_at, id";
+                read.Parameters.AddWithValue("@group", groupId);
+                var order = new List<int>();
+                using (var reader = await read.ExecuteReaderAsync())
+                    while (await reader.ReadAsync()) order.Add(reader.GetInt32(0));
+
+                var previousIndex = order.IndexOf(pinId);
+                if (previousIndex >= 0) order.RemoveAt(previousIndex);
+
+                var index = order.Count;
+                if (anchorId is int anchor)
+                {
+                    var anchorIndex = order.IndexOf(anchor);
+                    if (anchorIndex >= 0)
+                        index = afterAnchor ? anchorIndex + 1 : anchorIndex;
+                }
+
+                order.Insert(Math.Clamp(index, 0, order.Count), pinId);
+
+                using var update = _connection.CreateCommand();
+                update.Transaction = transaction;
+                update.CommandText = "UPDATE pinned_folders SET sort_order = @order WHERE id = @id AND sort_order <> @order";
+                var idParam = update.Parameters.Add("@id", SqliteType.Integer);
+                var orderParam = update.Parameters.Add("@order", SqliteType.Integer);
+                for (var i = 0; i < order.Count; i++)
+                {
+                    idParam.Value = order[i];
+                    orderParam.Value = i + 1;
+                    await update.ExecuteNonQueryAsync();
+                }
+            }
+
+            transaction.Commit();
+        }
+        finally
+        {
+            _connectionLock.Release();
+        }
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
     public async Task UnpinAsync(string folderPath, int groupId = 0)
     {
         await _connectionLock.WaitAsync();

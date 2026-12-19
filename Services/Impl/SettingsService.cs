@@ -15,11 +15,14 @@ public class SettingsService : ISettingsService, IDisposable
     private Task _pendingWrite = Task.CompletedTask;
     private readonly ILogger<SettingsService>? _logger;
 
+    public int InitialKeyCount { get; private set; }
+
     public SettingsService(DatabaseConnectionFactory connectionFactory, ILogger<SettingsService>? logger = null)
     {
         _connection = connectionFactory.GetConnection();
         _logger = logger;
         LoadAll();
+        InitialKeyCount = _cache.Count;
     }
 
     private void LoadAll()

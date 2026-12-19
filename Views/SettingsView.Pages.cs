@@ -91,24 +91,7 @@ public partial class SettingsView
                     LoadDirectoryDefaultsSettings();
                     break;
                 case "sidebar":
-                    UsernameSettingLabel.Text = ViewModel?.UserName;
-                    if (OperatingSystem.IsWindows())
-                    {
-                        var sysRoot = Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\";
-                        GetPageControl<TextBlock>("sidebar", "SidebarSystemDiskLabel").Text =
-                            !string.IsNullOrWhiteSpace(ViewModel?.VolumeName)
-                                ? ViewModel.VolumeName
-                                : Platforms.Abstractions.PlatformPath.FormatWindowsDriveName(sysRoot);
-                        GetPageControl<Border>("sidebar", "SidebarApplicationsRow").IsVisible = false;
-                        GetPageControl<TextBlock>("sidebar", "SidebarTrashLabel").Text = "回收站";
-                    }
-                    SidebarAiSection.IsVisible = AiViewModel.IsSupportedOnCurrentPlatform;
-                    foreach (var toggle in PanelSidebar.GetLogicalDescendants().OfType<ToggleSwitch>())
-                    {
-                        if (toggle.Tag is not string key) continue;
-                        _sidebarToggles[key] = toggle;
-                        toggle.IsChecked = _settingsService.Get(key, true);
-                    }
+                    InitializeSidebarConfigPage();
                     break;
                 case "files":
                     LoadFilesSettings();

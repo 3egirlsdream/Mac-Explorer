@@ -57,6 +57,8 @@
                     <SolidColorBrush x:Key="SidebarIconAiBrush" Color="#6366F1"/>
                     <SolidColorBrush x:Key="SidebarIconSettingsBrush" Color="#646D7A"/>
                     <SolidColorBrush x:Key="SidebarIconGitBrush" Color="#F97316"/>
+                    <SolidColorBrush x:Key="SidebarPinSlotBgBrush" Color="#142463D4"/>
+                    <SolidColorBrush x:Key="SidebarPinSlotBorderBrush" Color="#702463D4"/>
                     <LinearGradientBrush x:Key="SidebarFooterBrush" StartPoint="50%,0%" EndPoint="50%,100%">
                         <GradientStop Color="#000F172A" Offset="0"/>
                         <GradientStop Color="#050F172A" Offset="1"/>
@@ -476,6 +478,8 @@
                     <SolidColorBrush x:Key="SidebarIconAiBrush" Color="#818CF8"/>
                     <SolidColorBrush x:Key="SidebarIconSettingsBrush" Color="#9AA3B2"/>
                     <SolidColorBrush x:Key="SidebarIconGitBrush" Color="#FB923C"/>
+                    <SolidColorBrush x:Key="SidebarPinSlotBgBrush" Color="#2459DBFE"/>
+                    <SolidColorBrush x:Key="SidebarPinSlotBorderBrush" Color="#8859DBFE"/>
                     <LinearGradientBrush x:Key="SidebarFooterBrush" StartPoint="50%,0%" EndPoint="50%,100%">
                         <GradientStop Color="#00000000" Offset="0"/>
                         <GradientStop Color="#24000000" Offset="1"/>

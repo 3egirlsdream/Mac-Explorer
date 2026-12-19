@@ -11,6 +11,7 @@ public interface IPinnedFolderService
     Task RenameGroupAsync(int groupId, string name);
     Task DeleteGroupAsync(int groupId);
     Task PinAsync(string folderPath, string displayName, int groupId = 0);
+    Task PinAtAsync(string folderPath, string displayName, int groupId, int? anchorId, bool afterAnchor);
     Task UnpinAsync(string folderPath, int groupId = 0);
     Task<bool> IsPinnedAsync(string folderPath, int groupId = 0);
     Task UpdateFolderPathAsync(string oldPath, string newPath, string newDisplayName);

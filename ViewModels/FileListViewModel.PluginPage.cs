@@ -24,10 +24,17 @@ public partial class FileListViewModel
     private PendingPluginSurfaceLaunch? _pendingPluginSurface;
     private string? _activePluginPageTitle;
     private string? _activePluginPageIcon;
+    private IReadOnlyList<string> _pluginSidebarItemOrder = [VirtualPath.Git];
 
     public ObservableCollection<PluginSidebarItemModel> PluginSidebarItems { get; } = [];
-    public bool ShowSidebarPluginsSection => PluginSidebarItems.Count > 0;
-    public int VisibleSidebarPluginsCount => PluginSidebarItems.Count;
+    public ObservableCollection<PluginSidebarItemModel> AllPluginSidebarItems { get; } = [];
+    public IReadOnlyList<string> PluginSidebarItemOrder
+    {
+        get => _pluginSidebarItemOrder;
+        private set => SetProperty(ref _pluginSidebarItemOrder, value);
+    }
+    public bool ShowSidebarPluginsSection => ShowSidebarGitWorkspace || PluginSidebarItems.Count > 0;
+    public int VisibleSidebarPluginsCount => (ShowSidebarGitWorkspace ? 1 : 0) + PluginSidebarItems.Count;
     public bool IsPluginPage => VirtualPath.IsPluginPath(CurrentPath);
     public event Action? PluginSurfaceLaunchRequested;
 
@@ -64,19 +71,59 @@ public partial class FileListViewModel
     internal void SyncPluginSidebarItems()
     {
         var coordinator = PluginContributions;
-        if (coordinator == null) return;
-        var rawItems = coordinator.GetSidebarItems();
-        var ordered = ApplyPluginSidebarItemOrder(rawItems);
+        var rawItems = coordinator?.GetSidebarItems() ?? [];
+        var orderedAll = ApplyPluginSidebarItemOrder(rawItems);
 
-        bool same = PluginSidebarItems.Count == ordered.Count
-            && !ordered.Where((t, i) => !ReferenceEquals(PluginSidebarItems[i], t)).Any();
-        if (!same)
+        bool allSame = AllPluginSidebarItems.Count == orderedAll.Count
+            && !orderedAll.Where((t, i) => !ReferenceEquals(AllPluginSidebarItems[i], t)).Any();
+        if (!allSame)
+        {
+            AllPluginSidebarItems.Clear();
+            foreach (var item in orderedAll) AllPluginSidebarItems.Add(item);
+        }
+
+        var visible = orderedAll.Where(i => IsPluginItemVisibleInSidebar(i.VirtualRoute)).ToList();
+        bool visSame = PluginSidebarItems.Count == visible.Count
+            && !visible.Where((t, i) => !ReferenceEquals(PluginSidebarItems[i], t)).Any();
+        if (!visSame)
         {
             PluginSidebarItems.Clear();
-            foreach (var item in ordered) PluginSidebarItems.Add(item);
+            foreach (var item in visible) PluginSidebarItems.Add(item);
         }
+
+        var unifiedOrder = ComputeUnifiedPluginOrder(orderedAll);
+        if (!_pluginSidebarItemOrder.SequenceEqual(unifiedOrder, StringComparer.Ordinal))
+            PluginSidebarItemOrder = unifiedOrder;
+
         OnPropertyChanged(nameof(ShowSidebarPluginsSection));
         OnPropertyChanged(nameof(VisibleSidebarPluginsCount));
+    }
+
+    internal IReadOnlyList<string> GetAllPluginSidebarOrderKeys() => ComputeUnifiedPluginOrder(AllPluginSidebarItems);
+
+    private IReadOnlyList<string> ComputeUnifiedPluginOrder(IReadOnlyList<PluginSidebarItemModel> pluginItems)
+    {
+        var validRoutes = new List<string>(pluginItems.Count + 1) { VirtualPath.Git };
+        foreach (var item in pluginItems)
+            if (!validRoutes.Contains(item.VirtualRoute, StringComparer.Ordinal))
+                validRoutes.Add(item.VirtualRoute);
+
+        var rawOrder = _settingsService?.Get(SidebarPluginItemOrderSettingKey);
+        if (string.IsNullOrWhiteSpace(rawOrder))
+            return validRoutes.ToArray();
+
+        var result = new List<string>(validRoutes.Count);
+        foreach (var route in rawOrder.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (validRoutes.Contains(route, StringComparer.Ordinal) && !result.Contains(route, StringComparer.Ordinal))
+                result.Add(route);
+        }
+        foreach (var route in validRoutes)
+        {
+            if (!result.Contains(route, StringComparer.Ordinal))
+                result.Add(route);
+        }
+        return result.ToArray();
     }
 
     public void MovePluginSidebarItem(string sourceRoute, string anchorRoute, bool afterAnchor)
@@ -85,24 +132,19 @@ public partial class FileListViewModel
             string.Equals(sourceRoute, anchorRoute, StringComparison.Ordinal))
             return;
 
-        var list = PluginSidebarItems.ToList();
-        var sourceIndex = list.FindIndex(i => string.Equals(i.VirtualRoute, sourceRoute, StringComparison.Ordinal));
+        var unified = ComputeUnifiedPluginOrder(AllPluginSidebarItems).ToList();
+        var sourceIndex = unified.FindIndex(r => string.Equals(r, sourceRoute, StringComparison.Ordinal));
         if (sourceIndex < 0) return;
-        var moving = list[sourceIndex];
-        list.RemoveAt(sourceIndex);
+        var moving = unified[sourceIndex];
+        unified.RemoveAt(sourceIndex);
 
-        var anchorIndex = list.FindIndex(i => string.Equals(i.VirtualRoute, anchorRoute, StringComparison.Ordinal));
+        var anchorIndex = unified.FindIndex(r => string.Equals(r, anchorRoute, StringComparison.Ordinal));
         if (anchorIndex < 0) return;
         var insertIndex = afterAnchor ? anchorIndex + 1 : anchorIndex;
-        list.Insert(insertIndex, moving);
+        unified.Insert(insertIndex, moving);
 
-        for (var i = 0; i < list.Count; i++)
-        {
-            var cur = PluginSidebarItems.IndexOf(list[i]);
-            if (cur >= 0 && cur != i)
-                PluginSidebarItems.Move(cur, i);
-        }
-        _settingsService?.Set(SidebarPluginItemOrderSettingKey, string.Join(",", list.Select(i => i.VirtualRoute)));
+        _settingsService?.Set(SidebarPluginItemOrderSettingKey, string.Join(",", unified));
+        SyncPluginSidebarItems();
     }
 
     private List<PluginSidebarItemModel> ApplyPluginSidebarItemOrder(IReadOnlyList<PluginSidebarItemModel> items)

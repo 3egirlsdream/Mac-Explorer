@@ -69,9 +69,7 @@ public partial class SettingsView
     private Border DefaultGridDensityRow => GetPageControl<Border>("display", "DefaultGridDensityRow");
 
     // sidebar
-    private TextBlock UsernameSettingLabel => GetPageControl<TextBlock>("sidebar", "UsernameSettingLabel");
     private StackPanel PanelSidebar => GetPageControl<StackPanel>("sidebar", "PanelSidebar");
-    private StackPanel SidebarAiSection => GetPageControl<StackPanel>("sidebar", "SidebarAiSection");
 
     // files
     private ToggleSwitch DoubleClickEmptyAreaGoUpToggle => GetPageControl<ToggleSwitch>("files", "DoubleClickEmptyAreaGoUpToggle");

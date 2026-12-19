@@ -80,9 +80,9 @@ public sealed class FinderSidebarInteractionTests
             externalVolumes.IsVisible = true;
             Dispatcher.UIThread.RunJobs();
 
-            var builtInIcon = builtInRow.GetVisualDescendants()
-                .OfType<PathIcon>()
-                .Single(icon => icon.Classes.Contains("sidebar-icon"));
+            var builtInChevron = builtInRow.GetVisualDescendants()
+                .OfType<Border>()
+                .Single(b => b.Classes.Contains("sidebar-tree-chevron"));
             var builtInText = builtInRow.GetVisualDescendants()
                 .OfType<TextBlock>()
                 .Single();
@@ -96,13 +96,26 @@ public sealed class FinderSidebarInteractionTests
                 .OfType<PathIcon>()
                 .Single(icon => icon.Classes.Contains("sidebar-icon"));
 
-            var builtInIconOrigin = builtInIcon.TranslatePoint(default, sidebar);
+            // With expand chevron visible, the disk row's leading chevron aligns flush with
+            // the baseline of icon-only rows (and section titles).
+            var builtInChevronOrigin = builtInChevron.TranslatePoint(default, sidebar);
             var externalIconOrigin = externalIcon.TranslatePoint(default, sidebar);
+
+            Assert.NotNull(builtInChevronOrigin);
+            Assert.NotNull(externalIconOrigin);
+            Assert.Equal(builtInChevronOrigin.Value.X, externalIconOrigin.Value.X, 3);
+
+            // When tree expand buttons are hidden, the disk icon itself aligns with icon-only rows.
+            sidebar.Classes.Add("hide-folder-tree");
+            Dispatcher.UIThread.RunJobs();
+            var builtInIcon = builtInRow.GetVisualDescendants()
+                .OfType<PathIcon>()
+                .Single(icon => icon.Classes.Contains("sidebar-icon"));
+            var builtInIconOrigin = builtInIcon.TranslatePoint(default, sidebar);
             var builtInTextOrigin = builtInText.TranslatePoint(default, sidebar);
             var externalTextOrigin = externalText.TranslatePoint(default, sidebar);
 
             Assert.NotNull(builtInIconOrigin);
-            Assert.NotNull(externalIconOrigin);
             Assert.NotNull(builtInTextOrigin);
             Assert.NotNull(externalTextOrigin);
             Assert.Equal(builtInIconOrigin.Value.X, externalIconOrigin.Value.X, 3);
