@@ -1,20 +1,23 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Enumeration;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
+using FileSystemEntry = MacExplorer.Models.FileSystemEntry;
 using MacExplorer.Models;
 using MacExplorer.Platforms.Abstractions;
 using MacExplorer.Platforms.MacCatalyst.Services;
+using MacExplorer.Platforms.Windows.Native;
 using MacExplorer.Services;
 using MacExplorer.Services.Impl;
 
 namespace MacExplorer.Platforms.Windows.Services;
 
-public sealed class WindowsFileService : IFileService
+public sealed class WindowsFileService : IFileService, IBatchTrashFileService
 {
     public string HomeDirectory => RuntimePaths.HomeDirectory;
 
@@ -32,6 +35,44 @@ public sealed class WindowsFileService : IFileService
         ? Path.Combine(testRoot, ".Trash")
         : Path.Combine(HomeDirectory, ".Trash");
 
+    private static readonly EnumerationOptions FastEnumOptions = new()
+    {
+        IgnoreInaccessible = true,
+        AttributesToSkip = 0,
+        ReturnSpecialDirectories = false,
+        BufferSize = 128 * 1024
+    };
+
+    private static FileSystemEnumerable<FileSystemEntry> CreateFastEnumerable(string normalizedDir)
+    {
+        return new FileSystemEnumerable<FileSystemEntry>(
+            normalizedDir,
+            (ref System.IO.Enumeration.FileSystemEntry e) =>
+            {
+                var nameSpan = e.FileName;
+                var isDir = e.IsDirectory;
+                var attrs = e.Attributes;
+                var extMeta = ExtensionInternCache.ResolveFromName(nameSpan, isDir);
+                var name = nameSpan.ToString();
+                var isHidden = (attrs & FileAttributes.Hidden) != 0 || (name.Length > 0 && name[0] == '.');
+                return new FileSystemEntry
+                {
+                    ParentDirectory = normalizedDir,
+                    Name = name,
+                    IsDirectory = isDir,
+                    Size = isDir ? 0L : e.Length,
+                    LastModified = e.LastWriteTimeUtc.UtcDateTime,
+                    Created = e.CreationTimeUtc.UtcDateTime,
+                    Extension = isDir ? string.Empty : extMeta.Extension,
+                    IsHidden = isHidden,
+                    IsSymbolicLink = (attrs & FileAttributes.ReparsePoint) != 0,
+                    IsWritable = (attrs & FileAttributes.ReadOnly) == 0,
+                    IconKey = isDir ? extMeta.BundleIconKey : extMeta.FileIconKey
+                };
+            },
+            FastEnumOptions);
+    }
+
     public Task<IReadOnlyList<FileSystemEntry>> GetDirectoryContentsAsync(string path, CancellationToken cancellationToken = default)
     {
         return Task.Run<IReadOnlyList<FileSystemEntry>>(() =>
@@ -44,19 +85,11 @@ public sealed class WindowsFileService : IFileService
             if (!Directory.Exists(normalized))
                 return [];
 
-            var results = new List<FileSystemEntry>();
-            var dirInfo = new DirectoryInfo(normalized);
-            var options = new EnumerationOptions
-            {
-                IgnoreInaccessible = true,
-                AttributesToSkip = 0,
-                ReturnSpecialDirectories = false
-            };
-
-            foreach (var info in dirInfo.EnumerateFileSystemInfos("*", options))
+            var results = new List<FileSystemEntry>(128);
+            foreach (var entry in CreateFastEnumerable(normalized))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                results.Add(ToEntry(info));
+                results.Add(entry);
             }
             return results;
         }, cancellationToken);
@@ -69,19 +102,53 @@ public sealed class WindowsFileService : IFileService
             yield break;
 
         var normalized = PlatformPath.Normalize(path);
-        if (!Directory.Exists(normalized))
-            yield break;
+        var effectiveBatch = Math.Max(batchSize, 1024);
+        var channel = System.Threading.Channels.Channel.CreateBounded<IReadOnlyList<FileSystemEntry>>(
+            new System.Threading.Channels.BoundedChannelOptions(4)
+            {
+                SingleWriter = true,
+                SingleReader = true,
+                FullMode = System.Threading.Channels.BoundedChannelFullMode.Wait
+            });
 
-        var entries = await GetDirectoryContentsAsync(normalized, cancellationToken).ConfigureAwait(false);
-        var effectiveBatch = Math.Max(1, batchSize);
-        for (var i = 0; i < entries.Count; i += effectiveBatch)
+        var producer = Task.Run(async () =>
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var count = Math.Min(effectiveBatch, entries.Count - i);
-            var batch = new FileSystemEntry[count];
-            for (var j = 0; j < count; j++)
-                batch[j] = entries[i + j];
-            yield return batch;
+            try
+            {
+                if (!Directory.Exists(normalized)) return;
+                var buffer = new FileSystemEntry[effectiveBatch];
+                var count = 0;
+                foreach (var entry in CreateFastEnumerable(normalized))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    buffer[count++] = entry;
+                    if (count == effectiveBatch)
+                    {
+                        await channel.Writer.WriteAsync(buffer, cancellationToken).ConfigureAwait(false);
+                        buffer = new FileSystemEntry[effectiveBatch];
+                        count = 0;
+                    }
+                }
+                if (count > 0)
+                {
+                    Array.Resize(ref buffer, count);
+                    await channel.Writer.WriteAsync(buffer, cancellationToken).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                channel.Writer.TryComplete();
+            }
+        }, cancellationToken);
+
+        try
+        {
+            await foreach (var batch in channel.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
+                yield return batch;
+        }
+        finally
+        {
+            try { await producer.ConfigureAwait(false); } catch (OperationCanceledException) { }
         }
     }
 
@@ -126,33 +193,56 @@ public sealed class WindowsFileService : IFileService
         => NewFileWriter.WriteAsync(CombinePath(parentPath, name),
             (stream, ct) => NewFileWriter.WriteContentAsync(stream, content, ct));
 
-    public Task DeleteAsync(string path, bool moveToTrash = true)
+    public async Task<string?> TrashWithResultAsync(string path)
     {
-        return Task.Run(() =>
+        var results = await TrashManyAsync([path]).ConfigureAwait(false);
+        if (results.Count == 0) return null;
+        var result = results[0];
+        if (!string.IsNullOrEmpty(result.Error))
+            throw new IOException(result.Error);
+        return result.TrashPath;
+    }
+
+    public async Task<IReadOnlyList<BatchTrashResult>> TrashManyAsync(IReadOnlyList<string> paths, CancellationToken cancellationToken = default)
+    {
+        if (paths.Count == 0) return [];
+        if (RuntimePaths.TestRoot != null)
         {
-            var normalized = PlatformPath.Normalize(path);
-            if (!File.Exists(normalized) && !Directory.Exists(normalized))
-                return;
-
-            if (moveToTrash && RuntimePaths.TestRoot == null)
-            {
-                if (TryMoveToRecycleBin(normalized))
-                    return;
-            }
-
-            if (moveToTrash && RuntimePaths.TestRoot != null)
+            return await Task.Run<IReadOnlyList<BatchTrashResult>>(() =>
             {
                 Directory.CreateDirectory(TrashDirectory);
-                var target = EnsureUniquePath(Path.Combine(TrashDirectory, Path.GetFileName(normalized)));
-                if (Directory.Exists(normalized))
-                    Directory.Move(normalized, target);
-                else
-                    File.Move(normalized, target);
-                return;
-            }
+                var results = new List<BatchTrashResult>(paths.Count);
+                foreach (var p in paths)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var normalized = PlatformPath.Normalize(p);
+                    if (!File.Exists(normalized) && !Directory.Exists(normalized))
+                    {
+                        results.Add(new BatchTrashResult(p, null, null));
+                        continue;
+                    }
+                    var target = EnsureUniquePath(Path.Combine(TrashDirectory, Path.GetFileName(normalized)));
+                    if (Directory.Exists(normalized))
+                        Directory.Move(normalized, target);
+                    else
+                        File.Move(normalized, target);
+                    results.Add(new BatchTrashResult(p, target, null));
+                }
+                return results;
+            }, cancellationToken).ConfigureAwait(false);
+        }
 
-            DeletePermanentlyCore(normalized);
-        });
+        return await WindowsFileOperationNative.RecycleBatchAsync(paths, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task DeleteAsync(string path, bool moveToTrash = true)
+    {
+        if (moveToTrash)
+        {
+            await TrashWithResultAsync(path).ConfigureAwait(false);
+            return;
+        }
+        await DeletePermanentlyAsync(path).ConfigureAwait(false);
     }
 
     public Task DeletePermanentlyAsync(string path)
@@ -267,7 +357,7 @@ public sealed class WindowsFileService : IFileService
     private static FileSystemEntry ToEntry(FileSystemInfo info)
     {
         var isDirectory = info is DirectoryInfo;
-        var extension = isDirectory ? string.Empty : info.Extension.TrimStart('.').ToLowerInvariant();
+        var extension = isDirectory ? string.Empty : info.Extension.ToLowerInvariant();
         var attrs = info.Attributes;
         var isHidden = attrs.HasFlag(FileAttributes.Hidden) || info.Name.StartsWith('.');
         var isSymlink = attrs.HasFlag(FileAttributes.ReparsePoint);
@@ -317,9 +407,14 @@ public sealed class WindowsFileService : IFileService
     private static void DeletePermanentlyCore(string normalized)
     {
         if (Directory.Exists(normalized))
-            Directory.Delete(normalized, recursive: true);
+            WindowsFileOperationNative.DeleteTreeFast(normalized);
         else if (File.Exists(normalized))
+        {
+            var attrs = File.GetAttributes(normalized);
+            if ((attrs & FileAttributes.ReadOnly) != 0)
+                File.SetAttributes(normalized, FileAttributes.Normal);
             File.Delete(normalized);
+        }
     }
 
     private static bool TryMoveToRecycleBin(string path)
@@ -328,7 +423,7 @@ public sealed class WindowsFileService : IFileService
         {
             wFunc = FO_DELETE,
             pFrom = path + "\0\0",
-            fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI
+            fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOF_WANTNUKEWARNING
         };
         return SHFileOperationW(ref op) == 0 && !op.fAnyOperationsAborted;
     }
@@ -338,6 +433,7 @@ public sealed class WindowsFileService : IFileService
     private const ushort FOF_NOCONFIRMATION = 0x0010;
     private const ushort FOF_ALLOWUNDO = 0x0040;
     private const ushort FOF_NOERRORUI = 0x0400;
+    private const ushort FOF_WANTNUKEWARNING = 0x4000;
 
     private const uint SHERB_NOCONFIRMATION = 0x00000001;
     private const uint SHERB_NOPROGRESSUI = 0x00000002;

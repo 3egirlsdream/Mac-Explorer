@@ -62,6 +62,7 @@ internal sealed class MemoryPressureRelief : IDisposable
     private int _running;
     private int _pendingClosedTabs;
     private int _pendingReclaimedSlots;
+    private int _pendingLargeDirLeft;
     private long _lastUserActivityUtcTicks = DateTime.UtcNow.Ticks;
     private DateTime _lastCompactionUtc = DateTime.MinValue;
     private DateTime _lastNonBlockingGcUtc = DateTime.MinValue;
@@ -142,11 +143,23 @@ internal sealed class MemoryPressureRelief : IDisposable
             _postCloseTimer = null;
             _pendingClosedTabs = 0;
             _pendingReclaimedSlots = 0;
+            _pendingLargeDirLeft = 0;
         }
     }
 
     internal void NotifyUserActivity()
         => Interlocked.Exchange(ref _lastUserActivityUtcTicks, _utcNow().Ticks);
+
+    internal void NotifyLargeDirectoryLeft(int previousEntryCount)
+    {
+        if (previousEntryCount < 8_000 || !_isEnabled()) return;
+        lock (_gate)
+        {
+            if (_disposed || _stopped) return;
+            _pendingLargeDirLeft = Math.Max(_pendingLargeDirLeft, previousEntryCount);
+            SchedulePostCloseTimerLocked();
+        }
+    }
 
     internal void NotifyTabClosed(int closedTabs = 1, int reclaimedSlots = 0)
     {
@@ -171,6 +184,7 @@ internal sealed class MemoryPressureRelief : IDisposable
 
         var closedTabs = 0;
         var reclaimedSlots = 0;
+        var largeDirLeft = 0;
         var requeue = false;
         try
         {
@@ -179,10 +193,12 @@ internal sealed class MemoryPressureRelief : IDisposable
                 if (_disposed || _stopped) return false;
                 closedTabs = _pendingClosedTabs;
                 reclaimedSlots = _pendingReclaimedSlots;
+                largeDirLeft = _pendingLargeDirLeft;
                 _pendingClosedTabs = 0;
                 _pendingReclaimedSlots = 0;
+                _pendingLargeDirLeft = 0;
             }
-            if (closedTabs == 0 && reclaimedSlots == 0) return false;
+            if (closedTabs == 0 && reclaimedSlots == 0 && largeDirLeft == 0) return false;
 
             var readiness = await _readWindows().ConfigureAwait(false);
             if (!CanRun()) return false;
@@ -196,6 +212,18 @@ internal sealed class MemoryPressureRelief : IDisposable
             if (!CanRun()) return false;
 
             var now = _utcNow();
+            if (largeDirLeft > 0)
+            {
+                // Leaving a huge directory strands large arrays on Gen2/LOH; compact promptly once idle.
+                // Only invoke OS working-set trim when occluded/minimized to avoid evicting hot foreground UI pages.
+                var beforeLarge = _readMemory();
+                if (!CanRun()) return false;
+                ExecuteCompaction("large-dir-left", beforeLarge);
+                if (readiness.AllWindowsOccluded)
+                    MemoryDiagnostics.TrimPlatformWorkingSet(lowPriority: true);
+                return true;
+            }
+
             if (TryClaimNonBlockingGc(now))
             {
                 // First perform a non-blocking Gen2 pass to drop dead tab graphs without UI stutter.
@@ -228,7 +256,7 @@ internal sealed class MemoryPressureRelief : IDisposable
         finally
         {
             if (requeue)
-                RequeuePendingPostClose(closedTabs, reclaimedSlots);
+                RequeuePendingPostClose(closedTabs, reclaimedSlots, largeDirLeft);
             Volatile.Write(ref _running, 0);
         }
     }
@@ -261,6 +289,7 @@ internal sealed class MemoryPressureRelief : IDisposable
             await _trimCaches(true).ConfigureAwait(false);
             if (!CanRun()) return false;
             ExecuteCompaction("idle-occluded", before);
+            MemoryDiagnostics.TrimPlatformWorkingSet(lowPriority: true);
             return true;
         }
         catch
@@ -289,13 +318,14 @@ internal sealed class MemoryPressureRelief : IDisposable
         }
     }
 
-    private void RequeuePendingPostClose(int closedTabs, int reclaimedSlots)
+    private void RequeuePendingPostClose(int closedTabs, int reclaimedSlots, int largeDirLeft = 0)
     {
         lock (_gate)
         {
             if (_disposed || _stopped) return;
             _pendingClosedTabs += closedTabs;
             _pendingReclaimedSlots += reclaimedSlots;
+            _pendingLargeDirLeft = Math.Max(_pendingLargeDirLeft, largeDirLeft);
             SchedulePostCloseTimerLocked();
         }
     }
@@ -304,7 +334,7 @@ internal sealed class MemoryPressureRelief : IDisposable
     {
         lock (_gate)
         {
-            if (_disposed || _stopped || (_pendingClosedTabs == 0 && _pendingReclaimedSlots == 0))
+            if (_disposed || _stopped || (_pendingClosedTabs == 0 && _pendingReclaimedSlots == 0 && _pendingLargeDirLeft == 0))
                 return;
             SchedulePostCloseTimerLocked();
         }
@@ -453,9 +483,14 @@ internal sealed class MemoryPressureRelief : IDisposable
     private static void RunGcCollection(bool compacting)
     {
         if (compacting)
+        {
+            System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
             GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
+        }
         else
+        {
             GC.Collect(2, GCCollectionMode.Optimized, blocking: false);
+        }
     }
 
     private static Timer CreateSuppressedTimer(TimerCallback callback, TimeSpan dueTime, TimeSpan period)

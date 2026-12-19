@@ -4,7 +4,7 @@ using Renci.SshNet;
 
 namespace MacExplorer.Services;
 
-public sealed partial class CompositeFileService : IFileService, ITrashResultFileService
+public sealed partial class CompositeFileService : IFileService, IBatchTrashFileService
 {
     private readonly IFileService _localService;
     private readonly IRemoteFileService _remoteService;
@@ -60,7 +60,30 @@ public sealed partial class CompositeFileService : IFileService, ITrashResultFil
     internal Task PermanentlyDeleteBatchAsync(IReadOnlyList<string> sources)
         => RunFileOperation(FileOperationPresentation.Delete, BackgroundTaskKind.Delete, "永久删除", sources, null, async context =>
         {
-            foreach (var path in sources) await DeletePermanentlyAsync(path);
+            var deletedLocal = new List<string>(sources.Count);
+            foreach (var path in sources)
+            {
+                await context.CheckpointAsync();
+                context.Task.CurrentFile = path;
+                if (VirtualPath.IsRemotePath(path))
+                {
+                    await DeletePermanentlyAsync(path);
+                }
+                else
+                {
+                    await context.StepAsync("delete:" + path, async () =>
+                    {
+                        await _localService.DeletePermanentlyAsync(path).ConfigureAwait(false);
+                        return true;
+                    });
+                    deletedLocal.Add(path);
+                    await RecordAsync(h => h.RecordIrreversibleAsync(path, LocalizationText.Get("永久删除不可撤销。")));
+                    context.Batch?.Finish(path);
+                    context.ReportItem(path, null, FileTaskItemState.Completed);
+                }
+            }
+            if (deletedLocal.Count > 0 && _homeWorkspace != null && !FileOperationHistoryService.IsUndoing)
+                await _homeWorkspace.RecordPathsDeletedAsync(deletedLocal).ConfigureAwait(false);
             return true;
         });
 
@@ -108,12 +131,13 @@ public sealed partial class CompositeFileService : IFileService, ITrashResultFil
         await RunFileOperation(FileOperationPresentation.Delete, BackgroundTaskKind.Delete, "永久删除", [path], null, async context =>
         {
             context.Task.CurrentFile = path;
-            if (context.Batch?.Sources.GetValueOrDefault(path) is { } root)
+            if (VirtualPath.IsRemotePath(path) && context.Batch?.Sources.GetValueOrDefault(path) is { } root)
                 await DeleteInventoryAsync(root, context);
             else
                 await context.StepAsync("delete:" + path, async () => { await Resolve(path).DeleteAsync(path, false); return true; });
             await RecordAsync(h => h.RecordIrreversibleAsync(path, LocalizationText.Get("永久删除不可撤销。")));
             await NotifyHomePathDeletedAsync(path);
+            context.Batch?.Finish(path);
             context.ReportItem(path, null, FileTaskItemState.Completed); return true;
         });
     }
@@ -173,6 +197,74 @@ public sealed partial class CompositeFileService : IFileService, ITrashResultFil
         var companionPath = Path.Combine(parent, companionName);
         return !File.Exists(companionPath) && !Directory.Exists(companionPath);
     }
+
+    public Task<IReadOnlyList<BatchTrashResult>> TrashManyAsync(IReadOnlyList<string> paths, CancellationToken cancellationToken = default)
+        => RunFileOperation(FileOperationPresentation.Trash, BackgroundTaskKind.Delete, "移到废纸篓", paths, null, async context =>
+        {
+            if (paths.Count == 0) return (IReadOnlyList<BatchTrashResult>)[];
+            var localPaths = new List<string>(paths.Count);
+            var remotePaths = new List<string>();
+            foreach (var p in paths)
+            {
+                if (VirtualPath.IsRemotePath(p)) remotePaths.Add(p);
+                else localPaths.Add(p);
+            }
+
+            var allResults = new List<BatchTrashResult>(paths.Count);
+            var deletedSources = new List<string>(paths.Count);
+            var historyItems = new List<(string OriginalPath, string TrashPath)>(paths.Count);
+
+            if (localPaths.Count > 0)
+            {
+                var localResults = await FileTrash.MoveManyAsync(_localService, localPaths, context.CancellationToken).ConfigureAwait(false);
+                foreach (var r in localResults)
+                {
+                    allResults.Add(r);
+                    if (string.IsNullOrEmpty(r.Error))
+                    {
+                        deletedSources.Add(r.SourcePath);
+                        historyItems.Add((r.SourcePath, r.TrashPath ?? ""));
+                        if (_ratings != null && !string.IsNullOrEmpty(r.TrashPath))
+                            await SyncMetadataAsync(() => _ratings.TransferPathAsync(r.SourcePath, r.TrashPath, true));
+                        context.Batch?.Finish(r.SourcePath);
+                        context.ReportItem(r.SourcePath, r.TrashPath, FileTaskItemState.Completed);
+                    }
+                    else
+                    {
+                        context.Warnings.Add(r.Error);
+                    }
+                }
+            }
+
+            foreach (var remotePath in remotePaths)
+            {
+                await context.CheckpointAsync();
+                context.Task.CurrentFile = remotePath;
+                try
+                {
+                    if (_remoteService is SftpFileService && context.Batch?.Sources.GetValueOrDefault(remotePath) is { } root)
+                        await DeleteInventoryAsync(root, context);
+                    else
+                        await FileTrash.MoveAsync(_remoteService, remotePath);
+                    allResults.Add(new BatchTrashResult(remotePath, null, null));
+                    deletedSources.Add(remotePath);
+                    historyItems.Add((remotePath, ""));
+                    context.Batch?.Finish(remotePath);
+                    context.ReportItem(remotePath, null, FileTaskItemState.Completed);
+                }
+                catch (Exception ex)
+                {
+                    allResults.Add(new BatchTrashResult(remotePath, null, ex.Message));
+                }
+            }
+
+            if (historyItems.Count > 0)
+                await RecordAsync(h => h.RecordTrashBatchAsync(historyItems));
+            if (deletedSources.Count > 0 && _homeWorkspace != null && !FileOperationHistoryService.IsUndoing)
+                await _homeWorkspace.RecordPathsDeletedAsync(deletedSources).ConfigureAwait(false);
+
+            return (IReadOnlyList<BatchTrashResult>)allResults;
+        });
 
     public Task<string?> TrashWithResultAsync(string path)
         => RunFileOperation(FileOperationPresentation.Trash, BackgroundTaskKind.Delete, "移到废纸篓", [path], null, async context =>

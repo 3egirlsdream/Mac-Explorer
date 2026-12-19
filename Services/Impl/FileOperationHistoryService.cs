@@ -119,6 +119,59 @@ public sealed class FileOperationHistoryService : IFileOperationHistoryService
         Changed();
     }
 
+    public Task RecordTrashBatchAsync(IReadOnlyList<(string OriginalPath, string TrashPath)> items)
+    {
+        if (items.Count == 0 || IsUndoing) return Task.CompletedTask;
+        var taskId = FileTaskContext.Current?.Task.Id;
+        var noPathReason = LocalizationText.Get("无法准确定位废纸篓中的项目。");
+        var remoteReason = LocalizationText.Get("远程修改不可撤销。");
+
+        lock (_lock)
+        {
+            var parent = taskId == null ? null : _records.LastOrDefault(r => r.TaskId == taskId);
+            var existingKeys = parent != null
+                ? new HashSet<(string Orig, string Curr)>(
+                    parent.Children.Prepend(parent)
+                        .Where(r => r.Kind == FileOperationKind.MoveToTrash)
+                        .Select(r => (r.OriginalPath, r.CurrentPath)))
+                : new HashSet<(string Orig, string Curr)>();
+
+            foreach (var (original, trashed) in items)
+            {
+                if (!existingKeys.Add((original, trashed))) continue;
+                string? reason = null;
+                if (VirtualPath.IsRemotePath(original) || VirtualPath.IsRemotePath(trashed))
+                    reason = remoteReason;
+                else if (string.IsNullOrWhiteSpace(trashed))
+                    reason = noPathReason;
+
+                var record = new FileOperationRecord
+                {
+                    Kind = FileOperationKind.MoveToTrash,
+                    OriginalPath = original,
+                    CurrentPath = trashed,
+                    UnavailableReason = reason,
+                    TaskId = taskId
+                };
+
+                if (parent == null)
+                {
+                    parent = record;
+                    _records.Add(record);
+                }
+                else
+                {
+                    parent.Children.Add(record);
+                }
+            }
+            if (parent != null && FileTaskContext.Current is { } context)
+                context.Task.HistoryId = parent.Id;
+        }
+        TrimHistory();
+        Changed();
+        return Task.CompletedTask;
+    }
+
     public Task<Guid?> RecordBatchRenameAsync(IReadOnlyList<BatchRenamePreviewItem> items, Guid? batchId = null)
     {
         if (items.Count == 0 || IsUndoing) return Task.FromResult(batchId);

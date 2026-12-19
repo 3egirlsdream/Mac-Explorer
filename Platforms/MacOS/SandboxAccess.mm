@@ -10,6 +10,8 @@
 #include <sys/mount.h>
 #include <sys/clonefile.h>
 #include <copyfile.h>
+#include <removefile.h>
+#include <sys/vnode.h>
 #include <fcntl.h>
 #include <errno.h>
 #include <limits.h>
@@ -355,6 +357,147 @@ char *me_trash_result(const char *path, char **result) {
         *result = nullptr;
         return MEString(error.localizedDescription ?: @"无法移入废纸篓。");
     }
+}
+void me_trash_many(const char **paths, int count, char **out_destinations, char **out_errors) {
+    if (!paths || count <= 0) return;
+    dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
+    dispatch_apply((size_t)count, queue, ^(size_t i) {
+        @autoreleasepool {
+            const char *src = paths[i];
+            if (!src || !src[0]) {
+                out_destinations[i] = nullptr;
+                out_errors[i] = nullptr;
+                return;
+            }
+            NSFileManager *fm = [NSFileManager new];
+            NSError *error = nil;
+            NSURL *destination = nil;
+            if ([fm trashItemAtURL:[NSURL fileURLWithPath:[NSString stringWithUTF8String:src]]
+                  resultingItemURL:&destination error:&error]) {
+                out_destinations[i] = MEString(destination.path);
+                out_errors[i] = nullptr;
+            } else {
+                out_destinations[i] = nullptr;
+                out_errors[i] = MEString(error.localizedDescription ?: @"无法移入废纸篓。");
+            }
+        }
+    });
+}
+int me_remove_recursive(const char *path) {
+    if (!path || !path[0]) return EINVAL;
+    removefile_state_t state = removefile_state_alloc();
+    int rc = removefile(path, state, REMOVEFILE_RECURSIVE);
+    int err = rc == 0 ? 0 : errno;
+    removefile_state_free(state);
+    return err;
+}
+typedef int (*me_bulk_dir_callback)(
+    const char *name,
+    int name_len,
+    uint32_t obj_type,
+    uint32_t bsd_flags,
+    int64_t size,
+    int64_t mtime_sec,
+    int64_t mtime_nsec,
+    int64_t ctime_sec,
+    int64_t ctime_nsec,
+    void *context);
+int me_enumerate_dir_bulk(const char *path, me_bulk_dir_callback callback, void *context) {
+    if (!path || !callback) return EINVAL;
+    int fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0) return errno;
+
+    struct attrlist list;
+    memset(&list, 0, sizeof(list));
+    list.bitmapcount = ATTR_BIT_MAP_COUNT;
+    list.commonattr = ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_NAME | ATTR_CMN_ERROR | ATTR_CMN_OBJTYPE
+        | ATTR_CMN_CRTIME | ATTR_CMN_MODTIME | ATTR_CMN_FLAGS;
+    list.fileattr = ATTR_FILE_DATALENGTH;
+
+    const size_t bufSize = 256 * 1024;
+    std::vector<uint8_t> buffer(bufSize);
+    int result = 0;
+
+    for (;;) {
+        int count = getattrlistbulk(fd, &list, buffer.data(), bufSize, 0);
+        if (count == 0) break;
+        if (count < 0) {
+            result = errno;
+            break;
+        }
+        const uint8_t *cursor = buffer.data();
+        for (int i = 0; i < count; i++) {
+            uint32_t entryLen = 0;
+            memcpy(&entryLen, cursor, sizeof(uint32_t));
+            const uint8_t *field = cursor + sizeof(uint32_t);
+            const uint8_t *entryEnd = cursor + entryLen;
+            cursor = entryEnd;
+
+            attribute_set_t returned;
+            memcpy(&returned, field, sizeof(attribute_set_t));
+            field += sizeof(attribute_set_t);
+
+            const char *namePtr = nullptr;
+            int nameLen = 0;
+            if (returned.commonattr & ATTR_CMN_NAME) {
+                attrreference_t ref;
+                memcpy(&ref, field, sizeof(attrreference_t));
+                namePtr = (const char *)(field + ref.attr_dataoffset);
+                nameLen = (int)ref.attr_length;
+                if (nameLen > 0 && namePtr[nameLen - 1] == '\0') nameLen--;
+                field += sizeof(attrreference_t);
+            }
+
+            uint32_t objType = VNON;
+            if (returned.commonattr & ATTR_CMN_OBJTYPE) {
+                memcpy(&objType, field, sizeof(uint32_t));
+                field += sizeof(uint32_t);
+            }
+
+            struct timespec crtime = {0, 0};
+            if (returned.commonattr & ATTR_CMN_CRTIME) {
+                memcpy(&crtime, field, sizeof(struct timespec));
+                field += sizeof(struct timespec);
+            }
+
+            struct timespec modtime = {0, 0};
+            if (returned.commonattr & ATTR_CMN_MODTIME) {
+                memcpy(&modtime, field, sizeof(struct timespec));
+                field += sizeof(struct timespec);
+            }
+
+            uint32_t bsdFlags = 0;
+            if (returned.commonattr & ATTR_CMN_FLAGS) {
+                memcpy(&bsdFlags, field, sizeof(uint32_t));
+                field += sizeof(uint32_t);
+            }
+
+            if (returned.commonattr & ATTR_CMN_ERROR) {
+                uint32_t errVal = 0;
+                memcpy(&errVal, field, sizeof(uint32_t));
+                field += sizeof(uint32_t);
+                if (errVal != 0) continue;
+            }
+
+            int64_t dataLen = 0;
+            if (returned.fileattr & ATTR_FILE_DATALENGTH) {
+                memcpy(&dataLen, field, sizeof(int64_t));
+                field += sizeof(int64_t);
+            }
+
+            if (!namePtr || nameLen <= 0) continue;
+            if (callback(namePtr, nameLen, objType, bsdFlags, dataLen,
+                         (int64_t)modtime.tv_sec, (int64_t)modtime.tv_nsec,
+                         (int64_t)crtime.tv_sec, (int64_t)crtime.tv_nsec, context) == 0) {
+                result = ECANCELED;
+                goto done;
+            }
+        }
+    }
+
+done:
+    close(fd);
+    return result;
 }
 int me_open_regular_read(const char *path) {
     int descriptor = open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);

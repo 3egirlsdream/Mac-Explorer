@@ -14,6 +14,7 @@ name: Mac Explorer build and release
       - 'Assets/**'
       - 'ThirdParty/**'
       - 'Languages/**'
+      - 'Tools/Build/**'
       - 'Tools/Distribution/**'
       - 'Tools/Testing/**'
       - 'Plugins/**'
@@ -31,6 +32,7 @@ name: Mac Explorer build and release
       - 'Assets/**'
       - 'ThirdParty/**'
       - 'Languages/**'
+      - 'Tools/Build/**'
       - 'Tools/Distribution/**'
       - 'Tools/Testing/**'
       - 'Plugins/**'
@@ -117,7 +119,7 @@ jobs:
           while IFS= read -r file; do
             [[ -z "$file" ]] && continue
             case "$file" in
-              *.cs|*.axaml|*.csproj|Directory.Build.props|global.json|app.manifest|Platforms/*|Assets/*|ThirdParty/*|Languages/*|Tools/Distribution/*|Tools/Testing/*) code=true ;;
+              *.cs|*.axaml|*.csproj|Directory.Build.props|global.json|app.manifest|Platforms/*|Assets/*|ThirdParty/*|Languages/*|Tools/Build/*|Tools/Distribution/*|Tools/Testing/*) code=true ;;
             esac
           done <<< "$files"
 
@@ -272,12 +274,13 @@ jobs:
       - name: Run Windows platform unit tests
         shell: pwsh
         run: |
-          $exe = "Tests\MacExplorer.UnitTests\bin\Release\net10.0-windows10.0.19041.0\win-x64\MacExplorer.UnitTests.exe"
+          $exe = "Tests\MacExplorer.UnitTests\bin\Release\net10.0-windows\win-x64\MacExplorer.UnitTests.exe"
           & $exe `
             -class MacExplorer.UnitTests.PlatformAbstractionsTests `
             -class MacExplorer.UnitTests.WindowsMilestone2Tests `
             -class MacExplorer.UnitTests.WindowsMilestone3Tests `
             -class MacExplorer.UnitTests.WindowsMilestone4Tests `
+            -class MacExplorer.UnitTests.PerformanceAndCrossPlatformTests `
             -verbose
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -491,12 +494,16 @@ jobs:
       needs.detect-version.outputs.mode == 'publish' ||
       needs.detect-version.outputs.mode == 'republish' ||
       needs.detect-version.outputs.mode == 'verify_only'
-    runs-on: windows-latest
-    timeout-minutes: 40
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        rid: [win-x64, win-arm64]
+        include:
+          - rid: win-x64
+            runner: windows-latest
+          - rid: win-arm64
+            runner: windows-11-arm
     steps:
       - name: Check out repository
         uses: actions/checkout@v6
@@ -511,22 +518,22 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Run Windows platform unit tests (win-x64)
-        if: matrix.rid == 'win-x64'
+      - name: Run Windows platform unit tests (${{ matrix.rid }})
         shell: pwsh
         run: |
-          dotnet build Tests/MacExplorer.UnitTests/MacExplorer.UnitTests.csproj -c Release -r win-x64 /nodeReuse:false --nologo
+          dotnet build Tests/MacExplorer.UnitTests/MacExplorer.UnitTests.csproj -c Release -r ${{ matrix.rid }} /nodeReuse:false --nologo
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $exe = "Tests\MacExplorer.UnitTests\bin\Release\net10.0-windows10.0.19041.0\win-x64\MacExplorer.UnitTests.exe"
+          $exe = "Tests\MacExplorer.UnitTests\bin\Release\net10.0-windows\${{ matrix.rid }}\MacExplorer.UnitTests.exe"
           & $exe `
             -class MacExplorer.UnitTests.PlatformAbstractionsTests `
             -class MacExplorer.UnitTests.WindowsMilestone2Tests `
             -class MacExplorer.UnitTests.WindowsMilestone3Tests `
             -class MacExplorer.UnitTests.WindowsMilestone4Tests `
+            -class MacExplorer.UnitTests.PerformanceAndCrossPlatformTests `
             -verbose
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Package Windows single-file executable (${{ matrix.rid }})
+      - name: Package Windows NativeAOT portable archive (${{ matrix.rid }})
         shell: pwsh
         env:
           VERSION: ${{ needs.detect-version.outputs.version }}
@@ -535,20 +542,20 @@ jobs:
           & Tools/Distribution/package-windows-release.ps1 `
             -RuntimeIdentifier "$env:RID" `
             -Version "$env:VERSION" `
-            -PublishMode ReadyToRun
+            -PublishMode NativeAot
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $exePath = "publish/windows/MExplorer-$($env:VERSION)-$($env:RID).exe"
-          $shaPath = "$exePath.sha256"
-          if (-not (Test-Path $exePath)) { throw "Missing packaged executable: $exePath" }
+          $zipPath = "publish/windows/MExplorer-$($env:VERSION)-$($env:RID).zip"
+          $shaPath = "$zipPath.sha256"
+          if (-not (Test-Path $zipPath)) { throw "Missing packaged archive: $zipPath" }
           if (-not (Test-Path $shaPath)) { throw "Missing checksum file: $shaPath" }
 
-      - name: Upload Windows single-file artifact
+      - name: Upload Windows NativeAOT artifact
         uses: actions/upload-artifact@v4
         with:
           name: mexplorer-windows-${{ matrix.rid }}
           path: |
-            publish/windows/MExplorer-${{ needs.detect-version.outputs.version }}-${{ matrix.rid }}.exe
-            publish/windows/MExplorer-${{ needs.detect-version.outputs.version }}-${{ matrix.rid }}.exe.sha256
+            publish/windows/MExplorer-${{ needs.detect-version.outputs.version }}-${{ matrix.rid }}.zip
+            publish/windows/MExplorer-${{ needs.detect-version.outputs.version }}-${{ matrix.rid }}.zip.sha256
           if-no-files-found: error
           retention-days: 3
 
@@ -659,9 +666,9 @@ jobs:
             xcrun stapler validate "$zipped_app"
           done
 
-          win_x64_name="MExplorer-${VERSION}-win-x64.exe"
+          win_x64_name="MExplorer-${VERSION}-win-x64.zip"
           win_x64_sha="${win_x64_name}.sha256"
-          win_arm64_name="MExplorer-${VERSION}-win-arm64.exe"
+          win_arm64_name="MExplorer-${VERSION}-win-arm64.zip"
           win_arm64_sha="${win_arm64_name}.sha256"
 
           cp "${RUNNER_TEMP}/published/mexplorer-windows-win-x64/${win_x64_name}" "${dist_dir}/${win_x64_name}"
@@ -764,8 +771,8 @@ jobs:
           set -euo pipefail
 
           zip_name="MacExplorer-${VERSION}-macos.zip"
-          win_x64_name="MExplorer-${VERSION}-win-x64.exe"
-          win_arm64_name="MExplorer-${VERSION}-win-arm64.exe"
+          win_x64_name="MExplorer-${VERSION}-win-x64.zip"
+          win_arm64_name="MExplorer-${VERSION}-win-arm64.zip"
           release_json=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets,isDraft,isPrerelease)
 
           jq -e '.isDraft == false and .isPrerelease == false' <<< "$release_json" > /dev/null

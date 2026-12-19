@@ -901,6 +901,45 @@ public sealed class FileTagService : IFileTagService, IDisposable
         TagsChanged?.Invoke(this, EventArgs.Empty);
     }
 
+    public async Task UpdateOrDeletePathsBatchAsync(IReadOnlyList<(string Source, string? Destination)> items, CancellationToken cancellationToken = default)
+    {
+        if (items.Count == 0) return;
+        await _connectionLock.WaitAsync(cancellationToken);
+        try
+        {
+            using var transaction = _connection.BeginTransaction();
+            foreach (var (source, destination) in items)
+            {
+                if (!IsSupportedPath(source)) continue;
+                if (!string.IsNullOrEmpty(destination) && IsSupportedPath(destination) && source != destination)
+                {
+                    foreach (var (table, columns) in new[] { ("file_tags", "tag, is_system, created_at"), ("pending_tag_changes", "tag, applied, color_id") })
+                    {
+                        using var command = _connection.CreateCommand();
+                        command.Transaction = transaction;
+                        command.CommandText = $"""
+                            INSERT OR REPLACE INTO {table}(file_path, {columns})
+                            SELECT @destination || substr(file_path, length(@root) + 1), {columns} FROM {table}
+                            WHERE {SqlitePathScope.Match("file_path")};
+                            """;
+                        command.Parameters.AddWithValue("@destination", destination);
+                        SqlitePathScope.Bind(command, source);
+                        command.ExecuteNonQuery();
+                        DeleteRows(table, source, transaction);
+                    }
+                }
+                else
+                {
+                    DeleteRows("file_tags", source, transaction);
+                    DeleteRows("pending_tag_changes", source, transaction);
+                }
+            }
+            transaction.Commit();
+        }
+        finally { _connectionLock.Release(); }
+        TagsChanged?.Invoke(this, EventArgs.Empty);
+    }
+
     private void DeleteRows(string table, string path, SqliteTransaction transaction)
     {
         using var command = _connection.CreateCommand();

@@ -47,6 +47,8 @@ public partial class App : Application
         // Runtime XAML loading keeps startup behavior consistent across desktop platforms.
         // This ensures Application.Current is available before theme services initialize.
         AvaloniaXamlLoader.Load(this);
+        if (OperatingSystem.IsWindows())
+            ApplyWindowsPlatformFontStacks();
         Platforms.MacOS.MacFontLifetime.Prepare();
         AppTypography.RegisterGlobalTextOptions();
         MacExplorer.Services.Markdown.MarkdownLocalization.Register();
@@ -64,6 +66,16 @@ public partial class App : Application
 
         // Catch UI-thread exceptions so a single handler error never crashes the app.
         Dispatcher.UIThread.UnhandledException += OnDispatcherUnhandledException;
+    }
+
+    private void ApplyWindowsPlatformFontStacks()
+    {
+        // Avoid probing macOS-only families (System Font, PingFang SC, Apple Color Emoji) on Windows.
+        Resources["FontFamilyUi"] = new Avalonia.Media.FontFamily("Segoe UI, Microsoft YaHei UI, Segoe UI Emoji, Arial");
+        Resources["FontFamilyButton"] = new Avalonia.Media.FontFamily("Segoe UI, Microsoft YaHei UI, Arial");
+        Resources["FontFamilySidebar"] = new Avalonia.Media.FontFamily("Segoe UI, Microsoft YaHei UI");
+        Resources["FontFamilyMono"] = new Avalonia.Media.FontFamily("Cascadia Mono, Consolas, monospace");
+        Resources["FontFamilyShortcut"] = new Avalonia.Media.FontFamily("Segoe UI, Microsoft YaHei UI, Consolas, Segoe UI Symbol, monospace");
     }
 
     private static void OnDispatcherUnhandledException(object? sender, DispatcherUnhandledExceptionEventArgs e)
@@ -1087,7 +1099,7 @@ public partial class App : Application
             sp.GetService<ISettingsService>(), sp.GetService<IGitStatusService>(), sp.GetService<ILoggerFactory>()));
         services.AddSingleton<IPinnedFolderService>(sp => new Services.Impl.PinnedFolderService(sp.GetRequiredService<DatabaseConnectionFactory>()));
         services.AddSingleton(sp => new ArchivePasswordVault(sp.GetRequiredService<ISettingsService>(),
-            new DatabaseConnectionFactory(RuntimePaths.DatabasePath), ArchivePasswordKeyFile.ReadLocalKey));
+            sp.GetRequiredService<DatabaseConnectionFactory>(), ArchivePasswordKeyFile.ReadLocalKey));
         services.AddSingleton<IArchiveService>(sp => new ArchiveService(sp.GetService<IBackgroundTaskManager>(),
             sp.GetService<IFileConflictResolver>(), sp.GetRequiredService<ArchivePasswordVault>()));
         services.AddSingleton<IBackgroundTaskManager>(sp => new Services.Impl.BackgroundTaskManager(sp.GetService<ILoggerFactory>(), sp.GetRequiredService<ISettingsService>()));

@@ -107,6 +107,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
     private IReadOnlyList<FileSystemEntry> _rows = Array.Empty<FileSystemEntry>();
     private IReadOnlyList<FileTreeRow> _treeRows = [];
     private readonly Dictionary<string, int> _indices = new(StringComparer.Ordinal);
+    private bool _indicesBuilt;
     private readonly Dictionary<string, LinkedListNode<RowText>> _texts = new(StringComparer.Ordinal);
     private readonly LinkedList<RowText> _textLru = new();
     private readonly Dictionary<(FileListColumn Column, string Value), CachedText> _cellTexts = [];
@@ -226,7 +227,8 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
             var isDirectEntry = string.Equals(path, normalizedDir, StringComparison.Ordinal)
                 || (path.StartsWith(prefix, StringComparison.Ordinal)
                     && path.AsSpan(prefix.Length).IndexOfAny('/', '\\') < 0);
-            if (isDirectEntry && !_indices.ContainsKey(path))
+            var indices = EnsureIndices();
+            if (isDirectEntry && !indices.ContainsKey(path))
             {
                 _texts.Remove(path);
                 _textLru.Remove(node);
@@ -457,13 +459,23 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
         if (!ShouldPreserveMorph(rows))
             CancelLayoutMorph();
         CancelWaterfallRatioRead();
+        var previousCount = _indices.Count;
+        var previousRowCount = _rows.Count;
         _rows = rows;
         _groups = groups;
         ResetPortfolioHover();
         ClearHeaderTexts();
-        _hasVirtualRows = rows.Any(entry => entry.IsVirtual);
-        _indices.Clear();
-        for (var i = 0; i < rows.Count; i++) _indices[rows[i].FullPath] = i;
+        // Virtual rows only appear in small virtual/AI views; avoid O(N) scans over 100k local files.
+        _hasVirtualRows = rows.Count > 0 && (rows[0].IsVirtual || (rows.Count <= 512 && rows.Any(entry => entry.IsVirtual)));
+        _indicesBuilt = false;
+        if (previousCount > 0)
+        {
+            _indices.Clear();
+            if (previousCount >= 4096 && rows.Count < 1024)
+                _indices.TrimExcess(Math.Max(64, rows.Count));
+        }
+        if (previousRowCount >= 4096 && rows.Count < 1024)
+            ClearTexts();
         BuildLayout();
         _offset = ClampOffset(_offset);
         RaiseScrollInvalidated(EventArgs.Empty);
@@ -730,8 +742,24 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
 
     internal Bitmap? GetEntryBitmap(FileSystemEntry entry) => _images.Get(entry);
 
-    public int IndexOf(FileSystemEntry entry) => _indices.GetValueOrDefault(entry.FullPath, -1);
-    public int IndexOfPath(string path) => _indices.GetValueOrDefault(path, -1);
+    private Dictionary<string, int> EnsureIndices()
+    {
+        if (!_indicesBuilt)
+        {
+            _indices.Clear();
+            if (_rows.Count > 0)
+            {
+                _indices.EnsureCapacity(_rows.Count);
+                for (var i = 0; i < _rows.Count; i++)
+                    _indices[_rows[i].FullPath] = i;
+            }
+            _indicesBuilt = true;
+        }
+        return _indices;
+    }
+
+    public int IndexOf(FileSystemEntry entry) => EnsureIndices().GetValueOrDefault(entry.FullPath, -1);
+    public int IndexOfPath(string path) => EnsureIndices().GetValueOrDefault(path, -1);
     private double ContentRight => NameOnly ? Bounds.Width : Inset + IconSlot + (DetailColumnWidths?.Sum() ?? _columns.Total);
     internal double ListRowRight => ContentRight - _horizontalOffset;
     private bool DrawFileDetails => !NameOnly && DetailTextProvider == null && _detailColumns.Length != 0;

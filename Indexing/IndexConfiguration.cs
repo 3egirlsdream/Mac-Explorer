@@ -24,8 +24,22 @@ public class IndexConfiguration
         "/cores",
         "/.vol",
         "/dev",
-        "/.Trashes"
+        "/.Trashes",
+        @"C:\Windows",
+        @"C:\$Recycle.Bin",
+        @"C:\System Volume Information",
+        @"C:\ProgramData\Microsoft",
+        @"C:\Recovery"
     };
+
+    private static readonly string[] ExcludedSegments =
+    [
+        @"\AppData\Local\Temp",
+        @"\AppData\Local\Microsoft\Windows\INetCache",
+        @"\AppData\Local\Microsoft\Windows\WebCache",
+        @"\$Recycle.Bin",
+        @"\System Volume Information"
+    ];
 
     /// <summary>
     /// Database file path.
@@ -46,9 +60,49 @@ public class IndexConfiguration
     {
         foreach (var excluded in ExcludedPaths)
         {
-            if (path.StartsWith(excluded, StringComparison.OrdinalIgnoreCase))
+            if (IsPathPrefix(path, excluded))
                 return false;
         }
+        if (OperatingSystem.IsWindows())
+        {
+            foreach (var seg in ExcludedSegments)
+            {
+                if (path.Contains(seg, StringComparison.OrdinalIgnoreCase))
+                    return false;
+            }
+        }
         return true;
+    }
+
+    /// <summary>
+    /// Checks whether a descendant <paramref name="path"/> under an explicitly requested <paramref name="root"/>
+    /// should be indexed. If <paramref name="root"/> itself is already inside an excluded path (e.g. a user-opened
+    /// temp folder or test fixture), exclusions are evaluated only against the relative suffix under <paramref name="root"/>.
+    /// </summary>
+    public bool ShouldIndexUnderRoot(string root, string path)
+    {
+        if (ShouldIndex(root))
+            return ShouldIndex(path);
+
+        if (OperatingSystem.IsWindows() && path.Length > root.Length)
+        {
+            var suffix = path.AsSpan(root.Length);
+            foreach (var seg in ExcludedSegments)
+            {
+                if (suffix.Contains(seg.AsSpan(), StringComparison.OrdinalIgnoreCase))
+                    return false;
+            }
+        }
+        return true;
+    }
+
+    private static bool IsPathPrefix(string path, string prefix)
+    {
+        if (!path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (path.Length == prefix.Length)
+            return true;
+        var next = path[prefix.Length];
+        return next == '\\' || next == '/';
     }
 }

@@ -467,7 +467,34 @@ echo ""[$(date)] Update completed""
                 var extractDir = Path.Combine(tempDir, "extracted");
                 System.IO.Compression.ZipFile.ExtractToDirectory(downloadPath, extractDir, overwriteFiles: true);
                 var currentDir = AppContext.BaseDirectory.TrimEnd('\\');
-                var currentExe = Environment.ProcessPath ?? Path.Combine(currentDir, "MacExplorer.exe");
+                var currentExe = Environment.ProcessPath ?? Path.Combine(currentDir, "MExplorer.exe");
+
+                // Guard against legacy single-file EXE users who placed the exe on Desktop/Downloads:
+                // if the current directory lacks our side-by-side runtime DLLs and appears to be a shared user folder,
+                // install the NativeAOT portable folder under %LOCALAPPDATA%\MExplorer\App instead of scattering DLLs.
+                var targetDir = currentDir;
+                var hasSideBySideRuntime = File.Exists(Path.Combine(currentDir, "libSkiaSharp.dll"));
+                if (!hasSideBySideRuntime)
+                {
+                    var desktopDir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory).TrimEnd('\\');
+                    var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile).TrimEnd('\\');
+                    var downloadsDir = Path.Combine(userProfile, "Downloads");
+                    if (string.Equals(currentDir, desktopDir, StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(currentDir, downloadsDir, StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(currentDir, userProfile, StringComparison.OrdinalIgnoreCase))
+                    {
+                        targetDir = Path.Combine(RuntimePaths.DataDirectory, "App");
+                        Directory.CreateDirectory(targetDir);
+                    }
+                }
+
+                var extractedExe = File.Exists(Path.Combine(extractDir, "MExplorer.exe"))
+                    ? "MExplorer.exe"
+                    : File.Exists(Path.Combine(extractDir, "MacExplorer.exe"))
+                        ? "MacExplorer.exe"
+                        : Path.GetFileName(currentExe);
+                var launchExe = Path.Combine(targetDir, extractedExe);
+
                 var updaterScript = Path.Combine(Path.GetTempPath(), $"mexplorer_update_{Environment.ProcessId}.ps1");
                 var scriptContent = $$"""
                     $ErrorActionPreference = 'SilentlyContinue'
@@ -477,12 +504,13 @@ echo ""[$(date)] Update completed""
                         Start-Sleep -Milliseconds 500
                     }
                     Start-Sleep -Milliseconds 500
-                    Copy-Item -Path "{{extractDir}}\*" -Destination "{{currentDir}}" -Recurse -Force
-                    Start-Process -FilePath "{{currentExe}}"
+                    New-Item -ItemType Directory -Force -Path "{{targetDir}}" | Out-Null
+                    Copy-Item -Path "{{extractDir}}\*" -Destination "{{targetDir}}" -Recurse -Force
+                    Start-Process -FilePath "{{launchExe}}"
                     Remove-Item -Path "{{tempDir}}" -Recurse -Force -ErrorAction SilentlyContinue
                     Remove-Item -Path $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                     """;
-                await File.WriteAllTextAsync(updaterScript, scriptContent, System.Text.Encoding.UTF8, ct).ConfigureAwait(false);
+                await File.WriteAllTextAsync(updaterScript, scriptContent, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true), ct).ConfigureAwait(false);
                 var psi = new ProcessStartInfo("powershell.exe")
                 {
                     UseShellExecute = false,

@@ -17,6 +17,7 @@ public class MacFSEventsWatcher : IFSEventsWatcher, IDisposable
     private readonly Dictionary<string, int> _watchedPaths = new(StringComparer.Ordinal);
 
     private IntPtr _stream;
+    private IntPtr _dispatchQueue;
     private bool _disposed;
 
     // Static delegate instance to prevent GC collection
@@ -116,9 +117,11 @@ public class MacFSEventsWatcher : IFSEventsWatcher, IDisposable
                 return;
             }
 
-            // Schedule on main RunLoop
-            var mainRunLoop = CFRunLoopGetMain();
-            FSEventStreamScheduleWithRunLoop(_stream, mainRunLoop, _kCFRunLoopDefaultMode);
+            // Schedule on a background dispatch queue instead of the main UI RunLoop so FSEvents
+            // path marshaling never stalls UI frames.
+            if (_dispatchQueue == IntPtr.Zero)
+                _dispatchQueue = dispatch_queue_create("com.macexplorer.fsevents", IntPtr.Zero);
+            FSEventStreamSetDispatchQueue(_stream, _dispatchQueue);
             FSEventStreamStart(_stream);
 
         }
@@ -202,6 +205,11 @@ public class MacFSEventsWatcher : IFSEventsWatcher, IDisposable
                 FSEventStreamRelease(_stream);
                 _stream = IntPtr.Zero;
             }
+            if (_dispatchQueue != IntPtr.Zero)
+            {
+                dispatch_release(_dispatchQueue);
+                _dispatchQueue = IntPtr.Zero;
+            }
             _watchedPaths.Clear();
         }
 
@@ -228,6 +236,15 @@ public class MacFSEventsWatcher : IFSEventsWatcher, IDisposable
     private static extern IntPtr FSEventStreamCreate(
         IntPtr allocator, FSEventStreamCallback callback, IntPtr context,
         IntPtr pathsToWatch, ulong sinceWhen, double latency, uint flags);
+
+    [DllImport("/System/Library/Frameworks/CoreServices.framework/CoreServices")]
+    private static extern void FSEventStreamSetDispatchQueue(IntPtr streamRef, IntPtr queue);
+
+    [DllImport("/usr/lib/libSystem.B.dylib")]
+    private static extern IntPtr dispatch_queue_create([MarshalAs(UnmanagedType.LPUTF8Str)] string label, IntPtr attr);
+
+    [DllImport("/usr/lib/libSystem.B.dylib")]
+    private static extern void dispatch_release(IntPtr obj);
 
     [DllImport("/System/Library/Frameworks/CoreServices.framework/CoreServices")]
     private static extern void FSEventStreamScheduleWithRunLoop(

@@ -300,30 +300,35 @@ public partial class FileListViewModel
         {
             work.Token.ThrowIfCancellationRequested();
             var directoryPath = _navigation.CurrentPath;
-            if (!Path.IsPathFullyQualified(directoryPath)) return;
-            var snapshot = new List<FileSystemEntry>(Entries);
-            if (snapshot.Count == 0) return;
-
-            var badges = await coordinator.DecorateDirectoryAsync(directoryPath, snapshot, work.Token);
+            if (!Path.IsPathFullyQualified(directoryPath) || Entries.Count == 0) return;
+            // Snapshot the read-only array reference instead of cloning 100k items on the UI thread.
+            IReadOnlyList<FileSystemEntry> snapshot = Entries;
+            var badges = await Task.Run(() => coordinator.DecorateDirectoryAsync(directoryPath, snapshot, work.Token), work.Token).ConfigureAwait(false);
             if (badges.Count == 0 || !IsCurrentDirectoryWork(work)) return;
+
+            var matched = await Task.Run(() =>
+            {
+                var updates = new List<(FileSystemEntry Entry, MacExplorer.PluginSdk.PluginFileBadge? Badge)>();
+                for (var i = 0; i < snapshot.Count; i++)
+                {
+                    var entry = snapshot[i];
+                    if (badges.TryGetValue(entry.Name, out var badge))
+                        updates.Add((entry, badge));
+                    else if (entry.PluginBadgeText != null)
+                        updates.Add((entry, null));
+                }
+                return updates;
+            }, work.Token).ConfigureAwait(false);
+            if (matched.Count == 0 || !IsCurrentDirectoryWork(work)) return;
 
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
                 if (!IsCurrentDirectoryWork(work)) return;
-                foreach (var entry in Entries)
+                foreach (var (entry, badge) in matched)
                 {
-                    if (badges.TryGetValue(entry.Name, out var badge))
-                    {
-                        entry.PluginBadgeText = badge.Text;
-                        entry.PluginBadgeColor = badge.Color;
-                        entry.PluginBadgeTooltip = badge.Tooltip;
-                    }
-                    else if (entry.PluginBadgeText != null)
-                    {
-                        entry.PluginBadgeText = null;
-                        entry.PluginBadgeColor = null;
-                        entry.PluginBadgeTooltip = null;
-                    }
+                    entry.PluginBadgeText = badge?.Text;
+                    entry.PluginBadgeColor = badge?.Color;
+                    entry.PluginBadgeTooltip = badge?.Tooltip;
                 }
             });
         }

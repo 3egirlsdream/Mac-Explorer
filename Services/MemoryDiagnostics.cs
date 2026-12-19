@@ -374,11 +374,77 @@ internal sealed class MemoryDiagnostics : IDisposable
     private static extern long NativeFootprint();
     internal static long? ReadPhysicalFootprint()
     {
-        if (!OperatingSystem.IsMacOS()) return null;
-        try { var bytes = NativeFootprint(); return bytes < 0 ? null : bytes; }
-        catch (DllNotFoundException) { return null; }
-        catch (EntryPointNotFoundException) { return null; }
+        if (OperatingSystem.IsMacOS())
+        {
+            try { var bytes = NativeFootprint(); return bytes < 0 ? null : bytes; }
+            catch (DllNotFoundException) { return null; }
+            catch (EntryPointNotFoundException) { return null; }
+        }
+        if (OperatingSystem.IsWindows())
+        {
+            try
+            {
+                var counters = new PROCESS_MEMORY_COUNTERS_EX { cb = (uint)Marshal.SizeOf<PROCESS_MEMORY_COUNTERS_EX>() };
+                if (GetProcessMemoryInfo(GetCurrentProcess(), out counters, counters.cb))
+                    return (long)counters.PrivateUsage;
+            }
+            catch { }
+        }
+        return null;
     }
+
+    internal static void TrimPlatformWorkingSet(bool lowPriority)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        try
+        {
+            SetProcessWorkingSetSizeEx(GetCurrentProcess(), new IntPtr(-1), new IntPtr(-1), 0);
+            var throttling = new PROCESS_POWER_THROTTLING_STATE
+            {
+                Version = 1,
+                ControlMask = 1, // PROCESS_POWER_THROTTLING_EXECUTION_SPEED
+                StateMask = lowPriority ? 1u : 0u
+            };
+            SetProcessInformation(GetCurrentProcess(), 4 /* ProcessPowerThrottling */, ref throttling, Marshal.SizeOf<PROCESS_POWER_THROTTLING_STATE>());
+        }
+        catch { }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PROCESS_MEMORY_COUNTERS_EX
+    {
+        public uint cb;
+        public uint PageFaultCount;
+        public nuint PeakWorkingSetSize;
+        public nuint WorkingSetSize;
+        public nuint QuotaPeakPagedPoolUsage;
+        public nuint QuotaPagedPoolUsage;
+        public nuint QuotaPeakNonPagedPoolUsage;
+        public nuint QuotaNonPagedPoolUsage;
+        public nuint PagefileUsage;
+        public nuint PeakPagefileUsage;
+        public nuint PrivateUsage;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PROCESS_POWER_THROTTLING_STATE
+    {
+        public uint Version;
+        public uint ControlMask;
+        public uint StateMask;
+    }
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
+
+    [DllImport("psapi.dll", SetLastError = true)]
+    private static extern bool GetProcessMemoryInfo(IntPtr process, out PROCESS_MEMORY_COUNTERS_EX counters, uint cb);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetProcessWorkingSetSizeEx(IntPtr hProcess, IntPtr dwMinimumWorkingSetSize, IntPtr dwMaximumWorkingSetSize, uint flags);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetProcessInformation(IntPtr hProcess, int processInformationClass, ref PROCESS_POWER_THROTTLING_STATE processInformation, int processInformationSize);
 
     [DllImport("libMacExplorerNativeDrag", EntryPoint = "me_memory_thread_count")]
     private static extern int NativeThreadCount();

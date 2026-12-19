@@ -277,6 +277,48 @@ internal static class MacSandboxNative
         if (error != null) throw new IOException(error);
         return destination;
     }
+    internal static (string? Destination, string? Error)[] TrashMany(IReadOnlyList<string> paths)
+    {
+        var count = paths.Count;
+        if (count == 0) return [];
+        var srcPtrs = new IntPtr[count];
+        var dstPtrs = new IntPtr[count];
+        var errPtrs = new IntPtr[count];
+        try
+        {
+            for (var i = 0; i < count; i++)
+                srcPtrs[i] = Marshal.StringToCoTaskMemUTF8(paths[i]);
+            me_trash_many(srcPtrs, count, dstPtrs, errPtrs);
+            var results = new (string? Destination, string? Error)[count];
+            for (var i = 0; i < count; i++)
+                results[i] = (Take(dstPtrs[i]), Take(errPtrs[i]));
+            return results;
+        }
+        finally
+        {
+            for (var i = 0; i < count; i++)
+                if (srcPtrs[i] != IntPtr.Zero) Marshal.FreeCoTaskMem(srcPtrs[i]);
+        }
+    }
+    internal static int RemoveRecursive(string path) => me_remove_recursive(path);
+
+    internal delegate int BulkDirCallback(
+        IntPtr namePtr,
+        int nameLen,
+        uint objType,
+        uint bsdFlags,
+        long size,
+        long mtimeSec,
+        long mtimeNsec,
+        long ctimeSec,
+        long ctimeNsec,
+        IntPtr context);
+
+    internal static unsafe int EnumerateDirBulk(
+        string path,
+        delegate* unmanaged[Cdecl]<IntPtr, int, uint, uint, long, long, long, long, long, IntPtr, int> callback,
+        IntPtr context)
+        => me_enumerate_dir_bulk(path, callback, context);
     internal static void Trash(string path)
     {
         var error = Take(me_trash(path));
@@ -338,6 +380,12 @@ internal static class MacSandboxNative
     [DllImport(Library, SetLastError = true)] private static extern int me_open_copy_output([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int createNew);
     [DllImport(Library, SetLastError = true)] private static extern int me_open_regular_read([MarshalAs(UnmanagedType.LPUTF8Str)] string path);
     [DllImport(Library)] private static extern IntPtr me_trash_result([MarshalAs(UnmanagedType.LPUTF8Str)] string path, out IntPtr result);
+    [DllImport(Library)] private static extern void me_trash_many(IntPtr[] paths, int count, [Out] IntPtr[] outDestinations, [Out] IntPtr[] outErrors);
+    [DllImport(Library)] private static extern int me_remove_recursive([MarshalAs(UnmanagedType.LPUTF8Str)] string path);
+    [DllImport(Library)] private static extern unsafe int me_enumerate_dir_bulk(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string path,
+        delegate* unmanaged[Cdecl]<IntPtr, int, uint, uint, long, long, long, long, long, IntPtr, int> callback,
+        IntPtr context);
     [DllImport(Library)] private static extern IntPtr me_trash([MarshalAs(UnmanagedType.LPUTF8Str)] string path);
     [DllImport(Library)] private static extern void me_string_free(IntPtr pointer);
 }

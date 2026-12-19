@@ -5035,6 +5035,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     {
         var work = BeginDirectoryWork();
         var path = _navigation.CurrentPath;
+        var previousEntryCount = Entries.Count;
         showPlaceholder |= IsDirectoryLoading;
         ReadErrorMessage = string.Empty;
         var selectionState = CaptureEntryLoadSelectionState();
@@ -5078,10 +5079,12 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             {
                 IsDirectoryLoading = false;
                 IsLoading = false;
-                SyncRootColumnFromEntries();
             }
         }
         if (!IsCurrentDirectoryWork(work)) { operation?.Complete(DiagnosticOutcome.Cancelled); return; }
+
+        if (previousEntryCount >= 8_000 && entries.Count < previousEntryCount / 2)
+            MemoryPressureRelief.Current.NotifyLargeDirectoryLeft(previousEntryCount);
 
         if (forceRefresh || showPlaceholder)
         {
@@ -5246,8 +5249,6 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         {
             work.Token.ThrowIfCancellationRequested();
             var directoryPath = _navigation.CurrentPath;
-            var snapshot = new List<FileSystemEntry>(Entries);
-            _logger?.LogDebug("[GIT] ResolveGitStatusAsync start, path={Path}, entries={Count}", directoryPath, snapshot.Count);
             var repoStatus = await _gitStatusService.GetRepoStatusAsync(directoryPath);
             if (!IsCurrentDirectoryWork(work)) return;
             if (repoStatus == null)
@@ -5255,70 +5256,88 @@ public partial class FileListViewModel : ObservableObject, IDisposable
                 _directoryGitRepository = null;
                 return;
             }
+            var snapshot = new List<FileSystemEntry>(Entries);
+            _logger?.LogDebug("[GIT] ResolveGitStatusAsync start, path={Path}, entries={Count}", directoryPath, snapshot.Count);
 
-            var repoRoot = repoStatus.RepoRoot;
-            var changed = false;
+            var repoRoot = repoStatus.RepoRoot.TrimEnd('/', '\\');
+            var pathComparison = Platforms.Abstractions.PlatformPath.Comparison;
+            var repoRootSlash = repoRoot + "/";
+            var repoRootBackslash = repoRoot + "\\";
+            var currentRelativePath = Path.GetRelativePath(repoRoot, directoryPath).Replace('\\', '/');
 
-            // Collect candidates: entries under repo root not in FileStatuses
-            var candidates = new List<(int index, string relativePath)>();
-            for (int i = 0; i < snapshot.Count; i++)
+            var (changed, isRepoDir) = await Task.Run(() =>
             {
-                var entry = snapshot[i];
-                if (entry.IsVirtual || !entry.FullPath.StartsWith(repoRoot + "/", StringComparison.Ordinal)) continue;
-                if (entry.GitStatus != GitFileStatus.None)
-                {
-                    snapshot[i] = CopyWithGit(entry, repoRoot, entry.GitStatus, entry.HasGitChanges);
-                    changed = true;
-                    continue;
-                }
+                work.Token.ThrowIfCancellationRequested();
+                var anyChanged = false;
+                var candidates = new List<(int index, string relativePath)>();
 
-                var relativePath = entry.FullPath[repoRoot.Length..].TrimStart('/');
-
-                if (repoStatus.FileStatuses.TryGetValue(relativePath, out var status))
+                for (int i = 0; i < snapshot.Count; i++)
                 {
-                    if (status == GitFileStatus.Ignored) continue;
-                    snapshot[i] = CopyWithGit(entry, repoRoot, gitStatus: status);
-                    changed = true;
-                }
-                else
-                {
-                    candidates.Add((i, relativePath));
-                }
-            }
-
-            var currentRelativePath = Path.GetRelativePath(repoRoot, directoryPath);
-            var ignoredPaths = candidates.Count > 0 || currentRelativePath != "."
-                ? await Task.Run(() => GitStatusService.GetIgnoredPaths(repoRoot), work.Token) : [];
-            if (!IsCurrentDirectoryWork(work)) return;
-            _directoryGitRepository = GitStatusService.IsRepositoryPath(currentRelativePath)
-                && !ignoredPaths.Contains(currentRelativePath) && !HasAncestorPath(currentRelativePath, ignoredPaths)
-                ? (directoryPath, repoRoot) : null;
-
-            // Distinguish ignored, untracked, and tracked-clean among candidates
-            if (candidates.Count > 0)
-            {
-                foreach (var (index, relativePath) in candidates)
-                {
-                    // Skip files inside ignored directories (e.g. node_modules/express/index.js)
-                    if (ignoredPaths.Contains(relativePath)
-                        || HasAncestorPath(relativePath, ignoredPaths))
+                    var entry = snapshot[i];
+                    if (entry.IsVirtual) continue;
+                    var fullPath = entry.FullPath;
+                    if (!fullPath.StartsWith(repoRootSlash, pathComparison)
+                        && !fullPath.StartsWith(repoRootBackslash, pathComparison))
                         continue;
 
-                    var entry = snapshot[index];
-                    if (entry.IsDirectory)
+                    if (entry.GitStatus != GitFileStatus.None)
                     {
-                        if (repoStatus.HasAnyChange(relativePath))
-                            snapshot[index] = CopyWithGit(entry, repoRoot, hasGitChanges: true);
-                        else
-                            snapshot[index] = CopyWithGit(entry, repoRoot, gitStatus: GitFileStatus.Unmodified);
+                        snapshot[i] = CopyWithGit(entry, repoRoot, entry.GitStatus, entry.HasGitChanges);
+                        anyChanged = true;
+                        continue;
+                    }
+
+                    var relativePath = fullPath[(repoRoot.Length + 1)..].Replace('\\', '/');
+                    if (repoStatus.FileStatuses.TryGetValue(relativePath, out var status))
+                    {
+                        if (status == GitFileStatus.Ignored) continue;
+                        snapshot[i] = CopyWithGit(entry, repoRoot, gitStatus: status);
+                        anyChanged = true;
                     }
                     else
                     {
-                        snapshot[index] = CopyWithGit(entry, repoRoot, gitStatus: GitFileStatus.Unmodified);
+                        candidates.Add((i, relativePath));
                     }
-                    changed = true;
                 }
-            }
+
+                var ignoredPaths = candidates.Count > 0 || currentRelativePath != "."
+                    ? GitStatusService.GetIgnoredPaths(repoRoot)
+                    : [];
+                work.Token.ThrowIfCancellationRequested();
+
+                var repoDir = GitStatusService.IsRepositoryPath(currentRelativePath)
+                    && !ignoredPaths.Contains(currentRelativePath)
+                    && !HasAncestorPath(currentRelativePath, ignoredPaths);
+
+                if (candidates.Count > 0)
+                {
+                    foreach (var (index, relativePath) in candidates)
+                    {
+                        if (ignoredPaths.Contains(relativePath)
+                            || HasAncestorPath(relativePath, ignoredPaths))
+                            continue;
+
+                        var entry = snapshot[index];
+                        if (entry.IsDirectory)
+                        {
+                            if (repoStatus.HasAnyChange(relativePath))
+                                snapshot[index] = CopyWithGit(entry, repoRoot, hasGitChanges: true);
+                            else
+                                snapshot[index] = CopyWithGit(entry, repoRoot, gitStatus: GitFileStatus.Unmodified);
+                        }
+                        else
+                        {
+                            snapshot[index] = CopyWithGit(entry, repoRoot, gitStatus: GitFileStatus.Unmodified);
+                        }
+                        anyChanged = true;
+                    }
+                }
+
+                return (anyChanged, repoDir);
+            }, work.Token);
+
+            if (!IsCurrentDirectoryWork(work)) return;
+            _directoryGitRepository = isRepoDir ? (directoryPath, repoRoot) : null;
 
             if (changed && IsCurrentDirectoryWork(work))
             {

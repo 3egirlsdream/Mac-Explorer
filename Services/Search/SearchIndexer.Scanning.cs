@@ -96,11 +96,22 @@ public sealed partial class SearchIndexer
             if (current != state.Root && attributes.HasFlag(FileAttributes.ReparsePoint)) return children;
             await using var scan = await _catalog.BeginDirectoryScanAsync(current, ct).ConfigureAwait(false);
             string? parentKey = null;
-            foreach (var item in new DirectoryInfo(current).EnumerateFileSystemInfos("*", new EnumerationOptions
-            { RecurseSubdirectories = false, IgnoreInaccessible = false, AttributesToSkip = 0 }))
+            var enumOptions = new EnumerationOptions
+            {
+                RecurseSubdirectories = false,
+                IgnoreInaccessible = false,
+                AttributesToSkip = 0,
+                BufferSize = 128 * 1024
+            };
+            var enumerable = new System.IO.Enumeration.FileSystemEnumerable<(string FullName, string Name, FileAttributes Attrs, long Length, long CreatedTicks, long ModifiedTicks)>(
+                current,
+                (ref System.IO.Enumeration.FileSystemEntry e) =>
+                    (e.ToFullPath(), e.FileName.ToString(), e.Attributes, e.IsDirectory ? 0L : e.Length, e.CreationTimeUtc.UtcDateTime.Ticks, e.LastWriteTimeUtc.UtcDateTime.Ticks),
+                enumOptions);
+
+            foreach (var item in enumerable)
             {
                 ct.ThrowIfCancellationRequested();
-                _access.EnsureAccess(current);
                 var fullName = item.FullName;
                 var name = item.Name;
                 if (IsIndexArtifact(fullName) || name.EndsWith(".fkfinder-tmp", StringComparison.OrdinalIgnoreCase)) continue;
@@ -113,13 +124,13 @@ public sealed partial class SearchIndexer
                 try
                 {
                     checkedInDir++;
-                    var entryAttributes = item.Attributes;
-                    var directory = entryAttributes.HasFlag(FileAttributes.Directory);
-                    var link = entryAttributes.HasFlag(FileAttributes.ReparsePoint);
-                    var hidden = entryAttributes.HasFlag(FileAttributes.Hidden);
-                    var size = directory || link ? 0 : ((FileInfo)item).Length;
-                    var createdTicks = item.CreationTimeUtc.Ticks;
-                    var modifiedTicks = item.LastWriteTimeUtc.Ticks;
+                    var entryAttributes = item.Attrs;
+                    var directory = (entryAttributes & FileAttributes.Directory) != 0;
+                    var link = (entryAttributes & FileAttributes.ReparsePoint) != 0;
+                    var hidden = (entryAttributes & FileAttributes.Hidden) != 0;
+                    var size = directory || link ? 0 : item.Length;
+                    var createdTicks = item.CreatedTicks;
+                    var modifiedTicks = item.ModifiedTicks;
                     if (EntryInspected is { } inspect)
                     {
                         if (checkedInDir > 0) { Interlocked.Add(ref _checkedEntries, checkedInDir); checkedInDir = 0; }
@@ -136,15 +147,14 @@ public sealed partial class SearchIndexer
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 { complete = false; SetError(state, current, fullName, ex); }
-                if (batch.Count >= 256)
+                if (batch.Count >= 4096)
                 {
-                    _access.EnsureAccess(current);
                     RecordWrites(await scan.RecordAsync(batch, ct).ConfigureAwait(false));
                     PublishProgress(state, progressPending);
                     progressPending = 0;
                     batch.Clear();
                 }
-                else if (progressPending >= 256)
+                else if (progressPending >= 1024)
                 {
                     PublishProgress(state, progressPending);
                     progressPending = 0;

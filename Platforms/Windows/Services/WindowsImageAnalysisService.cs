@@ -7,9 +7,6 @@ using System.Threading.Tasks;
 using MacExplorer.Models;
 using MacExplorer.Platforms.Windows.Native;
 using MacExplorer.Services;
-using Windows.Graphics.Imaging;
-using Windows.Media.Ocr;
-using Windows.Storage;
 
 namespace MacExplorer.Platforms.Windows.Services;
 
@@ -87,88 +84,38 @@ public sealed class WindowsImageAnalysisService : IImageAnalysisService
         return (float)Math.Sqrt(sum);
     }
 
-    internal static async Task<List<RecognizedText>> RecognizeTextAsync(string filePath, CancellationToken ct)
+    internal static bool HasAvailableOcrLanguages() => WindowsOcrNative.HasAvailableLanguages();
+
+    internal static Task<List<RecognizedText>> RecognizeTextAsync(string filePath, CancellationToken ct)
     {
-        var results = new List<RecognizedText>();
-        try
+        return Task.Run(() =>
         {
-            var engine = OcrEngine.TryCreateFromUserProfileLanguages();
-            if (engine == null)
+            var results = new List<RecognizedText>();
+            try
             {
-                var fallbackLang = OcrEngine.AvailableRecognizerLanguages.FirstOrDefault();
-                if (fallbackLang != null)
-                    engine = OcrEngine.TryCreateFromLanguage(fallbackLang);
-            }
-            if (engine == null)
-                return results;
-
-            ct.ThrowIfCancellationRequested();
-            var fullPath = Path.GetFullPath(filePath);
-            var storageFile = await StorageFile.GetFileFromPathAsync(fullPath).AsTask(ct).ConfigureAwait(false);
-            using var stream = await storageFile.OpenAsync(FileAccessMode.Read).AsTask(ct).ConfigureAwait(false);
-            var decoder = await BitmapDecoder.CreateAsync(stream).AsTask(ct).ConfigureAwait(false);
-
-            if (decoder.PixelWidth == 0 || decoder.PixelHeight == 0
-                || decoder.PixelWidth > OcrEngine.MaxImageDimension
-                || decoder.PixelHeight > OcrEngine.MaxImageDimension)
-            {
-                var scale = Math.Min(
-                    (double)OcrEngine.MaxImageDimension / Math.Max(1u, decoder.PixelWidth),
-                    (double)OcrEngine.MaxImageDimension / Math.Max(1u, decoder.PixelHeight));
-                var transform = new BitmapTransform
+                ct.ThrowIfCancellationRequested();
+                var fullPath = Path.GetFullPath(filePath);
+                var lines = WindowsOcrNative.RecognizeFile(fullPath, ct);
+                foreach (var (text, words) in lines)
                 {
-                    ScaledWidth = (uint)Math.Max(1, Math.Floor(decoder.PixelWidth * scale)),
-                    ScaledHeight = (uint)Math.Max(1, Math.Floor(decoder.PixelHeight * scale))
-                };
-                using var scaledBitmap = await decoder.GetSoftwareBitmapAsync(
-                    BitmapPixelFormat.Bgra8,
-                    BitmapAlphaMode.Premultiplied,
-                    transform,
-                    ExifOrientationMode.RespectExifOrientation,
-                    ColorManagementMode.DoNotColorManage).AsTask(ct).ConfigureAwait(false);
-                var ocr = await engine.RecognizeAsync(scaledBitmap).AsTask(ct).ConfigureAwait(false);
-                CollectLines(ocr, results);
-                return results;
+                    var keywords = words
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+                    results.Add(new RecognizedText
+                    {
+                        Text = text,
+                        Confidence = 0.9f,
+                        Keywords = keywords
+                    });
+                }
+            }
+            catch (OperationCanceledException) { throw; }
+            catch
+            {
+                // Unsupported image formats or missing language packs gracefully return empty OCR text.
             }
 
-            using var softwareBitmap = await decoder.GetSoftwareBitmapAsync(
-                BitmapPixelFormat.Bgra8,
-                BitmapAlphaMode.Premultiplied).AsTask(ct).ConfigureAwait(false);
-            ct.ThrowIfCancellationRequested();
-
-            var ocrResult = await engine.RecognizeAsync(softwareBitmap).AsTask(ct).ConfigureAwait(false);
-            CollectLines(ocrResult, results);
-        }
-        catch (OperationCanceledException) { throw; }
-        catch
-        {
-            // Unsupported image formats or missing language packs gracefully return empty OCR text.
-        }
-
-        return results;
-    }
-
-    private static void CollectLines(OcrResult ocrResult, List<RecognizedText> results)
-    {
-        if (ocrResult?.Lines == null) return;
-        foreach (var line in ocrResult.Lines)
-        {
-            var text = line.Text?.Trim();
-            if (string.IsNullOrWhiteSpace(text)) continue;
-
-            var keywords = line.Words
-                .Select(w => w.Text?.Trim())
-                .Where(w => !string.IsNullOrWhiteSpace(w))
-                .Cast<string>()
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
-
-            results.Add(new RecognizedText
-            {
-                Text = text,
-                Confidence = 0.9f,
-                Keywords = keywords
-            });
-        }
+            return results;
+        }, ct);
     }
 }

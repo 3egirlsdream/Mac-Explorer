@@ -33,7 +33,7 @@ public class DatabaseConnectionFactory
         {
             conn.Open();
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = "PRAGMA busy_timeout=5000;";
+            cmd.CommandText = "PRAGMA busy_timeout=5000; PRAGMA synchronous=NORMAL;";
             cmd.ExecuteNonQuery();
             EnsureWalInitialized(conn);
             DatabaseSpaceMaintenance.Configure(conn);

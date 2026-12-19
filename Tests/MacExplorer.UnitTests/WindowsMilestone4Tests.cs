@@ -208,7 +208,7 @@ public sealed class WindowsMilestone4Tests
             var result = await service.AnalyzeImageAsync(imgPath, ct);
 
             // If at least one OCR language pack is installed on Windows, verify real recognition output.
-            if (Windows.Media.Ocr.OcrEngine.AvailableRecognizerLanguages.Count > 0)
+            if (WindowsImageAnalysisService.HasAvailableOcrLanguages())
             {
                 var combined = string.Join(" ", result.RecognizedTexts.Select(t => t.Text));
                 Assert.True(

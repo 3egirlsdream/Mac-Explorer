@@ -49,6 +49,14 @@ public interface IFileTagService
     Task UpdatePathAsync(string oldPath, string newPath, CancellationToken cancellationToken = default);
     Task CopyPathAsync(string sourcePath, string destinationPath, CancellationToken cancellationToken = default);
     Task DeletePathAsync(string path, CancellationToken cancellationToken = default);
+    async Task UpdateOrDeletePathsBatchAsync(IReadOnlyList<(string Source, string? Destination)> items, CancellationToken cancellationToken = default)
+    {
+        foreach (var (source, destination) in items)
+        {
+            if (!string.IsNullOrEmpty(destination)) await UpdatePathAsync(source, destination, cancellationToken).ConfigureAwait(false);
+            else await DeletePathAsync(source, cancellationToken).ConfigureAwait(false);
+        }
+    }
 }
 
 public interface IFinderTagQueryService

@@ -24,7 +24,7 @@ public sealed class WindowsSearchChangeSource : ISearchChangeSource
             var watcher = new FileSystemWatcher(normalized)
             {
                 IncludeSubdirectories = true,
-                InternalBufferSize = 64 * 1024,
+                InternalBufferSize = 512 * 1024,
                 NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName |
                                NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.Attributes
             };
@@ -52,12 +52,20 @@ public sealed class WindowsSearchChangeSource : ISearchChangeSource
                 onChange(new SearchChange(normalized, IsDirectory: true, MustRescan: true, EventId: id, RestartWatcher: true));
             };
             watcher.EnableRaisingEvents = true;
-            return watcher;
+            // FileSystemWatcher cannot replay changes from while the app was closed; require a quick reconcile scan on fresh start.
+            return new WatchHandle(watcher, initialEventId: (ulong)Interlocked.Read(ref _nextEventId), requiresFullScan: sinceEventId == 0 || !fullScanFollows);
         }
         catch
         {
             return NoOpDisposable.Instance;
         }
+    }
+
+    private sealed class WatchHandle(FileSystemWatcher watcher, ulong initialEventId, bool requiresFullScan) : ISearchWatchHandle
+    {
+        public ulong InitialEventId { get; } = initialEventId;
+        public bool RequiresFullScan { get; } = requiresFullScan;
+        public void Dispose() => watcher.Dispose();
     }
 
     private sealed class NoOpDisposable : IDisposable

@@ -29,6 +29,11 @@ public interface IFileOperationHistoryService
     /// <summary>Record a move-to-trash operation for potential undo.</summary>
     Task RecordTrashAsync(string originalPath, string trashedPath);
 
+    async Task RecordTrashBatchAsync(IReadOnlyList<(string OriginalPath, string TrashPath)> items)
+    {
+        foreach (var (orig, trashed) in items) await RecordTrashAsync(orig, trashed).ConfigureAwait(false);
+    }
+
     /// <summary>Record a move operation for potential undo.</summary>
     Task RecordMoveAsync(string oldPath, string newPath);
 

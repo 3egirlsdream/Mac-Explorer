@@ -5,8 +5,8 @@ param(
 
     [string]$Version = "",
 
-    [ValidateSet("ReadyToRun", "NativeAot")]
-    [string]$PublishMode = "ReadyToRun"
+    [ValidateSet("NativeAot", "ReadyToRun")]
+    [string]$PublishMode = "NativeAot"
 )
 
 $ErrorActionPreference = "Stop"
@@ -23,14 +23,14 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
 }
 
 $outRoot = Join-Path $repoRoot "publish\windows"
-$stageDir = Join-Path $outRoot "$RuntimeIdentifier\singlefile"
+$stageDir = Join-Path $outRoot "$RuntimeIdentifier\$($PublishMode.ToLowerInvariant())"
 
 if (Test-Path $stageDir) {
     Remove-Item $stageDir -Recurse -Force
 }
 New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
 
-Write-Host "[MExplorer] Publishing single-file $Version ($RuntimeIdentifier, $PublishMode)..." -ForegroundColor Cyan
+Write-Host "[MExplorer] Publishing $Version ($RuntimeIdentifier, $PublishMode)..." -ForegroundColor Cyan
 
 $publishArgs = @(
     "publish", $csproj,
@@ -41,19 +41,21 @@ $publishArgs = @(
     "-p:DistributionChannel=Website",
     "-p:Version=$Version",
     "-p:SelfContained=true",
-    "-p:PublishSingleFile=true",
-    "-p:IncludeNativeLibrariesForSelfExtract=true",
-    "-p:IncludeAllContentForSelfExtract=true",
-    "-p:EnableCompressionInSingleFile=true",
     "-p:DebugSymbols=false",
-    "-p:DebugType=None"
+    "-p:DebugType=None",
+    "-p:AllowedReferenceRelatedFileExtensions=none"
 )
 
 if ($PublishMode -eq "NativeAot") {
     $publishArgs += "-p:PublishAot=true"
+    $publishArgs += "-p:IlcDehydrate=false"
 } else {
     $publishArgs += "-p:PublishAot=false"
     $publishArgs += "-p:PublishReadyToRun=true"
+    $publishArgs += "-p:PublishSingleFile=true"
+    $publishArgs += "-p:IncludeNativeLibrariesForSelfExtract=true"
+    $publishArgs += "-p:IncludeAllContentForSelfExtract=true"
+    $publishArgs += "-p:EnableCompressionInSingleFile=true"
 }
 
 & dotnet @publishArgs
@@ -63,8 +65,11 @@ if ($LASTEXITCODE -ne 0) {
 
 $builtExe = Join-Path $stageDir "MacExplorer.exe"
 if (-not (Test-Path $builtExe)) {
-    throw "Published single-file executable missing: $builtExe"
+    throw "Published executable missing: $builtExe"
 }
+
+# Remove debug symbol & XML doc files shipped by third-party native NuGets (e.g. libSkiaSharp.pdb ~80MB).
+Get-ChildItem -Path $stageDir -Recurse -Include "*.pdb","*.xml" -File -ErrorAction SilentlyContinue | Remove-Item -Force
 
 # Optional Authenticode signing when WINDOWS_SIGN_PFX / WINDOWS_SIGN_PASSWORD are configured
 function Invoke-AuthenticodeSign([string]$TargetPath) {
@@ -72,21 +77,59 @@ function Invoke-AuthenticodeSign([string]$TargetPath) {
     if ([string]::IsNullOrWhiteSpace($pfx) -or -not (Test-Path $pfx)) { return }
     $signtool = Get-Command signtool.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
     if (-not $signtool) { return }
-    $args = @("sign", "/fd", "SHA256", "/tr", "http://timestamp.digicert.com", "/td", "SHA256", "/f", $pfx)
+    $signArgs = @("sign", "/fd", "SHA256", "/tr", "http://timestamp.digicert.com", "/td", "SHA256", "/f", $pfx)
     if (-not [string]::IsNullOrWhiteSpace($env:WINDOWS_SIGN_PASSWORD)) {
-        $args += @("/p", $env:WINDOWS_SIGN_PASSWORD)
+        $signArgs += @("/p", $env:WINDOWS_SIGN_PASSWORD)
     }
-    $args += $TargetPath
-    & $signtool @args
+    $signArgs += $TargetPath
+    & $signtool @signArgs
     if ($LASTEXITCODE -ne 0) {
         throw "signtool failed for $TargetPath"
     }
 }
 
-$finalExe = Join-Path $outRoot "MExplorer-$Version-$RuntimeIdentifier.exe"
-Copy-Item -Path $builtExe -Destination $finalExe -Force
-Invoke-AuthenticodeSign $finalExe
+if ($PublishMode -eq "NativeAot") {
+    # Rename primary entry point to MExplorer.exe so portable archive UX matches product branding.
+    $brandedExe = Join-Path $stageDir "MExplorer.exe"
+    if (Test-Path $brandedExe) { Remove-Item $brandedExe -Force }
+    Move-Item -Path $builtExe -Destination $brandedExe -Force
 
-$exeHash = (Get-FileHash $finalExe -Algorithm SHA256).Hash.ToLowerInvariant()
-Set-Content -Path "$finalExe.sha256" -Value "$exeHash  $(Split-Path $finalExe -Leaf)" -Encoding Ascii
-Write-Host "[MExplorer] Single-file EXE ready: $finalExe ($('{0:N1}' -f ((Get-Item $finalExe).Length / 1MB)) MB)" -ForegroundColor Green
+    # Verify essential native runtime libraries exist alongside the NativeAOT binary.
+    foreach ($req in @("MExplorer.exe", "libSkiaSharp.dll", "av_libglesv2.dll", "e_sqlite3.dll", "libHarfBuzzSharp.dll")) {
+        $reqPath = Join-Path $stageDir $req
+        if (-not (Test-Path $reqPath)) {
+            throw "Required NativeAOT runtime file missing from stage directory: $req"
+        }
+    }
+
+    Invoke-AuthenticodeSign $brandedExe
+    $workerExe = Join-Path $stageDir "MacExplorer.PluginWorker.exe"
+    if (Test-Path $workerExe) {
+        Invoke-AuthenticodeSign $workerExe
+    }
+
+    $finalZip = Join-Path $outRoot "MExplorer-$Version-$RuntimeIdentifier.zip"
+    if (Test-Path $finalZip) { Remove-Item $finalZip -Force }
+
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [System.IO.Compression.ZipFile]::CreateFromDirectory(
+        $stageDir,
+        $finalZip,
+        [System.IO.Compression.CompressionLevel]::Optimal,
+        $false)
+
+    $zipHash = (Get-FileHash $finalZip -Algorithm SHA256).Hash.ToLowerInvariant()
+    Set-Content -Path "$finalZip.sha256" -Value "$zipHash  $(Split-Path $finalZip -Leaf)" -Encoding Ascii
+
+    $unpackedMb = ((Get-ChildItem -Path $stageDir -Recurse -File | Measure-Object Length -Sum).Sum) / 1MB
+    $zipMb = (Get-Item $finalZip).Length / 1MB
+    Write-Host "[MExplorer] NativeAOT portable ZIP ready: $finalZip ($('{0:N1}' -f $zipMb) MB zip, $('{0:N1}' -f $unpackedMb) MB unpacked)" -ForegroundColor Green
+} else {
+    $finalExe = Join-Path $outRoot "MExplorer-$Version-$RuntimeIdentifier.exe"
+    Copy-Item -Path $builtExe -Destination $finalExe -Force
+    Invoke-AuthenticodeSign $finalExe
+
+    $exeHash = (Get-FileHash $finalExe -Algorithm SHA256).Hash.ToLowerInvariant()
+    Set-Content -Path "$finalExe.sha256" -Value "$exeHash  $(Split-Path $finalExe -Leaf)" -Encoding Ascii
+    Write-Host "[MExplorer] Single-file EXE ready: $finalExe ($('{0:N1}' -f ((Get-Item $finalExe).Length / 1MB)) MB)" -ForegroundColor Green
+}

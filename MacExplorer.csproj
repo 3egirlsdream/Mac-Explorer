@@ -13,7 +13,7 @@
     <AppStoreBundleId Condition="'$(AppStoreBundleId)' == ''">com.thankful.top.macexplorer.store</AppStoreBundleId>
     <AppStoreSubscriptionProductId Condition="'$(DistributionChannel)' == 'AppStore' and '$(AppStoreSubscriptionProductId)' == ''">001</AppStoreSubscriptionProductId>
     <ApplicationId Condition="'$(DistributionChannel)' == 'AppStore'">$(AppStoreBundleId)</ApplicationId>
-    <Version>2.0.37</Version>
+    <Version>2.0.38</Version>
     <MacOSBuildNumber Condition="'$(MacOSBuildNumber)' == ''">$(Version)</MacOSBuildNumber>
     <Nullable>enable</Nullable>
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">$(DefaultRuntimeIdentifier)</RuntimeIdentifier>
@@ -32,17 +32,23 @@
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(PublishAot)' == 'true'">
+    <!-- Keep full speed codegen and disable ILC metadata dehydration: dehydration decompresses ~36 MiB of frozen data into private writable BSS at startup, increasing RAM and cold-start latency. -->
+    <IlcDehydrate>false</IlcDehydrate>
+    <IlcFoldIdenticalMethodBodies>true</IlcFoldIdenticalMethodBodies>
+    <UseSystemResourceKeys>true</UseSystemResourceKeys>
     <DebuggerSupport>false</DebuggerSupport>
     <EventSourceSupport>false</EventSourceSupport>
     <HttpActivityPropagationSupport>false</HttpActivityPropagationSupport>
     <MetricsSupport>false</MetricsSupport>
     <MetadataUpdaterSupport>false</MetadataUpdaterSupport>
     <EnableUnsafeBinaryFormatterSerialization>false</EnableUnsafeBinaryFormatterSerialization>
-    <StackTraceSupport>true</StackTraceSupport>
+    <StackTraceSupport>false</StackTraceSupport>
+    <AllowedReferenceRelatedFileExtensions>none</AllowedReferenceRelatedFileExtensions>
   </PropertyGroup>
 
   <PropertyGroup>
     <_ExcludedAvaloniaAssets>Assets\*.cs;Assets\*.axaml;Assets\FolderArtwork\*.png;Assets\**\*.md;Assets\mac-explorer-*.png;Assets\appicon.svg;Assets\appicon.icns;Assets\PrivacyPolicy.txt;Assets\ConversionNotices.txt;Assets\localsend-*.txt</_ExcludedAvaloniaAssets>
+    <_ExcludedAvaloniaAssets Condition="'$(IsWindowsTarget)' == 'true'">$(_ExcludedAvaloniaAssets);Assets\airdrop-logo.png</_ExcludedAvaloniaAssets>
     <_ExcludedAvaloniaAssets Condition="'$(DistributionChannel)' == 'Website' and '$(PublishAot)' == 'true'">$(_ExcludedAvaloniaAssets);Assets\Subscriptions\**</_ExcludedAvaloniaAssets>
   </PropertyGroup>
 
@@ -333,4 +339,5 @@
     <Message Text="[macOS] Release DMG ready at: $(_ReleaseDMG)" Importance="high" />
   </Target>
   <Import Project="Platforms/MacOS/AotCompatibility.targets" Condition="'$(PublishAot)' == 'true'" />
+  <Import Project="Tools/Build/AvaloniaFontMemoryPatch.targets" Condition="'$(PublishAot)' == 'true'" />
 </Project>

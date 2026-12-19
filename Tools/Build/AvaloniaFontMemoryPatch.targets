@@ -1,0 +1,73 @@
+<Project>
+  <!--
+    Avalonia 12.2.2's GlyphTypeface..ctor eagerly copies the entire OpenType 'glyf' table
+    (e.g. msyh.ttc ~17.8 MiB + msyhbd.ttc ~15.1 MiB + seguiemj.ttf ~4.6 MiB) onto the managed LOH
+    and page-faults the full TTC files into mapped Working Set (~74 MiB total on Windows CJK,
+    and large TrueType fonts on macOS), solely for optional TryGetGlyphBounds ink boxes.
+    Avalonia's GlyphTypeface.TryGetGlyphMetrics already has a first-class fallback using hmtx/vmtx
+    (the same path used for all CFF/OTF fonts). Patching GlyfTable.TryLoad to return false
+    eliminates the eager LOH + mapped TTC bloat cross-platform while keeping text layout identical.
+  -->
+  <UsingTask TaskName="SkipEagerGlyfTableLoad" TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <InputAssembly ParameterType="System.String" Required="true" />
+      <OutputAssembly ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Reference Include="$([System.IO.Path]::GetDirectoryName('$(ILLinkTasksAssembly)'))/Mono.Cecil.dll" />
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.Linq" />
+      <Using Namespace="Mono.Cecil" />
+      <Using Namespace="Mono.Cecil.Cil" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        using var module = ModuleDefinition.ReadModule(InputAssembly);
+        var glyfType = module.GetType("Avalonia.Media.Fonts.Tables.Glyf.GlyfTable");
+        if (glyfType == null)
+        {
+            Log.LogError("Avalonia.Media.Fonts.Tables.Glyf.GlyfTable not found in {0}. Review AvaloniaFontMemoryPatch.targets for this Avalonia version.", InputAssembly);
+            return false;
+        }
+        var tryLoad = glyfType.Methods.SingleOrDefault(m => m.Name == "TryLoad" && m.Parameters.Count == 4 && m.HasBody);
+        if (tryLoad == null)
+        {
+            Log.LogError("GlyfTable.TryLoad(4 params) not found in {0}. Review AvaloniaFontMemoryPatch.targets for this Avalonia version.", InputAssembly);
+            return false;
+        }
+
+        var body = tryLoad.Body;
+        body.ExceptionHandlers.Clear();
+        body.Variables.Clear();
+        body.Instructions.Clear();
+        var il = body.GetILProcessor();
+        // out GlyfTable? glyfTable = null; return false;
+        il.Append(il.Create(OpCodes.Ldarg_3));
+        il.Append(il.Create(OpCodes.Ldnull));
+        il.Append(il.Create(OpCodes.Stind_Ref));
+        il.Append(il.Create(OpCodes.Ldc_I4_0));
+        il.Append(il.Create(OpCodes.Ret));
+
+        using var ms = new MemoryStream();
+        module.Write(ms, new WriterParameters { DeterministicMvid = true });
+        var bytes = ms.ToArray();
+        if (!File.Exists(OutputAssembly) || !File.ReadAllBytes(OutputAssembly).SequenceEqual(bytes))
+            File.WriteAllBytes(OutputAssembly, bytes);
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <Target Name="PatchAvaloniaGlyfMemoryForNativeAot" AfterTargets="_ComputeIlcCompileInputs">
+    <ItemGroup>
+      <_OriginalAvaloniaBase Include="@(IlcReference)" Condition="'%(IlcReference.Filename)' == 'Avalonia.Base'" />
+    </ItemGroup>
+    <PropertyGroup>
+      <_PatchedAvaloniaBase>$(IntermediateOutputPath)native/Avalonia.Base.dll</_PatchedAvaloniaBase>
+    </PropertyGroup>
+    <MakeDir Directories="$([System.IO.Path]::GetDirectoryName('$(_PatchedAvaloniaBase)'))" />
+    <SkipEagerGlyfTableLoad InputAssembly="@(_OriginalAvaloniaBase)" OutputAssembly="$(_PatchedAvaloniaBase)" />
+    <ItemGroup>
+      <IlcReference Remove="@(_OriginalAvaloniaBase)" />
+      <IlcReference Include="$(_PatchedAvaloniaBase)" />
+    </ItemGroup>
+  </Target>
+</Project>

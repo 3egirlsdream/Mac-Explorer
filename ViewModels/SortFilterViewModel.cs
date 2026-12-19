@@ -116,7 +116,7 @@ public partial class SortFilterViewModel : ObservableObject
 
     internal bool PassesVisibilityFilter(FileSystemEntry entry)
     {
-        if (entry.Name.EndsWith(".fkfinder-tmp")) return false;
+        if (entry.Name.EndsWith(".fkfinder-tmp", StringComparison.Ordinal)) return false;
         if (HideSystemFiles && SystemFileNames.Contains(entry.Name)) return false;
         if (HideDotFiles && !entry.IsFolder && entry.Name.StartsWith('.')) return false;
         if (HideDotFolders && entry.IsFolder && entry.Name.StartsWith('.')) return false;

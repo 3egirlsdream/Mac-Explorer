@@ -1,5 +1,13 @@
 # 更新日志
 
+## [2.0.38] - 2026-12-19
+
+1. Windows 正式版全面切换至 NativeAOT 编译与轻量便携 `.zip` 分发（提供 `win-x64` 与 `win-arm64` 及 SHA-256 校验）：通过原生 WinRT COM ABI 重写系统 OCR 并移除 23.7 MB 的 `Microsoft.Windows.SDK.NET.dll` 依赖，剔除第三方 `.pdb` 符号文件并关闭 ILC 元数据脱水，下载包体积缩至约 49 MB，应用内更新同步适配 `.zip` 包解压与旧单文件版安全迁移。
+2. 跨平台深度内存优化：编译期修补 Avalonia CJK 字体 `glyf` 表加载以避免大对象堆与字体映射膨胀，在 Windows 启用 POH 字体塑形与原生字体栈，完善离开大目录后的 Gen2/LOH 自动压缩及托盘工作集回收，启动内存与大目录切出回落内存均大幅下降。
+3. 全面提速大目录浏览与排序：新增零分配扩展名缓存、并行稳定排序器与惰性路径/索引构建，Windows 升级为 128 KB 缓冲流式枚举，macOS 新增 `getattrlistbulk(2)` 批量目录枚举并将 `FSEventStream` 移至后台队列，10 万文件排序提速逾 8 倍且主线程无卡顿。
+4. 升级批量回收站与永久删除管线：本地删除跳过递归预检，Windows 新增 STA `IFileOperation` 批量移入回收站（保留 `$Recycle.Bin` 目标路径以支持撤回）与多线程快删，macOS 接入并行 `NSFileManager` 批量废纸篓与 `removefile(3)`，标签与操作历史改为单事务批处理。
+5. 新增跨平台紧凑内存文件名索引 `CompactNameIndex`（支持 Windows NTFS MFT 读取与多线程并行遍历双路径及二进制快照持久化），毫秒级完成 10 万文件建索引与拼音/关键词搜索；同时修复 Windows 扩展名前导点、回收站误回退永久删除、后台任务路径重叠与 Git 状态匹配问题。
+
 ## [2.0.37] - 2026-12-18
 
 1. 新增 Windows `win-x64` Wasm 插件沙盒支持：内置基于 WAMR 的原生 `MacExplorer.PluginWorker.exe` 构建与单文件打包集成，适配 Windows 路径大小写比较、插件权限校验与托管进程能力，支持在 Windows 端运行 Wasm 插件。

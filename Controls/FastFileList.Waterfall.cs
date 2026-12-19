@@ -84,7 +84,7 @@ public sealed partial class FastFileList
         if (_aspectRatios.TryGetValue(key, out var existing) && Math.Abs(existing - ratio) < 0.015)
             return;
         StoreAspectRatio(key, ratio);
-        if (IsGrid && GridLayoutStyle == GridLayoutStyle.Waterfall && _indices.ContainsKey(entry.FullPath))
+        if (IsGrid && GridLayoutStyle == GridLayoutStyle.Waterfall && EnsureIndices().ContainsKey(entry.FullPath))
             QueueWaterfallReflow();
     }
 

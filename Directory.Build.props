@@ -20,7 +20,7 @@
     <IsMacOSTarget Condition="$(_EffectiveRuntimeIdentifier.StartsWith('osx'))">true</IsMacOSTarget>
     <IsMacOSTarget Condition="'$(IsMacOSTarget)' == ''">false</IsMacOSTarget>
 
-    <AppTargetFramework Condition="'$(IsWindowsTarget)' == 'true'">net10.0-windows10.0.19041.0</AppTargetFramework>
+    <AppTargetFramework Condition="'$(IsWindowsTarget)' == 'true'">net10.0-windows</AppTargetFramework>
     <AppTargetFramework Condition="'$(AppTargetFramework)' == ''">net10.0</AppTargetFramework>
 
     <PythonExecutable Condition="'$(PythonExecutable)' == '' and $([MSBuild]::IsOSPlatform('windows'))">python</PythonExecutable>

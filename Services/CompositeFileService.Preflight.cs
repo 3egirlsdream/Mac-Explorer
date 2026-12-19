@@ -105,10 +105,20 @@ public sealed partial class CompositeFileService
         var emptyTrash = display.Kind == FileOperationPresentation.EmptyTrash;
         var paths = emptyTrash ? (await GetDirectoryContentsAsync(TrashDirectory, context.CancellationToken))
             .Select(e => e.FullPath).ToArray() : request.Sources;
+        var skipLocalSubtreeScan = (display.Kind == FileOperationPresentation.Trash || display.Kind == FileOperationPresentation.Delete)
+            && dest == null;
         foreach (var path in paths.Distinct(StringComparer.Ordinal))
         {
             try
             {
+                if (skipLocalSubtreeScan && !VirtualPath.IsRemotePath(path))
+                {
+                    var fastEntry = new FileSystemEntry { FullPath = path, Name = Path.GetFileName(path) };
+                    var fastItem = new InventoryItem(fastEntry);
+                    batch.Sources[path] = fastItem;
+                    roots.Add(fastItem);
+                    continue;
+                }
                 var root = await Scan(path, dest == null ? null : CombinePath(dest, Path.GetFileName(path)));
                 roots.Add(root);
             }

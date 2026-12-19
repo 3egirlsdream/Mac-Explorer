@@ -7,31 +7,76 @@ public class FileSystemEntry : INotifyPropertyChanged
 {
     private const int IconDisplayNameMaxLength = 28;
 
+    private sealed class EntryExtras
+    {
+        public string? IconUrl;
+        public string? ThumbnailUrl;
+        public int GeneratedThumbnailPixelSize;
+        public string? ArchiveThumbnailVersion;
+        public IReadOnlyList<DocumentMatch>? SearchMatches;
+        public string? VirtualFolderType;
+        public string? VirtualFolderKey;
+        public int VirtualItemCount;
+        public string? GitRepoRoot;
+        public string? PluginBadgeText;
+        public string? PluginBadgeColor;
+        public string? PluginBadgeTooltip;
+    }
+
     private string _iconKey = "file-generic";
-    private string? _iconUrl;
-    private string? _thumbnailUrl;
+    private string? _fullPath;
+    private EntryExtras? _extras;
     private bool _isCut;
     private bool _isSelected;
     private GitFileStatus _gitStatus;
     private bool _hasGitChanges;
-    private string? _pluginBadgeText;
-    private string? _pluginBadgeColor;
-    private string? _pluginBadgeTooltip;
 
-    public string FullPath { get; init; } = string.Empty;
-    internal string? ArchiveThumbnailVersion { get; init; }
+    private EntryExtras GetOrCreateExtras() => _extras ??= new EntryExtras();
+
+    /// <summary>Shared parent directory string for lazy FullPath materialization across large folders.</summary>
+    internal string? ParentDirectory { get; init; }
+
+    public string FullPath
+    {
+        get
+        {
+            if (_fullPath != null) return _fullPath;
+            if (ParentDirectory is { Length: > 0 } parent)
+                return _fullPath = Path.Combine(parent, Name);
+            return string.Empty;
+        }
+        init => _fullPath = value;
+    }
+
+    internal string? ArchiveThumbnailVersion
+    {
+        get => _extras?.ArchiveThumbnailVersion;
+        init
+        {
+            if (value != null) GetOrCreateExtras().ArchiveThumbnailVersion = value;
+        }
+    }
+
     public string Name { get; init; } = string.Empty;
     public bool IsDirectory { get; init; }
     // Preserve physical directory semantics for recursive copy/delete operations.
     internal DirectoryPackage? Package { get; set; }
-    public bool IsApplication => Package != null ? Package.ApplicationPath != null : IsDirectory && !IsVirtual && Path.IsPathRooted(FullPath)
-        && Name.EndsWith(".app", StringComparison.OrdinalIgnoreCase);
+    public bool IsApplication => Package != null
+        ? Package.ApplicationPath != null
+        : IsDirectory && !IsVirtual && Name.EndsWith(".app", StringComparison.OrdinalIgnoreCase) && Path.IsPathRooted(FullPath);
     public bool IsFolder => IsDirectory && !IsApplication;
     public long Size { get => Package?.ApplicationPath != null ? Package.ApplicationSize : field; init; }
     public DateTime LastModified { get; init; }
     public DateTime Created { get; init; }
     public string Extension { get; init; } = string.Empty;
-    public IReadOnlyList<DocumentMatch> SearchMatches { get; init; } = [];
+    public IReadOnlyList<DocumentMatch> SearchMatches
+    {
+        get => _extras?.SearchMatches ?? [];
+        init
+        {
+            if (value is { Count: > 0 }) GetOrCreateExtras().SearchMatches = value;
+        }
+    }
     public bool IsHidden { get; init; }
     public bool IsSymbolicLink { get; init; }
     public bool IsReadable { get; init; } = true;
@@ -39,26 +84,38 @@ public class FileSystemEntry : INotifyPropertyChanged
     public string IconKey { get => Package?.IconKey ?? _iconKey; init => _iconKey = value; }
     public string? IconUrl
     {
-        get => _iconUrl;
+        get => _extras?.IconUrl;
         set
         {
-            if (!SetField(ref _iconUrl, value)) return;
+            if (_extras == null && value == null) return;
+            var extras = GetOrCreateExtras();
+            if (!SetField(ref extras.IconUrl, value)) return;
             RaiseIconBindingChanged();
         }
     }
 
     public string? ThumbnailUrl
     {
-        get => _thumbnailUrl;
+        get => _extras?.ThumbnailUrl;
         set
         {
-            if (!SetField(ref _thumbnailUrl, value)) return;
-            GeneratedThumbnailPixelSize = 0;
+            if (_extras == null && value == null) return;
+            var extras = GetOrCreateExtras();
+            if (!SetField(ref extras.ThumbnailUrl, value)) return;
+            extras.GeneratedThumbnailPixelSize = 0;
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(GridIconSource)));
         }
     }
 
-    internal int GeneratedThumbnailPixelSize { get; set; }
+    internal int GeneratedThumbnailPixelSize
+    {
+        get => _extras?.GeneratedThumbnailPixelSize ?? 0;
+        set
+        {
+            if (_extras == null && value == 0) return;
+            GetOrCreateExtras().GeneratedThumbnailPixelSize = value;
+        }
+    }
 
     public bool IsCut
     {
@@ -74,10 +131,30 @@ public class FileSystemEntry : INotifyPropertyChanged
 
     // Virtual folder properties for AI view entries
     public bool IsVirtual { get; init; }
-    public string? VirtualFolderType { get; init; }
-    public string? VirtualFolderKey { get; init; }
-    public int VirtualItemCount { get; init; }
-    public string? GitRepoRoot { get; set; }
+    public string? VirtualFolderType
+    {
+        get => _extras?.VirtualFolderType;
+        init { if (value != null) GetOrCreateExtras().VirtualFolderType = value; }
+    }
+    public string? VirtualFolderKey
+    {
+        get => _extras?.VirtualFolderKey;
+        init { if (value != null) GetOrCreateExtras().VirtualFolderKey = value; }
+    }
+    public int VirtualItemCount
+    {
+        get => _extras?.VirtualItemCount ?? 0;
+        init { if (value != 0) GetOrCreateExtras().VirtualItemCount = value; }
+    }
+    public string? GitRepoRoot
+    {
+        get => _extras?.GitRepoRoot;
+        set
+        {
+            if (_extras == null && value == null) return;
+            GetOrCreateExtras().GitRepoRoot = value;
+        }
+    }
     public GitFileStatus GitStatus
     {
         get => _gitStatus;
@@ -103,10 +180,12 @@ public class FileSystemEntry : INotifyPropertyChanged
 
     public string? PluginBadgeText
     {
-        get => _pluginBadgeText;
+        get => _extras?.PluginBadgeText;
         set
         {
-            if (!SetField(ref _pluginBadgeText, value)) return;
+            if (_extras == null && value == null) return;
+            var extras = GetOrCreateExtras();
+            if (!SetField(ref extras.PluginBadgeText, value)) return;
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasStatusBadge)));
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(StatusBadgeText)));
         }
@@ -114,18 +193,25 @@ public class FileSystemEntry : INotifyPropertyChanged
 
     public string? PluginBadgeColor
     {
-        get => _pluginBadgeColor;
+        get => _extras?.PluginBadgeColor;
         set
         {
-            if (!SetField(ref _pluginBadgeColor, value)) return;
+            if (_extras == null && value == null) return;
+            var extras = GetOrCreateExtras();
+            if (!SetField(ref extras.PluginBadgeColor, value)) return;
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(StatusBadgeColor)));
         }
     }
 
     public string? PluginBadgeTooltip
     {
-        get => _pluginBadgeTooltip;
-        set => SetField(ref _pluginBadgeTooltip, value);
+        get => _extras?.PluginBadgeTooltip;
+        set
+        {
+            if (_extras == null && value == null) return;
+            var extras = GetOrCreateExtras();
+            SetField(ref extras.PluginBadgeTooltip, value);
+        }
     }
 
     // Value descriptors keep icon invalidation independent of selection, cut and Git
@@ -150,8 +236,9 @@ public class FileSystemEntry : INotifyPropertyChanged
             : IconKey;
         return new(iconKey, extension, IsDirectory, cachedPath);
     }
-    public string ModifiedText => LastModified.ToString("g", Services.Impl.LocalizationService.Current?.Culture
-        ?? System.Globalization.CultureInfo.GetCultureInfo("zh-CN"));
+    public string ModifiedText => (LastModified.Kind == DateTimeKind.Utc ? LastModified.ToLocalTime() : LastModified)
+        .ToString("g", Services.Impl.LocalizationService.Current?.Culture
+            ?? System.Globalization.CultureInfo.GetCultureInfo("zh-CN"));
 
     public void RefreshLocalizedText()
     {
@@ -178,9 +265,9 @@ public class FileSystemEntry : INotifyPropertyChanged
     public string VirtualCountText => IsVirtual ? Services.Impl.LocalizationText.Get("{0} 张照片", VirtualItemCount) : string.Empty;
     public bool HasGitBadge => GitStatus is not GitFileStatus.None and not GitFileStatus.Ignored
                                || IsDirectory && HasGitChanges;
-    public bool HasStatusBadge => HasGitBadge || !string.IsNullOrEmpty(_pluginBadgeText);
-    public string StatusBadgeText => HasGitBadge ? GitBadgeText : (_pluginBadgeText ?? string.Empty);
-    public string StatusBadgeColor => HasGitBadge ? GitBadgeColor : (!string.IsNullOrEmpty(_pluginBadgeColor) ? _pluginBadgeColor : "#E2B714");
+    public bool HasStatusBadge => HasGitBadge || !string.IsNullOrEmpty(PluginBadgeText);
+    public string StatusBadgeText => HasGitBadge ? GitBadgeText : (PluginBadgeText ?? string.Empty);
+    public string StatusBadgeColor => HasGitBadge ? GitBadgeColor : (!string.IsNullOrEmpty(PluginBadgeColor) ? PluginBadgeColor : "#E2B714");
     public string GitBadgeText => GitStatus switch
     {
         GitFileStatus.Modified or GitFileStatus.Staged => "M",
@@ -205,9 +292,10 @@ public class FileSystemEntry : INotifyPropertyChanged
     {
         size.AddScalars(15, depth); // Flags, sizes, dates, Git status and the virtual item count.
         size.Visit(_iconKey, depth);
-        size.Visit(_iconUrl, depth);
-        size.Visit(_thumbnailUrl, depth);
-        size.Visit(FullPath, depth);
+        size.Visit(IconUrl, depth);
+        size.Visit(ThumbnailUrl, depth);
+        size.Visit(_fullPath, depth);
+        size.Visit(ParentDirectory, depth);
         size.Visit(ArchiveThumbnailVersion, depth);
         size.Visit(Name, depth);
         size.Visit(Extension, depth);

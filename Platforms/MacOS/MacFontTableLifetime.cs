@@ -7,7 +7,7 @@ internal static class MacFontTableLifetime
 {
     internal static void Prepare()
     {
-        if (!OperatingSystem.IsMacOS()) return;
+        if (!OperatingSystem.IsMacOS() && !OperatingSystem.IsWindows()) return;
         var installed = PohTextShaping.TryInstall();
         MemoryDiagnostics.Record("fonts.table_allocator", new FontTableAllocator(installed, "poh", "12.2.2"));
     }

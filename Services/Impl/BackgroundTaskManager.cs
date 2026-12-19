@@ -127,9 +127,26 @@ public sealed class BackgroundTaskManager : IBackgroundTaskManager, IIdleMemoryC
         }
         catch { return Path.GetFullPath(path); }
     }
-    internal static bool Overlaps(string left, string right) => left == right
-        || left.StartsWith(right.TrimEnd('/') + "/", StringComparison.Ordinal)
-        || right.StartsWith(left.TrimEnd('/') + "/", StringComparison.Ordinal);
+    internal static bool Overlaps(string left, string right)
+    {
+        if (VirtualPath.IsRemotePath(left) || VirtualPath.IsRemotePath(right))
+        {
+            return string.Equals(left, right, StringComparison.Ordinal)
+                || left.StartsWith(right.TrimEnd('/') + "/", StringComparison.Ordinal)
+                || right.StartsWith(left.TrimEnd('/') + "/", StringComparison.Ordinal);
+        }
+
+        var comparison = Platforms.Abstractions.PlatformPath.Comparison;
+        var leftTrim = left.TrimEnd('/', '\\');
+        var rightTrim = right.TrimEnd('/', '\\');
+        if (string.Equals(leftTrim, rightTrim, comparison))
+            return true;
+
+        var sep = Path.DirectorySeparatorChar;
+        return left.StartsWith(rightTrim + sep, comparison)
+            || right.StartsWith(leftTrim + sep, comparison)
+            || (sep == '\\' && (left.StartsWith(rightTrim + '/', comparison) || right.StartsWith(leftTrim + '/', comparison)));
+    }
     private static bool Conflicts(Entry left, Entry right) => left.Paths.Any(a => right.Paths.Any(b => Overlaps(a, b)));
 
     private async Task ExecuteEntryAsync(Entry entry)

@@ -56,7 +56,8 @@ public sealed class FileListDataPipeline
     {
         ArgumentNullException.ThrowIfNull(service);
         ArgumentNullException.ThrowIfNull(path);
-        return LoadAsync(service.EnumerateDirectoryBatchesAsync(path, 256, cancellationToken), query, cancellationToken);
+        var isSingleLocalDir = Path.IsPathFullyQualified(path) && !VirtualPath.IsRemotePath(path);
+        return LoadCoreAsync(service.EnumerateDirectoryBatchesAsync(path, 1024, cancellationToken), query, deduplicate: !isSingleLocalDir, cancellationToken);
     }
 
     /// <summary>
@@ -64,13 +65,22 @@ public sealed class FileListDataPipeline
     /// filtering, sorting, merging and grouping run on a worker, including synchronous
     /// continuations of an enumerator. Disposing the consumer cancels/observes the producer.
     /// </summary>
-    public async IAsyncEnumerable<FileListSnapshot> LoadAsync(
+    public IAsyncEnumerable<FileListSnapshot> LoadAsync(
         IAsyncEnumerable<IReadOnlyList<FileSystemEntry>> batches,
         FileListQuery query,
-        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(batches);
         ArgumentNullException.ThrowIfNull(query);
+        return LoadCoreAsync(batches, query, deduplicate: true, cancellationToken);
+    }
+
+    private async IAsyncEnumerable<FileListSnapshot> LoadCoreAsync(
+        IAsyncEnumerable<IReadOnlyList<FileSystemEntry>> batches,
+        FileListQuery query,
+        bool deduplicate,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
         cancellationToken.ThrowIfCancellationRequested();
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var channel = Channel.CreateBounded<FileListSnapshot>(new BoundedChannelOptions(1)
@@ -84,7 +94,7 @@ public sealed class FileListDataPipeline
         {
             try
             {
-                await ProduceAsync(batches, query, channel.Writer, lifetime.Token).ConfigureAwait(false);
+                await ProduceAsync(batches, query, deduplicate, channel.Writer, lifetime.Token).ConfigureAwait(false);
                 channel.Writer.TryComplete();
             }
             catch (Exception error)
@@ -113,14 +123,15 @@ public sealed class FileListDataPipeline
     private async Task ProduceAsync(
         IAsyncEnumerable<IReadOnlyList<FileSystemEntry>> batches,
         FileListQuery query,
+        bool deduplicate,
         ChannelWriter<FileListSnapshot> writer,
         CancellationToken ct)
     {
         var processor = SortFilterViewModel.CreateSnapshotProcessor(query);
-        var comparer = processor.BuildEntriesComparer();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var raw = new List<FileSystemEntry>();
-        var pending = new List<FileSystemEntry>();
+        var comparer = _publishIntermediateSnapshots ? processor.BuildEntriesComparer() : null;
+        var seen = deduplicate ? new HashSet<string>(StringComparer.Ordinal) : null;
+        var raw = new List<FileSystemEntry>(128);
+        var pending = new List<FileSystemEntry>(128);
         FileSystemEntry[] sorted = [];
         FileListSnapshot? previous = null;
         long version = 0;
@@ -130,15 +141,18 @@ public sealed class FileListDataPipeline
         FileListSnapshot Flush(bool final)
         {
             ct.ThrowIfCancellationRequested();
-            // LINQ OrderBy is stable. Array.Sort would reorder equal sizes/dates and
-            // would not match the application's existing stable sorting contract.
-            var right = pending.OrderBy(entry => entry, comparer).ToArray();
+            var right = Services.Impl.FastEntrySorter.SortStable(pending, query.SortField, query.SortAscending, query.SortPriority, ct);
             ct.ThrowIfCancellationRequested();
-            sorted = MergeSorted(sorted, right, comparer, ct);
+            sorted = sorted.Length == 0
+                ? right
+                : MergeSorted(sorted, right, comparer ?? processor.BuildEntriesComparer(), ct);
             pending.Clear();
             var entries = Array.AsReadOnly(sorted);
+            IReadOnlyList<FileSystemEntry> rawView = final && raw.Count == sorted.Length
+                ? entries
+                : Array.AsReadOnly(raw.ToArray());
             var snapshot = new FileListSnapshot(++version, query,
-                Array.AsReadOnly(raw.ToArray()), entries,
+                rawView, entries,
                 processor.BuildSnapshotGroups(entries), final);
             ct.ThrowIfCancellationRequested();
             publishedRawCount = raw.Count;
@@ -150,10 +164,18 @@ public sealed class FileListDataPipeline
         {
             ct.ThrowIfCancellationRequested();
             FileListPerformanceMetrics.BatchReceived();
-            foreach (var entry in batch)
+            if (batch.Count > 0)
             {
-                ct.ThrowIfCancellationRequested();
-                if (!seen.Add(entry.FullPath)) continue;
+                if (raw.Capacity < raw.Count + batch.Count)
+                    raw.EnsureCapacity(raw.Count + batch.Count);
+                if (pending.Capacity < pending.Count + batch.Count)
+                    pending.EnsureCapacity(pending.Count + batch.Count);
+            }
+            for (var i = 0; i < batch.Count; i++)
+            {
+                if ((i & 511) == 0) ct.ThrowIfCancellationRequested();
+                var entry = batch[i];
+                if (seen != null && !seen.Add(entry.FullPath)) continue;
                 raw.Add(entry);
                 if (processor.PassesSnapshotFilter(entry)) pending.Add(entry);
             }
@@ -205,8 +227,14 @@ public sealed class FileListDataPipeline
     {
         ct.ThrowIfCancellationRequested();
         var processor = SortFilterViewModel.CreateSnapshotProcessor(query);
-        var sorted = snapshot.RawEntries.Where(processor.PassesSnapshotFilter)
-            .OrderBy(entry => entry, processor.BuildEntriesComparer()).ToArray();
+        var filtered = new List<FileSystemEntry>(snapshot.RawEntries.Count);
+        for (var i = 0; i < snapshot.RawEntries.Count; i++)
+        {
+            if ((i & 1023) == 0) ct.ThrowIfCancellationRequested();
+            var entry = snapshot.RawEntries[i];
+            if (processor.PassesSnapshotFilter(entry)) filtered.Add(entry);
+        }
+        var sorted = Services.Impl.FastEntrySorter.SortStable(filtered, query.SortField, query.SortAscending, query.SortPriority, ct);
         ct.ThrowIfCancellationRequested();
         var entries = Array.AsReadOnly(sorted);
         var result = snapshot with { Query = query, Entries = entries, Groups = processor.BuildSnapshotGroups(entries) };

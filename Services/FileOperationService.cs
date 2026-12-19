@@ -160,22 +160,70 @@ public sealed class FileOperationService(
         var paths = entries.Select(entry => entry.FullPath).Distinct(StringComparer.Ordinal).ToArray();
         if (paths.Length == 0) return;
         var deletedPaths = new List<string>(paths.Length);
+        var tagUpdates = new List<(string Source, string? Destination)>(paths.Length);
+        var historyBatch = new List<(string OriginalPath, string TrashPath)>(paths.Length);
         var completed = false;
         var metadataFailures = 0;
+        var handledByCompositeBatch = files is CompositeFileService;
         try
         {
-            foreach (var path in paths)
+            const int chunkSize = 2000;
+            if (files is IBatchTrashFileService batchFiles)
             {
-                var trashed = await FileTaskContext.Current!.StepAsync("delete-item:" + path, () => FileTrash.MoveAsync(files, path));
-                FileTaskContext.Current.ReportItem(path, trashed, FileTaskItemState.Completed);
-                deletedPaths.Add(path);
-                if (history != null)
+                for (var offset = 0; offset < paths.Length; offset += chunkSize)
                 {
-                    try { await history.RecordTrashAsync(path, trashed ?? ""); }
+                    var count = Math.Min(chunkSize, paths.Length - offset);
+                    var chunk = offset == 0 && count == paths.Length
+                        ? paths
+                        : paths[offset..(offset + count)];
+                    var ct = FileTaskContext.Current?.CancellationToken ?? CancellationToken.None;
+                    var results = await batchFiles.TrashManyAsync(chunk, ct).ConfigureAwait(false);
+                    string? firstError = null;
+                    foreach (var r in results)
+                    {
+                        if (!string.IsNullOrEmpty(r.Error))
+                        {
+                            firstError ??= r.Error;
+                            continue;
+                        }
+                        if (!handledByCompositeBatch)
+                            FileTaskContext.Current?.ReportItem(r.SourcePath, r.TrashPath, FileTaskItemState.Completed);
+                        deletedPaths.Add(r.SourcePath);
+                        tagUpdates.Add((r.SourcePath, r.TrashPath));
+                        if (!handledByCompositeBatch)
+                            historyBatch.Add((r.SourcePath, r.TrashPath ?? ""));
+                    }
+                    if (firstError != null)
+                        throw new IOException(firstError);
+                }
+
+                if (!handledByCompositeBatch && history != null && historyBatch.Count > 0)
+                {
+                    try { await history.RecordTrashBatchAsync(historyBatch); }
                     catch (Exception ex)
                     {
                         metadataFailures++;
-                        logger?.LogError(ex, "Failed to record trash history for {Path}", path);
+                        logger?.LogError(ex, "Failed to record trash history batch for {Count} items", historyBatch.Count);
+                    }
+                }
+            }
+            else
+            {
+                foreach (var path in paths)
+                {
+                    var trashed = await FileTaskContext.Current!.StepAsync("delete-item:" + path, () => FileTrash.MoveAsync(files, path));
+                    FileTaskContext.Current.ReportItem(path, trashed, FileTaskItemState.Completed);
+                    deletedPaths.Add(path);
+                    tagUpdates.Add((path, trashed));
+                    historyBatch.Add((path, trashed ?? ""));
+                }
+                if (history != null && historyBatch.Count > 0)
+                {
+                    try { await history.RecordTrashBatchAsync(historyBatch); }
+                    catch (Exception ex)
+                    {
+                        metadataFailures++;
+                        logger?.LogError(ex, "Failed to record trash history batch for {Count} items", historyBatch.Count);
                     }
                 }
             }
@@ -197,21 +245,13 @@ public sealed class FileOperationService(
                     logger?.LogError(ex, "Failed to delete AI analysis data for {Count} files", deletedPaths.Count);
                 }
             }
-            if (tags != null)
+            if (tags != null && tagUpdates.Count > 0)
             {
-                foreach (var path in deletedPaths)
+                try { await tags.UpdateOrDeletePathsBatchAsync(tagUpdates); }
+                catch (Exception ex)
                 {
-                    try
-                    {
-                        var result = FileTaskContext.Current?.Results.FirstOrDefault(r => r.Source == path);
-                        if (result?.Destination is { } trashPath) await tags.UpdatePathAsync(path, trashPath);
-                        else await tags.DeletePathAsync(path);
-                    }
-                    catch (Exception ex)
-                    {
-                        metadataFailures++;
-                        logger?.LogError(ex, "Failed to delete tags for {Path}", path);
-                    }
+                    metadataFailures++;
+                    logger?.LogError(ex, "Failed to update/delete tags for {Count} files", tagUpdates.Count);
                 }
             }
             var parentDirs = paths.Select(Path.GetDirectoryName).OfType<string>()
