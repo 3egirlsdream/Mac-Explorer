@@ -391,6 +391,111 @@ public sealed class SidebarRedesignFeatureTests : FileListViewModelTestBase, IDi
         }
     }
 
+    [AvaloniaFact]
+    [Trait("Kind", "UI")]
+    public void CollapsedSidebarCollapsesFavoritesHeaderWithoutBlankGap()
+    {
+        using var theme = new FastListTestTheme();
+        var files = new FakeFileService(_root);
+        using var vm = CreateViewModel(files);
+        var sidebar = new FinderSidebarView { DataContext = vm };
+        var window = new Window { Width = 48, Height = 600, Content = sidebar, RequestedThemeVariant = ThemeVariant.Light };
+        window.Styles.Add((Styles)AvaloniaXamlLoader.Load(new Uri("avares://MacExplorer/Assets/Styles.axaml")));
+        window.Styles.Add((Styles)AvaloniaXamlLoader.Load(new Uri("avares://MacExplorer/Assets/ComponentStyles.axaml")));
+        try
+        {
+            window.Show();
+            sidebar.SetRailMode(true);
+            RenderIssue11(window);
+
+            var toggleRow = sidebar.FindControl<Grid>("SidebarFallbackToggleRow")!;
+            var favoritesHeader = sidebar.FindControl<Grid>("PinnedFoldersHeaderRow")!;
+            var usernameItem = sidebar.FindControl<Border>("UsernameItem")!;
+            var desktopItem = sidebar.FindControl<Border>("DesktopItem")!;
+
+            var toggleBottom = toggleRow.TranslatePoint(new Point(0, toggleRow.Bounds.Height), window)!.Value.Y;
+            var usernameTop = usernameItem.TranslatePoint(default, window)!.Value.Y;
+            var usernameBottom = usernameItem.TranslatePoint(new Point(0, usernameItem.Bounds.Height), window)!.Value.Y;
+            var desktopTop = desktopItem.TranslatePoint(default, window)!.Value.Y;
+            var normalGap = desktopTop - usernameBottom;
+
+            Assert.Equal(0, favoritesHeader.Bounds.Height, precision: 2);
+            Assert.True(usernameTop - toggleBottom <= normalGap + 2,
+                $"Expected gap between toggle row and first item ({usernameTop - toggleBottom}) <= normal gap + 2 ({normalGap + 2}), header height={favoritesHeader.Bounds.Height}");
+
+            // Restoring expanded mode puts the header height back
+            window.Width = 240;
+            sidebar.SetRailMode(false);
+            RenderIssue11(window);
+
+            Assert.True(favoritesHeader.Bounds.Height >= 24, $"Expected restored header height >= 24, got {favoritesHeader.Bounds.Height}");
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    [Trait("Kind", "UI")]
+    public void CollapsedSidebarStylesAsyncLocalVolumesCorrectly()
+    {
+        using var theme = new FastListTestTheme();
+        var files = new FakeFileService(_root);
+        using var vm = CreateViewModel(files);
+        var sidebar = new FinderSidebarView { DataContext = vm };
+        var window = new Window { Width = 48, Height = 600, Content = sidebar, RequestedThemeVariant = ThemeVariant.Dark };
+        window.Styles.Add((Styles)AvaloniaXamlLoader.Load(new Uri("avares://MacExplorer/Assets/Styles.axaml")));
+        window.Styles.Add((Styles)AvaloniaXamlLoader.Load(new Uri("avares://MacExplorer/Assets/ComponentStyles.axaml")));
+        try
+        {
+            window.Show();
+            sidebar.SetRailMode(true);
+            RenderIssue11(window);
+
+            // Simulate additional local volume loading asynchronously after rail mode is already active.
+            vm.LocalVolumes.Add(new VolumeInfo
+            {
+                DisplayName = "Data",
+                Path = OperatingSystem.IsWindows() ? @"D:\" : "/Volumes/Data",
+                IsRemovable = false,
+                IsNetwork = false
+            });
+            vm.RefreshLocalDiskTreeItems();
+            RenderIssue11(window);
+
+            var volumeItem = sidebar.FindControl<Border>("VolumeItem")!;
+            var volumeIcon = volumeItem.GetVisualDescendants().OfType<PathIcon>().Single(p => p.Classes.Contains("sidebar-icon-volume"));
+            var localVolumes = sidebar.FindControl<ItemsControl>("LocalVolumesControl")!;
+            var extraDiskBorder = localVolumes.GetVisualDescendants().OfType<Border>()
+                .Single(b => b.Classes.Contains("sidebar-item") && b.Tag is SidebarDiskTreeItem);
+            var extraDiskIcon = extraDiskBorder.GetVisualDescendants().OfType<PathIcon>().Single(p => p.Classes.Contains("sidebar-icon-volume"));
+            var extraDiskText = extraDiskBorder.GetVisualDescendants().OfType<TextBlock>().Single();
+
+            double CenterX(Control c) => c.TranslatePoint(new Point(c.Bounds.Width / 2, c.Bounds.Height / 2), window)!.Value.X;
+
+            Assert.Contains("rail-compact-item", extraDiskBorder.Classes);
+            Assert.Contains("rail-text-hidden", extraDiskText.Classes);
+            Assert.False(extraDiskText.IsVisible);
+            Assert.Equal(40, extraDiskBorder.Bounds.Width, precision: 2);
+            Assert.Equal(CenterX(volumeIcon), CenterX(extraDiskIcon), precision: 2);
+
+            // Expanding restores the text and full width.
+            window.Width = 240;
+            sidebar.SetRailMode(false);
+            RenderIssue11(window);
+
+            Assert.DoesNotContain("rail-compact-item", extraDiskBorder.Classes);
+            Assert.DoesNotContain("rail-text-hidden", extraDiskText.Classes);
+            Assert.True(extraDiskText.IsVisible);
+            Assert.True(extraDiskBorder.Bounds.Width > 100, $"Expected expanded width > 100, got {extraDiskBorder.Bounds.Width}");
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
     public void Dispose()
     {
         SqliteConnection.ClearAllPools();

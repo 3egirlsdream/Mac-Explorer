@@ -25,6 +25,12 @@ public partial class BreadcrumbBar : UserControl
     private int _hiddenBreadcrumbCount;
     private string? _suggestionInput;
     private bool _executingApplication;
+    private ListBox? _hiddenBreadcrumbList;
+    private TextBox? _directoryDropdownSearch;
+    private TextBlock? _directoryDropdownStatus;
+    private ListBox? _directoryDropdownList;
+    private Border? _pathSuggestionsSurface;
+    private ListBox? _pathSuggestionList;
     internal ApplicationOpenCommandService? ApplicationCommands { get; set; }
     private ApplicationOpenCommandService? GetApplicationCommands()
         => ApplicationCommands ??= App.Services?.GetService<ApplicationOpenCommandService>();
@@ -32,9 +38,9 @@ public partial class BreadcrumbBar : UserControl
     public BreadcrumbBar()
     {
         InitializeComponent();
-        DirectoryDropdownList.AddHandler(KeyDownEvent, OnDirectoryContentKeyDown, RoutingStrategies.Tunnel);
-        DirectoryDropdownSearch.AddHandler(KeyDownEvent, OnDirectoryContentKeyDown, RoutingStrategies.Tunnel);
-        HiddenBreadcrumbList.AddHandler(KeyDownEvent, OnHiddenBreadcrumbKeyDown, RoutingStrategies.Tunnel);
+        HiddenBreadcrumbPopup.ContentLoaded += OnHiddenBreadcrumbPopupLoaded;
+        DirectoryDropdownPopup.ContentLoaded += OnDirectoryDropdownPopupLoaded;
+        PathSuggestionsPopup.ContentLoaded += OnPathSuggestionsPopupLoaded;
         LayoutUpdated += OnLayoutUpdated;
         DataContextChanged += (_, _) =>
         {
@@ -42,6 +48,36 @@ public partial class BreadcrumbBar : UserControl
             ObserveViewModel(TopLevel.GetTopLevel(this) != null ? ViewModel : null);
         };
     }
+
+    private void OnHiddenBreadcrumbPopupLoaded()
+    {
+        _hiddenBreadcrumbList = HiddenBreadcrumbPopup.FindContentControl<ListBox>("HiddenBreadcrumbList");
+        _hiddenBreadcrumbList?.AddHandler(KeyDownEvent, OnHiddenBreadcrumbKeyDown, RoutingStrategies.Tunnel);
+        RegisterLoadedName("HiddenBreadcrumbList", _hiddenBreadcrumbList);
+    }
+
+    private void OnDirectoryDropdownPopupLoaded()
+    {
+        _directoryDropdownSearch = DirectoryDropdownPopup.FindContentControl<TextBox>("DirectoryDropdownSearch");
+        _directoryDropdownStatus = DirectoryDropdownPopup.FindContentControl<TextBlock>("DirectoryDropdownStatus");
+        _directoryDropdownList = DirectoryDropdownPopup.FindContentControl<ListBox>("DirectoryDropdownList");
+        _directoryDropdownList?.AddHandler(KeyDownEvent, OnDirectoryContentKeyDown, RoutingStrategies.Tunnel);
+        _directoryDropdownSearch?.AddHandler(KeyDownEvent, OnDirectoryContentKeyDown, RoutingStrategies.Tunnel);
+        RegisterLoadedName("DirectoryDropdownSearch", _directoryDropdownSearch);
+        RegisterLoadedName("DirectoryDropdownStatus", _directoryDropdownStatus);
+        RegisterLoadedName("DirectoryDropdownList", _directoryDropdownList);
+    }
+
+    private void OnPathSuggestionsPopupLoaded()
+    {
+        _pathSuggestionsSurface = PathSuggestionsPopup.FindContentControl<Border>("PathSuggestionsSurface");
+        _pathSuggestionList = PathSuggestionsPopup.FindContentControl<ListBox>("PathSuggestionList");
+        RegisterLoadedName("PathSuggestionsSurface", _pathSuggestionsSurface);
+        RegisterLoadedName("PathSuggestionList", _pathSuggestionList);
+    }
+
+    private void RegisterLoadedName(string name, object? control)
+        => MacExplorer.Controls.MutableOverlayNameScope.Register(this, name, control);
 
     private FileListViewModel? ViewModel => DataContext as FileListViewModel;
 
@@ -116,7 +152,8 @@ public partial class BreadcrumbBar : UserControl
                 return;
 
             PathSuggestionsPopup.PlacementTarget = input;
-            PathSuggestionsSurface.Width = Math.Max(input.Bounds.Width, input.DesiredSize.Width);
+            if (_pathSuggestionsSurface != null)
+                _pathSuggestionsSurface.Width = Math.Max(input.Bounds.Width, input.DesiredSize.Width);
             _ = RefreshSuggestionsAsync(input.Text);
         }, DispatcherPriority.Loaded);
     }
@@ -157,7 +194,7 @@ public partial class BreadcrumbBar : UserControl
             return;
 
         e.Handled = true;
-        var suggestion = PathSuggestionList.SelectedItem as OmniboxSuggestion;
+        var suggestion = _pathSuggestionList?.SelectedItem as OmniboxSuggestion;
         var explicitApplication = ApplicationOpenCommandService.TryParse(input.Text, out _);
         if ((explicitApplication || suggestion?.Kind == OmniboxSuggestionKind.Application
                 || (suggestion == null && !OmniboxService.IsNavigablePath(OmniboxService.NormalizePath(input.Text.Trim()))))
@@ -169,7 +206,7 @@ public partial class BreadcrumbBar : UserControl
         }
 
         if (suggestion == null && !OmniboxService.IsNavigablePath(OmniboxService.NormalizePath(input.Text.Trim())))
-            suggestion = (PathSuggestionList.ItemsSource as IEnumerable<OmniboxSuggestion>)?.FirstOrDefault();
+            suggestion = (_pathSuggestionList?.ItemsSource as IEnumerable<OmniboxSuggestion>)?.FirstOrDefault();
         if (suggestion != null)
             await ExecuteSuggestionAsync(suggestion);
         else if (ViewModel != null)
@@ -189,7 +226,7 @@ public partial class BreadcrumbBar : UserControl
         if (_executingApplication) return true;
         if (ViewModel == null) return false;
         var text = input.Text!;
-        var selected = _suggestionInput == text ? PathSuggestionList.SelectedItem as OmniboxSuggestion : null;
+        var selected = _suggestionInput == text ? _pathSuggestionList?.SelectedItem as OmniboxSuggestion : null;
         _executingApplication = true;
         try
         {
@@ -242,17 +279,19 @@ public partial class BreadcrumbBar : UserControl
 
     private void MoveSuggestionSelection(int delta)
     {
-        var count = PathSuggestionList.ItemCount;
+        if (_pathSuggestionList == null)
+            return;
+        var count = _pathSuggestionList.ItemCount;
         if (count == 0)
             return;
 
-        var current = PathSuggestionList.SelectedIndex;
+        var current = _pathSuggestionList.SelectedIndex;
         var next = current < 0
             ? (delta > 0 ? 0 : count - 1)
             : (current + delta + count) % count;
-        PathSuggestionList.SelectedIndex = next;
-        if (PathSuggestionList.SelectedItem is { } item)
-            PathSuggestionList.ScrollIntoView(item);
+        _pathSuggestionList.SelectedIndex = next;
+        if (_pathSuggestionList.SelectedItem is { } item)
+            _pathSuggestionList.ScrollIntoView(item);
     }
 
     private void OnInputTextChanged(object? sender, TextChangedEventArgs e)
@@ -266,7 +305,7 @@ public partial class BreadcrumbBar : UserControl
         DispatcherTimer.RunOnce(() =>
         {
             if (_activeInput?.IsKeyboardFocusWithin == true
-                || PathSuggestionList.IsKeyboardFocusWithin)
+                || _pathSuggestionList?.IsKeyboardFocusWithin == true)
                 return;
 
             CloseSuggestions();
@@ -282,7 +321,7 @@ public partial class BreadcrumbBar : UserControl
         {
             if (suggestion.Kind == OmniboxSuggestionKind.Application && _activeInput != null)
             {
-                PathSuggestionList.SelectedItem = suggestion;
+                if (_pathSuggestionList != null) _pathSuggestionList.SelectedItem = suggestion;
                 await ExecuteApplicationInputAsync(_activeInput);
             }
             else
@@ -321,7 +360,7 @@ public partial class BreadcrumbBar : UserControl
     private async Task RefreshSuggestionsAsync(string? value)
     {
         _suggestionCancellation?.Cancel();
-        PathSuggestionList.SelectedIndex = -1;
+        if (_pathSuggestionList != null) _pathSuggestionList.SelectedIndex = -1;
         _suggestionInput = null;
         _suggestionCancellation?.Dispose();
         _suggestionCancellation = new CancellationTokenSource();
@@ -329,7 +368,7 @@ public partial class BreadcrumbBar : UserControl
 
         if (ViewModel == null)
         {
-            PathSuggestionList.ItemsSource = null;
+            if (_pathSuggestionList != null) _pathSuggestionList.ItemsSource = null;
             PathSuggestionsPopup.IsOpen = false;
             return;
         }
@@ -398,18 +437,30 @@ public partial class BreadcrumbBar : UserControl
     {
         if (_activeInput == null) return;
         _suggestionInput = input;
+        var shouldOpen = suggestions.Count > 0 && _activeInput.IsVisible && _activeInput.IsKeyboardFocusWithin;
+        if (!shouldOpen && !PathSuggestionsPopup.IsContentLoaded)
+        {
+            PathSuggestionsPopup.IsOpen = false;
+            return;
+        }
+        PathSuggestionsPopup.EnsureContent();
         PathSuggestionsPopup.PlacementTarget = _activeInput;
-        PathSuggestionsSurface.Width = Math.Max(_activeInput.Bounds.Width, _activeInput.DesiredSize.Width);
-        PathSuggestionList.ItemsSource = suggestions;
-        PathSuggestionList.SelectedIndex = -1;
-        PathSuggestionsPopup.IsOpen = suggestions.Count > 0 && _activeInput.IsVisible && _activeInput.IsKeyboardFocusWithin;
+        if (_pathSuggestionsSurface != null)
+            _pathSuggestionsSurface.Width = Math.Max(_activeInput.Bounds.Width, _activeInput.DesiredSize.Width);
+        if (_pathSuggestionList != null)
+        {
+            _pathSuggestionList.ItemsSource = suggestions;
+            _pathSuggestionList.SelectedIndex = -1;
+        }
+        PathSuggestionsPopup.IsOpen = shouldOpen;
     }
 
     private void CloseSuggestions()
     {
         _suggestionCancellation?.Cancel();
         PathSuggestionsPopup.IsOpen = false;
-        PathSuggestionList.SelectedIndex = -1;
+        if (_pathSuggestionList != null)
+            _pathSuggestionList.SelectedIndex = -1;
     }
 
     private void EndPathEditing()
@@ -479,13 +530,17 @@ public partial class BreadcrumbBar : UserControl
             return;
 
         CloseDirectoryDropdown();
-        HiddenBreadcrumbList.ItemsSource = breadcrumbs.Take(_hiddenBreadcrumbCount).ToArray();
-        HiddenBreadcrumbList.SelectedIndex = -1;
+        HiddenBreadcrumbPopup.EnsureContent();
+        if (_hiddenBreadcrumbList != null)
+        {
+            _hiddenBreadcrumbList.ItemsSource = breadcrumbs.Take(_hiddenBreadcrumbCount).ToArray();
+            _hiddenBreadcrumbList.SelectedIndex = -1;
+        }
         HiddenBreadcrumbPopup.PlacementTarget = OverflowButton;
         HiddenBreadcrumbPopup.OverlayInputPassThroughElement = BrowseModePanel;
         HiddenBreadcrumbPopup.OverlayDismissEventPassThrough = true;
         HiddenBreadcrumbPopup.IsOpen = true;
-        HiddenBreadcrumbList.Focus();
+        _hiddenBreadcrumbList?.Focus();
     }
 
     private async void OnHiddenBreadcrumbTapped(object? sender, TappedEventArgs e)
@@ -508,7 +563,7 @@ public partial class BreadcrumbBar : UserControl
             CloseHiddenBreadcrumbs();
             OverflowButton.Focus();
         }
-        else if (e.Key == Key.Enter && HiddenBreadcrumbList.SelectedItem is BreadcrumbSegment segment)
+        else if (e.Key == Key.Enter && _hiddenBreadcrumbList?.SelectedItem is BreadcrumbSegment segment)
         {
             e.Handled = true;
             CloseHiddenBreadcrumbs();
@@ -519,7 +574,8 @@ public partial class BreadcrumbBar : UserControl
     private void CloseHiddenBreadcrumbs()
     {
         HiddenBreadcrumbPopup.IsOpen = false;
-        HiddenBreadcrumbList.ItemsSource = null;
+        if (_hiddenBreadcrumbList != null)
+            _hiddenBreadcrumbList.ItemsSource = null;
     }
 
     private async void OnDirectoryDropdownClicked(object? sender, RoutedEventArgs e)
@@ -545,17 +601,24 @@ public partial class BreadcrumbBar : UserControl
         var token = _directoryCancellation.Token;
         _directoryButton = button;
         button.Classes.Add("open");
-        DirectoryDropdownSearch.Text = string.Empty;
-        DirectoryDropdownList.ItemsSource = null;
-        DirectoryDropdownList.SelectedIndex = -1;
-        DirectoryDropdownList.IsVisible = false;
-        DirectoryDropdownStatus.Text = MacExplorer.Services.Impl.LocalizationText.Get("正在加载…");
-        DirectoryDropdownStatus.IsVisible = true;
+        DirectoryDropdownPopup.EnsureContent();
+        if (_directoryDropdownSearch != null) _directoryDropdownSearch.Text = string.Empty;
+        if (_directoryDropdownList != null)
+        {
+            _directoryDropdownList.ItemsSource = null;
+            _directoryDropdownList.SelectedIndex = -1;
+            _directoryDropdownList.IsVisible = false;
+        }
+        if (_directoryDropdownStatus != null)
+        {
+            _directoryDropdownStatus.Text = MacExplorer.Services.Impl.LocalizationText.Get("正在加载…");
+            _directoryDropdownStatus.IsVisible = true;
+        }
         DirectoryDropdownPopup.PlacementTarget = button;
         DirectoryDropdownPopup.OverlayInputPassThroughElement = BrowseModePanel;
         DirectoryDropdownPopup.OverlayDismissEventPassThrough = true;
         DirectoryDropdownPopup.IsOpen = true;
-        DirectoryDropdownSearch.Focus();
+        _directoryDropdownSearch?.Focus();
 
         try
         {
@@ -570,13 +633,13 @@ public partial class BreadcrumbBar : UserControl
         catch (UnauthorizedAccessException) when (Path.IsPathFullyQualified(segment.FullPath)
             && !DirectoryAccess.Current.CanAccess(segment.FullPath))
         {
-            if (!token.IsCancellationRequested)
-                DirectoryDropdownStatus.Text = LocalizationText.Get("此位置需要通过系统选择器授权。");
+            if (!token.IsCancellationRequested && _directoryDropdownStatus != null)
+                _directoryDropdownStatus.Text = LocalizationText.Get("此位置需要通过系统选择器授权。");
         }
         catch (Exception)
         {
-            if (!token.IsCancellationRequested)
-                DirectoryDropdownStatus.Text = MacExplorer.Services.Impl.LocalizationText.Get("无法读取此目录");
+            if (!token.IsCancellationRequested && _directoryDropdownStatus != null)
+                _directoryDropdownStatus.Text = MacExplorer.Services.Impl.LocalizationText.Get("无法读取此目录");
         }
     }
 
@@ -591,19 +654,25 @@ public partial class BreadcrumbBar : UserControl
         if (_directoryEntries == null)
             return;
 
-        var query = DirectoryDropdownSearch.Text?.Trim() ?? string.Empty;
+        var query = _directoryDropdownSearch?.Text?.Trim() ?? string.Empty;
         var directories = query.Length == 0
             ? _directoryEntries
             : _directoryEntries.Where(directory =>
                 directory.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase)
                 || directory.Name.Contains(query, StringComparison.OrdinalIgnoreCase)).ToArray();
-        DirectoryDropdownList.ItemsSource = directories;
-        DirectoryDropdownList.SelectedIndex = -1;
-        DirectoryDropdownList.IsVisible = directories.Count > 0;
-        DirectoryDropdownStatus.Text = _directoryEntries.Count == 0 ? MacExplorer.Services.Impl.LocalizationText.Get("没有子目录") : MacExplorer.Services.Impl.LocalizationText.Get("没有匹配的目录");
-        DirectoryDropdownStatus.IsVisible = directories.Count == 0;
+        if (_directoryDropdownList != null)
+        {
+            _directoryDropdownList.ItemsSource = directories;
+            _directoryDropdownList.SelectedIndex = -1;
+            _directoryDropdownList.IsVisible = directories.Count > 0;
+        }
+        if (_directoryDropdownStatus != null)
+        {
+            _directoryDropdownStatus.Text = _directoryEntries.Count == 0 ? MacExplorer.Services.Impl.LocalizationText.Get("没有子目录") : MacExplorer.Services.Impl.LocalizationText.Get("没有匹配的目录");
+            _directoryDropdownStatus.IsVisible = directories.Count == 0;
+        }
         if (directories.Count > 0)
-            DirectoryDropdownList.ScrollIntoView(directories[0]);
+            _directoryDropdownList?.ScrollIntoView(directories[0]);
     }
 
     private async void OnDropdownKeyDown(object? sender, KeyEventArgs e)
@@ -640,17 +709,17 @@ public partial class BreadcrumbBar : UserControl
             CloseDirectoryDropdown();
             button?.Focus();
         }
-        else if (sender == DirectoryDropdownSearch && e.Key == Key.Down)
+        else if (sender == _directoryDropdownSearch && e.Key == Key.Down)
         {
             e.Handled = true;
-            if (DirectoryDropdownList.ItemCount > 0)
+            if (_directoryDropdownList is { ItemCount: > 0 } list)
             {
-                DirectoryDropdownList.SelectedIndex = 0;
-                DirectoryDropdownList.Focus();
-                DirectoryDropdownList.ScrollIntoView(DirectoryDropdownList.SelectedItem!);
+                list.SelectedIndex = 0;
+                list.Focus();
+                list.ScrollIntoView(list.SelectedItem!);
             }
         }
-        else if (e.Key == Key.Enter && DirectoryDropdownList.SelectedItem is BreadcrumbSegment directory)
+        else if (e.Key == Key.Enter && _directoryDropdownList?.SelectedItem is BreadcrumbSegment directory)
         {
             e.Handled = true;
             await NavigateToDirectoryAsync(directory);
@@ -676,7 +745,8 @@ public partial class BreadcrumbBar : UserControl
         _directoryButton = null;
         _directoryEntries = null;
         DirectoryDropdownPopup.IsOpen = false;
-        DirectoryDropdownList.ItemsSource = null;
+        if (_directoryDropdownList != null)
+            _directoryDropdownList.ItemsSource = null;
     }
 
     private async void OnSegmentClicked(object? sender, RoutedEventArgs e)

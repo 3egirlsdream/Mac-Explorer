@@ -1,7 +1,8 @@
 <UserControl xmlns="https://github.com/avaloniaui"
         xmlns:controls="using:MacExplorer.Controls" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:loc="using:MacExplorer.Controls" xmlns:icons="using:MacExplorer.Assets"
-             x:Class="MacExplorer.Controls.BackgroundThemeSettingsView">
+             x:Class="MacExplorer.Controls.BackgroundThemeSettingsView"
+             ClipToBounds="False">
     <UserControl.Styles>
         <Style Selector="Border.theme-swatch-image">
             <Setter Property="CornerRadius" Value="{DynamicResource RadiusSm}"/>

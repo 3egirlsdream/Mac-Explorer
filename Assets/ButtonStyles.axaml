@@ -607,6 +607,30 @@
         <Setter Property="Background" Value="{DynamicResource InteractionSelectedBrush}"/>
         <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
     </Style>
+    <Style Selector="controls|WindowTitleBar Button.title-nav-button.win-caption-action">
+        <Setter Property="CornerRadius" Value="5"/>
+        <Setter Property="Cursor" Value="Arrow"/>
+        <Setter Property="RenderTransform" Value="scale(1)"/>
+        <Setter Property="Transitions" Value="{x:Null}"/>
+    </Style>
+    <Style Selector="controls|WindowTitleBar Button.title-nav-button.win-caption-action:pointerover">
+        <Setter Property="Background" Value="{DynamicResource InteractionHoverBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+        <Setter Property="RenderTransform" Value="scale(1)"/>
+    </Style>
+    <Style Selector="controls|WindowTitleBar Button.title-nav-button.win-caption-action:pressed">
+        <Setter Property="Background" Value="{DynamicResource WinCaptionPressedBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+        <Setter Property="RenderTransform" Value="scale(1)"/>
+    </Style>
+    <Style Selector="controls|WindowTitleBar Button.title-nav-button.win-caption-action.active,
+                     controls|WindowTitleBar Button.title-nav-button.win-caption-action.active:pointerover">
+        <Setter Property="Background" Value="{DynamicResource InteractionSelectedBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+    </Style>
+    <Style Selector="controls|WindowTitleBar:inactive Button.title-nav-button.win-caption-action:not(:pointerover):not(.active)">
+        <Setter Property="Opacity" Value="0.6"/>
+    </Style>
     <Style Selector="controls|WindowTitleBar Button.title-update-button">
         <Setter Property="Height" Value="24"/>
         <Setter Property="MinHeight" Value="24"/>
@@ -1725,7 +1749,7 @@
         <Setter Property="BorderBrush" Value="{DynamicResource PopupGlassRimBrush}"/>
         <Setter Property="BorderThickness" Value="0.5"/>
         <!-- 9px blur + 2px Y offset fits inside the 12px popup margin. -->
-        <Setter Property="BoxShadow" Value="0 2 9 0 #24000000"/>
+        <Setter Property="BoxShadow" Value="{DynamicResource PopupGlassShadow}"/>
     </Style>
     <Style Selector="controls|BackdropGlassSurface.popup-glass.floating-glass">
         <Setter Property="SurfaceColor" Value="{DynamicResource FloatingGlassColor}"/>
@@ -1875,6 +1899,15 @@
         <Setter Property="Height" Value="14"/>
         <Setter Property="HorizontalAlignment" Value="Center"/>
     </Style>
+    <Style Selector="views|FinderToolbar Button.more-dock-btn controls|FluentIcon">
+        <Setter Property="Width" Value="16"/>
+        <Setter Property="Height" Value="16"/>
+        <Setter Property="HorizontalAlignment" Value="Center"/>
+        <Setter Property="AccentForeground" Value="{DynamicResource MenuIconAccentBrush}"/>
+    </Style>
+    <Style Selector="views|FinderToolbar Button.more-dock-btn:disabled controls|FluentIcon">
+        <Setter Property="Opacity" Value="{DynamicResource InteractionDisabledOpacity}"/>
+    </Style>
     <Style Selector="views|FinderToolbar Button.more-dock-btn TextBlock">
         <Setter Property="FontSize" Value="{DynamicResource FontSizeCaption}"/>
         <Setter Property="HorizontalAlignment" Value="Center"/>
@@ -1987,6 +2020,16 @@
     <Style Selector="views|FinderToolbar Button.more-overflow-chip:pointerover PathIcon.more-tile-icon">
         <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
     </Style>
+    <Style Selector="views|FinderToolbar Button.more-overflow-chip controls|FluentIcon.more-tile-icon">
+        <Setter Property="Width" Value="16"/>
+        <Setter Property="Height" Value="16"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+        <Setter Property="AccentForeground" Value="{DynamicResource MenuIconAccentBrush}"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="views|FinderToolbar Button.more-overflow-chip:pointerover controls|FluentIcon.more-tile-icon">
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+    </Style>
     <Style Selector="views|FinderToolbar ToggleButton.more-overflow-chip">
         <Setter Property="Theme" Value="{StaticResource SurfaceToggleButtonTheme}"/>
         <Setter Property="Height" Value="36"/>
@@ -2028,6 +2071,20 @@
     <Style Selector="views|FinderToolbar ToggleButton.more-overflow-chip:checked PathIcon.more-tile-icon">
         <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
     </Style>
+    <Style Selector="views|FinderToolbar ToggleButton.more-overflow-chip controls|FluentIcon.more-tile-icon">
+        <Setter Property="Width" Value="16"/>
+        <Setter Property="Height" Value="16"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+        <Setter Property="AccentForeground" Value="{DynamicResource MenuIconAccentBrush}"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="views|FinderToolbar ToggleButton.more-overflow-chip:pointerover controls|FluentIcon.more-tile-icon">
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+    </Style>
+    <Style Selector="views|FinderToolbar ToggleButton.more-overflow-chip:checked controls|FluentIcon.more-tile-icon">
+        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+        <Setter Property="AccentForeground" Value="{DynamicResource AccentBrush}"/>
+    </Style>
 
     <Style Selector="views|FinderToolbar Button.more-tool-tile">
         <Setter Property="Theme" Value="{StaticResource SurfaceButtonTheme}"/>
@@ -2068,6 +2125,20 @@
     </Style>
     <Style Selector="views|FinderToolbar Button.more-tool-tile:disabled PathIcon.more-tile-icon">
         <Setter Property="Foreground" Value="{DynamicResource TextDisabledBrush}"/>
+    </Style>
+    <Style Selector="views|FinderToolbar Button.more-tool-tile controls|FluentIcon.more-tile-icon">
+        <Setter Property="Width" Value="16"/>
+        <Setter Property="Height" Value="16"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+        <Setter Property="AccentForeground" Value="{DynamicResource MenuIconAccentBrush}"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="views|FinderToolbar Button.more-tool-tile:pointerover controls|FluentIcon.more-tile-icon">
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+    </Style>
+    <Style Selector="views|FinderToolbar Button.more-tool-tile:disabled controls|FluentIcon.more-tile-icon">
+        <Setter Property="Foreground" Value="{DynamicResource TextDisabledBrush}"/>
+        <Setter Property="Opacity" Value="{DynamicResource InteractionDisabledOpacity}"/>
     </Style>
     <Style Selector="views|FinderToolbar Button.more-tool-tile PathIcon.more-tile-chevron">
         <Setter Property="Width" Value="10"/>

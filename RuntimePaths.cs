@@ -23,6 +23,10 @@ internal static class RuntimePaths
 
     public static string LocalApplicationData => TestRoot is { } root
         ? Path.Combine(root, ".macexplorer")
+        : (!DistributionChannel.IsAppStore
+            && Environment.GetEnvironmentVariable("MACEXPLORER_DATA_ROOT") is { Length: > 0 } dataRoot
+            && Path.IsPathFullyQualified(dataRoot))
+            ? Path.TrimEndingDirectorySeparator(Path.GetFullPath(dataRoot))
         : OperatingSystem.IsMacOS() ? Platforms.MacOS.MacSandboxNative.StoragePath(false)
         : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
 

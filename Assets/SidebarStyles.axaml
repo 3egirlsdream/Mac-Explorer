@@ -123,6 +123,7 @@
         <Setter Property="BorderThickness" Value="0,1,0,0"/>
         <Setter Property="BorderBrush" Value="{DynamicResource SidebarDividerBrush}"/>
         <Setter Property="Background" Value="{DynamicResource SidebarFooterBrush}"/>
+        <Setter Property="CornerRadius" Value="0,0,10,10"/>
         <Setter Property="Padding" Value="4,6,4,6"/>
     </Style>
 

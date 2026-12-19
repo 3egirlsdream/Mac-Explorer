@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using MacExplorer.Models;
 using MacExplorer.Services;
+using MacExplorer.Services.Impl;
 
 namespace MacExplorer.ViewModels;
 
@@ -22,6 +23,7 @@ public partial class PinnedFoldersViewModel : ObservableObject, IDisposable
     private readonly IPinnedFolderService? _pinnedFolderService;
     private readonly IRatingService? _ratingService;
     private readonly ISettingsService? _settingsService;
+    private StartupSnapshotService? _startupSnapshot;
     private const string CollapsedSettingPrefix = "sidebar_group_collapsed_";
     [ObservableProperty] private ObservableCollection<PinnedFolder> _pinnedFolders = [];
     [ObservableProperty] private IReadOnlyList<PinnedFolder> _allPinnedFolders = [];
@@ -41,12 +43,49 @@ public partial class PinnedFoldersViewModel : ObservableObject, IDisposable
         if (_pinnedFolderService != null) _pinnedFolderService.Changed += OnPinsChanged;
     }
 
+    internal void UseStartupSnapshot(StartupSnapshotService? snapshotService)
+    {
+        _startupSnapshot = snapshotService;
+        if (AllPinnedFolders.Count == 0 && CustomGroups.Count == 0)
+            SeedFromSnapshot();
+    }
+
     private void SeedFromSnapshot()
     {
-        if (_pinnedFolderService == null || !ServiceSnapshots.TryGetValue(_pinnedFolderService, out var snapshot))
+        if (_pinnedFolderService != null && ServiceSnapshots.TryGetValue(_pinnedFolderService, out var snapshot))
+        {
+            ApplySnapshotData(snapshot.Pins, snapshot.Groups, snapshot.CanExpandByPath);
             return;
-        var clonedPins = new List<PinnedFolder>(snapshot.Pins.Length);
-        foreach (var pin in snapshot.Pins)
+        }
+
+        if (_startupSnapshot?.GetSnapshot() is { } persisted
+            && (persisted.PinnedFolders.Length > 0 || persisted.PinnedGroups.Length > 0))
+        {
+            var pins = persisted.PinnedFolders.Select(p => new PinnedFolder
+            {
+                Id = p.Id,
+                GroupId = p.GroupId,
+                FolderPath = p.FolderPath,
+                DisplayName = p.DisplayName,
+                SortOrder = p.SortOrder
+            }).ToArray();
+            var groups = persisted.PinnedGroups.Select(g => new PinnedFolderGroup
+            {
+                Id = g.Id,
+                Name = g.Name,
+                SortOrder = g.SortOrder
+            }).ToArray();
+            var canExpand = persisted.PinnedFolders
+                .GroupBy(p => p.FolderPath, StringComparer.Ordinal)
+                .ToDictionary(g => g.Key, g => g.First().CanExpand, StringComparer.Ordinal);
+            ApplySnapshotData(pins, groups, canExpand);
+        }
+    }
+
+    private void ApplySnapshotData(PinnedFolder[] pins, PinnedFolderGroup[] groups, Dictionary<string, bool> canExpandByPath)
+    {
+        var clonedPins = new List<PinnedFolder>(pins.Length);
+        foreach (var pin in pins)
         {
             var copy = new PinnedFolder
             {
@@ -57,14 +96,14 @@ public partial class PinnedFoldersViewModel : ObservableObject, IDisposable
                 SortOrder = pin.SortOrder,
                 PinnedAt = pin.PinnedAt
             };
-            if (snapshot.CanExpandByPath.TryGetValue(pin.FolderPath, out var canExpand))
+            if (canExpandByPath.TryGetValue(pin.FolderPath, out var canExpand))
                 copy.CanExpand = canExpand;
             clonedPins.Add(copy);
         }
 
         AllPinnedFolders = clonedPins;
         PinnedFolders = new ObservableCollection<PinnedFolder>(clonedPins.Where(pin => pin.GroupId == 0));
-        CustomGroups = snapshot.Groups.Select(group => new PinnedFolderGroup
+        CustomGroups = groups.Select(group => new PinnedFolderGroup
         {
             Id = group.Id,
             Name = group.Name,
@@ -141,6 +180,17 @@ public partial class PinnedFoldersViewModel : ObservableObject, IDisposable
             Pins = pins.ToArray(),
             Groups = groups.ToArray(),
             CanExpandByPath = canExpandByPath
+        });
+        _startupSnapshot?.Update(current => current with
+        {
+            PinnedFolders = pins.Select(p => new SnapshotPinnedFolder(
+                p.Id,
+                p.GroupId,
+                p.FolderPath,
+                p.DisplayName,
+                p.SortOrder,
+                canExpandByPath.GetValueOrDefault(p.FolderPath, true))).ToArray(),
+            PinnedGroups = groups.Select(g => new SnapshotPinnedGroup(g.Id, g.Name, g.SortOrder)).ToArray()
         });
         await Dispatcher.UIThread.InvokeAsync(() =>
         {

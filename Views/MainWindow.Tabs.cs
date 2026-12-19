@@ -75,7 +75,11 @@ public partial class MainWindow
                 {
                     if (!_shutdownStarted && _restoringFolderTabs.ContainsKey(id) && _vm?.Tabs.Contains(pending.Tab) == true
                         && fileList.CurrentPath == pending.Path && !fileList.IsSearchMode)
+                    {
                         await fileList.NavigateToAsync(pending.Path);
+                        if (ReferenceEquals(_vm?.SelectedTab, pending.Tab))
+                            StartupProfiler.Mark("initial_dir_loaded", once: true);
+                    }
                 }
                 catch (Exception ex)
                 {

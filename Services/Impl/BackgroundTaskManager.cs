@@ -404,7 +404,7 @@ public sealed class BackgroundTaskManager : IBackgroundTaskManager, IIdleMemoryC
             if (entry != null && (entry.Executing || !entry.Completion.Task.IsCompleted)) return;
             if (entry == null && task.RetryAction == null) return;
             if (task.Request is { } retryRequest && !FeatureAccess.TryUse(FeatureAccess.ForRequest(retryRequest))) return;
-            task.ErrorMessage = task.ErrorDetail = null;
+            task.ErrorMessage = task.ErrorDetail = task.RevealPath = null;
             if (task.Request?.Operation is { FinderRunning: true } display)
             {
                 display.FinderRunning = false;

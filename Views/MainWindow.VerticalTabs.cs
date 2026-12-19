@@ -209,7 +209,9 @@ public partial class MainWindow
             popup.PlacementTarget = _isVerticalTabsEnabled && _verticalTabBarControl != null
                 ? _verticalTabBarControl.PaneLayoutButton
                 : PaneLayoutButton;
-            popup.Placement = _isVerticalTabsEnabled ? PlacementMode.RightEdgeAlignedBottom : PlacementMode.BottomEdgeAlignedRight;
+            popup.Placement = _isVerticalTabsEnabled
+                ? PlacementMode.RightEdgeAlignedBottom
+                : GetHorizontalWindowActionPlacement(OperatingSystem.IsWindows());
         }
     }
 

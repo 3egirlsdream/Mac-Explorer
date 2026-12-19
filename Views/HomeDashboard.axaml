@@ -58,7 +58,7 @@
                                             Content="{loc:Loc home.action.workgroups}"
                                             Click="OnOpenWorkgroupsMenu"/>
                     </Grid>
-                    <Border Grid.Row="1" Classes="home-card-surface" VerticalAlignment="Stretch">
+                    <Border Grid.Row="1" Classes="home-card-surface" VerticalAlignment="Stretch" MinHeight="180">
                         <StackPanel>
                             <StackPanel x:Name="FrequentFoldersList"
                                         Margin="6"
@@ -94,7 +94,7 @@
                             </StackPanel>
                         </Border>
                     </Grid>
-                    <Border Grid.Row="1" Classes="home-card-surface" VerticalAlignment="Stretch">
+                    <Border Grid.Row="1" Classes="home-card-surface" VerticalAlignment="Stretch" MinHeight="180">
                         <StackPanel>
                             <StackPanel x:Name="InboxList"
                                         Margin="6"

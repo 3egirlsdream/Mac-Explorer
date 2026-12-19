@@ -34,6 +34,7 @@ public interface IFileService
     string RootDirectory { get; }
     string TrashDirectory { get; }
     Task DeletePermanentlyAsync(string path);
+    bool CanEmptyTrashDirectly => true;
     Task EmptyTrashAsync();
     Task ResolveAppIconsAsync(
         IEnumerable<FileSystemEntry> entries,

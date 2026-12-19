@@ -118,7 +118,11 @@ public class AppWindow : Window
         ExtendClientAreaToDecorationsHint = true;
         ExtendClientAreaTitleBarHeightHint = OperatingSystem.IsWindows() ? 44 : 40;
         Focusable = true;
-        Background = Brushes.Transparent;
+        Background = OperatingSystem.IsWindows()
+            ? (Application.Current?.ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark
+                ? new SolidColorBrush(Color.Parse("#1E1E1E"))
+                : new SolidColorBrush(Color.Parse("#F7F7F8")))
+            : Brushes.Transparent;
         TransparencyLevelHint = OperatingSystem.IsWindows()
             ? [WindowTransparencyLevel.None]
             : [WindowTransparencyLevel.Transparent];
@@ -130,6 +134,10 @@ public class AppWindow : Window
         {
             if (OperatingSystem.IsMacOS())
                 MacWindowChrome.PrepareToShow(this);
+#if WINDOWS
+            else if (OperatingSystem.IsWindows())
+                Platforms.Windows.Windowing.WindowsWindowChrome.PrepareToShow(this);
+#endif
         });
 
         Opened += (_, _) =>
@@ -144,6 +152,14 @@ public class AppWindow : Window
             ApplyNativeWindowChrome();
             UpdateLayout();
             UpdateWindowPseudoClasses();
+#if WINDOWS
+            if (OperatingSystem.IsWindows())
+                Platforms.Windows.Windowing.WindowsWindowChrome.ScheduleRevealAfterFirstFrame(this, () =>
+                {
+                    if (this is Views.MainWindow)
+                        StartupProfiler.Mark("window_revealed", once: true);
+                });
+#endif
             if (MemoryDiagnostics.IsEnabled && OperatingSystem.IsMacOS())
                 RenderDiagnostics ??= new WindowRenderDiagnostics(this);
             _shortcutHints ??= new ShortcutHintController(this, Shortcuts);

@@ -9,6 +9,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 using MacExplorer.Controls;
+using MacExplorer.Views;
 using Xunit;
 
 namespace MacExplorer.Tests;
@@ -320,6 +321,31 @@ public sealed class AppWindowTests
         Assert.Equal(new Thickness(148, 0, 148, 0), WindowTitleBar.ComputeContentRowMargin(isWindows: true, showMinMax: true, isCentered: true));
         Assert.Equal(new Thickness(8, 0, 52, 0), WindowTitleBar.ComputeContentRowMargin(isWindows: true, showMinMax: false, isCentered: false));
         Assert.Equal(new Thickness(8, 0, 148, 0), WindowTitleBar.ComputeContentRowMargin(isWindows: true, showMinMax: true, isCentered: false));
+    }
+
+    [Fact]
+    public void PlatformTitleBarActionsMoveToLeftWithCaptionStyleAndLeftAlignedPopupOnWindows()
+    {
+        var actionsPanel = new StackPanel();
+        var divider = new Border();
+        var groupPresets = new Button();
+        var paneLayout = new Button();
+
+        MainWindow.ApplyPlatformTitleBarLayout(isWindows: true, actionsPanel, divider, groupPresets, paneLayout);
+
+        Assert.Equal(0, Grid.GetColumn(actionsPanel));
+        Assert.True(divider.IsVisible);
+        Assert.Contains("win-caption-action", groupPresets.Classes);
+        Assert.Contains("win-caption-action", paneLayout.Classes);
+        Assert.Equal(PlacementMode.BottomEdgeAlignedLeft, MainWindow.GetHorizontalWindowActionPlacement(isWindows: true));
+
+        MainWindow.ApplyPlatformTitleBarLayout(isWindows: false, actionsPanel, divider, groupPresets, paneLayout);
+
+        Assert.Equal(2, Grid.GetColumn(actionsPanel));
+        Assert.False(divider.IsVisible);
+        Assert.DoesNotContain("win-caption-action", groupPresets.Classes);
+        Assert.DoesNotContain("win-caption-action", paneLayout.Classes);
+        Assert.Equal(PlacementMode.BottomEdgeAlignedRight, MainWindow.GetHorizontalWindowActionPlacement(isWindows: false));
     }
 
     [AvaloniaFact(Explicit = true)]

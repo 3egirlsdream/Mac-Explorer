@@ -259,6 +259,7 @@
         <Setter Property="HorizontalContentAlignment" Value="Center"/>
         <Setter Property="VerticalContentAlignment" Value="Center"/>
         <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="ClipToBounds" Value="False"/>
         <Setter Property="FocusAdorner" Value="{StaticResource KeyboardFocusAdorner}"/>
         <Setter Property="Template">
             <ControlTemplate>

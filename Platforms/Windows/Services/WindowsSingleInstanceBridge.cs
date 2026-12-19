@@ -2,6 +2,7 @@
 using System;
 using System.IO;
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
@@ -27,6 +28,12 @@ internal sealed class WindowsSingleInstanceBridge : IDisposable
         return "MExplorer.SingleInstance." + sid;
     }
 
+    private const int ERROR_FILE_NOT_FOUND = 2;
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool WaitNamedPipeW(string lpNamedPipeName, uint nTimeOut);
+
     /// <summary>
     /// Attempts to forward launch arguments to an already-running MExplorer instance.
     /// Returns true if handed off successfully (caller should exit immediately).
@@ -35,7 +42,15 @@ internal sealed class WindowsSingleInstanceBridge : IDisposable
     {
         try
         {
-            using var client = new NamedPipeClientStream(".", GetPipeName(), PipeDirection.Out, PipeOptions.None);
+            var pipeName = GetPipeName();
+            // Avoid waiting out NamedPipeClientStream.Connect(120) on cold launches when no server exists.
+            if (!WaitNamedPipeW(@"\\.\pipe\" + pipeName, 0)
+                && Marshal.GetLastWin32Error() == ERROR_FILE_NOT_FOUND)
+            {
+                return false;
+            }
+
+            using var client = new NamedPipeClientStream(".", pipeName, PipeDirection.Out, PipeOptions.None);
             client.Connect(120);
             var payload = SerializeArgs(args);
             var bytes = Encoding.UTF8.GetBytes(payload);

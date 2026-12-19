@@ -30,6 +30,13 @@
     "operation.resume": "繼續",
     "operation.stop": "停止",
     "operation.retry": "重試",
+    "operation.reveal_in_finder": "在 Finder 中顯示",
+    "operation.permission_denied_admin": "此位置需要管理員權限，請在 Finder 中操作。",
+    "operation.empty_trash_failed": "清空垃圾桶失敗：{0}",
+    "operation.empty_trash_partial": "垃圾桶中有 {0} 個項目未能清除（可能正在使用或需要管理員權限）。",
+    "operation.empty_trash_fda_title": "需要完整磁碟取用權",
+    "operation.empty_trash_fda_message": "清空垃圾桶需要授予「完整磁碟取用權」，開啟後無需彈出 Finder 視窗即可直接清空。",
+    "operation.open_system_settings": "開啟系統設定",
     "operation.item.Completed": "已完成",
     "operation.item.Failed": "失敗",
     "operation.item.Skipped": "已略過",
@@ -2563,6 +2570,11 @@
     "plugins.perm_host_navigation": "開啟資料夾與終端機",
     "plugins.menu.no_actions": "沒有可用的操作",
     "plugins.page.title": "外掛頁面",
-    "info.xmp_only_tip": "僅存在於 XMP 中繼資料，標準 EXIF 中不含此欄位"
+    "info.xmp_only_tip": "僅存在於 XMP 中繼資料，標準 EXIF 中不含此欄位",
+    "settings.keep_running_background": "關閉視窗時保留在系統匣",
+    "settings.keep_running_background.description": "關閉最後一個視窗後保留在背景，下次開啟或點擊系統匣圖示即可瞬時喚醒；不會自動開啟開機啟動。",
+    "tray.open": "開啟 MExplorer",
+    "tray.new_window": "新增視窗",
+    "tray.quit": "完全結束"
   }
 }

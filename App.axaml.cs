@@ -31,33 +31,42 @@ public partial class App : Application
         new Platforms.MacOS.MacPlatformModule();
 #endif
     private static IClassicDesktopStyleApplicationLifetime? _desktop;
+    internal const string KeepRunningBackgroundKey = "keep_running_background";
+    internal const string ExitBackgroundCliArgument = "--exit-background";
     internal static bool IsShuttingDown { get; private set; }
+    internal static bool IsExplicitExitRequested { get; private set; }
     private static WeakReference<MainWindow>? _lastActiveMainWindow;
     private readonly System.Threading.CancellationTokenSource _startupUpdateCancellation = new();
     private Task _startupServicesTask = Task.CompletedTask;
+    private MacExplorer.Services.MemoryDiagnostics? _memoryDiagnostics;
 #if WINDOWS
     private Platforms.Windows.Services.WindowsSingleInstanceBridge? _windowsSingleInstance;
+    private static Platforms.Windows.Services.WindowsTrayController? _windowsTray;
     private static Platforms.Windows.Native.WindowsShellWindowsBridge? _windowsShellWindowsBridge;
 #endif
 
     public override void Initialize()
     {
+        StartupProfiler.Mark("app_init_entered", once: true);
         Platforms.MacOS.MacFontTableLifetime.Prepare();
         // Runtime XAML loading keeps startup behavior consistent across desktop platforms.
         // This ensures Application.Current is available before theme services initialize.
         AvaloniaXamlLoader.Load(this);
+        StartupProfiler.Mark("app_xaml_loaded", once: true);
         if (OperatingSystem.IsWindows())
             ApplyWindowsPlatformFontStacks();
         Platforms.MacOS.MacFontLifetime.Prepare();
         AppTypography.RegisterGlobalTextOptions();
         MacExplorer.Services.Markdown.MarkdownLocalization.Register();
         Services = ConfigureServices();
+        StartupProfiler.Mark("services_configured", once: true);
         FeatureAccess.Current = Services.GetRequiredService<FeatureAccessService>();
         FeatureAccess.UpgradeRequested += ShowFeatureUpgrade;
         var language = Services.GetRequiredService<ILocalizationService>();
         Name = AppBranding.Name;
         PlatformModule.OnApplicationInitialized(this);
         Services.GetRequiredService<IThemeService>().Initialize();
+        StartupProfiler.Mark("settings_loaded", once: true);
         Services.GetRequiredService<IInteractionStyleService>().Initialize();
         Services.GetRequiredService<ITypographyService>().Initialize();
         Services.GetRequiredService<FolderIconStyleService>();
@@ -139,9 +148,16 @@ public partial class App : Application
             }
 
             _desktop = desktop;
+            if (OperatingSystem.IsWindows() && desktop.Args is { Length: > 0 } exitArgs
+                && Array.Exists(exitArgs, static a => string.Equals(a, ExitBackgroundCliArgument, StringComparison.OrdinalIgnoreCase)))
+            {
+                base.OnFrameworkInitializationCompleted();
+                RequestExplicitExit();
+                return;
+            }
             desktop.ShutdownMode = OperatingSystem.IsMacOS()
                 ? ShutdownMode.OnExplicitShutdown
-                : ShutdownMode.OnLastWindowClose;
+                : ResolveWindowsShutdownMode(IsKeepRunningBackgroundEnabled());
             var launchTarget = RuntimePaths.TestRoot != null
                 ? (Path: RuntimePaths.TestRoot, RevealInParent: false)
                 : ParseLaunchTarget(desktop.Args);
@@ -160,6 +176,13 @@ public partial class App : Application
             {
                 _windowsSingleInstance = new Platforms.Windows.Services.WindowsSingleInstanceBridge();
                 _windowsSingleInstance.StartListening(HandleWindowsLaunchArgs);
+                _windowsTray = new Platforms.Windows.Services.WindowsTrayController(
+                    this,
+                    openMainWindow: () => Dispatcher.UIThread.Post(() => _ = ShowMainWindow()),
+                    openNewWindow: () => Dispatcher.UIThread.Post(() => _ = OpenNewWindow(null)),
+                    quit: () => Dispatcher.UIThread.Post(RequestExplicitExit));
+                if (IsKeepRunningBackgroundEnabled())
+                    _windowsTray.SetVisible(true);
                 if (Services.GetService<IDefaultAppService>() is Platforms.Windows.Services.WindowsDefaultAppService winDefaultApp)
                 {
                     winDefaultApp.SyncRuntimeHook();
@@ -224,8 +247,12 @@ public partial class App : Application
                 Services.GetRequiredService<FileDeliveryController>().Dispose();
                 Services.GetRequiredService<BackgroundThemeService>().Dispose();
                 Services.GetRequiredService<FolderIconStyleService>().Dispose();
+                Services.GetService<StartupSnapshotService>()?.Dispose();
                 DirectoryAccess.Current.Dispose();
+                System.Threading.Interlocked.Exchange(ref _memoryDiagnostics, null)?.Dispose();
 #if WINDOWS
+                _windowsTray?.Dispose();
+                _windowsTray = null;
                 _windowsShellWindowsBridge?.Dispose();
                 _windowsShellWindowsBridge = null;
                 _windowsSingleInstance?.Dispose();
@@ -481,6 +508,8 @@ public partial class App : Application
         if (sender is MainWindow window)
         {
             window.Opened -= OnStartupWindowOpened;
+            if (RuntimePaths.TestRoot != null)
+                StartMemoryDiagnosticsDeferred();
             _startupServicesTask = StartDeferredServicesAsync(window);
         }
         Dispatcher.UIThread.Post(Views.FileListView.PrepareFileDrag, DispatcherPriority.ApplicationIdle);
@@ -507,6 +536,19 @@ public partial class App : Application
         }, DispatcherPriority.Background);
     }
 
+    private void StartMemoryDiagnosticsDeferred()
+    {
+        if (System.Threading.Volatile.Read(ref _memoryDiagnostics) != null || IsShuttingDown)
+            return;
+        try
+        {
+            var diagnostics = MacExplorer.Services.MemoryDiagnostics.Start(RuntimePaths.LogDirectory);
+            if (System.Threading.Interlocked.CompareExchange(ref _memoryDiagnostics, diagnostics, null) != null)
+                diagnostics.Dispose();
+        }
+        catch { }
+    }
+
     private async Task StartDeferredServicesAsync(MainWindow window)
     {
         var token = _startupUpdateCancellation.Token;
@@ -515,6 +557,7 @@ public partial class App : Application
             var compositor = Avalonia.Rendering.Composition.ElementComposition.GetElementVisual(window)?.Compositor;
             if (compositor != null) await compositor.RequestCommitAsync().WaitAsync(token);
             token.ThrowIfCancellationRequested();
+            StartMemoryDiagnosticsDeferred();
             var plugins = Services.GetRequiredService<Services.Plugins.PluginManager>();
             var tags = Services.GetRequiredService<IFileTagService>();
             await Task.Run(async () =>
@@ -679,6 +722,7 @@ public partial class App : Application
         window.AttachScope(scope);
         window.Closed += OnMainWindowClosed;
         Services.GetRequiredService<WindowPlacementService>().Prepare(window, isPrimary, source);
+        StartupProfiler.Mark("window_created", once: true);
         return window;
     }
 
@@ -692,11 +736,19 @@ public partial class App : Application
 #endif
             ReleaseClosedMainWindow(_desktop, window);
 #if WINDOWS
-            // Ensure closing the last MainWindow always exits cleanly on Windows,
-            // even if auxiliary hidden windows (e.g. FileDeliveryWindow) are still alive.
+            // Exit cleanly when the last MainWindow closes unless optional tray resident mode is enabled.
             if (!IsShuttingDown && _desktop != null
                 && !_desktop.Windows.OfType<MainWindow>().Any(w => !ReferenceEquals(w, window)))
             {
+                if (ShouldStayAliveOnMainWindowClose(
+                        IsKeepRunningBackgroundEnabled(),
+                        IsExplicitExitRequested,
+                        IsShuttingDown,
+                        hasRemainingMainWindows: false))
+                {
+                    MemoryPressureRelief.Current.NotifyTabClosed();
+                    return;
+                }
                 foreach (var extra in _desktop.Windows.ToArray())
                 {
                     if (!ReferenceEquals(extra, window))
@@ -880,14 +932,43 @@ public partial class App : Application
         return await tcs.Task.ConfigureAwait(false);
     }
 
+    internal static bool IsKeepRunningBackgroundEnabled()
+        => OperatingSystem.IsWindows()
+           && (Services?.GetService<ISettingsService>()?.Get(KeepRunningBackgroundKey, false) ?? false);
+
+    internal static ShutdownMode ResolveWindowsShutdownMode(bool keepRunningBackground)
+        => keepRunningBackground ? ShutdownMode.OnExplicitShutdown : ShutdownMode.OnLastWindowClose;
+
+    internal static bool ShouldStayAliveOnMainWindowClose(
+        bool keepRunningBackground,
+        bool isExplicitExitRequested,
+        bool isShuttingDown,
+        bool hasRemainingMainWindows)
+        => !isShuttingDown && !isExplicitExitRequested && keepRunningBackground && !hasRemainingMainWindows;
+
+    internal static void ApplyKeepRunningBackgroundSetting(bool enabled)
+    {
+#if WINDOWS
+        if (_desktop == null || IsShuttingDown)
+            return;
+        _desktop.ShutdownMode = ResolveWindowsShutdownMode(enabled);
+        _windowsTray?.SetVisible(enabled);
+#endif
+    }
+
+    internal static void RequestExplicitExit()
+    {
+        IsExplicitExitRequested = true;
+        _desktop?.Shutdown();
+    }
+
 #if WINDOWS
     private void UpdateWindowsShellBridge(bool enabled)
     {
         if (_desktop == null || IsShuttingDown)
             return;
 
-        // Never linger in the background on Windows once all windows are closed.
-        _desktop.ShutdownMode = ShutdownMode.OnLastWindowClose;
+        _desktop.ShutdownMode = ResolveWindowsShutdownMode(IsKeepRunningBackgroundEnabled());
 
         if (enabled)
         {
@@ -920,6 +1001,7 @@ public partial class App : Application
 
     internal static void HandleWindowsLaunchArgs(string[] args)
     {
+        StartupProfiler.Mark("tray_summon_received");
         Dispatcher.UIThread.Post(async () =>
         {
             try
@@ -927,13 +1009,28 @@ public partial class App : Application
                 if (_desktop == null || IsShuttingDown)
                     return;
 
+                if (Array.Exists(args, static a => string.Equals(a, ExitBackgroundCliArgument, StringComparison.OrdinalIgnoreCase)))
+                {
+                    RequestExplicitExit();
+                    return;
+                }
+
                 var (path, revealInParent) = ParseLaunchTarget(args);
+                var hadVisibleWindow = _desktop.Windows.OfType<MainWindow>().Any(w => w.IsVisible);
                 var window = ShowMainWindow() as MainWindow;
                 if (window == null)
                     return;
 
                 if (window.TryGetPlatformHandle() is { Handle: var hwnd } && hwnd != IntPtr.Zero)
                     Platforms.Windows.Native.WindowsWinEHook.BringWindowToFront(hwnd);
+
+                if (StartupProfiler.IsEnabled && !hadVisibleWindow)
+                {
+                    var compositor = Avalonia.Rendering.Composition.ElementComposition.GetElementVisual(window)?.Compositor;
+                    if (compositor != null)
+                        await compositor.RequestCommitAsync();
+                    StartupProfiler.Mark("tray_summon_revealed");
+                }
 
                 if (string.IsNullOrEmpty(path))
                     return;
@@ -998,6 +1095,7 @@ public partial class App : Application
         {
             var factory = new DatabaseConnectionFactory(indexConfig.DatabasePath);
             SqliteSchema.EnsureInitialized(factory);
+            StartupProfiler.Mark("db_schema_done", once: true);
             return factory;
         });
         services.AddSingleton<IRemoteConnectionService>(sp => new Services.Impl.RemoteConnectionService(
@@ -1031,6 +1129,9 @@ public partial class App : Application
         services.AddSingleton<IGlobalSearchService>(sp => sp.GetRequiredService<Platforms.MacCatalyst.Services.MacSearchService>());
         services.AddSingleton<ISearchSessionService>(sp => sp.GetRequiredService<Platforms.MacCatalyst.Services.MacSearchService>());
         services.AddSingleton<ISettingsService, Services.Impl.SettingsService>();
+        var snapshotService = new Services.Impl.StartupSnapshotService();
+        snapshotService.PreloadInBackground();
+        services.AddSingleton(snapshotService);
         services.AddSingleton<FolderIconStyleService>();
         services.AddSingleton<BackgroundThemeService>();
         services.AddSingleton<ILocalizationService, Services.Impl.LocalizationService>();
@@ -1141,6 +1242,7 @@ public partial class App : Application
             viewModel.UseColumnLayoutService(sp.GetRequiredService<FileListColumnLayoutService>());
             viewModel.UseDirectoryPreferences(sp.GetRequiredService<IDirectoryPreferencesService>());
             viewModel.UseDocumentIndex(sp.GetRequiredService<DocumentIndexService>());
+            viewModel.UseStartupSnapshot(sp.GetService<StartupSnapshotService>());
             return viewModel;
         });
         services.AddScoped<MainWindowViewModel>();

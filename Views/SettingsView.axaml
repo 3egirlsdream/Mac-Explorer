@@ -79,16 +79,30 @@
                             <StackPanel Spacing="6">
                                 <TextBlock Classes="settings-section-title" Text="{loc:Loc settings.startup}"/>
                                 <Border Classes="settings-group">
-                                    <Border Classes="settings-row">
-                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
-                                            <TextBlock Classes="settings-label" Text="{loc:Loc settings.restore_folder_tabs}"
-                                                       TextWrapping="Wrap" VerticalAlignment="Center"/>
-                                            <ToggleSwitch Grid.Column="1" x:Name="RestoreFolderTabsToggle" Classes="settings-toggle compact"
-                                                          AutomationProperties.Name="{loc:Loc settings.restore_folder_tabs}"
-                                                          ToolTip.Tip="{loc:Loc settings.restore_folder_tabs.description}"
-                                                          VerticalAlignment="Center" IsCheckedChanged="OnRestoreFolderTabsChanged"/>
-                                        </Grid>
-                                    </Border>
+                                    <StackPanel>
+                                        <Border x:Name="RestoreFolderTabsRow" Classes="settings-row">
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                                <TextBlock Classes="settings-label" Text="{loc:Loc settings.restore_folder_tabs}"
+                                                           TextWrapping="Wrap" VerticalAlignment="Center"/>
+                                                <ToggleSwitch Grid.Column="1" x:Name="RestoreFolderTabsToggle" Classes="settings-toggle compact"
+                                                              AutomationProperties.Name="{loc:Loc settings.restore_folder_tabs}"
+                                                              ToolTip.Tip="{loc:Loc settings.restore_folder_tabs.description}"
+                                                              VerticalAlignment="Center" IsCheckedChanged="OnRestoreFolderTabsChanged"/>
+                                            </Grid>
+                                        </Border>
+                                        <Border x:Name="KeepRunningBackgroundRow" Classes="settings-row" IsVisible="False">
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                                    <TextBlock Classes="settings-label" Text="{loc:Loc settings.keep_running_background}" TextWrapping="Wrap"/>
+                                                    <TextBlock Classes="settings-description" Text="{loc:Loc settings.keep_running_background.description}" TextWrapping="Wrap"/>
+                                                </StackPanel>
+                                                <ToggleSwitch Grid.Column="1" x:Name="KeepRunningBackgroundToggle" Classes="settings-toggle compact"
+                                                              AutomationProperties.Name="{loc:Loc settings.keep_running_background}"
+                                                              ToolTip.Tip="{loc:Loc settings.keep_running_background.description}"
+                                                              VerticalAlignment="Center" IsCheckedChanged="OnKeepRunningBackgroundChanged"/>
+                                            </Grid>
+                                        </Border>
+                                    </StackPanel>
                                 </Border>
                             </StackPanel>
 
@@ -1446,7 +1460,7 @@
                             <StackPanel Classes="settings-header">
                                 <TextBlock Classes="settings-title" Text="{loc:Loc ui.175}"/>
                             </StackPanel>
-                            <ContentControl x:Name="ShortcutSettingsHost"/>
+                            <ContentControl x:Name="ShortcutSettingsHost" ClipToBounds="False"/>
                         </StackPanel>
                     </ScrollViewer>
                 </ControlTemplate>

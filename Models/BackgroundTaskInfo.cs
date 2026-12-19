@@ -43,6 +43,7 @@ public class BackgroundTaskInfo
     public BackgroundTaskKind Kind { get; set; } = BackgroundTaskKind.Generic;
     public string? ErrorMessage { get; set; }
     public string? ErrorDetail { get; set; }
+    internal string? RevealPath { get; set; }
     public bool CanCancel { get; set; } = true;
     public bool CanRetry { get; set; }
     internal bool HasCompactSummary { get; set; }

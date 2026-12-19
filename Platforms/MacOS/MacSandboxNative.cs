@@ -277,30 +277,114 @@ internal static class MacSandboxNative
         if (error != null) throw new IOException(error);
         return destination;
     }
+    internal static bool IsWritable(string path) => me_is_writable(path);
+    internal static bool CanEmptyTrashDirectly(string homeDirectory) => me_can_empty_trash_direct(homeDirectory);
     internal static (string? Destination, string? Error)[] TrashMany(IReadOnlyList<string> paths)
+        => TrashMany(paths, CancellationToken.None, null);
+    internal static unsafe (string? Destination, string? Error)[] TrashMany(
+        IReadOnlyList<string> paths, CancellationToken ct, Action<int>? onProgress)
     {
         var count = paths.Count;
         if (count == 0) return [];
+        ct.ThrowIfCancellationRequested();
         var srcPtrs = new IntPtr[count];
         var dstPtrs = new IntPtr[count];
         var errPtrs = new IntPtr[count];
+        var states = new int[count];
+        var control = (int*)NativeMemory.AllocZeroed(2 * sizeof(int)); // [0]=cancel, [1]=done
+        Timer? timer = null;
         try
         {
             for (var i = 0; i < count; i++)
                 srcPtrs[i] = Marshal.StringToCoTaskMemUTF8(paths[i]);
-            me_trash_many(srcPtrs, count, dstPtrs, errPtrs);
+            timer = onProgress == null ? null : new Timer(
+                _ => onProgress(Volatile.Read(ref control[1])),
+                null, TimeSpan.FromMilliseconds(50), TimeSpan.FromMilliseconds(50));
+            using (ct.Register(() => Volatile.Write(ref control[0], 1)))
+            {
+                me_trash_many_ex(srcPtrs, count, dstPtrs, errPtrs, states, control, control + 1);
+            }
+            StopTimer(timer);
+            timer = null;
+            onProgress?.Invoke(Volatile.Read(ref control[1]));
+            ct.ThrowIfCancellationRequested();
             var results = new (string? Destination, string? Error)[count];
             for (var i = 0; i < count; i++)
-                results[i] = (Take(dstPtrs[i]), Take(errPtrs[i]));
+            {
+                var dst = Take(dstPtrs[i]); dstPtrs[i] = IntPtr.Zero;
+                var err = Take(errPtrs[i]); errPtrs[i] = IntPtr.Zero;
+                results[i] = (dst, err);
+            }
             return results;
         }
         finally
         {
+            StopTimer(timer);
             for (var i = 0; i < count; i++)
+            {
                 if (srcPtrs[i] != IntPtr.Zero) Marshal.FreeCoTaskMem(srcPtrs[i]);
+                if (dstPtrs[i] != IntPtr.Zero) me_string_free(dstPtrs[i]);
+                if (errPtrs[i] != IntPtr.Zero) me_string_free(errPtrs[i]);
+            }
+            NativeMemory.Free(control);
         }
     }
     internal static int RemoveRecursive(string path) => me_remove_recursive(path);
+    internal static unsafe int RemoveTreeFast(string path, CancellationToken ct = default, Action<int>? onProgress = null)
+    {
+        ct.ThrowIfCancellationRequested();
+        var control = (int*)NativeMemory.AllocZeroed(2 * sizeof(int)); // [0]=cancel, [1]=done
+        Timer? timer = null;
+        try
+        {
+            timer = onProgress == null ? null : new Timer(
+                _ => onProgress(Volatile.Read(ref control[1])),
+                null, TimeSpan.FromMilliseconds(50), TimeSpan.FromMilliseconds(50));
+            using (ct.Register(() => Volatile.Write(ref control[0], 1)))
+            {
+                return me_remove_tree_fast(path, control, control + 1);
+            }
+        }
+        finally
+        {
+            StopTimer(timer);
+            onProgress?.Invoke(Volatile.Read(ref control[1]));
+            NativeMemory.Free(control);
+        }
+    }
+    internal static unsafe (int ErrorCode, int FailedCount) EmptyTrashDirect(
+        string homeDirectory, CancellationToken ct = default, Action<int, int>? onProgress = null)
+    {
+        ct.ThrowIfCancellationRequested();
+        var control = (int*)NativeMemory.AllocZeroed(4 * sizeof(int)); // [0]=cancel, [1]=done, [2]=total, [3]=failed
+        Timer? timer = null;
+        try
+        {
+            timer = onProgress == null ? null : new Timer(
+                _ => onProgress(Volatile.Read(ref control[1]), Volatile.Read(ref control[2])),
+                null, TimeSpan.FromMilliseconds(50), TimeSpan.FromMilliseconds(50));
+            int rc;
+            using (ct.Register(() => Volatile.Write(ref control[0], 1)))
+            {
+                rc = me_empty_trash_direct(homeDirectory, control, control + 1, control + 2, control + 3);
+            }
+            StopTimer(timer);
+            timer = null;
+            onProgress?.Invoke(Volatile.Read(ref control[1]), Volatile.Read(ref control[2]));
+            return (rc, Volatile.Read(ref control[3]));
+        }
+        finally
+        {
+            StopTimer(timer);
+            NativeMemory.Free(control);
+        }
+    }
+    private static void StopTimer(Timer? timer)
+    {
+        if (timer == null) return;
+        using var stopped = new ManualResetEvent(false);
+        if (timer.Dispose(stopped)) stopped.WaitOne();
+    }
 
     internal delegate int BulkDirCallback(
         IntPtr namePtr,
@@ -379,9 +463,13 @@ internal static class MacSandboxNative
     [DllImport(Library, SetLastError = true)] private static extern int me_open_copy_input([MarshalAs(UnmanagedType.LPUTF8Str)] string path);
     [DllImport(Library, SetLastError = true)] private static extern int me_open_copy_output([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int createNew);
     [DllImport(Library, SetLastError = true)] private static extern int me_open_regular_read([MarshalAs(UnmanagedType.LPUTF8Str)] string path);
+    [DllImport(Library)] [return: MarshalAs(UnmanagedType.I1)] private static extern bool me_is_writable([MarshalAs(UnmanagedType.LPUTF8Str)] string path);
+    [DllImport(Library)] [return: MarshalAs(UnmanagedType.I1)] private static extern bool me_can_empty_trash_direct([MarshalAs(UnmanagedType.LPUTF8Str)] string homePath);
     [DllImport(Library)] private static extern IntPtr me_trash_result([MarshalAs(UnmanagedType.LPUTF8Str)] string path, out IntPtr result);
-    [DllImport(Library)] private static extern void me_trash_many(IntPtr[] paths, int count, [Out] IntPtr[] outDestinations, [Out] IntPtr[] outErrors);
+    [DllImport(Library)] private static extern unsafe void me_trash_many_ex(IntPtr[] paths, int count, [Out] IntPtr[] outDestinations, [Out] IntPtr[] outErrors, [Out] int[]? outStates, int* cancelFlag, int* doneOut);
     [DllImport(Library)] private static extern int me_remove_recursive([MarshalAs(UnmanagedType.LPUTF8Str)] string path);
+    [DllImport(Library)] private static extern unsafe int me_remove_tree_fast([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int* cancelFlag, int* doneOut);
+    [DllImport(Library)] private static extern unsafe int me_empty_trash_direct([MarshalAs(UnmanagedType.LPUTF8Str)] string homePath, int* cancelFlag, int* doneOut, int* totalOut, int* failedOut);
     [DllImport(Library)] private static extern unsafe int me_enumerate_dir_bulk(
         [MarshalAs(UnmanagedType.LPUTF8Str)] string path,
         delegate* unmanaged[Cdecl]<IntPtr, int, uint, uint, long, long, long, long, long, IntPtr, int> callback,

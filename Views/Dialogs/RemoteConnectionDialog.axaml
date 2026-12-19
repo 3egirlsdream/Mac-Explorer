@@ -19,8 +19,8 @@
     </controls:DialogWindow.TitleBarContent>
     <Border Background="{DynamicResource DialogContentBrush}" Padding="16,10,16,14">
         <Grid RowDefinitions="*,Auto,Auto">
-            <ScrollViewer Grid.Row="0" Margin="-8,-8,-8,-6" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-                <StackPanel Spacing="6" Margin="8,8,8,6">
+            <ScrollViewer Grid.Row="0" Margin="-8,-8,-8,-8" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                <StackPanel Spacing="6" Margin="8,8,8,8">
                     <Border Classes="settings-group">
                         <StackPanel>
                             <Border Classes="settings-compact-row settings-divider">

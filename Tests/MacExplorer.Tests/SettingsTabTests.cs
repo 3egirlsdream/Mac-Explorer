@@ -1192,6 +1192,138 @@ public sealed class SettingsTabTests : FileListViewModelTestBase
         }
     }
 
+    [AvaloniaFact]
+    public void AllSettingsPagesAndSharedContainersDoNotClipExteriorShadows()
+    {
+        var settings = new InMemorySettingsService();
+        var root = Directory.CreateTempSubdirectory("fk-settings-shadows-");
+        var previousServices = App.Services;
+        using var language = new LocalizationService(settings, () => AppLanguage.ChineseSimplified);
+        using var provider = new ServiceCollection()
+            .AddSingleton<ISettingsService>(settings)
+            .AddSingleton<IDefaultAppService>(new AppUpdateTests.DefaultAppServiceStub())
+            .AddSingleton<IThemeService>(new AppUpdateTests.ThemeServiceStub())
+            .AddSingleton<ITypographyService>(new AppUpdateTests.TypographyServiceStub())
+            .AddSingleton<IOpenWithAppService>(new AppUpdateTests.OpenWithAppServiceStub())
+            .AddSingleton<IAppUpdateService>(new StubUpdateService("2.0.38"))
+            .AddSingleton<IInteractionStyleService>(new InteractionStyleService(settings))
+            .AddSingleton<IGlobalSearchScopeService>(new GlobalSearchScopeService(settings))
+            .AddSingleton<ILocalSendService>(_ => null!)
+            .AddSingleton<ILocalizationService>(language)
+            .AddSingleton<IPinnedFolderService>(_ => null!)
+            .AddSingleton<MacExplorer.Copilot.CopilotSettings>()
+            .AddSingleton<MacExplorer.Copilot.CopilotCredentialStore>()
+            .AddSingleton<MacExplorer.Copilot.CopilotSkillCatalog>()
+            .AddSingleton(new PhotoLocationConsent(settings, Path.Combine(root.FullName, "consent")))
+            .BuildServiceProvider();
+        App.Services = provider;
+
+        using var theme = new FastListTestTheme();
+        var styles = new[]
+        {
+            (Styles)AvaloniaXamlLoader.Load(new Uri("avares://MacExplorer/Assets/Styles.axaml")),
+            (Styles)AvaloniaXamlLoader.Load(new Uri("avares://MacExplorer/Assets/ComponentStyles.axaml")),
+            (Styles)AvaloniaXamlLoader.Load(new Uri("avares://MacExplorer/Assets/ButtonStyles.axaml")),
+            (Styles)AvaloniaXamlLoader.Load(new Uri("avares://MacExplorer/Assets/CopilotStyles.axaml"))
+        };
+        foreach (var style in styles) Application.Current!.Styles.Add(style);
+
+        var settingsView = new SettingsView();
+        var window = new AppWindow { Width = 1280, Height = 800, RequestedThemeVariant = ThemeVariant.Dark, Content = settingsView };
+        var clips = new List<string>();
+        try
+        {
+            window.Show();
+            string[] pages = ["general", "appearance", "display", "sidebar", "files", "search", "openwith", "integrations", "plugins", "copilot", "shortcuts", "about"];
+            foreach (var page in pages)
+            {
+                settingsView.SelectPage(page);
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+                if (page == "shortcuts")
+                    Assert.False(settingsView.FindControl<ContentControl>("ShortcutSettingsHost")!.ClipToBounds);
+                if (page == "appearance")
+                    Assert.False(settingsView.GetVisualDescendants().OfType<BackgroundThemeSettingsView>().Single().ClipToBounds);
+                CollectShadowClips(window, $"Settings:{page}", clips);
+            }
+
+            var diskView = new DiskManagementView();
+            var diskWindow = new AppWindow { Width = 960, Height = 720, RequestedThemeVariant = ThemeVariant.Dark, Content = diskView };
+            try
+            {
+                diskWindow.Show();
+                diskView.FindControl<ScrollViewer>("DiskDetailsScroll")!.IsVisible = true;
+                var expander = diskView.FindControl<Expander>("TechnicalDetails")!;
+                expander.IsExpanded = true;
+                Dispatcher.UIThread.RunJobs();
+                diskWindow.UpdateLayout();
+                Assert.False(expander.ClipToBounds);
+                CollectShadowClips(diskWindow, "DiskManagementView", clips);
+            }
+            finally { diskWindow.Close(); }
+
+            var copilotView = new CopilotPanelView();
+            Assert.True(copilotView.FindControl<StackPanel>("CopilotTranscript")!.Margin.Left >= 8);
+            Assert.True(copilotView.FindControl<StackPanel>("CopilotTranscript")!.Margin.Top >= 8);
+
+            Assert.Empty(clips);
+        }
+        finally
+        {
+            window.Close();
+            settingsView.Dispose();
+            foreach (var style in styles.Reverse()) Application.Current!.Styles.Remove(style);
+            App.Services = previousServices;
+            root.Delete(true);
+        }
+    }
+
+    private static void CollectShadowClips(Visual root, string scope, List<string> clips)
+    {
+        foreach (var visual in root.GetVisualDescendants())
+        {
+            if (!visual.IsEffectivelyVisible || visual.Bounds.Width <= 0 || visual.Bounds.Height <= 0) continue;
+            var shadows = visual is Border border ? border.BoxShadow : default;
+            if (shadows.Count == 0) continue;
+            double l = 0, t = 0, r = 0, b = 0;
+            foreach (var s in shadows)
+            {
+                if (s.IsInset || s.Color.A == 0 || (s.Blur <= 0 && s.Spread <= 0 && s.OffsetX == 0 && s.OffsetY == 0)) continue;
+                var reach = Math.Max(0, s.Blur + s.Spread);
+                l = Math.Max(l, Math.Max(0, reach - s.OffsetX));
+                r = Math.Max(r, Math.Max(0, reach + s.OffsetX));
+                t = Math.Max(t, Math.Max(0, reach - s.OffsetY));
+                b = Math.Max(b, Math.Max(0, reach + s.OffsetY));
+            }
+            if (l == 0 && t == 0 && r == 0 && b == 0) continue;
+
+            var shadowRect = new Rect(-l, -t, visual.Bounds.Width + l + r, visual.Bounds.Height + t + b);
+            for (var ancestor = visual.GetVisualParent(); ancestor != null; ancestor = ancestor.GetVisualParent())
+            {
+                var isScroller = ancestor is Avalonia.Controls.Presenters.ScrollContentPresenter or ScrollViewer;
+                if (ancestor.ClipToBounds)
+                {
+                    var p1 = visual.TranslatePoint(shadowRect.TopLeft, ancestor);
+                    var p2 = visual.TranslatePoint(shadowRect.BottomRight, ancestor);
+                    if (p1.HasValue && p2.HasValue)
+                    {
+                        var cl = Math.Max(0, -p1.Value.X);
+                        var ct = Math.Max(0, -p1.Value.Y);
+                        var cr = Math.Max(0, p2.Value.X - ancestor.Bounds.Width);
+                        var cb = Math.Max(0, p2.Value.Y - ancestor.Bounds.Height);
+                        var clipped = (cl > 0.5 && (!isScroller || cl <= l + 2))
+                            || (cr > 0.5 && (!isScroller || cr <= r + 2))
+                            || (ct > 0.5 && (!isScroller || ct <= t + 2))
+                            || (cb > 0.5 && (!isScroller || cb <= b + 2));
+                        if (clipped)
+                            clips.Add($"{scope}: {visual.GetType().Name}#{visual.Name} clipped by {ancestor.GetType().Name}#{ancestor.Name} (L={cl:F1},T={ct:F1},R={cr:F1},B={cb:F1})");
+                    }
+                }
+                if (isScroller) break;
+            }
+        }
+    }
+
     private static double TopY(Control control, Visual root)
     {
         var point = control.TranslatePoint(new Point(0, 0), root);

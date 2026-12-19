@@ -56,6 +56,30 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
     private bool _singleSidebarOpen;
     private bool _appliedForceCompact;
     private bool _hasVisibleTaskButton;
+    private WindowBackgroundTheme? _backgroundThemeController;
+
+    private bool _toolbarChromeLoaded;
+    private Grid? _navigationRow;
+    private BreadcrumbBar? _breadcrumbControl;
+    private Grid? _searchControls;
+    private AppButton? _searchToggleButton;
+    private Grid? _searchHost;
+    private TextBox? _searchBox;
+    private AppButton? _searchClearButton;
+    private Border? _toolbarSurface;
+    private FinderToolbar? _toolbarControl;
+
+    private Slider? _thumbnailZoomSlider;
+    private TextBlock? _thumbnailZoomValueLabel;
+    private AppButton? _thumbnailZoomDecreaseButton;
+    private AppButton? _thumbnailZoomIncreaseButton;
+    private Button? _gridLayoutStandardButton;
+    private Button? _gridLayoutCompactButton;
+    private Button? _gridLayoutWaterfallButton;
+    private StackPanel? _gridDensitySection;
+    private Button? _gridDensityUltraCompactButton;
+    private Button? _gridDensityCompactButton;
+    private Button? _gridDensityComfortableButton;
 
     public event Action<ExplorerTabViewModel>? WorkspaceActivated;
     internal event Action<ExplorerWorkspaceView>? TaskPanelRequested;
@@ -81,21 +105,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         };
         SyncSidebarOpenState();
         SidebarControl.SidebarToggleRequested += ToggleSidebar;
-        ThumbnailZoomSlider.ValueChanged += OnThumbnailZoomValueChanged;
-        ThumbnailZoomSlider.AddHandler(PointerPressedEvent, (_, e) =>
-        {
-            if (!e.GetCurrentPoint(ThumbnailZoomSlider).Properties.IsLeftButtonPressed) return;
-            _zoomSliderPointer = e.Pointer;
-        }, RoutingStrategies.Tunnel, handledEventsToo: true);
-        ThumbnailZoomSlider.AddHandler(PointerReleasedEvent, (_, e) =>
-        {
-            if (ReferenceEquals(_zoomSliderPointer, e.Pointer)) CompleteThumbnailZoomGesture();
-        }, RoutingStrategies.Bubble, handledEventsToo: true);
-        ThumbnailZoomSlider.AddHandler(Thumb.DragCompletedEvent, (_, _) => CompleteThumbnailZoomGesture(),
-            RoutingStrategies.Bubble, handledEventsToo: true);
-        ThumbnailZoomSlider.AddHandler(KeyUpEvent, (_, _) => CommitThumbnailZoomSize(),
-            RoutingStrategies.Bubble, handledEventsToo: true);
-        ThumbnailZoomSlider.LostFocus += (_, _) => CommitThumbnailZoomSize();
+        ThumbnailZoomPopup.ContentLoaded += OnThumbnailZoomPopupLoaded;
         ApplySidebarAppearance();
         ActualThemeVariantChanged += (_, _) => ApplySidebarAppearance();
         AddHandler(PointerPressedEvent, OnWorkspacePointerPressed,
@@ -108,18 +118,30 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
-        if (_settings == null || _disposed) return;
+        if (_disposed) return;
+        _backgroundThemeController = WindowBackgroundTheme.GetController(this);
+        if (_backgroundThemeController != null)
+            _backgroundThemeController.FrameChanged += OnBackgroundThemeFrameChanged;
+        ApplySidebarAppearance();
+        if (_settings == null) return;
         _settings.SettingChanged += OnSidebarWidthSettingChanged;
         OnSidebarWidthSettingChanged(WorkspaceSidebarPreferences.WidthKey);
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
+        if (_backgroundThemeController != null)
+        {
+            _backgroundThemeController.FrameChanged -= OnBackgroundThemeFrameChanged;
+            _backgroundThemeController = null;
+        }
         ThumbnailZoomPopup.IsOpen = false;
         if (_settings != null) _settings.SettingChanged -= OnSidebarWidthSettingChanged;
         FinishSidebarResize();
         base.OnDetachedFromVisualTree(e);
     }
+
+    private void OnBackgroundThemeFrameChanged() => ApplySidebarAppearance();
 
     private void OnSidebarWidthSettingChanged(string key)
     {
@@ -130,11 +152,112 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
 
     private void ApplySidebarAppearance()
     {
-        SidebarAppearance.Apply(SidebarSurface, ActualThemeVariant == ThemeVariant.Dark);
+        var useLiveBackdropBlur = _backgroundThemeController?.IsActive == true;
+        SidebarAppearance.Apply(SidebarSurface, ActualThemeVariant == ThemeVariant.Dark, useLiveBackdropBlur);
+    }
+
+    private void EnsureToolbarChrome()
+    {
+        if (_toolbarChromeLoaded || _disposed) return;
+        if (!Resources.TryGetResource("ToolbarChromeTemplate", ActualThemeVariant, out var raw)
+            || raw is not Avalonia.Controls.Templates.IControlTemplate template)
+            return;
+
+        _toolbarChromeLoaded = true;
+        var built = template.Build(ToolbarChromeHost);
+        if (built == null) return;
+
+        var scope = built.NameScope;
+        _navigationRow = scope.Find<Grid>("NavigationRow");
+        _breadcrumbControl = scope.Find<BreadcrumbBar>("BreadcrumbControl");
+        _searchControls = scope.Find<Grid>("SearchControls");
+        _searchToggleButton = scope.Find<AppButton>("SearchToggleButton");
+        _searchHost = scope.Find<Grid>("SearchHost");
+        _searchBox = scope.Find<TextBox>("SearchBox");
+        _searchClearButton = scope.Find<AppButton>("SearchClearButton");
+        _toolbarSurface = scope.Find<Border>("ToolbarSurface");
+        _toolbarControl = scope.Find<FinderToolbar>("ToolbarControl");
+
+        MutableOverlayNameScope.Register(this, "NavigationRow", _navigationRow);
+        MutableOverlayNameScope.Register(this, "BreadcrumbControl", _breadcrumbControl);
+        MutableOverlayNameScope.Register(this, "SearchControls", _searchControls);
+        MutableOverlayNameScope.Register(this, "SearchToggleButton", _searchToggleButton);
+        MutableOverlayNameScope.Register(this, "SearchHost", _searchHost);
+        MutableOverlayNameScope.Register(this, "SearchBox", _searchBox);
+        MutableOverlayNameScope.Register(this, "SearchClearButton", _searchClearButton);
+        MutableOverlayNameScope.Register(this, "ToolbarSurface", _toolbarSurface);
+        MutableOverlayNameScope.Register(this, "ToolbarControl", _toolbarControl);
+
+        ToolbarChromeHost.Content = built.Result;
+        var query = _tab?.FileList.SearchQuery ?? string.Empty;
+        if (_searchBox != null && !string.Equals(_searchBox.Text, query, StringComparison.Ordinal))
+            _searchBox.SetCurrentValue(TextBox.TextProperty, query);
+        if (_searchClearButton != null)
+            _searchClearButton.IsVisible = !string.IsNullOrWhiteSpace(query);
+    }
+
+    private void OnThumbnailZoomPopupLoaded()
+    {
+        _thumbnailZoomSlider = ThumbnailZoomPopup.FindContentControl<Slider>("ThumbnailZoomSlider");
+        _thumbnailZoomValueLabel = ThumbnailZoomPopup.FindContentControl<TextBlock>("ThumbnailZoomValueLabel");
+        _thumbnailZoomDecreaseButton = ThumbnailZoomPopup.FindContentControl<AppButton>("ThumbnailZoomDecreaseButton");
+        _thumbnailZoomIncreaseButton = ThumbnailZoomPopup.FindContentControl<AppButton>("ThumbnailZoomIncreaseButton");
+        _gridLayoutStandardButton = ThumbnailZoomPopup.FindContentControl<Button>("GridLayoutStandardButton");
+        _gridLayoutCompactButton = ThumbnailZoomPopup.FindContentControl<Button>("GridLayoutCompactButton");
+        _gridLayoutWaterfallButton = ThumbnailZoomPopup.FindContentControl<Button>("GridLayoutWaterfallButton");
+        _gridDensitySection = ThumbnailZoomPopup.FindContentControl<StackPanel>("GridDensitySection");
+        _gridDensityUltraCompactButton = ThumbnailZoomPopup.FindContentControl<Button>("GridDensityUltraCompactButton");
+        _gridDensityCompactButton = ThumbnailZoomPopup.FindContentControl<Button>("GridDensityCompactButton");
+        _gridDensityComfortableButton = ThumbnailZoomPopup.FindContentControl<Button>("GridDensityComfortableButton");
+
+        if (_thumbnailZoomSlider is { } slider)
+        {
+            slider.ValueChanged += OnThumbnailZoomValueChanged;
+            slider.AddHandler(PointerPressedEvent, (_, e) =>
+            {
+                if (!e.GetCurrentPoint(slider).Properties.IsLeftButtonPressed) return;
+                _zoomSliderPointer = e.Pointer;
+            }, RoutingStrategies.Tunnel, handledEventsToo: true);
+            slider.AddHandler(PointerReleasedEvent, (_, e) =>
+            {
+                if (ReferenceEquals(_zoomSliderPointer, e.Pointer)) CompleteThumbnailZoomGesture();
+            }, RoutingStrategies.Bubble, handledEventsToo: true);
+            slider.AddHandler(Thumb.DragCompletedEvent, (_, _) => CompleteThumbnailZoomGesture(),
+                RoutingStrategies.Bubble, handledEventsToo: true);
+            slider.AddHandler(KeyUpEvent, (_, _) => CommitThumbnailZoomSize(),
+                RoutingStrategies.Bubble, handledEventsToo: true);
+            slider.LostFocus += (_, _) => CommitThumbnailZoomSize();
+        }
+
+        MutableOverlayNameScope.Register(this, "ThumbnailZoomSlider", _thumbnailZoomSlider);
+        MutableOverlayNameScope.Register(this, "ThumbnailZoomValueLabel", _thumbnailZoomValueLabel);
+        MutableOverlayNameScope.Register(this, "ThumbnailZoomDecreaseButton", _thumbnailZoomDecreaseButton);
+        MutableOverlayNameScope.Register(this, "ThumbnailZoomIncreaseButton", _thumbnailZoomIncreaseButton);
+        MutableOverlayNameScope.Register(this, "GridLayoutStandardButton", _gridLayoutStandardButton);
+        MutableOverlayNameScope.Register(this, "GridLayoutCompactButton", _gridLayoutCompactButton);
+        MutableOverlayNameScope.Register(this, "GridLayoutWaterfallButton", _gridLayoutWaterfallButton);
+        MutableOverlayNameScope.Register(this, "GridDensitySection", _gridDensitySection);
+        MutableOverlayNameScope.Register(this, "GridDensityUltraCompactButton", _gridDensityUltraCompactButton);
+        MutableOverlayNameScope.Register(this, "GridDensityCompactButton", _gridDensityCompactButton);
+        MutableOverlayNameScope.Register(this, "GridDensityComfortableButton", _gridDensityComfortableButton);
+
+        SyncThumbnailZoomSlider();
     }
 
     public ExplorerTabViewModel? Tab => DataContext as ExplorerTabViewModel;
-    public FileListView FileListView => FileListControl;
+    private FileListView? _fileListView;
+    internal bool IsFileListLoaded => _fileListView != null;
+    internal bool IsFileListVisible => _fileListView?.IsVisible == true;
+    public FileListView FileListView => _fileListView ??= LoadPage<FileListView>(FileListHost, "FileListControl");
+
+    internal void SaveTabViewStateIfLoaded(ExplorerTabViewModel tab) => _fileListView?.SaveTabViewState(tab);
+    internal void RestoreTabViewStateIfNeeded(ExplorerTabViewModel tab)
+    {
+        if (_fileListView != null || !tab.FileList.IsCustomWorkspacePage)
+            FileListView.RestoreTabViewState(tab);
+    }
+    internal void SetFileListWorkspaceVisibleIfLoaded(bool visible) => _fileListView?.SetWorkspaceVisible(visible);
+    internal void ReleaseHiddenCachesIfLoaded() => _fileListView?.ReleaseHiddenCaches();
     private InfoPanelView? _infoPanel;
     private InfoPanelView InfoPanelControl
     {
@@ -304,9 +427,10 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
 
             _isPageSearchExpanded = _tab?.FileList.IsSearchMode == true;
             var query = _tab?.FileList.SearchQuery ?? string.Empty;
-            if (!string.Equals(SearchBox.Text, query, StringComparison.Ordinal))
-                SearchBox.SetCurrentValue(TextBox.TextProperty, query);
-            SearchClearButton.IsVisible = !string.IsNullOrWhiteSpace(query);
+            if (_searchBox != null && !string.Equals(_searchBox.Text, query, StringComparison.Ordinal))
+                _searchBox.SetCurrentValue(TextBox.TextProperty, query);
+            if (_searchClearButton != null)
+                _searchClearButton.IsVisible = !string.IsNullOrWhiteSpace(query);
 
             RefreshState();
         }
@@ -333,7 +457,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
     internal void ReleaseBackdropBitmap(bool invalidate = true) => SidebarBackdropControl?.ReleaseBitmap(invalidate);
     internal void InvalidateBackdrop() => SidebarBackdropControl?.InvalidateVisual();
 
-    internal int EvictDirectoryCache(string directoryPath) => FileListControl.EvictDirectoryCache(directoryPath);
+    internal int EvictDirectoryCache(string directoryPath) => _fileListView?.EvictDirectoryCache(directoryPath) ?? 0;
 
     internal void SetWindowVisible(bool visible)
     {
@@ -345,8 +469,8 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
     internal void SyncWorkspaceVisibility()
     {
         var workspaceVisible = !_disposed && !IsDetaching && IsVisible && _windowVisible;
-        var fileListVisible = workspaceVisible && FileListControl.IsVisible;
-        FileListControl.SetWorkspaceVisible(fileListVisible);
+        var fileListVisible = workspaceVisible && FileListHost.IsVisible;
+        _fileListView?.SetWorkspaceVisible(fileListVisible);
         _tab?.FileList.SetWorkspaceVisible(fileListVisible);
         SyncPluginSurfacesActivity(workspaceVisible);
     }
@@ -539,7 +663,10 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         var fileList = _tab?.FileList;
         var showAiSearch = fileList?.IsAiTextSearchPage == true;
         var isCustomPage = fileList?.IsCustomWorkspacePage == true;
-        FileListControl.IsVisible = fileList != null && !isCustomPage;
+        var showFileList = fileList != null && !isCustomPage;
+        FileListHost.IsVisible = showFileList;
+        if (showFileList) _ = FileListView;
+        if (_fileListView != null) _fileListView.IsVisible = showFileList;
         HomeViewHost.IsVisible = fileList?.IsHomePage == true;
         if (HomeViewHost.IsVisible) _ = HomeViewControl;
         if (HomeViewHost.Content is Control home) home.IsVisible = HomeViewHost.IsVisible;
@@ -592,7 +719,9 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         }
         if (_settingsView != null) _settingsView.IsVisible = showSettings;
         UpdateStatusBarVisibility();
-        ToolbarSurface.IsVisible = fileList != null && !isCustomPage;
+        var showToolbar = fileList != null && !isCustomPage;
+        if (showToolbar) EnsureToolbarChrome();
+        if (_toolbarSurface != null) _toolbarSurface.IsVisible = showToolbar;
         SyncThumbnailZoomSlider();
         UpdatePageSearchPresentation();
         SyncWorkspaceVisibility();
@@ -685,14 +814,14 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
 
     private void SyncThumbnailZoomSlider()
     {
-        ThumbnailZoomHost.IsVisible = FileListControl.IsVisible && _tab?.FileList.ViewMode == ViewMode.Grid;
+        ThumbnailZoomHost.IsVisible = FileListHost.IsVisible && _tab?.FileList.ViewMode == ViewMode.Grid;
         if (!ThumbnailZoomHost.IsVisible) ThumbnailZoomPopup.IsOpen = false;
-        if (_tab is not { FileList: var fileList }) return;
+        if (!ThumbnailZoomPopup.IsContentLoaded || _tab is not { FileList: var fileList }) return;
         _syncingThumbnailZoom = true;
         try
         {
-            if (_zoomSliderPointer == null)
-                ThumbnailZoomSlider.Value = fileList.GridThumbnailSize;
+            if (_zoomSliderPointer == null && _thumbnailZoomSlider != null)
+                _thumbnailZoomSlider.Value = fileList.GridThumbnailSize;
             UpdateThumbnailZoomDisplay(CurrentThumbnailZoomSize);
             UpdateGridDisplayOptionStates(fileList);
         }
@@ -702,10 +831,12 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         }
     }
 
-    private int CurrentThumbnailZoomSize => Math.Clamp(
-        (int)Math.Round(ThumbnailZoomSlider.Value, MidpointRounding.AwayFromZero),
-        FileThumbnailSizing.MinGridSize,
-        FileThumbnailSizing.MaxGridSize);
+    private int CurrentThumbnailZoomSize => _thumbnailZoomSlider == null
+        ? (_tab?.FileList.GridThumbnailSize ?? FileThumbnailSizing.MinGridSize)
+        : Math.Clamp(
+            (int)Math.Round(_thumbnailZoomSlider.Value, MidpointRounding.AwayFromZero),
+            FileThumbnailSizing.MinGridSize,
+            FileThumbnailSizing.MaxGridSize);
 
     private void OnThumbnailZoomValueChanged(object? sender, RangeBaseValueChangedEventArgs e)
     {
@@ -715,40 +846,47 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         if (_tab is not { FileList: var fileList }) return;
         if (_zoomSliderPointer != null)
         {
-            FileListControl.PreviewGridThumbnailSize(size);
+            _fileListView?.PreviewGridThumbnailSize(size);
             fileList.PreviewGridThumbnailSize(size);
         }
         else
         {
-            FileListControl.CommitGridThumbnailSize();
+            _fileListView?.CommitGridThumbnailSize();
             fileList.CommitGridThumbnailSize(size);
         }
     }
 
     private void UpdateThumbnailZoomDisplay(int size)
     {
-        ThumbnailZoomValueLabel.Text = Services.Impl.LocalizationText.Get("file_gallery.zoom_value", size);
-        ThumbnailZoomDecreaseButton.IsEnabled = size > FileThumbnailSizing.MinGridSize;
-        ThumbnailZoomIncreaseButton.IsEnabled = size < FileThumbnailSizing.MaxGridSize;
+        if (_thumbnailZoomValueLabel != null)
+            _thumbnailZoomValueLabel.Text = Services.Impl.LocalizationText.Get("file_gallery.zoom_value", size);
+        if (_thumbnailZoomDecreaseButton != null)
+            _thumbnailZoomDecreaseButton.IsEnabled = size > FileThumbnailSizing.MinGridSize;
+        if (_thumbnailZoomIncreaseButton != null)
+            _thumbnailZoomIncreaseButton.IsEnabled = size < FileThumbnailSizing.MaxGridSize;
     }
 
     private void UpdateGridDisplayOptionStates(FileListViewModel fileList)
     {
+        if (!ThumbnailZoomPopup.IsContentLoaded) return;
         var style = fileList.GridLayoutStyle;
-        GridLayoutStandardButton.Classes.Set("active", style == GridLayoutStyle.Standard);
-        GridLayoutCompactButton.Classes.Set("active", style == GridLayoutStyle.CompactGrid);
-        GridLayoutWaterfallButton.Classes.Set("active", style == GridLayoutStyle.Waterfall);
+        _gridLayoutStandardButton?.Classes.Set("active", style == GridLayoutStyle.Standard);
+        _gridLayoutCompactButton?.Classes.Set("active", style == GridLayoutStyle.CompactGrid);
+        _gridLayoutWaterfallButton?.Classes.Set("active", style == GridLayoutStyle.Waterfall);
         var densityEnabled = style != GridLayoutStyle.Standard;
-        GridDensitySection.IsEnabled = densityEnabled;
-        GridDensitySection.Opacity = densityEnabled ? 1.0 : 0.42;
-        ToolTip.SetTip(GridDensitySection, densityEnabled
-            ? null
-            : Services.Impl.LocalizationText.Get("file_grid.density.disabled_hint"));
+        if (_gridDensitySection != null)
+        {
+            _gridDensitySection.IsEnabled = densityEnabled;
+            _gridDensitySection.Opacity = densityEnabled ? 1.0 : 0.42;
+            ToolTip.SetTip(_gridDensitySection, densityEnabled
+                ? null
+                : Services.Impl.LocalizationText.Get("file_grid.density.disabled_hint"));
+        }
 
         var density = fileList.GridDensity;
-        GridDensityUltraCompactButton.Classes.Set("active", density == GridDensity.UltraCompact);
-        GridDensityCompactButton.Classes.Set("active", density == GridDensity.Compact);
-        GridDensityComfortableButton.Classes.Set("active", density == GridDensity.Comfortable);
+        _gridDensityUltraCompactButton?.Classes.Set("active", density == GridDensity.UltraCompact);
+        _gridDensityCompactButton?.Classes.Set("active", density == GridDensity.Compact);
+        _gridDensityComfortableButton?.Classes.Set("active", density == GridDensity.Comfortable);
     }
 
     private void CompleteThumbnailZoomGesture()
@@ -757,17 +895,17 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         var size = CurrentThumbnailZoomSize;
         _zoomSliderPointer = null;
         _syncingThumbnailZoom = true;
-        try { ThumbnailZoomSlider.Value = size; }
+        try { if (_thumbnailZoomSlider != null) _thumbnailZoomSlider.Value = size; }
         finally { _syncingThumbnailZoom = false; }
         UpdateThumbnailZoomDisplay(size);
-        FileListControl.CommitGridThumbnailSize();
+        _fileListView?.CommitGridThumbnailSize();
         _tab?.FileList.CommitGridThumbnailSize(size);
     }
 
     private void CommitThumbnailZoomSize()
     {
         if (_syncingThumbnailZoom || _zoomSliderPointer != null) return;
-        FileListControl.CommitGridThumbnailSize();
+        _fileListView?.CommitGridThumbnailSize();
         _tab?.FileList.CommitGridThumbnailSize(CurrentThumbnailZoomSize);
     }
 
@@ -781,7 +919,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
     {
         if (_tab is not { FileList: var fileList }) return;
         var next = Math.Clamp(fileList.GridThumbnailSize + delta, FileThumbnailSizing.MinGridSize, FileThumbnailSizing.MaxGridSize);
-        FileListControl.CommitGridThumbnailSize();
+        _fileListView?.CommitGridThumbnailSize();
         fileList.CommitGridThumbnailSize(next);
         SyncThumbnailZoomSlider();
     }
@@ -798,7 +936,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
     private void ApplyGridLayoutStyle(GridLayoutStyle style)
     {
         if (_tab is not { FileList: var fileList }) return;
-        FileListControl.CommitGridThumbnailSize();
+        _fileListView?.CommitGridThumbnailSize();
         fileList.SetGridLayoutStyle(style);
         UpdateGridDisplayOptionStates(fileList);
     }
@@ -824,16 +962,16 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
 
     private void OnThumbnailZoomPopupOpened(object? sender, EventArgs e)
     {
-        FileListControl.KeepThumbnailZoomFocus = true;
+        if (_fileListView != null) _fileListView.KeepThumbnailZoomFocus = true;
         SyncThumbnailZoomSlider();
-        ThumbnailZoomSlider.Focus();
+        _thumbnailZoomSlider?.Focus();
     }
 
     private void OnThumbnailZoomPopupClosed(object? sender, EventArgs e)
     {
-        FileListControl.KeepThumbnailZoomFocus = false;
+        if (_fileListView != null) _fileListView.KeepThumbnailZoomFocus = false;
         _zoomSliderPointer = null;
-        FileListControl.CommitGridThumbnailSize();
+        _fileListView?.CommitGridThumbnailSize();
         if (_tab is { FileList: var fileList })
             fileList.CommitGridThumbnailSize(fileList.GridThumbnailSize);
         SyncThumbnailZoomSlider();
@@ -896,7 +1034,10 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         else if (_tab?.FileList.IsAiTextSearchPage == true)
             AiViewControl.FocusSearchBox();
         else if (_tab?.FileList.IsCustomWorkspacePage != true)
-            BreadcrumbControl.FocusPathInput();
+        {
+            EnsureToolbarChrome();
+            _breadcrumbControl?.FocusPathInput();
+        }
     }
 
     internal bool SingleSidebarOpen => _singleSidebarOpen;
@@ -950,10 +1091,11 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         }
         if (_tab?.FileList.IsCustomWorkspacePage == true)
             return;
+        EnsureToolbarChrome();
         if (!IsCompact)
         {
-            SearchBox.Focus();
-            SearchBox.SelectAll();
+            _searchBox?.Focus();
+            _searchBox?.SelectAll();
             return;
         }
 
@@ -961,8 +1103,8 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         UpdatePageSearchPresentation();
         if (_isPageSearchExpanded)
         {
-            SearchBox.Focus();
-            SearchBox.SelectAll();
+            _searchBox?.Focus();
+            _searchBox?.SelectAll();
         }
     }
 
@@ -974,25 +1116,35 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
 
     private void UpdatePageSearchPresentation()
     {
+        if (!_toolbarChromeLoaded) return;
         var isCustomPage = _tab?.FileList.IsCustomWorkspacePage == true;
         if (isCustomPage)
         {
-            SearchToggleButton.IsVisible = SearchHost.IsVisible = false;
-            BreadcrumbControl.IsVisible = false;
+            if (_searchToggleButton != null) _searchToggleButton.IsVisible = false;
+            if (_searchHost != null) _searchHost.IsVisible = false;
+            if (_breadcrumbControl != null) _breadcrumbControl.IsVisible = false;
             return;
         }
         var expanded = IsCompact && _isPageSearchExpanded;
-        Grid.SetColumn(SearchControls, expanded ? 1 : 2);
-        Grid.SetColumnSpan(SearchControls, expanded ? 2 : 1);
-        SearchHost.Classes.Set("expanded", expanded);
-        SearchToggleButton.IsVisible = IsCompact && !_isPageSearchExpanded;
-        SearchHost.IsVisible = !IsCompact || _isPageSearchExpanded;
-        BreadcrumbControl.IsVisible = !IsCompact || !_isPageSearchExpanded;
+        if (_searchControls != null)
+        {
+            Grid.SetColumn(_searchControls, expanded ? 1 : 2);
+            Grid.SetColumnSpan(_searchControls, expanded ? 2 : 1);
+        }
+        _searchHost?.Classes.Set("expanded", expanded);
+        if (_searchToggleButton != null) _searchToggleButton.IsVisible = IsCompact && !_isPageSearchExpanded;
+        if (_searchHost != null) _searchHost.IsVisible = !IsCompact || _isPageSearchExpanded;
+        if (_breadcrumbControl != null) _breadcrumbControl.IsVisible = !IsCompact || !_isPageSearchExpanded;
     }
 
-    public bool HasOpenToolbarPopup => ToolbarControl.IsAnyDropdownOpen;
+    public bool HasOpenToolbarPopup => _toolbarControl?.IsAnyDropdownOpen == true;
 
-    public void ToggleToolbarMenu(ToolbarMenuKind kind) => ToolbarControl.ToggleMenu(kind);
+    public void ToggleToolbarMenu(ToolbarMenuKind kind)
+    {
+        if (_tab?.FileList.IsCustomWorkspacePage == true) return;
+        EnsureToolbarChrome();
+        _toolbarControl?.ToggleMenu(kind);
+    }
 
     public void ToggleInfoPanel()
     {
@@ -1005,9 +1157,9 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         if (source?.GetType().FullName == "Avalonia.Controls.Primitives.LightDismissOverlayLayer")
             return;
         if (source == null) ThumbnailZoomPopup.IsOpen = false;
-        FileListControl.DismissContextMenu();
-        ToolbarControl.CloseDropdownsFromPointerSource(source);
-        BreadcrumbControl.CloseTransientUiFromPointerSource(source);
+        _fileListView?.DismissContextMenu();
+        _toolbarControl?.CloseDropdownsFromPointerSource(source);
+        _breadcrumbControl?.CloseTransientUiFromPointerSource(source);
     }
 
     public void DeactivateTransientUi()
@@ -1016,37 +1168,37 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         SidebarControl.CancelPinDrag();
         SidebarControl.CancelGroupDrag();
         CloseTransientUi(null);
-        FileListControl.DeactivateTabInteraction();
+        _fileListView?.DeactivateTabInteraction();
     }
 
     public bool TryHandleEscape()
     {
         if (TryCloseThumbnailZoomPopup()) return true;
         if (SidebarControl.CancelPinDrag() || SidebarControl.CancelGroupDrag()) return true;
-        if (FileListControl.TryDismissContextMenu())
+        if (_fileListView?.TryDismissContextMenu() == true)
             return true;
-        if (BreadcrumbControl.TryCloseTransientUi())
+        if (_breadcrumbControl?.TryCloseTransientUi() == true)
         {
-            FileListControl.RequestFileListFocus();
+            _fileListView?.RequestFileListFocus();
             return true;
         }
-        if (ToolbarControl.TryCloseDropdown())
+        if (_toolbarControl?.TryCloseDropdown() == true)
         {
-            FileListControl.RequestFileListFocus();
+            _fileListView?.RequestFileListFocus();
             return true;
         }
-        if (_isPageSearchExpanded && !SearchBox.IsKeyboardFocusWithin)
+        if (_isPageSearchExpanded && _searchBox?.IsKeyboardFocusWithin != true)
         {
             _isPageSearchExpanded = false;
             UpdatePageSearchPresentation();
-            FileListControl.RequestFileListFocus();
+            _fileListView?.RequestFileListFocus();
             return true;
         }
-        if (FileListControl.TryExitGallery()) return true;
+        if (_fileListView?.TryExitGallery() == true) return true;
         if (IsCompact && InfoDrawer.IsPaneOpen && _tab?.FileList != null)
         {
             _tab.FileList.IsInfoPanelVisible = false;
-            FileListControl.RequestFileListFocus();
+            _fileListView?.RequestFileListFocus();
             return true;
         }
         return false;
@@ -1054,8 +1206,8 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
 
     public bool TryHandleFileShortcut(KeyEventArgs e)
     {
-        if (FileListControl.IsVisible)
-            return FileListControl.TryHandleFileShortcut(e);
+        if (_fileListView is { IsVisible: true } fileListView)
+            return fileListView.TryHandleFileShortcut(e);
         if (e.Handled || _tab?.FileList is not { } fileList)
             return false;
         var shortcuts = ShortcutService.Resolve();
@@ -1355,30 +1507,30 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
     {
         if (_tab?.FileList == null)
             return;
-        if (e.Key == Key.Enter && !string.IsNullOrWhiteSpace(SearchBox.Text))
+        if (e.Key == Key.Enter && !string.IsNullOrWhiteSpace(_searchBox?.Text))
         {
-            await _tab.FileList.SearchCommand.ExecuteAsync(SearchBox.Text);
-            SearchClearButton.IsVisible = true;
+            await _tab.FileList.SearchCommand.ExecuteAsync(_searchBox.Text);
+            if (_searchClearButton != null) _searchClearButton.IsVisible = true;
         }
         else if (e.Key == Key.Escape)
         {
             e.Handled = true;
-            SearchBox.Text = string.Empty;
+            if (_searchBox != null) _searchBox.Text = string.Empty;
             if (IsCompact)
             {
                 _isPageSearchExpanded = false;
                 UpdatePageSearchPresentation();
             }
-            FileListControl.RequestFileListFocus();
+            _fileListView?.RequestFileListFocus();
             await RestoreSearchOriginAsync();
         }
     }
 
     private async void OnSearchTextChanged(object? sender, TextChangedEventArgs e)
     {
-        var currentText = SearchBox.Text ?? string.Empty;
+        var currentText = _searchBox?.Text ?? string.Empty;
         var hasQuery = !string.IsNullOrWhiteSpace(currentText);
-        SearchClearButton.IsVisible = hasQuery;
+        if (_searchClearButton != null) _searchClearButton.IsVisible = hasQuery;
         if (_isSwitchingTab) return;
         if (!hasQuery && _tab?.FileList.IsSearchMode == true
             && !string.Equals(currentText, _tab.FileList.SearchQuery ?? string.Empty, StringComparison.Ordinal))
@@ -1387,9 +1539,9 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
 
     private async void ClearSearch(object? sender, RoutedEventArgs e)
     {
-        SearchBox.Text = string.Empty;
-        SearchClearButton.IsVisible = false;
-        FileListControl.RequestFileListFocus();
+        if (_searchBox != null) _searchBox.Text = string.Empty;
+        if (_searchClearButton != null) _searchClearButton.IsVisible = false;
+        _fileListView?.RequestFileListFocus();
         await RestoreSearchOriginAsync();
     }
 
@@ -1419,6 +1571,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         _memoryLifetime?.SetState(DiagnosticObjectState.Disposed);
         _infoPanel?.ReleaseDiagnosticLifetime();
         InfoPanelHost.Content = null;
+        FileListHost.Content = null;
         HomeViewHost.Content = null;
         AiViewHost.Content = null;
         NetworkViewHost.Content = null;
@@ -1449,9 +1602,10 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
             _tab.FileList.SettingsTargetRequested -= OnSettingsTargetRequested;
             _tab.FileList.PluginSurfaceLaunchRequested -= OnPluginSurfaceLaunchRequested;
         }
-        ToolbarControl.CloseDropdowns();
-        BreadcrumbControl.CloseTransientUi();
-        FileListControl.DismissContextMenu();
+        _toolbarControl?.CloseDropdowns();
+        _breadcrumbControl?.CloseTransientUi();
+        _fileListView?.DismissContextMenu();
+        _fileListView = null;
         _tab = null;
     }
 

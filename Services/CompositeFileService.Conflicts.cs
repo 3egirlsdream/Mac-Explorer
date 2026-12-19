@@ -148,6 +148,12 @@ public sealed partial class CompositeFileService
                     catch (IOException ex) when (OperatingSystem.IsMacOS() &&
                         ex.InnerException is System.ComponentModel.Win32Exception { NativeErrorCode: 45 or 78 or 102 })
                     { /* This volume needs the verified copy-and-remove path below. */ }
+                    catch (IOException ex) when (FileOperationErrors.IsPermissionDenied(ex))
+                    {
+                        context.Task.RevealPath = FileOperationErrors.ResolveRevealPath(
+                            source, directory, context.Batch!.Sources[source].Entry.IsDirectory);
+                        throw;
+                    }
                 }
                 else if (Path.GetFileName(source) == Path.GetFileName(target))
                 {

@@ -11,6 +11,7 @@ using MacExplorer.Controls;
 using MacExplorer.Models;
 using MacExplorer.Services;
 using MacExplorer.Services.Impl;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace MacExplorer.Views.Dialogs;
 
@@ -23,6 +24,7 @@ internal partial class FileOperationWindow : DialogWindow
     private readonly BackgroundTaskInfo _task;
     private readonly FileOperationDisplay _display;
     private readonly IBackgroundTaskManager _manager;
+    private readonly IApplicationLauncherService? _launcher;
     private double _fromProgress, _targetProgress;
     private long _progressStart;
     private bool _framePending;
@@ -31,10 +33,12 @@ internal partial class FileOperationWindow : DialogWindow
     private double _sampleAmount;
     private double _rate;
 
-    internal FileOperationWindow(IBackgroundTaskManager manager, BackgroundTaskInfo task)
+    internal FileOperationWindow(IBackgroundTaskManager manager, BackgroundTaskInfo task,
+        IApplicationLauncherService? launcher = null)
     {
         InitializeComponent();
         _manager = manager; _task = task; _display = task.Request!.Operation!;
+        _launcher = launcher ?? App.Services?.GetService<IApplicationLauncherService>();
         var deletion = task.Kind == BackgroundTaskKind.Delete;
         Width = DefaultWidth;
         MinHeight = Math.Round((deletion ? 269 : _display.Kind == FileOperationPresentation.Paste ? 275 : 279) * ReferenceScale);
@@ -136,12 +140,14 @@ internal partial class FileOperationWindow : DialogWindow
         Pause.Content = L(state is BackgroundTaskState.Paused or BackgroundTaskState.Pausing ? "operation.resume" : "operation.pause");
         Stop.IsVisible = !failure && _task.CanCancel;
         Stop.IsEnabled = state != BackgroundTaskState.Cancelling;
+        RevealInFinder.IsVisible = failure && _launcher != null && !string.IsNullOrEmpty(_task.RevealPath);
         Retry.IsVisible = failure && _task.CanRetry;
         FailureSummary.IsVisible = failure;
         if (failure)
         {
             Results.ItemsSource = _task.Items;
             Error.Text = _task.ErrorMessage;
+            ToolTip.SetTip(Error, _task.ErrorMessage);
         }
     }
 
@@ -203,6 +209,24 @@ internal partial class FileOperationWindow : DialogWindow
         Refresh();
     }
     private void RetryOperation(object? sender, RoutedEventArgs e) => _manager.RetryTask(_task.Id);
+
+    private async void RevealTargetInFinder(object? sender, RoutedEventArgs e)
+    {
+        if (_launcher == null || string.IsNullOrEmpty(_task.RevealPath)) return;
+        var target = _task.RevealPath;
+        if (!File.Exists(target) && !Directory.Exists(target))
+        {
+            var parent = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(target));
+            if (string.IsNullOrEmpty(parent) || !Directory.Exists(parent))
+            {
+                AppToast.ShowError(this, LocalizationText.Get("项目或所在目录已不存在"));
+                return;
+            }
+            target = parent;
+        }
+        try { await _launcher.RevealInFinderAsync(target); }
+        catch (Exception ex) { AppToast.ShowError(this, ex.Message); }
+    }
 
     protected override void OnClosing(WindowClosingEventArgs e)
     {

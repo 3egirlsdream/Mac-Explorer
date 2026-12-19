@@ -1,16 +1,22 @@
 using System;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Avalonia.Controls;
+using Avalonia.Rendering.Composition;
 using Avalonia.Styling;
+using Avalonia.Threading;
 
 namespace MacExplorer.Platforms.Windows.Windowing;
 
 /// <summary>
 /// Win32 DWM integration for native Windows 11 rounded corners, drop shadow,
-/// dark-mode window frame, monitor refresh rate, and reduced-motion preference.
+/// dark-mode window frame, flicker-free cloaked first-frame reveal, monitor refresh rate,
+/// and reduced-motion preference.
 /// </summary>
 public static class WindowsWindowChrome
 {
+    private const int DWMWA_TRANSITIONS_FORCEDISABLED = 3;
+    private const int DWMWA_CLOAK = 13;
     private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
     private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
     private const int DWMWCP_DONOTROUND = 1;
@@ -18,6 +24,113 @@ public static class WindowsWindowChrome
     private const uint MONITOR_DEFAULTTONEAREST = 0x00000002;
     private const int ENUM_CURRENT_SETTINGS = -1;
     private const uint SPI_GETCLIENTAREAANIMATION = 0x1042;
+    private const int CloakWatchdogMs = 250;
+
+    private sealed class CloakState
+    {
+        public bool Cloaked;
+        public bool RevealScheduled;
+        public DispatcherTimer? Watchdog;
+    }
+
+    private static readonly ConditionalWeakTable<Window, CloakState> CloakStates = new();
+
+    /// <summary>
+    /// Applies native chrome and cloaks the HWND before it becomes visible so Windows 11 DWM never
+    /// animates an empty/unstyled frame before the first GPU swapchain commit completes.
+    /// </summary>
+    public static void PrepareToShow(Window window)
+    {
+        if (!OperatingSystem.IsWindows() || RuntimePaths.TestRoot != null)
+            return;
+
+        var hwnd = window.TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
+        if (hwnd == IntPtr.Zero)
+            return;
+
+        ApplyChrome(window);
+        try
+        {
+            var disableTransitions = 0;
+            DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, ref disableTransitions, sizeof(int));
+            var cloak = 1;
+            if (DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, ref cloak, sizeof(int)) == 0)
+            {
+                var state = CloakStates.GetOrCreateValue(window);
+                state.Cloaked = true;
+                state.Watchdog?.Stop();
+                state.Watchdog = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(CloakWatchdogMs) };
+                state.Watchdog.Tick += (_, _) => RevealWindow(window);
+                state.Watchdog.Start();
+            }
+        }
+        catch { }
+    }
+
+    /// <summary>
+    /// Schedules atomic uncloaking right after the compositor commits the first fully painted frame.
+    /// </summary>
+    public static void ScheduleRevealAfterFirstFrame(Window window, Action? afterReveal = null)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            afterReveal?.Invoke();
+            return;
+        }
+
+        if (!CloakStates.TryGetValue(window, out var state) || !state.Cloaked)
+        {
+            afterReveal?.Invoke();
+            return;
+        }
+        if (state.RevealScheduled)
+            return;
+        state.RevealScheduled = true;
+
+        var commit = ElementComposition.GetElementVisual(window)?.Compositor.RequestCommitAsync() ?? Task.CompletedTask;
+        _ = RevealWhenCommittedAsync(window, commit, afterReveal);
+    }
+
+    private static async Task RevealWhenCommittedAsync(Window window, Task commit, Action? afterReveal)
+    {
+        try
+        {
+            await commit.WaitAsync(TimeSpan.FromMilliseconds(CloakWatchdogMs)).ConfigureAwait(false);
+        }
+        catch { }
+
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            RevealWindow(window);
+            afterReveal?.Invoke();
+        }, DispatcherPriority.Send);
+    }
+
+    public static void RevealWindow(Window window)
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        if (!CloakStates.TryGetValue(window, out var state) || !state.Cloaked)
+            return;
+
+        state.Cloaked = false;
+        state.RevealScheduled = false;
+        state.Watchdog?.Stop();
+        state.Watchdog = null;
+
+        var hwnd = window.TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
+        if (hwnd == IntPtr.Zero)
+            return;
+
+        try
+        {
+            DwmFlush();
+            var cloak = 0;
+            DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, ref cloak, sizeof(int));
+        }
+        catch { }
+    }
 
     public static bool PrefersReducedMotion
     {
@@ -161,6 +274,9 @@ public static class WindowsWindowChrome
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref MARGINS pMarInset);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmFlush();
 
     [DllImport("user32.dll")]
     private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);

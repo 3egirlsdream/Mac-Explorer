@@ -511,6 +511,7 @@
             <Setter Property="VerticalAlignment" Value="Center"/>
             <Setter Property="HorizontalAlignment" Value="Right"/>
             <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="ClipToBounds" Value="False"/>
             <Setter Property="Template" Value="{StaticResource CompactToggleSwitchTemplate}"/>
             <Style Selector="^:pointerover /template/ Border#OuterBorder">
                 <Setter Property="Background" Value="{DynamicResource SwitchTrackOffHoverBrush}"/>
@@ -537,6 +538,7 @@
         </ControlTheme>
         <!-- The header content stays independent from the disclosure hit target. -->
         <ControlTheme x:Key="CompactDetailsExpanderTheme" TargetType="Expander">
+            <Setter Property="ClipToBounds" Value="False"/>
             <Setter Property="Template">
                 <ControlTemplate>
                     <Grid RowDefinitions="Auto,Auto">
@@ -947,6 +949,9 @@
     </Style>
     <Style Selector="MenuItem:selected /template/ ContentPresenter#PART_HeaderPresenter">
         <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+    </Style>
+    <Style Selector="MenuItem:disabled /template/ ContentPresenter#PART_IconPresenter">
+        <Setter Property="Opacity" Value="{DynamicResource InteractionDisabledOpacity}"/>
     </Style>
     <Style Selector="ContextMenu">
         <Setter Property="WindowManagerAddShadowHint" Value="False"/>

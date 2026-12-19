@@ -5,13 +5,17 @@ using Avalonia.Controls.Templates;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Avalonia;
+using Avalonia.Media;
 using MacExplorer.Controls;
+using ShapePath = Avalonia.Controls.Shapes.Path;
 
 namespace MacExplorer.Views;
 
 internal static class ContextMenuPopupStyler
 {
     private const string SubmenuSurfaceClass = "context-submenu-surface";
+    private const string SubmenuChevronPath = "M1.074 0.19L4.824 4.065A0.625 0.625 0 0 1 4.824 4.935L1.074 8.81A0.625 0.625 0 0 1 0.176 7.94L3.505 4.5L0.176 1.06A0.625 0.625 0 0 1 1.074 0.19Z";
+    private static Geometry? _submenuChevronGeometry;
 
     public static void Attach(MenuItem item)
     {
@@ -38,6 +42,15 @@ internal static class ContextMenuPopupStyler
             Grid.SetRow(label, Grid.GetRow(gesture));
             gesture.IsVisible = false;
             grid.Children.Add(label);
+        }
+        if (item.GetTemplateDescendants().OfType<ShapePath>()
+            .FirstOrDefault(p => p.Name == "PART_ChevronPath") is { } chevron)
+        {
+            // FluentTheme sets local Width/Height/Data on PART_ChevronPath, so override them on the instance.
+            chevron.Width = 5;
+            chevron.Height = 9;
+            chevron.Stretch = Stretch.Uniform;
+            chevron.Data = _submenuChevronGeometry ??= Geometry.Parse(SubmenuChevronPath);
         }
         foreach (var popup in item.GetVisualDescendants().OfType<Popup>())
         {

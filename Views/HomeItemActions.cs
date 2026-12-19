@@ -324,23 +324,31 @@ public sealed class HomeItemActions : IDisposable
         _status(MacExplorer.Services.Impl.LocalizationText.Get("已在默认终端中打开：{0}", command.Name));
     }
 
-    public Task<IReadOnlyList<FileSystemEntry>> LoadEntriesAsync(IReadOnlyList<string> paths, CancellationToken ct)
-        => Task.Run<IReadOnlyList<FileSystemEntry>>(async () =>
-        {
-            var entries = new List<FileSystemEntry>(paths.Count);
-            foreach (var path in paths)
+    public async Task<IReadOnlyList<FileSystemEntry>> LoadEntriesAsync(IReadOnlyList<string> paths, CancellationToken ct)
+    {
+        if (paths.Count == 0)
+            return [];
+
+        var results = new FileSystemEntry[paths.Count];
+        await Parallel.ForEachAsync(
+            Enumerable.Range(0, paths.Count),
+            new ParallelOptions { MaxDegreeOfParallelism = 6, CancellationToken = ct },
+            async (index, token) =>
             {
-                ct.ThrowIfCancellationRequested();
+                var path = paths[index];
                 FileSystemEntry? entry;
                 try { entry = await _files.GetEntryAsync(path).ConfigureAwait(false); }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { entry = null; }
-                ct.ThrowIfCancellationRequested();
-                entries.Add(entry ?? new FileSystemEntry
+                token.ThrowIfCancellationRequested();
+                results[index] = entry ?? new FileSystemEntry
                 {
-                    FullPath = path, Name = Path.GetFileName(path), Extension = Path.GetExtension(path),
-                    IsReadable = false, IconKey = "file-generic"
-                });
-            }
-            return entries;
-        }, ct);
+                    FullPath = path,
+                    Name = Path.GetFileName(path),
+                    Extension = Path.GetExtension(path),
+                    IsReadable = false,
+                    IconKey = "file-generic"
+                };
+            }).ConfigureAwait(false);
+        return results;
+    }
 }

@@ -16,6 +16,11 @@
 #include <errno.h>
 #include <limits.h>
 #include <string.h>
+#include <dirent.h>
+#include <algorithm>
+#include <atomic>
+#include <mutex>
+#include <string>
 #include <vector>
 
 @interface MEPreviewSource : NSObject <QLPreviewPanelDataSource>
@@ -358,30 +363,242 @@ char *me_trash_result(const char *path, char **result) {
         return MEString(error.localizedDescription ?: @"无法移入废纸篓。");
     }
 }
-void me_trash_many(const char **paths, int count, char **out_destinations, char **out_errors) {
-    if (!paths || count <= 0) return;
-    dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
-    dispatch_apply((size_t)count, queue, ^(size_t i) {
-        @autoreleasepool {
-            const char *src = paths[i];
-            if (!src || !src[0]) {
-                out_destinations[i] = nullptr;
-                out_errors[i] = nullptr;
-                return;
-            }
-            NSFileManager *fm = [NSFileManager new];
-            NSError *error = nil;
-            NSURL *destination = nil;
-            if ([fm trashItemAtURL:[NSURL fileURLWithPath:[NSString stringWithUTF8String:src]]
-                  resultingItemURL:&destination error:&error]) {
-                out_destinations[i] = MEString(destination.path);
-                out_errors[i] = nullptr;
-            } else {
-                out_destinations[i] = nullptr;
-                out_errors[i] = MEString(error.localizedDescription ?: @"无法移入废纸篓。");
+static bool MEIsCancelled(const int *cancel_flag) {
+    return cancel_flag && __atomic_load_n(cancel_flag, __ATOMIC_ACQUIRE) != 0;
+}
+static void MERecordRootError(std::mutex &err_mutex, int &first_err, int err) {
+    if (err == 0) return;
+    std::lock_guard<std::mutex> lock(err_mutex);
+    if (first_err == 0 || (first_err == ENOTEMPTY && err != ENOTEMPTY))
+        first_err = err;
+}
+static int MEUnlinkPathWithUnlock(const char *path, bool is_dir) {
+    int rc = is_dir ? rmdir(path) : unlink(path);
+    if (rc == 0) return 0;
+    int err = errno;
+    if (err == ENOENT) return 0;
+    if (err == EPERM || err == EACCES) {
+        struct stat st;
+        if (lstat(path, &st) == 0 && (st.st_flags & UF_IMMUTABLE) != 0 && (st.st_flags & SF_IMMUTABLE) == 0) {
+            if (lchflags(path, st.st_flags & ~UF_IMMUTABLE) == 0) {
+                rc = is_dir ? rmdir(path) : unlink(path);
+                if (rc == 0) return 0;
+                err = errno;
+                if (err == ENOENT) return 0;
             }
         }
+    }
+    return err;
+}
+static int MEUnlinkAtWithUnlock(int dirfd, const std::string &dir_path, const char *name, int flags) {
+    if (unlinkat(dirfd, name, flags) == 0) return 0;
+    int err = errno;
+    if (err == ENOENT) return 0;
+    if (err == EPERM || err == EACCES) {
+        struct stat st;
+        if (fstatat(dirfd, name, &st, AT_SYMLINK_NOFOLLOW) == 0
+            && (st.st_flags & UF_IMMUTABLE) != 0 && (st.st_flags & SF_IMMUTABLE) == 0) {
+            std::string full = dir_path;
+            if (!full.empty() && full.back() != '/') full.push_back('/');
+            full.append(name);
+            if (lchflags(full.c_str(), st.st_flags & ~UF_IMMUTABLE) == 0) {
+                if (unlinkat(dirfd, name, flags) == 0) return 0;
+                err = errno;
+                if (err == ENOENT) return 0;
+            }
+        }
+    }
+    return err;
+}
+static int MERemoveTreeFastCore(const char *path, const int *cancel_flag,
+    std::atomic<int> *done_counter, int *done_out) {
+    if (!path || !path[0]) return EINVAL;
+    if (MEIsCancelled(cancel_flag)) return ECANCELED;
+
+    struct stat root_st;
+    if (lstat(path, &root_st) != 0)
+        return errno == ENOENT ? 0 : errno;
+    if (!S_ISDIR(root_st.st_mode)) {
+        int err = MEUnlinkPathWithUnlock(path, false);
+        if (err == 0 && done_counter) {
+            int done = done_counter->fetch_add(1, std::memory_order_relaxed) + 1;
+            if (done_out) __atomic_store_n(done_out, done, __ATOMIC_RELEASE);
+        }
+        return err;
+    }
+
+    // BFS level-by-level traversal keeps open FDs bounded to <= worker count
+    // while using open/fdopendir/unlinkat to avoid per-entry full-path resolution.
+    std::vector<std::vector<std::string>> levels;
+    levels.push_back(std::vector<std::string>{ std::string(path) });
+    std::mutex err_mutex;
+    int first_err = 0;
+    dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
+
+    while (!levels.back().empty()) {
+        if (MEIsCancelled(cancel_flag)) return ECANCELED;
+        const std::vector<std::string> &current = levels.back();
+        std::vector<std::string> next_level;
+        std::mutex next_mutex;
+        std::atomic<size_t> next_index(0);
+        size_t workers = std::min<size_t>(current.size(), 8);
+
+        dispatch_apply(workers, queue, ^(size_t) {
+            std::vector<std::string> local_dirs;
+            while (true) {
+                if (MEIsCancelled(cancel_flag)) return;
+                size_t idx = next_index.fetch_add(1, std::memory_order_relaxed);
+                if (idx >= current.size()) break;
+                const std::string &dir_path = current[idx];
+                int fd = open(dir_path.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+                if (fd < 0) {
+                    int open_err = errno;
+                    if (open_err != ENOENT) MERecordRootError(err_mutex, first_err, open_err);
+                    continue;
+                }
+                DIR *dir = fdopendir(fd);
+                if (!dir) {
+                    int dir_err = errno;
+                    close(fd);
+                    MERecordRootError(err_mutex, first_err, dir_err);
+                    continue;
+                }
+                struct dirent *entry;
+                while ((entry = readdir(dir)) != nullptr) {
+                    if (MEIsCancelled(cancel_flag)) break;
+                    const char *name = entry->d_name;
+                    if (name[0] == '.' && (name[1] == '\0' || (name[1] == '.' && name[2] == '\0')))
+                        continue;
+                    bool is_dir = false;
+                    if (entry->d_type == DT_DIR) {
+                        is_dir = true;
+                    } else if (entry->d_type == DT_UNKNOWN) {
+                        struct stat child_st;
+                        if (fstatat(fd, name, &child_st, AT_SYMLINK_NOFOLLOW) == 0)
+                            is_dir = S_ISDIR(child_st.st_mode);
+                        else if (errno != ENOENT) {
+                            MERecordRootError(err_mutex, first_err, errno);
+                            continue;
+                        }
+                    }
+                    if (is_dir) {
+                        std::string child = dir_path;
+                        if (!child.empty() && child.back() != '/') child.push_back('/');
+                        child.append(name);
+                        local_dirs.push_back(child);
+                    } else {
+                        int err = MEUnlinkAtWithUnlock(fd, dir_path, name, 0);
+                        if (err != 0) MERecordRootError(err_mutex, first_err, err);
+                        else if (done_counter) {
+                            int done = done_counter->fetch_add(1, std::memory_order_relaxed) + 1;
+                            if (done_out && (done & 31) == 0)
+                                __atomic_store_n(done_out, done, __ATOMIC_RELEASE);
+                        }
+                    }
+                }
+                closedir(dir);
+            }
+            if (!local_dirs.empty()) {
+                std::lock_guard<std::mutex> lock(next_mutex);
+                next_level.insert(next_level.end(), local_dirs.begin(), local_dirs.end());
+            }
+        });
+
+        if (MEIsCancelled(cancel_flag)) return ECANCELED;
+        if (next_level.empty()) break;
+        levels.push_back(std::move(next_level));
+    }
+
+    for (size_t i = levels.size(); i > 0; --i) {
+        if (MEIsCancelled(cancel_flag)) return ECANCELED;
+        const std::vector<std::string> &batch = levels[i - 1];
+        size_t workers = batch.size() >= 8 ? 8 : 1;
+        std::atomic<size_t> next_index(0);
+        dispatch_apply(workers, queue, ^(size_t) {
+            while (true) {
+                if (MEIsCancelled(cancel_flag)) return;
+                size_t idx = next_index.fetch_add(1, std::memory_order_relaxed);
+                if (idx >= batch.size()) break;
+                int err = MEUnlinkPathWithUnlock(batch[idx].c_str(), true);
+                if (err != 0) MERecordRootError(err_mutex, first_err, err);
+            }
+        });
+    }
+
+    if (done_counter && done_out)
+        __atomic_store_n(done_out, done_counter->load(std::memory_order_relaxed), __ATOMIC_RELEASE);
+    return MEIsCancelled(cancel_flag) ? ECANCELED : first_err;
+}
+bool me_is_writable(const char *path) {
+    if (!path || !path[0]) return true;
+    if (access(path, W_OK) == 0) return true;
+    int err = errno;
+    return err != EACCES && err != EPERM && err != EROFS;
+}
+static std::string MEResolveHomeTrash(const char *home_path) {
+    if (home_path && home_path[0]) {
+        std::string home(home_path);
+        while (home.size() > 1 && home.back() == '/') home.pop_back();
+        return home + "/.Trash";
+    }
+    struct passwd *pw = getpwuid(getuid());
+    if (pw && pw->pw_dir && pw->pw_dir[0])
+        return std::string(pw->pw_dir) + "/.Trash";
+    return std::string();
+}
+bool me_can_empty_trash_direct(const char *home_path) {
+    std::string primary = MEResolveHomeTrash(home_path);
+    if (primary.empty()) return false;
+    DIR *dir = opendir(primary.c_str());
+    if (dir) {
+        closedir(dir);
+        return true;
+    }
+    return errno != EACCES && errno != EPERM;
+}
+void me_trash_many_ex(const char **paths, int count, char **out_destinations, char **out_errors,
+    int *out_states, const int *cancel_flag, int *done_out) {
+    if (!paths || count <= 0) return;
+    for (int i = 0; i < count; ++i) {
+        out_destinations[i] = nullptr;
+        out_errors[i] = nullptr;
+        if (out_states) out_states[i] = 0;
+    }
+    std::atomic<int> next_index(0);
+    std::atomic<int> completed(0);
+    size_t workers = std::min<size_t>((size_t)count, 8);
+    dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
+    dispatch_apply(workers, queue, ^(size_t) {
+        while (true) {
+            if (MEIsCancelled(cancel_flag)) return;
+            int i = next_index.fetch_add(1, std::memory_order_relaxed);
+            if (i >= count) break;
+            @autoreleasepool {
+                const char *src = paths[i];
+                if (!src || !src[0]) {
+                    if (out_states) out_states[i] = 1;
+                } else {
+                    NSFileManager *fm = [NSFileManager new];
+                    NSError *error = nil;
+                    NSURL *destination = nil;
+                    if ([fm trashItemAtURL:[NSURL fileURLWithPath:[NSString stringWithUTF8String:src]]
+                          resultingItemURL:&destination error:&error]) {
+                        out_destinations[i] = MEString(destination.path);
+                        out_errors[i] = nullptr;
+                    } else {
+                        out_destinations[i] = nullptr;
+                        out_errors[i] = MEString(error.localizedDescription ?: @"无法移入废纸篓。");
+                    }
+                    if (out_states) out_states[i] = 1;
+                }
+            }
+            int done = completed.fetch_add(1, std::memory_order_relaxed) + 1;
+            if (done_out) __atomic_store_n(done_out, done, __ATOMIC_RELEASE);
+        }
     });
+}
+void me_trash_many(const char **paths, int count, char **out_destinations, char **out_errors) {
+    me_trash_many_ex(paths, count, out_destinations, out_errors, nullptr, nullptr, nullptr);
 }
 int me_remove_recursive(const char *path) {
     if (!path || !path[0]) return EINVAL;
@@ -390,6 +607,87 @@ int me_remove_recursive(const char *path) {
     int err = rc == 0 ? 0 : errno;
     removefile_state_free(state);
     return err;
+}
+int me_remove_tree_fast(const char *path, const int *cancel_flag, int *done_out) {
+    std::atomic<int> done_counter(0);
+    return MERemoveTreeFastCore(path, cancel_flag, &done_counter, done_out);
+}
+int me_empty_trash_direct(const char *home_path, const int *cancel_flag, int *done_out,
+    int *total_out, int *failed_out) {
+    if (done_out) __atomic_store_n(done_out, 0, __ATOMIC_RELEASE);
+    if (total_out) __atomic_store_n(total_out, 0, __ATOMIC_RELEASE);
+    if (failed_out) __atomic_store_n(failed_out, 0, __ATOMIC_RELEASE);
+    if (MEIsCancelled(cancel_flag)) return ECANCELED;
+
+    std::vector<std::string> trash_roots;
+    std::string primary = MEResolveHomeTrash(home_path);
+    if (!primary.empty()) trash_roots.push_back(primary);
+
+    uid_t uid = getuid();
+    DIR *volumes = opendir("/Volumes");
+    if (volumes) {
+        std::string uid_text = std::to_string((unsigned long long)uid);
+        struct dirent *vol;
+        while ((vol = readdir(volumes)) != nullptr) {
+            const char *name = vol->d_name;
+            if (name[0] == '.' && (name[1] == '\0' || (name[1] == '.' && name[2] == '\0')))
+                continue;
+            trash_roots.push_back(std::string("/Volumes/") + name + "/.Trashes/" + uid_text);
+        }
+        closedir(volumes);
+    }
+
+    std::vector<std::string> items;
+    bool opened_any = false;
+    int permission_err = 0;
+    for (size_t r = 0; r < trash_roots.size(); ++r) {
+        if (MEIsCancelled(cancel_flag)) return ECANCELED;
+        const std::string &root = trash_roots[r];
+        DIR *dir = opendir(root.c_str());
+        if (!dir) {
+            int err = errno;
+            if (r == 0 && (err == EACCES || err == EPERM))
+                return err;
+            if (err == EACCES || err == EPERM)
+                permission_err = err;
+            continue;
+        }
+        opened_any = true;
+        struct dirent *entry;
+        while ((entry = readdir(dir)) != nullptr) {
+            const char *name = entry->d_name;
+            if (name[0] == '.' && (name[1] == '\0' || (name[1] == '.' && name[2] == '\0')))
+                continue;
+            items.push_back(root + "/" + name);
+        }
+        closedir(dir);
+    }
+
+    if (!opened_any && permission_err != 0)
+        return permission_err;
+    if (total_out) __atomic_store_n(total_out, (int)items.size(), __ATOMIC_RELEASE);
+    if (items.empty()) return 0;
+
+    std::atomic<size_t> next_index(0);
+    std::atomic<int> done_items(0);
+    std::atomic<int> failed_items(0);
+    size_t workers = std::min<size_t>(items.size(), 8);
+    dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
+    dispatch_apply(workers, queue, ^(size_t) {
+        while (true) {
+            if (MEIsCancelled(cancel_flag)) return;
+            size_t idx = next_index.fetch_add(1, std::memory_order_relaxed);
+            if (idx >= items.size()) break;
+            int err = MERemoveTreeFastCore(items[idx].c_str(), cancel_flag, nullptr, nullptr);
+            if (err != 0 && err != ECANCELED)
+                failed_items.fetch_add(1, std::memory_order_relaxed);
+            int done = done_items.fetch_add(1, std::memory_order_relaxed) + 1;
+            if (done_out) __atomic_store_n(done_out, done, __ATOMIC_RELEASE);
+        }
+    });
+
+    if (failed_out) __atomic_store_n(failed_out, failed_items.load(std::memory_order_relaxed), __ATOMIC_RELEASE);
+    return MEIsCancelled(cancel_flag) ? ECANCELED : 0;
 }
 typedef int (*me_bulk_dir_callback)(
     const char *name,

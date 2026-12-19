@@ -697,7 +697,8 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             _isInfoPanelVisible = _settingsService.Get("IsInfoPanelVisible", false);
         }
 
-        _ = LoadSidebarDataDeferredAsync(_startupSidebarCts.Token);
+        // Seed sidebar tags and volumes immediately from the lightweight startup snapshot (zero disk/WNet I/O).
+        SeedSidebarFromStartupSnapshot();
 
         // Build sidebar items with localized names
         _sidebarFavorites = BuildSidebarFavorites();
@@ -719,14 +720,36 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         LoadSidebarItemOrdersAndFilters();
         SubscribeRecentFilesHistory();
 
-        // Initialize external volumes and subscribe to changes
-        RefreshExternalVolumes();
+        // Populate system root immediately without blocking the UI thread on DeviceIoControl or WNet.
+        RefreshLocalDiskTreeItems();
         if (_volumeMonitorService != null)
+        {
             _volumeMonitorService.VolumesChanged += OnVolumesChanged;
+            if (!OperatingSystem.IsWindows() || RuntimePaths.TestRoot != null)
+            {
+                RefreshExternalVolumes();
+                MacExplorer.Services.Impl.StartupProfiler.Mark("sidebar_volumes_ready", once: true);
+            }
+        }
+        else
+        {
+            MacExplorer.Services.Impl.StartupProfiler.Mark("sidebar_volumes_ready", once: true);
+        }
 
         RefreshLocationStatus();
         // Hidden tabs still own their directory contents and must receive move/delete updates.
         _directoryChangeNotifier?.Subscribe(this);
+        MacExplorer.Services.Impl.StartupProfiler.Mark("filelist_vm_created", once: true);
+    }
+
+    internal void UseStartupSnapshot(StartupSnapshotService? startupSnapshot)
+    {
+        _startupSnapshot = startupSnapshot;
+        _pinnedFolders.UseStartupSnapshot(startupSnapshot);
+        SeedSidebarFromStartupSnapshot();
+        if (_volumeMonitorService != null && OperatingSystem.IsWindows() && RuntimePaths.TestRoot == null)
+            _ = RefreshStartupVolumesAsync(_startupSidebarCts.Token);
+        _ = LoadSidebarDataDeferredAsync(_startupSidebarCts.Token);
     }
 
     internal void UseColumnLayoutService(FileListColumnLayoutService columnLayoutService)
@@ -927,22 +950,120 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             _ = LoadLocalizedSidebarDisplayNamesAsync(home, _displayNameService);
     }
 
-    private async Task LoadSidebarDataDeferredAsync(CancellationToken cancellationToken)
+    private StartupSnapshotService? _startupSnapshot;
+
+    private void SeedSidebarFromStartupSnapshot()
     {
-        var dispatcher = Dispatcher.UIThread;
+        if (_startupSnapshot?.GetSnapshot() is not { } snapshot)
+            return;
+
+        if (snapshot.LocalVolumes.Length > 0 && LocalVolumes.Count == 0)
+        {
+            foreach (var vol in snapshot.LocalVolumes)
+                LocalVolumes.Add(vol);
+            RefreshLocalDiskTreeItems();
+        }
+        if (snapshot.ExternalVolumes.Length > 0 && ExternalVolumes.Count == 0)
+        {
+            foreach (var vol in snapshot.ExternalVolumes)
+                ExternalVolumes.Add(vol);
+        }
+        if (snapshot.SidebarTags.Length > 0)
+        {
+            ReplaceSidebarTags(snapshot.SidebarTags);
+        }
+    }
+
+    private async Task RefreshStartupVolumesAsync(CancellationToken cancellationToken)
+    {
+        if (_volumeMonitorService == null || _disposed) return;
         try
         {
-            await Task.Delay(150, cancellationToken);
-            if (cancellationToken.IsCancellationRequested || _disposed) return;
-            await dispatcher.InvokeAsync(
-                async () =>
+            await _volumeMonitorService.RefreshStartupVolumesAsync((local, external) =>
+            {
+                if (cancellationToken.IsCancellationRequested || _disposed) return;
+                var localArr = local as VolumeInfo[] ?? local.ToArray();
+                var externalArr = external as VolumeInfo[] ?? external.ToArray();
+                Dispatcher.UIThread.Post(() =>
                 {
                     if (cancellationToken.IsCancellationRequested || _disposed) return;
-                    await _pinnedFolders.LoadPinnedFoldersAsync();
-                    if (cancellationToken.IsCancellationRequested || _disposed) return;
-                    await LoadSidebarTagsAsync(cancellationToken);
-                },
-                DispatcherPriority.Background);
+                    ApplyVolumeSnapshot(localArr, externalArr);
+                    MacExplorer.Services.Impl.StartupProfiler.Mark("sidebar_volumes_ready", once: true);
+                });
+                _startupSnapshot?.Update(current => current with
+                {
+                    LocalVolumes = localArr,
+                    ExternalVolumes = externalArr
+                });
+            }, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            _logger?.LogDebug(ex, "Failed to refresh startup volumes");
+        }
+    }
+
+    private void ApplyVolumeSnapshot(IReadOnlyList<VolumeInfo> nextLocal, IReadOnlyList<VolumeInfo> nextExternal)
+    {
+        var changed = false;
+        if (!VolumesEqual(LocalVolumes, nextLocal))
+        {
+            LocalVolumes.Clear();
+            foreach (var vol in nextLocal)
+                LocalVolumes.Add(vol);
+            changed = true;
+        }
+        if (!VolumesEqual(ExternalVolumes, nextExternal))
+        {
+            ExternalVolumes.Clear();
+            foreach (var vol in nextExternal)
+                ExternalVolumes.Add(vol);
+            changed = true;
+        }
+        if (!changed) return;
+        RefreshLocalDiskTreeItems();
+        _sidebarLocations = BuildSidebarLocations();
+        OnPropertyChanged(nameof(SidebarLocations));
+        OnPropertyChanged(nameof(ShowAdditionalLocalVolumes));
+        OnPropertyChanged(nameof(VisibleSidebarLocationsCount));
+        OnPropertyChanged(nameof(ShowSidebarLocationsSection));
+        OnPropertyChanged(nameof(CurrentLocationIcon));
+    }
+
+    private static bool VolumesEqual(IReadOnlyList<VolumeInfo> current, IReadOnlyList<VolumeInfo> next)
+    {
+        if (current.Count != next.Count) return false;
+        for (var i = 0; i < current.Count; i++)
+        {
+            var a = current[i];
+            var b = next[i];
+            if (!string.Equals(a.Path, b.Path, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(a.DisplayName, b.DisplayName, StringComparison.Ordinal)
+                || a.IsExternal != b.IsExternal
+                || a.IsNetwork != b.IsNetwork
+                || a.IsRemovable != b.IsRemovable)
+                return false;
+        }
+        return true;
+    }
+
+    private async Task LoadSidebarDataDeferredAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            var pinsTask = Task.Run(async () =>
+            {
+                if (cancellationToken.IsCancellationRequested || _disposed) return;
+                await _pinnedFolders.LoadPinnedFoldersAsync().ConfigureAwait(false);
+            }, cancellationToken);
+            var tagsTask = Task.Run(async () =>
+            {
+                if (cancellationToken.IsCancellationRequested || _disposed) return;
+                await LoadSidebarTagsAsync(cancellationToken).ConfigureAwait(false);
+            }, cancellationToken);
+            await Task.WhenAll(pinsTask, tagsTask).ConfigureAwait(false);
+            MacExplorer.Services.Impl.StartupProfiler.Mark("sidebar_pins_tags_ready", once: true);
         }
         catch (OperationCanceledException)
         {
@@ -955,25 +1076,40 @@ public partial class FileListViewModel : ObservableObject, IDisposable
 
     private async Task LoadSidebarTagsAsync(CancellationToken cancellationToken = default)
     {
+        IReadOnlyList<FileTag> tags;
         if (_fileTagService == null)
         {
-            ReplaceSidebarTags(FileTagCatalog.FinderColors);
-            return;
+            tags = FileTagCatalog.FinderColors;
+        }
+        else
+        {
+            try
+            {
+                tags = await _fileTagService.GetSidebarTagsAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogDebug(ex, "Failed to load sidebar tags");
+                tags = FileTagCatalog.FinderColors;
+            }
         }
 
-        try
+        var snapshot = tags as FileTag[] ?? tags.ToArray();
+        _startupSnapshot?.Update(current => current with { SidebarTags = snapshot });
+        if (Dispatcher.UIThread.CheckAccess())
         {
-            var tags = await _fileTagService.GetSidebarTagsAsync(cancellationToken);
-            ReplaceSidebarTags(tags);
+            if (!_disposed) ReplaceSidebarTags(snapshot);
         }
-        catch (OperationCanceledException)
+        else
         {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            _logger?.LogDebug(ex, "Failed to load sidebar tags");
-            ReplaceSidebarTags(FileTagCatalog.FinderColors);
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (!_disposed) ReplaceSidebarTags(snapshot);
+            });
         }
     }
 
@@ -3351,13 +3487,58 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             {
                 Label = MacExplorer.Services.Impl.LocalizationText.Get("清倒废纸篓"),
                 IconSvg = Icons.Delete,
-                Execute = async () =>
-                {
-                    await _fileService.EmptyTrashAsync();
-                    await LoadDirectoryContentsAsync(forceRefresh: true);
-                }
+                Execute = () => EmptyTrashFromMenuAsync(preserveScroll: false)
             }
         ];
+    }
+
+    internal async Task EmptyTrashFromMenuAsync(bool preserveScroll = false)
+    {
+        if (!_fileService.CanEmptyTrashDirectly)
+        {
+            await PromptFullDiskAccessForTrashAsync();
+            return;
+        }
+        try
+        {
+            await _fileService.EmptyTrashAsync();
+            if (preserveScroll) ScrollBehaviorAfterLoad = ScrollMode.PreservePosition;
+            await LoadDirectoryContentsAsync(forceRefresh: true);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (FullDiskAccessRequiredException)
+        {
+            await PromptFullDiskAccessForTrashAsync();
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogError(ex, "Failed to empty Trash");
+            StatusText = LocalizationText.Get("operation.empty_trash_failed", FileOperationErrors.FormatUserMessage(ex));
+        }
+    }
+
+    private async Task PromptFullDiskAccessForTrashAsync()
+    {
+        if (_topLevelWindow == null)
+        {
+            StatusText = LocalizationText.Get("operation.empty_trash_fda_message");
+            return;
+        }
+        var dialog = new ConfirmDialog(
+            "operation.empty_trash_fda_title",
+            "operation.empty_trash_fda_message",
+            "operation.open_system_settings");
+        if (!await dialog.ShowDialog<bool>(_topLevelWindow))
+            return;
+        if (_launcherService == null) return;
+        try { await _launcherService.OpenFullDiskAccessSettingsAsync(); }
+        catch (Exception ex)
+        {
+            _logger?.LogError(ex, "Failed to open Full Disk Access settings");
+            StatusText = ex.Message;
+        }
     }
 
     private async Task<List<ContextMenuAction>> WireUpContextMenuActionsAsync(IReadOnlyList<ContextMenuAction> actions, FileSystemEntry entry)
@@ -3609,12 +3790,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
                 {
                     Label = action.Label,
                     IconSvg = action.IconSvg,
-                    Execute = async () =>
-                    {
-                        await _fileService.EmptyTrashAsync();
-                        ScrollBehaviorAfterLoad = ScrollMode.PreservePosition;
-                        await LoadDirectoryContentsAsync(forceRefresh: true);
-                    }
+                    Execute = () => EmptyTrashFromMenuAsync(preserveScroll: true)
                 });
             }
             else { result.Add(action); }
@@ -3868,12 +4044,12 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             if (!IsPasteDestinationVisible(destination, searchAtPaste)) return;
             if (result is not { CompletedPaths.Count: > 0 })
             {
-                StatusText = LocalizationText.Get("粘贴失败: {0}", ex.Message);
+                StatusText = LocalizationText.Get("粘贴失败: {0}", FileOperationErrors.FormatUserMessage(ex));
                 return;
             }
             status = result.FailedPaths.Count == 0
                 ? LocalizationText.Get("已粘贴 {0} 项；{1}", result.CompletedPaths.Count, string.Join("；", result.Warnings))
-                : LocalizationText.Get("粘贴未完整完成；已完成：{0}；{1}", string.Join("、", result.CompletedPaths), ex.Message);
+                : LocalizationText.Get("粘贴未完整完成；已完成：{0}；{1}", string.Join("、", result.CompletedPaths), FileOperationErrors.FormatUserMessage(ex));
         }
 
         if (!IsPasteDestinationVisible(destination, searchAtPaste)) return;

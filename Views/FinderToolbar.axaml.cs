@@ -33,10 +33,43 @@ public partial class FinderToolbar : UserControl
     private FileListColumnLayoutService? _columnLayoutService;
     private int _lastViewModeIndex = -1;
     private readonly TranslateTransform _viewModeThumbTransform = new();
-    private readonly (Border Host, Button InMore)[] _fileActions;
+    private readonly Border[] _inlineActionHosts;
+    private Button?[]? _overflowActionButtons;
+    private int _inlineActionCount = 5;
+    private bool _hasOverflowActions;
+    private bool _showTagsInMore;
+    private bool _showInfoInMore;
+    private bool _showSortInMore;
+    private bool _showViewModeInMore;
     private double _viewModeNaturalWidth;
     private double _sortNaturalWidth;
     private double _infoNaturalWidth;
+
+    private StackPanel? _overflowActionsSection;
+    private UniformGrid? _overflowActions;
+    private Button? _cutOverflowButton;
+    private Button? _copyOverflowButton;
+    private Button? _pasteOverflowButton;
+    private Button? _deleteOverflowButton;
+    private Button? _homeOverflowButton;
+    private StackPanel? _viewModeOverflowSection;
+    private ToggleButton? _gridOverflowToggle;
+    private ToggleButton? _listOverflowToggle;
+    private ToggleButton? _treeOverflowToggle;
+    private ToggleButton? _columnOverflowToggle;
+    private ToggleButton? _galleryOverflowToggle;
+    private Grid? _overflowChipsRow;
+    private Button? _sortOverflowButton;
+    private ToggleButton? _infoOverflowButton;
+    private StackPanel? _columnsSection;
+    private ToggleButton? _showModifiedColumn;
+    private ToggleButton? _showSizeColumn;
+    private ToggleButton? _showTypeColumn;
+    private Button? _tagsOverflowButton;
+    private Button? _manageCollectionsButton;
+    private Button? _batchRenameButton;
+    private Button? _connectServerButton;
+    private PathIcon? _connectServerChevron;
 
     public bool IsAnyDropdownOpen => NewDropdown.IsOpen || SortDropdown.IsOpen || MoreDropdown.IsOpen || ToolbarTags.IsDropdownOpen;
 
@@ -46,14 +79,16 @@ public partial class FinderToolbar : UserControl
     public FinderToolbar()
     {
         InitializeComponent();
-        _fileActions =
+        _inlineActionHosts =
         [
-            (CutButtonHost, CutOverflowButton),
-            (CopyButtonHost, CopyOverflowButton),
-            (PasteButtonHost, PasteOverflowButton),
-            (DeleteButtonHost, DeleteOverflowButton),
-            (HomeButtonHost, HomeOverflowButton)
+            CutButtonHost,
+            CopyButtonHost,
+            PasteButtonHost,
+            DeleteButtonHost,
+            HomeButtonHost
         ];
+        MoreDropdown.ContentLoaded += OnMoreDropdownLoaded;
+        SortDropdown.ContentLoaded += SyncSortMenu;
         ViewModeSliderThumb.RenderTransform = _viewModeThumbTransform;
         ToolbarTags.PropertyChanged += (_, change) =>
         {
@@ -85,6 +120,72 @@ public partial class FinderToolbar : UserControl
                 language.LanguageChanged -= OnLanguageChanged;
             SubscribeToViewModel(null);
         };
+    }
+
+    private void OnMoreDropdownLoaded()
+    {
+        _overflowActionsSection = MoreDropdown.FindContentControl<StackPanel>("OverflowActionsSection");
+        _overflowActions = MoreDropdown.FindContentControl<UniformGrid>("OverflowActions");
+        _cutOverflowButton = MoreDropdown.FindContentControl<Button>("CutOverflowButton");
+        _copyOverflowButton = MoreDropdown.FindContentControl<Button>("CopyOverflowButton");
+        _pasteOverflowButton = MoreDropdown.FindContentControl<Button>("PasteOverflowButton");
+        _deleteOverflowButton = MoreDropdown.FindContentControl<Button>("DeleteOverflowButton");
+        _homeOverflowButton = MoreDropdown.FindContentControl<Button>("HomeOverflowButton");
+        _viewModeOverflowSection = MoreDropdown.FindContentControl<StackPanel>("ViewModeOverflowSection");
+        _gridOverflowToggle = MoreDropdown.FindContentControl<ToggleButton>("GridOverflowToggle");
+        _listOverflowToggle = MoreDropdown.FindContentControl<ToggleButton>("ListOverflowToggle");
+        _treeOverflowToggle = MoreDropdown.FindContentControl<ToggleButton>("TreeOverflowToggle");
+        _columnOverflowToggle = MoreDropdown.FindContentControl<ToggleButton>("ColumnOverflowToggle");
+        _galleryOverflowToggle = MoreDropdown.FindContentControl<ToggleButton>("GalleryOverflowToggle");
+        _overflowChipsRow = MoreDropdown.FindContentControl<Grid>("OverflowChipsRow");
+        _sortOverflowButton = MoreDropdown.FindContentControl<Button>("SortOverflowButton");
+        _infoOverflowButton = MoreDropdown.FindContentControl<ToggleButton>("InfoOverflowButton");
+        _columnsSection = MoreDropdown.FindContentControl<StackPanel>("ColumnsSection");
+        _showModifiedColumn = MoreDropdown.FindContentControl<ToggleButton>("ShowModifiedColumn");
+        _showSizeColumn = MoreDropdown.FindContentControl<ToggleButton>("ShowSizeColumn");
+        _showTypeColumn = MoreDropdown.FindContentControl<ToggleButton>("ShowTypeColumn");
+        _tagsOverflowButton = MoreDropdown.FindContentControl<Button>("TagsOverflowButton");
+        _manageCollectionsButton = MoreDropdown.FindContentControl<Button>("ManageCollectionsButton");
+        _batchRenameButton = MoreDropdown.FindContentControl<Button>("BatchRenameButton");
+        _connectServerButton = MoreDropdown.FindContentControl<Button>("ConnectServerButton");
+        _connectServerChevron = MoreDropdown.FindContentControl<PathIcon>("ConnectServerChevron");
+        _overflowActionButtons =
+        [
+            _cutOverflowButton,
+            _copyOverflowButton,
+            _pasteOverflowButton,
+            _deleteOverflowButton,
+            _homeOverflowButton
+        ];
+
+        MutableOverlayNameScope.Register(this, "CutOverflowButton", _cutOverflowButton);
+        MutableOverlayNameScope.Register(this, "CopyOverflowButton", _copyOverflowButton);
+        MutableOverlayNameScope.Register(this, "PasteOverflowButton", _pasteOverflowButton);
+        MutableOverlayNameScope.Register(this, "DeleteOverflowButton", _deleteOverflowButton);
+        MutableOverlayNameScope.Register(this, "HomeOverflowButton", _homeOverflowButton);
+        MutableOverlayNameScope.Register(this, "ShowModifiedColumn", _showModifiedColumn);
+        MutableOverlayNameScope.Register(this, "ShowSizeColumn", _showSizeColumn);
+        MutableOverlayNameScope.Register(this, "ShowTypeColumn", _showTypeColumn);
+        MutableOverlayNameScope.Register(this, "TagsOverflowButton", _tagsOverflowButton);
+        MutableOverlayNameScope.Register(this, "ManageCollectionsButton", _manageCollectionsButton);
+        MutableOverlayNameScope.Register(this, "BatchRenameButton", _batchRenameButton);
+        MutableOverlayNameScope.Register(this, "ConnectServerButton", _connectServerButton);
+        MutableOverlayNameScope.Register(this, "SortOverflowButton", _sortOverflowButton);
+        MutableOverlayNameScope.Register(this, "InfoOverflowButton", _infoOverflowButton);
+        MutableOverlayNameScope.Register(this, "OverflowActionsSection", _overflowActionsSection);
+        MutableOverlayNameScope.Register(this, "ViewModeOverflowSection", _viewModeOverflowSection);
+        MutableOverlayNameScope.Register(this, "ColumnsSection", _columnsSection);
+        MutableOverlayNameScope.Register(this, "GridOverflowToggle", _gridOverflowToggle);
+        MutableOverlayNameScope.Register(this, "ListOverflowToggle", _listOverflowToggle);
+        MutableOverlayNameScope.Register(this, "TreeOverflowToggle", _treeOverflowToggle);
+        MutableOverlayNameScope.Register(this, "ColumnOverflowToggle", _columnOverflowToggle);
+        MutableOverlayNameScope.Register(this, "GalleryOverflowToggle", _galleryOverflowToggle);
+
+        SyncMoreDropdownLayout();
+        SyncViewModeToggles(animate: false);
+        SyncColumnToggles();
+        SyncInfoToggle();
+        UpdateActionAvailability();
     }
 
     private FileListViewModel? ViewModel => DataContext as FileListViewModel;
@@ -133,14 +234,14 @@ public partial class FinderToolbar : UserControl
             + newWidth + viewModeWidth + sortWidth + infoWidth + moreWidth + remoteWidth;
         widthWithFileActions += LeadingActions.Spacing + Width(InlineActionsDivider) + Width(ActionDivider);
         var inlineActionCount = 0;
-        foreach (var (host, _) in _fileActions)
+        foreach (var host in _inlineActionHosts)
         {
             widthWithFileActions += InlineActions.Spacing + Width(host.Child!);
             if (widthWithFileActions > availableSize.Width)
                 break;
             inlineActionCount++;
         }
-        var hasOverflowActions = inlineActionCount < _fileActions.Length;
+        var hasOverflowActions = inlineActionCount < _inlineActionHosts.Length;
         var hasTags = ToolbarTags.IsVisible && ViewModel?.IsArchiveView != true;
         var showTagsInline = hasTags && !hasOverflowActions && availableSize.Width - widthWithFileActions
             >= Width(TagsDivider) + InlineTagsHost.ColumnSpacing + TagToolbar.OverflowWidth;
@@ -168,22 +269,29 @@ public partial class FinderToolbar : UserControl
         var showSortInMore = !showSortInline;
         var showViewModeInMore = !showViewModeInline;
 
-        if (!showTagsInMore && TagsOverflowButton.IsFocused)
+        _inlineActionCount = inlineActionCount;
+        _hasOverflowActions = hasOverflowActions;
+        _showTagsInMore = showTagsInMore;
+        _showInfoInMore = showInfoInMore;
+        _showSortInMore = showSortInMore;
+        _showViewModeInMore = showViewModeInMore;
+
+        if (!showTagsInMore && _tagsOverflowButton?.IsFocused == true)
         {
             MoreDropdown.IsOpen = false;
             MoreBtn.Focus();
         }
-        if (showInfoInline && InfoOverflowButton.IsFocused)
+        if (showInfoInline && _infoOverflowButton?.IsFocused == true)
         {
             MoreDropdown.IsOpen = false;
             MoreBtn.Focus();
         }
-        if (showSortInline && SortOverflowButton.IsFocused)
+        if (showSortInline && _sortOverflowButton?.IsFocused == true)
         {
             MoreDropdown.IsOpen = false;
             MoreBtn.Focus();
         }
-        if (showViewModeInline && ViewModeOverflowSection.IsKeyboardFocusWithin)
+        if (showViewModeInline && _viewModeOverflowSection?.IsKeyboardFocusWithin == true)
         {
             MoreDropdown.IsOpen = false;
             MoreBtn.Focus();
@@ -195,11 +303,11 @@ public partial class FinderToolbar : UserControl
         if (!showViewModeInline && ViewModeControls.IsKeyboardFocusWithin)
             MoreBtn.Focus();
 
-        for (var index = 0; index < _fileActions.Length; index++)
+        for (var index = 0; index < _inlineActionHosts.Length; index++)
         {
-            var (host, inMore) = _fileActions[index];
+            var host = _inlineActionHosts[index];
             var showInline = index < inlineActionCount;
-            if (showInline && inMore.IsFocused)
+            if (showInline && _overflowActionButtons?[index]?.IsFocused == true)
             {
                 MoreDropdown.IsOpen = false;
                 MoreBtn.Focus();
@@ -208,7 +316,6 @@ public partial class FinderToolbar : UserControl
                 MoreBtn.Focus();
 
             host.IsVisible = showInline;
-            inMore.IsVisible = !showInline;
         }
         if (!showTagsInline && InlineTagsHost.IsVisible)
         {
@@ -220,65 +327,83 @@ public partial class FinderToolbar : UserControl
         }
 
         InlineActionsHost.IsVisible = ActionDividerHost.IsVisible = inlineActionCount > 0;
-        OverflowActionsSection.IsVisible = hasOverflowActions;
         InlineTagsHost.IsVisible = showTagsInline;
-        TagsOverflowButton.IsVisible = showTagsInMore;
 
         InfoButton.IsVisible = showInfoInline;
         SortButton.IsVisible = showSortInline;
         ViewModeControls.IsVisible = showViewModeInline;
 
-        ViewModeOverflowSection.IsVisible = showViewModeInMore;
-        SortOverflowButton.IsVisible = showSortInMore;
-        InfoOverflowButton.IsVisible = showInfoInMore;
-        OverflowChipsRow.IsVisible = showSortInMore || showInfoInMore;
-        if (showSortInMore && showInfoInMore)
+        if (MoreDropdown.IsContentLoaded)
+            SyncMoreDropdownLayout();
+        return base.MeasureOverride(availableSize);
+    }
+
+    private void SyncMoreDropdownLayout()
+    {
+        if (!MoreDropdown.IsContentLoaded)
+            return;
+
+        if (_overflowActionButtons != null)
         {
-            Grid.SetColumn(SortOverflowButton, 0);
-            Grid.SetColumnSpan(SortOverflowButton, 1);
-            Grid.SetColumn(InfoOverflowButton, 1);
-            Grid.SetColumnSpan(InfoOverflowButton, 1);
+            for (var index = 0; index < _overflowActionButtons.Length; index++)
+            {
+                if (_overflowActionButtons[index] is { } inMore)
+                    inMore.IsVisible = index >= _inlineActionCount;
+            }
         }
-        else if (showSortInMore)
+        if (_overflowActionsSection != null) _overflowActionsSection.IsVisible = _hasOverflowActions;
+        if (_tagsOverflowButton != null) _tagsOverflowButton.IsVisible = _showTagsInMore;
+        if (_viewModeOverflowSection != null) _viewModeOverflowSection.IsVisible = _showViewModeInMore;
+        if (_sortOverflowButton != null) _sortOverflowButton.IsVisible = _showSortInMore;
+        if (_infoOverflowButton != null) _infoOverflowButton.IsVisible = _showInfoInMore;
+        if (_overflowChipsRow != null) _overflowChipsRow.IsVisible = _showSortInMore || _showInfoInMore;
+        if (_showSortInMore && _showInfoInMore)
         {
-            Grid.SetColumn(SortOverflowButton, 0);
-            Grid.SetColumnSpan(SortOverflowButton, 2);
+            if (_sortOverflowButton != null) { Grid.SetColumn(_sortOverflowButton, 0); Grid.SetColumnSpan(_sortOverflowButton, 1); }
+            if (_infoOverflowButton != null) { Grid.SetColumn(_infoOverflowButton, 1); Grid.SetColumnSpan(_infoOverflowButton, 1); }
         }
-        else if (showInfoInMore)
+        else if (_showSortInMore && _sortOverflowButton != null)
         {
-            Grid.SetColumn(InfoOverflowButton, 0);
-            Grid.SetColumnSpan(InfoOverflowButton, 2);
+            Grid.SetColumn(_sortOverflowButton, 0);
+            Grid.SetColumnSpan(_sortOverflowButton, 2);
+        }
+        else if (_showInfoInMore && _infoOverflowButton != null)
+        {
+            Grid.SetColumn(_infoOverflowButton, 0);
+            Grid.SetColumnSpan(_infoOverflowButton, 2);
         }
 
-        UpdateToolsGridLayout(showTagsInMore);
-        return base.MeasureOverride(availableSize);
+        UpdateToolsGridLayout(_showTagsInMore);
     }
 
     private void UpdateToolsGridLayout(bool showTagsInMore)
     {
+        if (_tagsOverflowButton == null || _manageCollectionsButton == null || _batchRenameButton == null
+            || _connectServerButton == null || _connectServerChevron == null)
+            return;
         if (showTagsInMore)
         {
-            Grid.SetRow(TagsOverflowButton, 0);
-            Grid.SetColumn(TagsOverflowButton, 0);
-            Grid.SetRow(ManageCollectionsButton, 0);
-            Grid.SetColumn(ManageCollectionsButton, 1);
-            Grid.SetRow(BatchRenameButton, 1);
-            Grid.SetColumn(BatchRenameButton, 0);
-            Grid.SetRow(ConnectServerButton, 1);
-            Grid.SetColumn(ConnectServerButton, 1);
-            Grid.SetColumnSpan(ConnectServerButton, 1);
-            ConnectServerChevron.IsVisible = false;
+            Grid.SetRow(_tagsOverflowButton, 0);
+            Grid.SetColumn(_tagsOverflowButton, 0);
+            Grid.SetRow(_manageCollectionsButton, 0);
+            Grid.SetColumn(_manageCollectionsButton, 1);
+            Grid.SetRow(_batchRenameButton, 1);
+            Grid.SetColumn(_batchRenameButton, 0);
+            Grid.SetRow(_connectServerButton, 1);
+            Grid.SetColumn(_connectServerButton, 1);
+            Grid.SetColumnSpan(_connectServerButton, 1);
+            _connectServerChevron.IsVisible = false;
         }
         else
         {
-            Grid.SetRow(ManageCollectionsButton, 0);
-            Grid.SetColumn(ManageCollectionsButton, 0);
-            Grid.SetRow(BatchRenameButton, 0);
-            Grid.SetColumn(BatchRenameButton, 1);
-            Grid.SetRow(ConnectServerButton, 1);
-            Grid.SetColumn(ConnectServerButton, 0);
-            Grid.SetColumnSpan(ConnectServerButton, 2);
-            ConnectServerChevron.IsVisible = true;
+            Grid.SetRow(_manageCollectionsButton, 0);
+            Grid.SetColumn(_manageCollectionsButton, 0);
+            Grid.SetRow(_batchRenameButton, 0);
+            Grid.SetColumn(_batchRenameButton, 1);
+            Grid.SetRow(_connectServerButton, 1);
+            Grid.SetColumn(_connectServerButton, 0);
+            Grid.SetColumnSpan(_connectServerButton, 2);
+            _connectServerChevron.IsVisible = true;
         }
     }
 
@@ -298,25 +423,25 @@ public partial class FinderToolbar : UserControl
 
     private void CutSelected(object? sender, RoutedEventArgs e)
     {
-        if (ReferenceEquals(sender, CutOverflowButton)) MoreDropdown.IsOpen = false;
+        if (ReferenceEquals(sender, _cutOverflowButton)) MoreDropdown.IsOpen = false;
         ViewModel?.CutSelected();
     }
 
     private void CopySelected(object? sender, RoutedEventArgs e)
     {
-        if (ReferenceEquals(sender, CopyOverflowButton)) MoreDropdown.IsOpen = false;
+        if (ReferenceEquals(sender, _copyOverflowButton)) MoreDropdown.IsOpen = false;
         ViewModel?.CopySelected();
     }
 
     private async void PasteItems(object? sender, RoutedEventArgs e)
     {
-        if (ReferenceEquals(sender, PasteOverflowButton)) MoreDropdown.IsOpen = false;
+        if (ReferenceEquals(sender, _pasteOverflowButton)) MoreDropdown.IsOpen = false;
         if (ViewModel != null) await ViewModel.PasteAsync();
     }
 
     private void DeleteSelected(object? sender, RoutedEventArgs e)
     {
-        if (ReferenceEquals(sender, DeleteOverflowButton)) MoreDropdown.IsOpen = false;
+        if (ReferenceEquals(sender, _deleteOverflowButton)) MoreDropdown.IsOpen = false;
         ViewModel?.ShowDeleteConfirmDialog();
     }
 
@@ -408,18 +533,24 @@ public partial class FinderToolbar : UserControl
 
     private void SyncColumnToggles()
     {
+        if (!MoreDropdown.IsContentLoaded)
+            return;
         var showColumns = ViewModel is { ViewMode: ViewMode.List or ViewMode.Tree };
-        ColumnsSection.IsVisible = showColumns;
+        if (_columnsSection != null) _columnsSection.IsVisible = showColumns;
         var hidden = (_columnLayoutService ?? ViewModel?.ColumnLayoutService)?.HiddenColumns ?? FileListColumns.None;
-        ShowModifiedColumn.IsChecked = (hidden & FileListColumns.Modified) == 0;
-        ShowSizeColumn.IsChecked = (hidden & FileListColumns.Size) == 0;
-        ShowTypeColumn.IsChecked = (hidden & FileListColumns.Type) == 0;
+        if (_showModifiedColumn != null) _showModifiedColumn.IsChecked = (hidden & FileListColumns.Modified) == 0;
+        if (_showSizeColumn != null) _showSizeColumn.IsChecked = (hidden & FileListColumns.Size) == 0;
+        if (_showTypeColumn != null) _showTypeColumn.IsChecked = (hidden & FileListColumns.Type) == 0;
     }
 
     private void SyncInfoToggle()
-        => InfoOverflowButton.IsChecked = ViewModel is { ViewMode: ViewMode.Column } vm
+    {
+        if (_infoOverflowButton == null)
+            return;
+        _infoOverflowButton.IsChecked = ViewModel is { ViewMode: ViewMode.Column } vm
             ? vm.IsColumnInlinePreviewVisible
             : ViewModel?.IsInfoPanelVisible == true;
+    }
 
     private void OnListColumnToggled(object? sender, RoutedEventArgs e)
     {
@@ -432,11 +563,16 @@ public partial class FinderToolbar : UserControl
     private void SyncViewModeToggles(bool animate)
     {
         var viewMode = ViewModel?.ViewMode;
-        GridViewToggle.IsChecked = GridOverflowToggle.IsChecked = viewMode == ViewMode.Grid;
-        ListViewToggle.IsChecked = ListOverflowToggle.IsChecked = viewMode == ViewMode.List;
-        TreeViewToggle.IsChecked = TreeOverflowToggle.IsChecked = viewMode == ViewMode.Tree;
-        ColumnViewToggle.IsChecked = ColumnOverflowToggle.IsChecked = viewMode == ViewMode.Column;
-        GalleryViewToggle.IsChecked = GalleryOverflowToggle.IsChecked = viewMode == ViewMode.Gallery;
+        GridViewToggle.IsChecked = viewMode == ViewMode.Grid;
+        ListViewToggle.IsChecked = viewMode == ViewMode.List;
+        TreeViewToggle.IsChecked = viewMode == ViewMode.Tree;
+        ColumnViewToggle.IsChecked = viewMode == ViewMode.Column;
+        GalleryViewToggle.IsChecked = viewMode == ViewMode.Gallery;
+        if (_gridOverflowToggle != null) _gridOverflowToggle.IsChecked = viewMode == ViewMode.Grid;
+        if (_listOverflowToggle != null) _listOverflowToggle.IsChecked = viewMode == ViewMode.List;
+        if (_treeOverflowToggle != null) _treeOverflowToggle.IsChecked = viewMode == ViewMode.Tree;
+        if (_columnOverflowToggle != null) _columnOverflowToggle.IsChecked = viewMode == ViewMode.Column;
+        if (_galleryOverflowToggle != null) _galleryOverflowToggle.IsChecked = viewMode == ViewMode.Gallery;
 
         var nextIndex = viewMode switch
         {
@@ -480,13 +616,21 @@ public partial class FinderToolbar : UserControl
     private void UpdateActionAvailability()
     {
         var hasSelection = ViewModel?.SelectedEntries.Count > 0;
-        BatchRenameButton.IsEnabled = ViewModel?.CanBatchRename == true;
         var archive = ViewModel?.IsArchiveView == true;
         var canModify = !archive || ViewModel?.CanModifyArchive == true;
-        CutButton.IsEnabled = CutOverflowButton.IsEnabled = hasSelection && !archive;
-        CopyButton.IsEnabled = CopyOverflowButton.IsEnabled = ViewModel?.CanCopySelection == true;
-        DeleteButton.IsEnabled = DeleteOverflowButton.IsEnabled = hasSelection && canModify;
-        PasteButton.IsEnabled = PasteOverflowButton.IsEnabled = canModify && ViewModel?.HasPasteableContent == true;
+        var canCut = hasSelection && !archive;
+        var canCopy = ViewModel?.CanCopySelection == true;
+        var canDelete = hasSelection && canModify;
+        var canPaste = canModify && ViewModel?.HasPasteableContent == true;
+        CutButton.IsEnabled = canCut;
+        CopyButton.IsEnabled = canCopy;
+        DeleteButton.IsEnabled = canDelete;
+        PasteButton.IsEnabled = canPaste;
+        if (_batchRenameButton != null) _batchRenameButton.IsEnabled = ViewModel?.CanBatchRename == true;
+        if (_cutOverflowButton != null) _cutOverflowButton.IsEnabled = canCut;
+        if (_copyOverflowButton != null) _copyOverflowButton.IsEnabled = canCopy;
+        if (_deleteOverflowButton != null) _deleteOverflowButton.IsEnabled = canDelete;
+        if (_pasteOverflowButton != null) _pasteOverflowButton.IsEnabled = canPaste;
     }
 
     private void OnSortPopoverKeyDown(object? sender, KeyEventArgs e)
@@ -533,9 +677,9 @@ public partial class FinderToolbar : UserControl
 
     private void SyncSortMenu()
     {
-        if (ViewModel is not { } viewModel) return;
+        if (ViewModel is not { } viewModel || !SortDropdown.IsContentLoaded || SortDropdown.Child == null) return;
         var directionTag = viewModel.SortAscending ? "Ascending" : "Descending";
-        foreach (var button in SortDropdown.Child!.GetLogicalDescendants().OfType<Button>())
+        foreach (var button in SortDropdown.Child.GetLogicalDescendants().OfType<Button>())
         {
             var selected = button.Classes.Contains("sort-field") ? viewModel.SortField.ToString()
                 : button.Classes.Contains("sort-group") ? viewModel.GroupField.ToString()
@@ -582,7 +726,7 @@ public partial class FinderToolbar : UserControl
 
     private async void GoHome(object? sender, RoutedEventArgs e)
     {
-        if (ReferenceEquals(sender, HomeOverflowButton)) MoreDropdown.IsOpen = false;
+        if (ReferenceEquals(sender, _homeOverflowButton)) MoreDropdown.IsOpen = false;
         await InvokeUiCapabilityAsync("ui.home");
     }
 
@@ -804,19 +948,19 @@ public partial class FinderToolbar : UserControl
     private void FocusInitialMorePanelControl()
     {
         Control? target = null;
-        if (OverflowActionsSection.IsVisible)
-            target = OverflowActions.Children.OfType<Button>().FirstOrDefault(b => b.IsVisible && b.IsEffectivelyEnabled);
-        if (target == null && ViewModeOverflowSection.IsVisible)
-            target = ViewModeOverflowSection.GetVisualDescendants().OfType<ToggleButton>().FirstOrDefault(b => b.IsChecked == true && b.IsEffectivelyEnabled)
-                ?? ViewModeOverflowSection.GetVisualDescendants().OfType<ToggleButton>().FirstOrDefault(b => b.IsEffectivelyVisible && b.IsEffectivelyEnabled);
-        if (target == null && OverflowChipsRow.IsVisible)
-            target = OverflowChipsRow.Children.OfType<Button>().FirstOrDefault(b => b.IsVisible && b.IsEffectivelyEnabled);
-        if (target == null && TagsOverflowButton.IsVisible && TagsOverflowButton.IsEffectivelyEnabled)
-            target = TagsOverflowButton;
-        if (target == null && ColumnsSection.IsVisible)
-            target = ShowModifiedColumn;
-        target ??= ManageCollectionsButton;
-        target.Focus();
+        if (_overflowActionsSection?.IsVisible == true && _overflowActions != null)
+            target = _overflowActions.Children.OfType<Button>().FirstOrDefault(b => b.IsVisible && b.IsEffectivelyEnabled);
+        if (target == null && _viewModeOverflowSection?.IsVisible == true)
+            target = _viewModeOverflowSection.GetVisualDescendants().OfType<ToggleButton>().FirstOrDefault(b => b.IsChecked == true && b.IsEffectivelyEnabled)
+                ?? _viewModeOverflowSection.GetVisualDescendants().OfType<ToggleButton>().FirstOrDefault(b => b.IsEffectivelyVisible && b.IsEffectivelyEnabled);
+        if (target == null && _overflowChipsRow?.IsVisible == true)
+            target = _overflowChipsRow.Children.OfType<Button>().FirstOrDefault(b => b.IsVisible && b.IsEffectivelyEnabled);
+        if (target == null && _tagsOverflowButton is { IsVisible: true, IsEffectivelyEnabled: true })
+            target = _tagsOverflowButton;
+        if (target == null && _columnsSection?.IsVisible == true)
+            target = _showModifiedColumn;
+        target ??= _manageCollectionsButton;
+        target?.Focus();
     }
 
     private async void OnConnectRemoteServer(object? sender, RoutedEventArgs e)

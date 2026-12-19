@@ -37,8 +37,16 @@ public partial class HomeDashboard : UserControl
     private IDiskInformationService? _diskInfo;
     private IVolumeMonitorService? _volumes;
     private IPinnedFolderService? _pinned;
+    private StartupSnapshotService? _snapshot;
     private HomeItemActions? _actions;
     private ILocalizationService? _language;
+
+    private string? _renderedStorageSignature;
+    private string? _renderedPresetsSignature;
+    private string? _renderedFoldersSignature;
+    private string? _renderedInboxSignature;
+    private string? _renderedTagPillsSignature;
+    private string? _renderedCollectionsSignature;
 
     private CancellationTokenSource? _refreshCancellation;
     private CancellationTokenSource? _disksCancellation;
@@ -96,6 +104,7 @@ public partial class HomeDashboard : UserControl
         _diskInfo = services.GetService<IDiskInformationService>();
         _volumes = services.GetService<IVolumeMonitorService>();
         _pinned = services.GetService<IPinnedFolderService>();
+        _snapshot = services.GetService<StartupSnapshotService>();
         var files = services.GetService<IFileService>();
         var runner = services.GetService<HomeScriptRunner>();
         if (_tags == null || _workspace == null || files == null || runner == null)
@@ -118,7 +127,14 @@ public partial class HomeDashboard : UserControl
         MarkAllDirty();
         _prefs = _workspace.GetSectionPreferences();
         ApplySectionPreferences();
-        if (_navigation.IsHomePage) _ = RefreshDirtyAsync();
+        if (_navigation.IsHomePage)
+        {
+            var renderedSnapshot = RestoreFromStartupSnapshot();
+            if (renderedSnapshot)
+                _ = RefreshAfterInitialFrameAsync();
+            else
+                _ = RefreshDirtyAsync();
+        }
     }
 
     private void Disconnect()
@@ -152,6 +168,7 @@ public partial class HomeDashboard : UserControl
         _pathTags.Clear();
         _allUniqueCollectionPaths = [];
         _entryCache.Clear();
+        ClearRenderedSignatures();
         MarkAllDirty();
         _actions?.Dispose();
         _navigation = null;
@@ -161,11 +178,13 @@ public partial class HomeDashboard : UserControl
         _diskInfo = null;
         _volumes = null;
         _pinned = null;
+        _snapshot = null;
         _actions = null;
     }
 
     private void MarkAllDirty()
     {
+        ClearRenderedSignatures();
         _storageDirty = true;
         _workspacesDirty = true;
         _inboxDirty = true;
@@ -313,7 +332,7 @@ public partial class HomeDashboard : UserControl
             {
                 _lastStorageColumns = targetStorageCols;
                 _lastStorageCompact = compactSingle;
-                RenderStorageCards(_currentDisks, targetStorageCols, compactSingle);
+                RenderStorageCardsIfChanged(_currentDisks, targetStorageCols, compactSingle);
             }
         }
 
@@ -324,7 +343,7 @@ public partial class HomeDashboard : UserControl
             if (targetPresetCols != _lastPresetColumns)
             {
                 _lastPresetColumns = targetPresetCols;
-                RenderPresets(_currentPresets, targetPresetCols);
+                RenderPresetsIfChanged(_currentPresets, targetPresetCols);
             }
         }
 
@@ -357,6 +376,105 @@ public partial class HomeDashboard : UserControl
         }
     }
 
+    private void ClearRenderedSignatures()
+    {
+        _renderedStorageSignature = null;
+        _renderedPresetsSignature = null;
+        _renderedFoldersSignature = null;
+        _renderedInboxSignature = null;
+        _renderedTagPillsSignature = null;
+        _renderedCollectionsSignature = null;
+    }
+
+    private async Task RefreshAfterInitialFrameAsync()
+    {
+        try
+        {
+            if (TopLevel.GetTopLevel(this) is MainWindow window)
+                await window.WaitForInitialFrameAsync();
+            else
+                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        }
+        catch { }
+
+        if (_attached && _navigation?.IsHomePage == true)
+            await RefreshDirtyAsync();
+    }
+
+    private bool RestoreFromStartupSnapshot()
+    {
+        if (_actions == null || _navigation == null || _workspace == null)
+            return false;
+        if (_snapshot?.GetSnapshot() is not { } snap)
+            return false;
+
+        var renderedAny = false;
+        var homeDir = _navigation.HomeDirectory;
+        var width = DashboardRoot.Bounds.Width > 0 ? DashboardRoot.Bounds.Width : 900;
+
+        if (_prefs.ShowStorage && snap.Disks.Length > 0)
+        {
+            _currentDisks = snap.Disks.Where(d => !string.IsNullOrWhiteSpace(d.Path)).Take(6).ToArray();
+            StorageSection.IsVisible = _currentDisks.Count > 0;
+            if (StorageSection.IsVisible)
+            {
+                _lastStorageCompact = _currentDisks.Count == 1 && width >= 540;
+                _lastStorageColumns = width >= 640 ? 3 : width >= 430 ? 2 : 1;
+                RenderStorageCardsIfChanged(_currentDisks, _lastStorageColumns, _lastStorageCompact);
+                renderedAny = true;
+            }
+        }
+
+        if (_prefs.ShowWorkspaces)
+        {
+            if (snap.Presets.Length > 0)
+            {
+                _currentPresets = snap.Presets.Take(6).ToArray();
+                WorkgroupsStripSection.IsVisible = true;
+                WorkgroupsActionButton.IsVisible = false;
+                var maxCols = width >= 680 ? 3 : width >= 420 ? 2 : 1;
+                _lastPresetColumns = Math.Min(maxCols, _currentPresets.Length);
+                RenderPresetsIfChanged(_currentPresets, _lastPresetColumns);
+                renderedAny = true;
+            }
+            if (snap.FrequentFolders.Length > 0)
+            {
+                var entries = snap.FrequentFolders.Select(r => r.Entry.ToEntry()).ToArray();
+                var times = snap.FrequentFolders.ToDictionary(r => r.Entry.FullPath, r => r.LastUsedUtc, StringComparer.Ordinal);
+                var branches = snap.FrequentFolders
+                    .Where(r => !string.IsNullOrWhiteSpace(r.GitBranch))
+                    .ToDictionary(r => r.Entry.FullPath, r => r.GitBranch!, StringComparer.Ordinal);
+                RenderFrequentFoldersIfChanged(entries, homeDir, times, branches, _actions);
+                renderedAny = true;
+            }
+        }
+
+        if (_prefs.ShowInbox && _inboxFilter == HomeInboxFilter.All && snap.InboxItems.Length > 0)
+        {
+            var entries = snap.InboxItems.Select(r => r.Entry.ToEntry()).ToArray();
+            var times = snap.InboxItems.ToDictionary(r => r.Entry.FullPath, r => r.TimestampUtc, StringComparer.Ordinal);
+            RenderInboxIfChanged(entries, homeDir, times, _actions);
+            renderedAny = true;
+        }
+
+        if (_prefs.ShowCollections && (snap.CollectionTags.Length > 0 || snap.CollectionMemberships.Length > 0))
+        {
+            var cached = new CachedTagCollectionsSnapshot(
+                snap.CollectionTags,
+                snap.CollectionMemberships.Select(m => (m.TagName, m.FilePath)).ToArray());
+            ApplyCollectionSnapshot(BuildCollectionSnapshot(cached));
+            foreach (var snapEntry in snap.CollectionEntries)
+                _entryCache[snapEntry.FullPath] = snapEntry.ToEntry();
+            RenderTagPillsIfChanged();
+            RenderCollectionsBodyFromCache();
+            renderedAny = true;
+        }
+
+        if (renderedAny)
+            StartupProfiler.Mark("home_snapshot_rendered", once: true);
+        return renderedAny;
+    }
+
     private async Task RefreshDirtyAsync()
     {
         if (!_attached || _navigation?.IsHomePage != true) return;
@@ -375,7 +493,6 @@ public partial class HomeDashboard : UserControl
         SetStatus("");
         try
         {
-            await Task.Delay(35, token);
             var tasks = new List<Task>(4);
             if (needStorage) tasks.Add(RefreshStorageAsync());
             if (needWorkspaces) tasks.Add(RefreshWorkspacesAsync());
@@ -401,23 +518,55 @@ public partial class HomeDashboard : UserControl
         var token = _disksCancellation.Token;
         try
         {
-            var disks = await Task.Run(() => _diskInfo.GetMountedDisksAsync(token), token);
+            // Render fast local disks first so sleeping network drives never hold back the storage strip.
+            var localDisks = await Task.Run(() => _diskInfo.GetLocalDisksAsync(token), token);
             token.ThrowIfCancellationRequested();
             if (!_attached || _navigation?.IsHomePage != true) return;
-            _currentDisks = disks.Where(d => !string.IsNullOrWhiteSpace(d.Path)).Take(6).ToArray();
-            _storageDirty = false;
-            _lastStorageLoadedUtc = DateTime.UtcNow;
-            StorageSection.IsVisible = _prefs.ShowStorage && _currentDisks.Count > 0;
-            if (StorageSection.IsVisible)
+            ApplyDisks(localDisks);
+            StartupProfiler.Mark("home_storage_ready", once: true);
+
+            if (OperatingSystem.IsWindows())
             {
-                var width = DashboardRoot.Bounds.Width > 0 ? DashboardRoot.Bounds.Width : 900;
-                _lastStorageCompact = _currentDisks.Count == 1 && width >= 540;
-                _lastStorageColumns = width >= 640 ? 3 : width >= 430 ? 2 : 1;
-                RenderStorageCards(_currentDisks, _lastStorageColumns, _lastStorageCompact);
+                var allDisks = await Task.Run(() => _diskInfo.GetMountedDisksAsync(token), token);
+                token.ThrowIfCancellationRequested();
+                if (!_attached || _navigation?.IsHomePage != true) return;
+                ApplyDisks(allDisks);
             }
         }
         catch (OperationCanceledException) { }
         catch { StorageSection.IsVisible = false; }
+    }
+
+    private void ApplyDisks(IReadOnlyList<DiskInfo> disks)
+    {
+        var bounded = disks.Where(d => !string.IsNullOrWhiteSpace(d.Path)).Take(6).ToArray();
+        _currentDisks = bounded;
+        _storageDirty = false;
+        _lastStorageLoadedUtc = DateTime.UtcNow;
+        StorageSection.IsVisible = _prefs.ShowStorage && _currentDisks.Count > 0;
+        if (StorageSection.IsVisible)
+        {
+            var width = DashboardRoot.Bounds.Width > 0 ? DashboardRoot.Bounds.Width : 900;
+            _lastStorageCompact = _currentDisks.Count == 1 && width >= 540;
+            _lastStorageColumns = width >= 640 ? 3 : width >= 430 ? 2 : 1;
+            RenderStorageCardsIfChanged(_currentDisks, _lastStorageColumns, _lastStorageCompact);
+        }
+        else
+        {
+            _renderedStorageSignature = null;
+        }
+        _snapshot?.Update(current => current with { Disks = bounded });
+    }
+
+    private void RenderStorageCardsIfChanged(IReadOnlyList<DiskInfo> disks, int columns, bool compactSingle)
+    {
+        var sig = string.Concat(
+            columns, "|", compactSingle ? "1" : "0", "|",
+            string.Join(";", disks.Select(d => $"{d.Path}|{d.Name}|{d.Format}|{d.TotalBytes}|{d.FreeBytes}|{d.AvailableBytes}|{(d.CanEject ? 1 : 0)}|{(d.IsExternal ? 1 : 0)}")));
+        if (string.Equals(_renderedStorageSignature, sig, StringComparison.Ordinal))
+            return;
+        _renderedStorageSignature = sig;
+        RenderStorageCards(disks, columns, compactSingle);
     }
 
     private void RenderStorageCards(IReadOnlyList<DiskInfo> disks, int columns, bool compactSingle)
@@ -711,26 +860,67 @@ public partial class HomeDashboard : UserControl
                 var width = DashboardRoot.Bounds.Width > 0 ? DashboardRoot.Bounds.Width : 900;
                 var maxCols = width >= 680 ? 3 : width >= 420 ? 2 : 1;
                 _lastPresetColumns = Math.Min(maxCols, _currentPresets.Length);
-                RenderPresets(_currentPresets, _lastPresetColumns);
+                RenderPresetsIfChanged(_currentPresets, _lastPresetColumns);
             }
             else
             {
+                _renderedPresetsSignature = null;
                 PresetStrip.Children.Clear();
             }
 
-            FrequentFoldersList.Children.Clear();
             var timestampByPath = frequent.ToDictionary(x => x.Path, x => x.LastUsedUtc, StringComparer.Ordinal);
-            foreach (var entry in entries)
+            RenderFrequentFoldersIfChanged(entries, homeDir, timestampByPath, branches, actions);
+            var folderSnapshot = entries.Select(entry =>
             {
                 timestampByPath.TryGetValue(entry.FullPath, out var lastUsed);
                 branches.TryGetValue(entry.FullPath, out var branch);
-                FrequentFoldersList.Children.Add(CreateFolderRow(entry, homeDir, lastUsed, branch, actions));
-            }
-
-            FrequentFoldersList.IsVisible = entries.Count > 0;
-            WorkspacesEmpty.IsVisible = entries.Count == 0;
+                return new SnapshotFolderRow(SnapshotEntry.FromEntry(entry), lastUsed, branch);
+            }).ToArray();
+            var presetsSnapshot = _currentPresets;
+            _snapshot?.Update(current => current with
+            {
+                Presets = presetsSnapshot,
+                FrequentFolders = folderSnapshot
+            });
+            StartupProfiler.Mark("home_workspaces_ready", once: true);
         }
         catch (OperationCanceledException) { }
+    }
+
+    private void RenderPresetsIfChanged(TabGroupPreset[] presets, int columns)
+    {
+        var sig = columns + "|" + string.Join(";", presets.Select(p => $"{p.Id}|{p.Name}|{p.Session.Paths.Length}"));
+        if (string.Equals(_renderedPresetsSignature, sig, StringComparison.Ordinal))
+            return;
+        _renderedPresetsSignature = sig;
+        RenderPresets(presets, columns);
+    }
+
+    private void RenderFrequentFoldersIfChanged(
+        IReadOnlyList<FileSystemEntry> entries,
+        string homeDir,
+        Dictionary<string, DateTime> timestampByPath,
+        Dictionary<string, string> branches,
+        HomeItemActions actions)
+    {
+        var sig = string.Join(";", entries.Select(entry =>
+        {
+            timestampByPath.TryGetValue(entry.FullPath, out var lastUsed);
+            branches.TryGetValue(entry.FullPath, out var branch);
+            return $"{entry.FullPath}|{entry.DisplayName}|{lastUsed.Ticks}|{branch}|{(entry.IsReadable ? 1 : 0)}";
+        }));
+        if (string.Equals(_renderedFoldersSignature, sig, StringComparison.Ordinal))
+            return;
+        _renderedFoldersSignature = sig;
+        FrequentFoldersList.Children.Clear();
+        foreach (var entry in entries)
+        {
+            timestampByPath.TryGetValue(entry.FullPath, out var lastUsed);
+            branches.TryGetValue(entry.FullPath, out var branch);
+            FrequentFoldersList.Children.Add(CreateFolderRow(entry, homeDir, lastUsed, branch, actions));
+        }
+        FrequentFoldersList.IsVisible = entries.Count > 0;
+        WorkspacesEmpty.IsVisible = entries.Count == 0;
     }
 
     private void RenderPresets(TabGroupPreset[] presets, int columns)
@@ -839,11 +1029,15 @@ public partial class HomeDashboard : UserControl
         grid.Children.Add(hit);
 
         var rightOverlay = CreateMetaHoverSlot(
+            row,
             lastUsedUtc != default ? HomeItemActions.FormatAddedTime(lastUsedUtc, DateTime.UtcNow) : null,
-            CreateRowIconAction(Icons.Plus, LocalizationText.Get("home.action.open_in_new_tab"),
-                () => actions.GuardAsync(() => actions.OpenInNewTabAsync(entry.FullPath))),
-            CreateRowIconAction(Icons.Location, LocalizationText.Get("home.action.locate"),
-                () => actions.GuardAsync(() => actions.RevealEntryAsync(entry))));
+            () =>
+            [
+                CreateRowIconAction(Icons.Plus, LocalizationText.Get("home.action.open_in_new_tab"),
+                    () => actions.GuardAsync(() => actions.OpenInNewTabAsync(entry.FullPath))),
+                CreateRowIconAction(Icons.Location, LocalizationText.Get("home.action.locate"),
+                    () => actions.GuardAsync(() => actions.RevealEntryAsync(entry)))
+            ]);
         Grid.SetColumn(rightOverlay, 1);
         grid.Children.Add(rightOverlay);
         row.Child = grid;
@@ -931,17 +1125,49 @@ public partial class HomeDashboard : UserControl
 
             _inboxDirty = false;
             _lastInboxLoadedUtc = DateTime.UtcNow;
-            InboxList.Children.Clear();
             var timeByPath = items.ToDictionary(i => i.Path, i => i.TimestampUtc, StringComparer.Ordinal);
-            foreach (var entry in entries)
+            RenderInboxIfChanged(entries, homeDir, timeByPath, actions);
+            if (_inboxFilter == HomeInboxFilter.All)
             {
-                timeByPath.TryGetValue(entry.FullPath, out var ts);
-                InboxList.Children.Add(CreateInboxRow(entry, homeDir, ts, actions));
+                var metaByPath = items.ToDictionary(i => i.Path, StringComparer.Ordinal);
+                var inboxSnapshot = entries.Select(entry =>
+                {
+                    metaByPath.TryGetValue(entry.FullPath, out var meta);
+                    return new SnapshotInboxRow(
+                        SnapshotEntry.FromEntry(entry),
+                        meta?.TimestampUtc ?? default,
+                        meta?.IsFromDownloads ?? false,
+                        meta?.IsRecorded ?? false);
+                }).ToArray();
+                _snapshot?.Update(current => current with { InboxItems = inboxSnapshot });
             }
-            InboxList.IsVisible = entries.Count > 0;
-            InboxEmpty.IsVisible = entries.Count == 0;
+            StartupProfiler.Mark("home_inbox_ready", once: true);
         }
         catch (OperationCanceledException) { }
+    }
+
+    private void RenderInboxIfChanged(
+        IReadOnlyList<FileSystemEntry> entries,
+        string homeDir,
+        Dictionary<string, DateTime> timeByPath,
+        HomeItemActions actions)
+    {
+        var sig = string.Join(";", entries.Select(entry =>
+        {
+            timeByPath.TryGetValue(entry.FullPath, out var ts);
+            return $"{entry.FullPath}|{entry.DisplayName}|{ts.Ticks}|{(entry.IsReadable ? 1 : 0)}";
+        }));
+        if (string.Equals(_renderedInboxSignature, sig, StringComparison.Ordinal))
+            return;
+        _renderedInboxSignature = sig;
+        InboxList.Children.Clear();
+        foreach (var entry in entries)
+        {
+            timeByPath.TryGetValue(entry.FullPath, out var ts);
+            InboxList.Children.Add(CreateInboxRow(entry, homeDir, ts, actions));
+        }
+        InboxList.IsVisible = entries.Count > 0;
+        InboxEmpty.IsVisible = entries.Count == 0;
     }
 
     private Control CreateInboxRow(FileSystemEntry entry, string homeDir, DateTime timestampUtc, HomeItemActions actions)
@@ -974,11 +1200,15 @@ public partial class HomeDashboard : UserControl
         grid.Children.Add(hit);
 
         var rightOverlay = CreateMetaHoverSlot(
+            row,
             timestampUtc != default ? HomeItemActions.FormatAddedTime(timestampUtc, DateTime.UtcNow) : null,
-            CreateRowIconAction(Icons.Eye, LocalizationText.Get("home.action.preview"),
-                () => actions.GuardAsync(() => actions.PreviewEntryAsync(entry))),
-            CreateRowIconAction(Icons.Location, LocalizationText.Get("home.action.locate"),
-                () => actions.GuardAsync(() => actions.RevealEntryAsync(entry))));
+            () =>
+            [
+                CreateRowIconAction(Icons.Eye, LocalizationText.Get("home.action.preview"),
+                    () => actions.GuardAsync(() => actions.PreviewEntryAsync(entry))),
+                CreateRowIconAction(Icons.Location, LocalizationText.Get("home.action.locate"),
+                    () => actions.GuardAsync(() => actions.RevealEntryAsync(entry)))
+            ]);
         Grid.SetColumn(rightOverlay, 1);
         grid.Children.Add(rightOverlay);
         row.Child = grid;
@@ -998,20 +1228,21 @@ public partial class HomeDashboard : UserControl
         var tagsService = _tags;
         try
         {
-            await Task.Delay(60, token);
             // Render immediately from the local SQLite cache; do not run full mdfind + xattr on startup.
-            var snapshot = await Task.Run(async () =>
+            var (cached, snapshot) = await Task.Run(async () =>
             {
-                var cached = await tagsService.GetCachedCollectionsSnapshotAsync(token).ConfigureAwait(false);
-                return BuildCollectionSnapshot(cached);
+                var c = await tagsService.GetCachedCollectionsSnapshotAsync(token).ConfigureAwait(false);
+                return (c, BuildCollectionSnapshot(c));
             }, token);
 
             token.ThrowIfCancellationRequested();
             if (!_attached || _navigation?.IsHomePage != true) return;
 
-            ApplyCollectionSnapshot(snapshot);
-            RenderTagPills();
+            ApplyCollectionSnapshot(snapshot, preserveCachedEntries: true);
+            RenderTagPillsIfChanged();
             await RenderCollectionsBodyAsync();
+            SaveCollectionsSnapshot(cached);
+            StartupProfiler.Mark("home_collections_ready", once: true);
 
             var visiblePaths = GetVisibleCollectionPaths();
             if (visiblePaths.Length > 0)
@@ -1029,17 +1260,20 @@ public partial class HomeDashboard : UserControl
                 token.ThrowIfCancellationRequested();
                 if (visibleChanged && _attached && _navigation?.IsHomePage == true)
                 {
-                    var refreshed = await Task.Run(async () =>
+                    var (refreshedCached, refreshed) = await Task.Run(async () =>
                     {
-                        var cached = await tagsService.GetCachedCollectionsSnapshotAsync(token).ConfigureAwait(false);
-                        return BuildCollectionSnapshot(cached);
+                        var c = await tagsService.GetCachedCollectionsSnapshotAsync(token).ConfigureAwait(false);
+                        return (c, BuildCollectionSnapshot(c));
                     }, token);
                     token.ThrowIfCancellationRequested();
                     if (!_attached || _navigation?.IsHomePage != true) return;
 
-                    ApplyCollectionSnapshot(refreshed);
-                    RenderTagPills();
-                    await RenderCollectionsBodyAsync();
+                    ApplyCollectionSnapshot(refreshed, preserveCachedEntries: true);
+                    RenderTagPillsIfChanged();
+                    var rebuilt = await RenderCollectionsBodyAsync();
+                    SaveCollectionsSnapshot(refreshedCached);
+                    if (rebuilt)
+                        StartupProfiler.Mark("home_collections_rebuilt", once: true);
                 }
             }
 
@@ -1089,20 +1323,42 @@ public partial class HomeDashboard : UserControl
         return (cached.Tags, tagPaths, pathTags, allUnique);
     }
 
-    private void ApplyCollectionSnapshot((IReadOnlyList<FileTag> tags, Dictionary<string, IReadOnlyList<string>> tagPaths, Dictionary<string, List<FileTag>> pathTags, string[] allUnique) snapshot)
+    private void ApplyCollectionSnapshot(
+        (IReadOnlyList<FileTag> tags, Dictionary<string, IReadOnlyList<string>> tagPaths, Dictionary<string, List<FileTag>> pathTags, string[] allUnique) snapshot,
+        bool preserveCachedEntries = false)
     {
         _collectionsDirty = false;
         _loadedTags = snapshot.tags;
         _tagPaths = snapshot.tagPaths;
         _pathTags = snapshot.pathTags;
         _allUniqueCollectionPaths = snapshot.allUnique;
-        _entryCache.Clear();
+        if (!preserveCachedEntries)
+            _entryCache.Clear();
 
         if (_activeTagKey != AllTagKey && !_tagPaths.ContainsKey(_activeTagKey))
         {
             _activeTagKey = AllTagKey;
             _collectionVisibleLimit = CollectionPageSize;
         }
+    }
+
+    private void SaveCollectionsSnapshot(CachedTagCollectionsSnapshot cached)
+    {
+        if (_snapshot == null) return;
+        var tags = cached.Tags as FileTag[] ?? cached.Tags.ToArray();
+        var memberships = cached.Memberships.Take(500).Select(m => new SnapshotTagMembership(m.TagName, m.FilePath)).ToArray();
+        var entries = _allUniqueCollectionPaths
+            .Take(CollectionPageSize)
+            .Select(p => _entryCache.TryGetValue(p, out var e) ? SnapshotEntry.FromEntry(e) : null)
+            .Where(e => e != null)
+            .Cast<SnapshotEntry>()
+            .ToArray();
+        _snapshot.Update(current => current with
+        {
+            CollectionTags = tags,
+            CollectionMemberships = memberships,
+            CollectionEntries = entries
+        });
     }
 
     private string[] GetVisibleCollectionPaths()
@@ -1140,6 +1396,20 @@ public partial class HomeDashboard : UserControl
                 System.Diagnostics.Debug.WriteLine($"[HomeDashboard] Background tag reconcile skipped: {ex.Message}");
             }
         }, reconcileToken);
+    }
+
+    private void RenderTagPillsIfChanged()
+    {
+        var sig = _activeTagKey + "|" + _pathTags.Count + "|" + string.Join(";", _loadedTags.Select(t =>
+        {
+            var key = TagKey(t);
+            var count = _tagPaths.TryGetValue(key, out var list) ? list.Count : 0;
+            return $"{key}|{t.DisplayName}|{t.ColorHex}|{count}|{(t.IsCustom ? 1 : 0)}";
+        }));
+        if (string.Equals(_renderedTagPillsSignature, sig, StringComparison.Ordinal))
+            return;
+        _renderedTagPillsSignature = sig;
+        RenderTagPills();
     }
 
     private void RenderTagPills()
@@ -1207,7 +1477,7 @@ public partial class HomeDashboard : UserControl
         {
             _activeTagKey = key;
             _collectionVisibleLimit = CollectionPageSize;
-            RenderTagPills();
+            RenderTagPillsIfChanged();
             _ = RenderCollectionsBodyAsync();
         };
 
@@ -1220,9 +1490,9 @@ public partial class HomeDashboard : UserControl
         return btn;
     }
 
-    private async Task RenderCollectionsBodyAsync()
+    private async Task<bool> RenderCollectionsBodyAsync()
     {
-        if (!_attached || _actions == null || _navigation == null || _workspace == null) return;
+        if (!_attached || _actions == null || _navigation == null || _workspace == null) return false;
         Cancel(ref _collectionEntriesCancellation);
         _collectionEntriesCancellation = new CancellationTokenSource();
         var token = _collectionEntriesCancellation.Token;
@@ -1240,16 +1510,24 @@ public partial class HomeDashboard : UserControl
             {
                 var loaded = await _actions.LoadEntriesAsync(missing, token);
                 token.ThrowIfCancellationRequested();
-                if (!_attached || _navigation?.IsHomePage != true) return;
+                if (!_attached || _navigation?.IsHomePage != true) return false;
                 foreach (var entry in loaded)
                     _entryCache[entry.FullPath] = entry;
             }
-            catch (OperationCanceledException) { return; }
+            catch (OperationCanceledException) { return false; }
         }
 
-        CollectionsListPanel.Children.Clear();
-        CollectionsGridPanel.Children.Clear();
+        return RenderCollectionsBodyFromCache();
+    }
 
+    private bool RenderCollectionsBodyFromCache()
+    {
+        if (!_attached || _actions == null || _navigation == null || _workspace == null) return false;
+        var activeTag = _loadedTags.FirstOrDefault(t => TagKey(t) == _activeTagKey);
+        IReadOnlyList<string> fullPaths = _activeTagKey == AllTagKey
+            ? _allUniqueCollectionPaths
+            : (_tagPaths.TryGetValue(_activeTagKey, out var list) ? list : []);
+        var visiblePaths = fullPaths.Take(_collectionVisibleLimit).ToArray();
         var entries = visiblePaths
             .Select(p => _entryCache.TryGetValue(p, out var entry) ? entry : null)
             .Where(e => e != null)
@@ -1257,11 +1535,27 @@ public partial class HomeDashboard : UserControl
             .ToArray();
 
         var isGrid = string.Equals(_prefs.CollectionViewMode, HomeCollectionViewModes.Grid, StringComparison.OrdinalIgnoreCase);
+        var remaining = Math.Max(0, fullPaths.Count - entries.Length);
+        var sig = string.Concat(
+            _activeTagKey, "|", isGrid ? "g" : "l", "|", remaining, "|",
+            string.Join(";", entries.Select(entry =>
+            {
+                var tagsKey = _activeTagKey == AllTagKey && _pathTags.TryGetValue(entry.FullPath, out var itemTags)
+                    ? string.Join(",", itemTags.Take(2).Select(t => $"{t.DisplayName}:{t.ColorHex}"))
+                    : "";
+                return $"{entry.FullPath}|{entry.DisplayName}|{entry.Size}|{entry.LastModified.Ticks}|{(entry.IsReadable ? 1 : 0)}|{tagsKey}";
+            })));
+        if (string.Equals(_renderedCollectionsSignature, sig, StringComparison.Ordinal))
+            return false;
+        _renderedCollectionsSignature = sig;
+
+        CollectionsListPanel.Children.Clear();
+        CollectionsGridPanel.Children.Clear();
+
         CollectionsListPanel.IsVisible = !isGrid && entries.Length > 0;
         CollectionsGridPanel.IsVisible = isGrid && entries.Length > 0;
         CollectionsEmpty.IsVisible = entries.Length == 0;
 
-        var remaining = Math.Max(0, fullPaths.Count - entries.Length);
         CollectionsShowMoreButton.IsVisible = remaining > 0;
         if (remaining > 0)
             CollectionsShowMoreButton.Content = LocalizationText.Get("home.collections.show_more", remaining);
@@ -1271,7 +1565,7 @@ public partial class HomeDashboard : UserControl
             CollectionsEmpty.Text = activeTag != null
                 ? LocalizationText.Get("home.empty.tag_folder", activeTag.DisplayName)
                 : LocalizationText.Get("home.empty.collections");
-            return;
+            return true;
         }
 
         var homeDir = _navigation.HomeDirectory;
@@ -1285,6 +1579,7 @@ public partial class HomeDashboard : UserControl
             foreach (var entry in entries)
                 CollectionsListPanel.Children.Add(CreateCollectionListRow(entry, activeTag, homeDir, _actions, _workspace));
         }
+        return true;
     }
 
     private void OnCollectionsShowMore(object? sender, RoutedEventArgs e)
@@ -1395,11 +1690,15 @@ public partial class HomeDashboard : UserControl
         if (!entry.IsDirectory && entry.Size > 0) metaParts.Add(entry.FormattedSize);
         if (entry.LastModified != default) metaParts.Add(HomeItemActions.FormatAddedTime(entry.LastModified.ToUniversalTime(), DateTime.UtcNow));
         var rightOverlay = CreateMetaHoverSlot(
+            row,
             metaParts.Count > 0 ? string.Join(" · ", metaParts) : null,
-            CreateRowIconAction(Icons.Eye, LocalizationText.Get("home.action.preview"),
-                () => actions.GuardAsync(() => actions.PreviewEntryAsync(entry))),
-            CreateRowIconAction(Icons.Location, LocalizationText.Get("home.action.locate"),
-                () => actions.GuardAsync(() => actions.RevealEntryAsync(entry))));
+            () =>
+            [
+                CreateRowIconAction(Icons.Eye, LocalizationText.Get("home.action.preview"),
+                    () => actions.GuardAsync(() => actions.PreviewEntryAsync(entry))),
+                CreateRowIconAction(Icons.Location, LocalizationText.Get("home.action.locate"),
+                    () => actions.GuardAsync(() => actions.RevealEntryAsync(entry)))
+            ]);
         Grid.SetColumn(rightOverlay, 3);
         grid.Children.Add(rightOverlay);
 
@@ -1439,7 +1738,7 @@ public partial class HomeDashboard : UserControl
         return btn;
     }
 
-    private static Panel CreateMetaHoverSlot(string? metaText, params Control[] hoverButtons)
+    internal static Panel CreateMetaHoverSlot(Control row, string? metaText, Func<Control[]> hoverButtonsFactory)
     {
         var slot = new Panel { VerticalAlignment = VerticalAlignment.Center };
         if (!string.IsNullOrEmpty(metaText))
@@ -1453,17 +1752,30 @@ public partial class HomeDashboard : UserControl
                 Margin = new Thickness(0, 0, 2, 0)
             });
         }
-        var actions = new StackPanel
+
+        // Materialize row hover buttons only on first hover/focus to keep initial Home render lightweight.
+        var materialized = false;
+        void EnsureActions(object? sender, EventArgs e)
         {
-            Orientation = Orientation.Horizontal,
-            Spacing = 2,
-            Classes = { "home-row-actions" },
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        foreach (var button in hoverButtons)
-            actions.Children.Add(button);
-        slot.Children.Add(actions);
+            if (materialized) return;
+            materialized = true;
+            row.PointerEntered -= EnsureActions;
+            row.GotFocus -= EnsureActions;
+            var actions = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 2,
+                Classes = { "home-row-actions" },
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            foreach (var button in hoverButtonsFactory())
+                actions.Children.Add(button);
+            slot.Children.Add(actions);
+        }
+
+        row.PointerEntered += EnsureActions;
+        row.GotFocus += EnsureActions;
         return slot;
     }
 

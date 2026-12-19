@@ -6,7 +6,10 @@ namespace MacExplorer.Views;
 public partial class SettingsView
 {
     // general
+    private Border RestoreFolderTabsRow => GetPageControl<Border>("general", "RestoreFolderTabsRow");
     private ToggleSwitch RestoreFolderTabsToggle => GetPageControl<ToggleSwitch>("general", "RestoreFolderTabsToggle");
+    private Border KeepRunningBackgroundRow => GetPageControl<Border>("general", "KeepRunningBackgroundRow");
+    private ToggleSwitch KeepRunningBackgroundToggle => GetPageControl<ToggleSwitch>("general", "KeepRunningBackgroundToggle");
     private TextBlock DirectoryAccessStatus => GetPageControl<TextBlock>("general", "DirectoryAccessStatus");
     private StackPanel DirectoryAccessRows => GetPageControl<StackPanel>("general", "DirectoryAccessRows");
     private StackPanel DirectoryAccessGroup => GetPageControl<StackPanel>("general", "DirectoryAccessGroup");

@@ -34,6 +34,7 @@
             <SolidColorBrush x:Key="SliderThumbBrush" Color="#FDFDFE"/>
             <SolidColorBrush x:Key="SliderThumbFocusBrush" Color="#A4BCF2"/>
             <BoxShadows x:Key="SliderThumbShadow">0 1 2 0 #220F1A2C</BoxShadows>
+            <BoxShadows x:Key="PopupGlassShadow">0 2 9 0 #24000000</BoxShadows>
 
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Light">
@@ -50,6 +51,7 @@
                     <SolidColorBrush x:Key="SidebarSectionTitleBrush" Color="#848C99"/>
                     <SolidColorBrush x:Key="SidebarChevronBrush" Color="#94A0B0"/>
                     <SolidColorBrush x:Key="SidebarBrandFolderBrush" Color="#29C5F6"/>
+                    <SolidColorBrush x:Key="MenuIconAccentBrush" Color="#0284C7"/>
                     <SolidColorBrush x:Key="SidebarDividerBrush" Color="#0F0F172A"/>
                     <SolidColorBrush x:Key="SidebarCountBadgeBg" Color="#0F0F172A"/>
                     <SolidColorBrush x:Key="SidebarCountBadgeFg" Color="#6B7280"/>
@@ -471,6 +473,7 @@
                     <SolidColorBrush x:Key="SidebarSectionTitleBrush" Color="#7C8494"/>
                     <SolidColorBrush x:Key="SidebarChevronBrush" Color="#7C8494"/>
                     <SolidColorBrush x:Key="SidebarBrandFolderBrush" Color="#59DBFE"/>
+                    <SolidColorBrush x:Key="MenuIconAccentBrush" Color="#59DBFE"/>
                     <SolidColorBrush x:Key="SidebarDividerBrush" Color="#12FFFFFF"/>
                     <SolidColorBrush x:Key="SidebarCountBadgeBg" Color="#14FFFFFF"/>
                     <SolidColorBrush x:Key="SidebarCountBadgeFg" Color="#9AA3B2"/>
@@ -524,7 +527,7 @@
                     <SolidColorBrush x:Key="WorkspaceInactiveOverlayBrush" Color="#383A3F"/>
                     <BoxShadows x:Key="ThumbnailShadow">0 0 3 0 #70000000</BoxShadows>
                     <BoxShadows x:Key="ShadowSm">0 0 2 0 #70000000</BoxShadows>
-                    <BoxShadows x:Key="SettingsSurfaceShadow">0 0 8 0 #5C000000, 0 0 1 0 #1FFFFFFF</BoxShadows>
+                    <BoxShadows x:Key="SettingsSurfaceShadow">0 0 8 0 #2E000000</BoxShadows>
                     <BoxShadows x:Key="ControlSurfaceShadow">0 0 5 0 #66000000, 0 0 1 0 #24FFFFFF</BoxShadows>
                     <BoxShadows x:Key="SurfaceCardShadow">0 0 8 -3 #70000000, 0 0 3 -1 #58000000, inset 0 0 0 1 #18FFFFFF</BoxShadows>
                     <BoxShadows x:Key="ShadowMd">0 0 34 -10 #90000000</BoxShadows>

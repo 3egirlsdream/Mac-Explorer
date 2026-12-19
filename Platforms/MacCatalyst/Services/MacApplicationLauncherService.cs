@@ -89,6 +89,12 @@ public class MacApplicationLauncherService : IApplicationLauncherService
         return Task.CompletedTask;
     }
 
+    public Task OpenFullDiskAccessSettingsAsync()
+    {
+        DistributionChannel.RequireWebsite("打开完全磁盘访问权限设置");
+        return RunAsync("/usr/bin/open", "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles");
+    }
+
     public async Task OpenInEditorAsync(string path, string cliName, string bundleId)
     {
         DirectoryAccess.Current.EnsureAccess(path);

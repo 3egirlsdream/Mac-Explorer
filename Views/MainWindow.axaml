@@ -88,11 +88,32 @@
 
     <controls:AppWindow.TitleBarContent>
         <!-- Browser-style tabs share the native traffic-light row. -->
-        <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto"
+        <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto"
               chrome:WindowDecorationProperties.ElementRole="TitleBar">
             <Border x:Name="TitleBarDragArea" Grid.ColumnSpan="5" Background="Transparent"
                     PointerPressed="OnTitleBarBlankPointerPressed"/>
-            <Grid x:Name="TabStripAvailableArea" Grid.Column="0">
+            <StackPanel x:Name="WindowLayoutActions" Grid.Column="2"
+                        Orientation="Horizontal" VerticalAlignment="Center">
+                <controls:AppButton x:Name="GroupPresetsButton" Classes="title-nav-button"
+                        chrome:WindowDecorationProperties.ElementRole="User"
+                        Click="ShowGroupPresets"
+                        ToolTip.Tip="{loc:Loc tabs.preset.title}"
+                        AutomationProperties.Name="{loc:Loc tabs.preset.title}">
+                    <PathIcon Data="{x:Static icons:Icons.SquareMultiple}"/>
+                </controls:AppButton>
+                <controls:AppButton x:Name="PaneLayoutButton" Classes="title-nav-button"
+                        chrome:WindowDecorationProperties.ElementRole="User"
+                        Click="TogglePaneLayoutPopup"
+                        ToolTip.Tip="{loc:Loc ui.071}"
+                        AutomationProperties.Name="{loc:Loc ui.071}">
+                    <PathIcon Data="{x:Static icons:Icons.SplitVertical}"/>
+                </controls:AppButton>
+                <Border x:Name="WindowLayoutDivider" Width="1" Height="16"
+                        Margin="6,0,10,0" VerticalAlignment="Center"
+                        Background="{DynamicResource WorkspaceDividerBrush}"
+                        IsHitTestVisible="False" IsVisible="False"/>
+            </StackPanel>
+            <Grid x:Name="TabStripAvailableArea" Grid.Column="1">
                 <Grid x:Name="TabStripContent" ColumnDefinitions="*,Auto" HorizontalAlignment="Left">
                     <ScrollViewer Grid.Column="0" x:Name="TabScrollViewer"
                                   Margin="0,8,0,0"
@@ -168,20 +189,6 @@
                     </controls:AppButton>
                 </Grid>
             </Grid>
-                    <controls:AppButton Grid.Column="1" x:Name="GroupPresetsButton" Classes="title-nav-button"
-                            chrome:WindowDecorationProperties.ElementRole="User"
-                            Click="ShowGroupPresets"
-                            ToolTip.Tip="{loc:Loc tabs.preset.title}"
-                            AutomationProperties.Name="{loc:Loc tabs.preset.title}">
-                        <PathIcon Data="{x:Static icons:Icons.SquareMultiple}"/>
-                    </controls:AppButton>
-                    <controls:AppButton Grid.Column="2" x:Name="PaneLayoutButton" Classes="title-nav-button"
-                            chrome:WindowDecorationProperties.ElementRole="User"
-                            Click="TogglePaneLayoutPopup"
-                            ToolTip.Tip="{loc:Loc ui.071}"
-                            AutomationProperties.Name="{loc:Loc ui.071}">
-                        <PathIcon Data="{x:Static icons:Icons.SplitVertical}"/>
-                    </controls:AppButton>
                     <controls:AppButton Grid.Column="3" x:Name="CopilotStatusButton" IsVisible="False" Classes="title-nav-button"
                             chrome:WindowDecorationProperties.ElementRole="User"
                             Click="ToggleCopilot"
@@ -224,12 +231,14 @@
                     HorizontalAlignment="Left"
                     VerticalAlignment="Stretch"
                     IsVisible="False"
+                    ClipToBounds="False"
                     HorizontalContentAlignment="Stretch"
                     VerticalContentAlignment="Stretch"/>
     <ContentControl x:Name="PaneLayoutPopupHost" IsVisible="False"/>
     <Grid x:Name="HomeFolderOverlayHost" IsVisible="False" Background="Transparent"/>
     <ContentControl x:Name="CopilotPanelHost"
                     IsVisible="False"
+                    ClipToBounds="False"
                     HorizontalAlignment="Right" VerticalAlignment="Bottom"
                     HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
     <ContentControl x:Name="TaskOverlayHost"

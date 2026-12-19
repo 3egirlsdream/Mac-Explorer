@@ -16,4 +16,5 @@ public interface IApplicationLauncherService
     Task RevealInFinderAsync(string path);
     Task RevealInFinderAsync(IReadOnlyList<string> paths)
         => paths.Count == 1 ? RevealInFinderAsync(paths[0]) : Task.WhenAll(paths.Select(RevealInFinderAsync));
+    Task OpenFullDiskAccessSettingsAsync() => Task.CompletedTask;
 }

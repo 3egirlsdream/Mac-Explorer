@@ -47,7 +47,6 @@ public partial class FinderSidebarView : UserControl
         = (action, delay) => DispatcherTimer.RunOnce(action, delay);
     private FileListViewModel? _subscribedViewModel;
     private INetworkLocationService? _networkLocations;
-    private readonly Dictionary<Control, RailSecondaryState> _railSecondaryStates = [];
     private bool _isRailMode;
     private bool _applyingSectionOrder;
     private VolumeInfo[] _renderedExternalVolumes = [];
@@ -83,48 +82,25 @@ public partial class FinderSidebarView : UserControl
         }
         _isRailMode = railMode;
         IsRailModeActive = railMode;
+        Classes.Set("rail-mode", railMode);
         UpdateShowFolderTreeExpandButton();
         UpdatePrimarySectionContentVisibility();
         ApplySidebarSectionOrder();
         SidebarToggleButton.Classes.Set("expand", railMode);
         foreach (var control in this.GetLogicalDescendants().OfType<Control>())
-        {
-            control.Classes.Set("rail-text-hidden", railMode && control is TextBlock);
-            var compactItem = control as Border;
-            var isCompactItem = compactItem?.Classes.Contains("sidebar-item") == true;
-            control.Classes.Set("rail-compact-item", railMode && isCompactItem);
-            if (compactItem?.Classes.Contains("sidebar-badge") == true)
-                compactItem.Classes.Set("rail-dot", railMode);
-            control.Classes.Set("rail-action-hidden",
-                railMode && control is Button && (control.Classes.Contains("sidebar-item-action") || control.Classes.Contains("sidebar-header-action")));
-            if (isCompactItem)
-                SetCompactItemRailMode(compactItem!, railMode);
-            if (!control.Classes.Contains("rail-secondary"))
-                continue;
+            ApplyRailClasses(control, railMode);
+    }
 
-            if (railMode)
-            {
-                _railSecondaryStates.TryAdd(control, new RailSecondaryState(
-                    control.MinHeight,
-                    control.MaxHeight,
-                    control.Opacity,
-                    control.Margin,
-                    control.IsHitTestVisible));
-                control.MinHeight = 0;
-                control.MaxHeight = 0;
-                control.Opacity = 0;
-                control.Margin = default;
-                control.IsHitTestVisible = false;
-            }
-            else if (_railSecondaryStates.Remove(control, out var state))
-            {
-                control.MinHeight = state.MinHeight;
-                control.MaxHeight = state.MaxHeight;
-                control.Opacity = state.Opacity;
-                control.Margin = state.Margin;
-                control.IsHitTestVisible = state.IsHitTestVisible;
-            }
-        }
+    private static void ApplyRailClasses(Control control, bool railMode)
+    {
+        control.Classes.Set("rail-text-hidden", railMode && control is TextBlock);
+        var compactItem = control as Border;
+        var isCompactItem = compactItem?.Classes.Contains("sidebar-item") == true;
+        control.Classes.Set("rail-compact-item", railMode && isCompactItem);
+        if (compactItem?.Classes.Contains("sidebar-badge") == true)
+            compactItem.Classes.Set("rail-dot", railMode);
+        control.Classes.Set("rail-action-hidden",
+            railMode && control is Button && (control.Classes.Contains("sidebar-item-action") || control.Classes.Contains("sidebar-header-action")));
     }
 
     private void UpdateShowFolderTreeExpandButton()
@@ -143,38 +119,6 @@ public partial class FinderSidebarView : UserControl
         if (PluginsContent != null)
             PluginsContent.IsVisible = _isRailMode || !(ViewModel?.IsPluginsSectionCollapsed ?? false);
     }
-
-    private static void SetCompactItemRailMode(Border item, bool railMode)
-    {
-        var contentPanel = item.Child as Panel;
-        if (railMode)
-        {
-            item.Width = 40;
-            item.MinWidth = 40;
-            item.MaxWidth = 40;
-            item.Padding = new Thickness(0, 3);
-            item.Margin = new Thickness(0, 1);
-            item.HorizontalAlignment = HorizontalAlignment.Center;
-            if (contentPanel != null)
-                contentPanel.HorizontalAlignment = HorizontalAlignment.Center;
-            return;
-        }
-
-        item.ClearValue(WidthProperty);
-        item.ClearValue(MinWidthProperty);
-        item.ClearValue(MaxWidthProperty);
-        item.ClearValue(Border.PaddingProperty);
-        item.ClearValue(MarginProperty);
-        item.ClearValue(HorizontalAlignmentProperty);
-        contentPanel?.ClearValue(HorizontalAlignmentProperty);
-    }
-
-    private readonly record struct RailSecondaryState(
-        double MinHeight,
-        double MaxHeight,
-        double Opacity,
-        Thickness Margin,
-        bool IsHitTestVisible);
 
     private FileListViewModel? ViewModel => DataContext as FileListViewModel;
 
@@ -621,7 +565,16 @@ public partial class FinderSidebarView : UserControl
         return true;
     }
 
-    private void OnPinnedFolderLoaded(object? sender, RoutedEventArgs e) => UpdateDynamicActiveStates();
+    private void OnPinnedFolderLoaded(object? sender, RoutedEventArgs e)
+    {
+        if (_isRailMode && sender is Control loaded)
+        {
+            ApplyRailClasses(loaded, true);
+            foreach (var child in loaded.GetLogicalDescendants().OfType<Control>())
+                ApplyRailClasses(child, true);
+        }
+        UpdateDynamicActiveStates();
+    }
 
     private void OnUnpinPointerPressed(object? sender, PointerPressedEventArgs e)
     {

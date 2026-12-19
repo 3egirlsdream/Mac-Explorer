@@ -85,11 +85,11 @@ public static class SqliteSchema
             MigrateToV14(connection, transaction);
         if (storedVersion < 15)
             ExecuteNonQuery(connection, "CREATE INDEX IF NOT EXISTS idx_pf_folder_path ON pinned_folders(folder_path)", transaction);
-        if (storedVersion < 16)
+        if (storedVersion > 0 && storedVersion < 16)
             DropRetiredTables(connection, transaction);
         if (storedVersion < 17)
             MigrateToV17(connection, transaction);
-        if (storedVersion < 18)
+        if (storedVersion > 0 && storedVersion < 18)
             DropRetiredTables(connection, transaction);
 
         // Record current version

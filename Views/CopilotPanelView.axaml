@@ -56,7 +56,7 @@
                 </Grid>
                 <ScrollViewer Grid.Row="1" x:Name="CopilotTranscriptScroll"
                               VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <StackPanel x:Name="CopilotTranscript" Spacing="10" Margin="2,6,8,12"/>
+                    <StackPanel x:Name="CopilotTranscript" Spacing="10" Margin="8,8,8,12"/>
                 </ScrollViewer>
                 <Border Grid.Row="2" x:Name="CopilotApprovalCard" Classes="copilot-approval-card"
                         IsVisible="False" Margin="0,8,0,0">

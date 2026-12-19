@@ -31,10 +31,10 @@ public partial class MainWindow
             ShortcutIds.Forward => !text && _vm?.FileList.CanGoForward == true,
             ShortcutIds.Refresh => !text && ActiveWorkspace?.Tab?.FileList is { IsHomePage: false },
             ShortcutIds.Undo => !text && App.Services?.GetService<IFileOperationHistoryService>()?.CanUndo == true,
-            "fixed.preview" or "fixed.rename" or "fixed.delete" => !text && ActiveWorkspace?.FileListView.IsVisible == true
+            "fixed.preview" or "fixed.rename" or "fixed.delete" => !text && ActiveWorkspace?.IsFileListVisible == true
                 && _vm?.FileList.SelectedEntries.Count > 0,
-            "fixed.up" => !text && ActiveWorkspace?.FileListView.IsVisible == true,
-            _ => !text && ActiveWorkspace?.FileListView.IsVisible == true
+            "fixed.up" => !text && ActiveWorkspace?.IsFileListVisible == true,
+            _ => !text && ActiveWorkspace?.IsFileListVisible == true
                 && ActiveWorkspace.FileListView.CanExecuteShortcut(definition.Id)
         };
     }

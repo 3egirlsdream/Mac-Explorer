@@ -13,6 +13,7 @@ sealed class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        Services.Impl.StartupProfiler.Start();
 #if WINDOWS
         if (args is [Platforms.Windows.Services.WindowsDefaultAppService.RestoreCliArgument])
         {
@@ -37,6 +38,7 @@ sealed class Program
             return;
         }
 #endif
+        Services.Impl.StartupProfiler.Mark("single_instance_done", once: true);
 #if DEMO_AUTOMATION
         Tools.DemoRecord.DemoAutomation.ValidateStartup();
 #endif
@@ -55,7 +57,6 @@ sealed class Program
             return;
         }
 
-        using var memoryDiagnostics = Services.MemoryDiagnostics.Start(RuntimePaths.LogDirectory);
         AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
         TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
         // Avalonia's macOS render timer is backed by CVDisplayLink. macOS can
@@ -64,7 +65,9 @@ sealed class Program
         // otherwise makes Avalonia abort before the first window is created.
         if (OperatingSystem.IsMacOS())
             WaitForMacDisplayLinkAsync().GetAwaiter().GetResult();
-        BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+        var builder = BuildAvaloniaApp();
+        Services.Impl.StartupProfiler.Mark("builder_configured", once: true);
+        builder.StartWithClassicDesktopLifetime(args);
         // The UI, task workers and search indexer have stopped. Keep exit strictly
         // bounded: never run a full-database VACUUM synchronously on shutdown.
         if (RuntimePaths.TestRoot == null)
@@ -124,16 +127,31 @@ sealed class Program
     }
 
     public static AppBuilder BuildAvaloniaApp()
-        => AppBuilder.Configure<App>()
+    {
+        var win32Options = new Win32PlatformOptions
+        {
+            OverlayPopups = true
+        };
+#if WINDOWS
+        var renderModeEnv = Environment.GetEnvironmentVariable("MACEXPLORER_WIN32_RENDER_MODE");
+        if (!string.IsNullOrWhiteSpace(renderModeEnv))
+        {
+            win32Options.RenderingMode = renderModeEnv.Trim().ToLowerInvariant() switch
+            {
+                "angle" => [Win32RenderingMode.AngleEgl, Win32RenderingMode.Software],
+                "wgl" => [Win32RenderingMode.Wgl, Win32RenderingMode.Software],
+                "software" => [Win32RenderingMode.Software],
+                _ => win32Options.RenderingMode
+            };
+        }
+#endif
+        var builder = AppBuilder.Configure<App>()
             .UsePlatformDetect()
             .With(new AvaloniaNativePlatformOptions
             {
                 OverlayPopups = true
             })
-            .With(new Win32PlatformOptions
-            {
-                OverlayPopups = true
-            })
+            .With(win32Options)
             .With(new CompositionOptions
             {
                 UseRegionDirtyRectClipping = true,
@@ -143,6 +161,14 @@ sealed class Program
             {
                 MaxGpuResourceSizeBytes = 24L * 1024L * 1024L
             })
-            .AfterSetup(_ => SKGraphics.SetResourceCacheTotalByteLimit(16 * 1024 * 1024))
-            .LogToTrace();
+            .AfterSetup(_ =>
+            {
+                SKGraphics.SetResourceCacheTotalByteLimit(16 * 1024 * 1024);
+                Services.Impl.StartupProfiler.Mark("after_setup_done", once: true);
+            });
+#if DEBUG
+        builder = builder.LogToTrace();
+#endif
+        return builder;
+    }
 }

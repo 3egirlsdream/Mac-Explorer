@@ -400,11 +400,24 @@ end tell");
                 if (!string.IsNullOrEmpty(parent) && checkedParents.Add(parent))
                     DirectoryAccess.Current.EnsureAccess(parent);
             }
-            var nativeResults = MacExplorer.Platforms.MacOS.MacSandboxNative.TrashMany(paths);
-            var list = new List<BatchTrashResult>(paths.Count);
-            for (var i = 0; i < paths.Count; i++)
-                list.Add(new BatchTrashResult(paths[i], nativeResults[i].Destination, nativeResults[i].Error));
-            return list;
+            var context = FileTaskContext.Current;
+            var display = context?.Task.Request?.Operation;
+            var hasBatch = context?.Batch != null;
+            var doneBase = display?.DoneItems ?? 0;
+            Action<int>? onProgress = display == null ? null : done => display.DoneItems = doneBase + done;
+            try
+            {
+                var nativeResults = MacExplorer.Platforms.MacOS.MacSandboxNative.TrashMany(paths, cancellationToken, onProgress);
+                var list = new List<BatchTrashResult>(paths.Count);
+                for (var i = 0; i < paths.Count; i++)
+                    list.Add(new BatchTrashResult(paths[i], nativeResults[i].Destination, nativeResults[i].Error));
+                return list;
+            }
+            finally
+            {
+                if (display != null && hasBatch)
+                    display.DoneItems = doneBase;
+            }
         }, cancellationToken);
 
     public async Task DeleteAsync(string path, bool moveToTrash = true)
@@ -416,56 +429,80 @@ end tell");
             return;
         }
 
-        await Task.Run(() =>
-        {
-            if (Directory.Exists(path))
-            {
-                if (OperatingSystem.IsMacOS())
-                {
-                    var rc = MacExplorer.Platforms.MacOS.MacSandboxNative.RemoveRecursive(path);
-                    if (rc != 0) Directory.Delete(path, recursive: true);
-                }
-                else
-                {
-                    Directory.Delete(path, recursive: true);
-                }
-            }
-            else if (File.Exists(path))
-            {
-                File.Delete(path);
-            }
-        });
+        await DeletePermanentlyAsync(path);
     }
 
-    public async Task DeletePermanentlyAsync(string path)
+    public Task DeletePermanentlyAsync(string path)
     {
         DirectoryAccess.Current.EnsureAccess(path);
-        await Task.Run(() =>
-        {
-            if (Directory.Exists(path))
-            {
-                if (OperatingSystem.IsMacOS())
-                {
-                    var rc = MacExplorer.Platforms.MacOS.MacSandboxNative.RemoveRecursive(path);
-                    if (rc != 0) Directory.Delete(path, recursive: true);
-                }
-                else
-                {
-                    Directory.Delete(path, recursive: true);
-                }
-            }
-            else if (File.Exists(path))
-            {
-                File.Delete(path);
-            }
-        });
+        var ct = FileTaskContext.Current?.CancellationToken ?? CancellationToken.None;
+        return Task.Run(() => DeletePermanentlyCore(path, ct), ct);
     }
+
+    private static void DeletePermanentlyCore(string path, CancellationToken ct)
+    {
+        if (OperatingSystem.IsMacOS())
+        {
+            var rc = MacExplorer.Platforms.MacOS.MacSandboxNative.RemoveTreeFast(path, ct);
+            if (rc == 89 /* ECANCELED */)
+                throw new OperationCanceledException(ct);
+            if (rc is 13 /* EACCES */ or 1 /* EPERM */)
+                throw FileOperationErrors.CreateAdminPermissionException(rc);
+            if (rc != 0)
+            {
+                var cause = new System.ComponentModel.Win32Exception(rc);
+                throw new IOException(cause.Message, cause);
+            }
+            return;
+        }
+        if (Directory.Exists(path))
+            Directory.Delete(path, recursive: true);
+        else if (File.Exists(path))
+            File.Delete(path);
+    }
+
+    public bool CanEmptyTrashDirectly => !OperatingSystem.IsMacOS()
+        || (!DistributionChannel.IsAppStore && MacExplorer.Platforms.MacOS.MacSandboxNative.CanEmptyTrashDirectly(HomeDirectory));
 
     public async Task EmptyTrashAsync()
     {
         DistributionChannel.RequireWebsite("清空全局废纸篓");
-        await RunFinderScriptAsync("tell application \"Finder\" to empty trash");
+        var context = FileTaskContext.Current;
+        var display = context?.Task.Request?.Operation;
+        var ct = context?.CancellationToken ?? CancellationToken.None;
+        if (display != null)
+        {
+            display.FinderRunning = false;
+            display.ByItems = true;
+            display.Preparing = true;
+        }
+        if (context != null) context.Task.CanCancel = true;
+
+        var (rc, failedCount) = await Task.Run(() =>
+            MacExplorer.Platforms.MacOS.MacSandboxNative.EmptyTrashDirect(
+                HomeDirectory, ct, (done, total) =>
+                {
+                    if (display == null) return;
+                    display.Preparing = false;
+                    display.TotalItems = total;
+                    display.DoneItems = done;
+                }), ct);
+
+        if (rc == 89 /* ECANCELED */)
+            throw new OperationCanceledException(ct);
+        if (rc is 13 /* EACCES */ or 1 /* EPERM */)
+            throw new FullDiskAccessRequiredException(new System.ComponentModel.Win32Exception(rc));
+        if (rc != 0)
+        {
+            var cause = new System.ComponentModel.Win32Exception(rc);
+            throw new IOException(cause.Message, cause);
+        }
+        if (failedCount > 0 && context != null)
+            context.Warnings.Add(LocalizationText.Get("operation.empty_trash_partial", failedCount));
     }
+
+    internal static bool IsAppleScriptUserCancelled(string? stderr)
+        => !string.IsNullOrEmpty(stderr) && stderr.Contains("(-128)", StringComparison.Ordinal);
 
     private static async Task RunFinderScriptAsync(string script, params string[] arguments)
     {
@@ -490,7 +527,11 @@ end tell");
         await process.WaitForExitAsync();
         var error = await errorTask;
         if (process.ExitCode != 0)
+        {
+            if (IsAppleScriptUserCancelled(error))
+                throw new OperationCanceledException("Finder 操作已取消。");
             throw new IOException(string.IsNullOrWhiteSpace(error) ? "Finder 操作失败" : error.Trim());
+        }
     }
 
     public async Task RenameAsync(string path, string newName)

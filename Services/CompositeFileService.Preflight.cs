@@ -83,11 +83,25 @@ public sealed partial class CompositeFileService
             {
                 var failed = request.Sources.FirstOrDefault(path => context.Task.CurrentFile == path ||
                     context.Task.CurrentFile.StartsWith(path.TrimEnd('/') + "/", StringComparison.Ordinal));
+                var permissionDenied = FileOperationErrors.IsPermissionDenied(ex);
+                var itemError = permissionDenied ? FileOperationErrors.AdminPermissionMessage : ex.Message;
+                if (permissionDenied)
+                {
+                    context.Task.ErrorMessage = FileOperationErrors.AdminPermissionMessage;
+                    context.Task.RevealPath ??= FileOperationErrors.ResolveRevealPath(
+                        failed ?? request.Sources.FirstOrDefault(),
+                        request.Destination,
+                        request.Kind == BackgroundTaskKind.Move
+                            && failed != null
+                            && context.Batch?.Sources.GetValueOrDefault(failed)?.Entry.IsDirectory == true);
+                }
                 foreach (var path in request.Sources)
                 {
-                    if (path == failed) context.ReportItem(path, context.ResultFor(path)?.Destination, FileTaskItemState.Failed, ex.Message);
+                    if (path == failed) context.ReportItem(path, context.ResultFor(path)?.Destination, FileTaskItemState.Failed, itemError);
                     else if (context.ResultFor(path) == null) context.ReportItem(path, null, FileTaskItemState.NotAttempted);
                 }
+                if (permissionDenied && ex is IOException && ex.Message != FileOperationErrors.AdminPermissionMessage)
+                    throw FileOperationErrors.CreateAdminPermissionException(ex);
                 throw;
             }
             finally { context.Batch = null; }

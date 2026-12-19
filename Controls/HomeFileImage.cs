@@ -43,7 +43,6 @@ public sealed class HomeFileImage : Control
     private HomeThumbnailCache.Lease? _lease;
     private HomeThumbnailCache _cache;
     private readonly bool _ownsCache;
-    private Visual[] _ancestors = [];
     private bool _attached;
     private bool _inViewport;
     private bool _attempted;
@@ -67,8 +66,6 @@ public sealed class HomeFileImage : Control
             _attached = true;
             _entry.PropertyChanged += OnEntryChanged;
             SvgIconCache.FolderStyleChanged += OnFolderStyleChanged;
-            _ancestors = this.GetVisualAncestors().ToArray();
-            foreach (var ancestor in _ancestors) ancestor.PropertyChanged += OnAncestorChanged;
             ShowFallback();
             _pixels = PixelSize();
             _lease = _cache.TryAcquire(_entry, _pixels);
@@ -80,8 +77,6 @@ public sealed class HomeFileImage : Control
             _attached = false;
             _entry.PropertyChanged -= OnEntryChanged;
             SvgIconCache.FolderStyleChanged -= OnFolderStyleChanged;
-            foreach (var ancestor in _ancestors) ancestor.PropertyChanged -= OnAncestorChanged;
-            _ancestors = [];
             Cancel();
             Source = null;
             _lease?.Dispose();
@@ -96,11 +91,6 @@ public sealed class HomeFileImage : Control
     {
         base.OnPropertyChanged(change);
         if (_entry != null && change.Property == IsVisibleProperty) UpdateRequest();
-    }
-
-    private void OnAncestorChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
-    {
-        if (e.Property == IsVisibleProperty) UpdateRequest();
     }
 
     private void OnEntryChanged(object? sender, PropertyChangedEventArgs e)

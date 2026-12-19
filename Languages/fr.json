@@ -24,6 +24,13 @@
     "operation.resume": "Reprendre",
     "operation.stop": "Arrêter",
     "operation.retry": "Réessayer",
+    "operation.reveal_in_finder": "Afficher dans le Finder",
+    "operation.permission_denied_admin": "Des droits d’administrateur sont requis pour cet emplacement. Veuillez effectuer cette action dans le Finder.",
+    "operation.empty_trash_failed": "Échec du vidage de la corbeille : {0}",
+    "operation.empty_trash_partial": "{0} élément(s) de la corbeille n’ont pas pu être supprimés (ils sont peut-être utilisés ou nécessitent des droits d’administrateur).",
+    "operation.empty_trash_fda_title": "Accès complet au disque requis",
+    "operation.empty_trash_fda_message": "Accordez l’accès complet au disque pour vider la corbeille directement sans ouvrir de fenêtre Finder.",
+    "operation.open_system_settings": "Ouvrir Réglages Système",
     "operation.item.Completed": "Terminé",
     "operation.item.Failed": "Échec",
     "operation.item.Skipped": "Ignoré",
@@ -2557,6 +2564,11 @@
     "plugins.perm_host_navigation": "Ouvrir des dossiers et le Terminal",
     "plugins.menu.no_actions": "Aucune action disponible",
     "plugins.page.title": "Page du plugin",
-    "info.xmp_only_tip": "Présent uniquement dans les métadonnées XMP, absent de l'EXIF standard"
+    "info.xmp_only_tip": "Présent uniquement dans les métadonnées XMP, absent de l'EXIF standard",
+    "settings.keep_running_background": "Rester actif dans la zone de notification",
+    "settings.keep_running_background.description": "Conserver le processus en arrière-plan après la fermeture de la dernière fenêtre pour une réouverture instantanée. N’active pas le lancement au démarrage.",
+    "tray.open": "Ouvrir MExplorer",
+    "tray.new_window": "Nouvelle fenêtre",
+    "tray.quit": "Quitter complètement"
   }
 }

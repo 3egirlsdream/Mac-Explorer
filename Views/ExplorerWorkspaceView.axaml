@@ -77,6 +77,82 @@
         </Style>
     </UserControl.Styles>
 
+    <UserControl.Resources>
+        <ControlTemplate x:Key="ToolbarChromeTemplate">
+            <Grid RowDefinitions="Auto,Auto">
+                <controls:BackgroundThemeSurface Frosted="True" Grid.RowSpan="2"/>
+                <Grid Grid.Row="0" x:Name="NavigationRow" Height="40"
+                      IsVisible="{Binding FileList.IsCustomWorkspacePage, Converter={StaticResource BoolNotConverter}}"
+                      ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" Margin="12,0"
+                      VerticalAlignment="Center">
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="2">
+                        <controls:AppButton Classes="workspace-nav-button" controls:ShortcutTip.Command="navigation.back"
+                                AutomationProperties.Name="{loc:Loc ui.543}" Click="NavigateBack"
+                                IsEnabled="{Binding FileList.CanGoBack}">
+                            <PathIcon Data="{x:Static icons:Icons.Back}"/>
+                        </controls:AppButton>
+                        <controls:AppButton Classes="workspace-nav-button" controls:ShortcutTip.Command="navigation.forward"
+                                AutomationProperties.Name="{loc:Loc ui.544}" Click="NavigateForward"
+                                IsEnabled="{Binding FileList.CanGoForward}">
+                            <PathIcon Data="{x:Static icons:Icons.Forward}"/>
+                        </controls:AppButton>
+                        <controls:AppButton Classes="workspace-nav-button" controls:ShortcutTip.Command="navigation.up"
+                                AutomationProperties.Name="{loc:Loc ui.545}" Click="NavigateUp">
+                            <PathIcon Data="{x:Static icons:Icons.Up}"/>
+                        </controls:AppButton>
+                        <controls:AppButton x:Name="RefreshButton" Classes="workspace-nav-button" controls:ShortcutTip.Command="navigation.refresh"
+                                AutomationProperties.Name="{loc:Loc ui.344}" Click="RefreshView">
+                            <PathIcon Data="{x:Static icons:Icons.Refresh}"/>
+                        </controls:AppButton>
+                    </StackPanel>
+
+                    <local:BreadcrumbBar Grid.Column="1" x:Name="BreadcrumbControl"
+                                         DataContext="{Binding FileList}"
+                                         Margin="-4,0"
+                                         HorizontalAlignment="Stretch"
+                                         VerticalAlignment="Center"/>
+
+                    <Grid Grid.Column="2" x:Name="SearchControls">
+                        <controls:AppButton x:Name="SearchToggleButton" Classes="workspace-nav-button"
+                                IsVisible="False" Click="OnTogglePageSearch"
+                                ToolTip.Tip="{loc:Loc ui.546}" AutomationProperties.Name="{loc:Loc ui.546}">
+                            <PathIcon Data="{x:Static icons:Icons.Search}"/>
+                        </controls:AppButton>
+                        <Grid x:Name="SearchHost" Classes="workspace-search-host"
+                              VerticalAlignment="Center">
+                            <Border Classes="breadcrumb-bar workspace-search" Padding="4,2">
+                                <Grid ColumnDefinitions="Auto,*,Auto" Margin="6,0">
+                                    <PathIcon Grid.Column="0" Data="{x:Static icons:Icons.Search}"
+                                              Width="12" Height="12" Margin="0,0,6,0"
+                                              VerticalAlignment="Center"
+                                              Foreground="{DynamicResource TextMutedBrush}"/>
+                                    <TextBox Grid.Column="1" x:Name="SearchBox"
+                                             Classes="search-input omnibox-input"
+                                             FontSize="{DynamicResource FontSizeLabel}"
+                                             Foreground="{DynamicResource TextPrimaryBrush}"
+                                             PlaceholderText="{loc:Loc ui.547}" AutomationProperties.Name="{loc:Loc ui.547}"
+                                             Text="{Binding FileList.SearchQuery, Mode=OneWay}"
+                                             TextChanged="OnSearchTextChanged"
+                                             KeyDown="OnSearchKeyDown"/>
+                                    <controls:AppButton Grid.Column="2" x:Name="SearchClearButton"
+                                            Classes="ghost close-btn search-clear-btn"
+                                            IsVisible="False" Click="ClearSearch"
+                                            AutomationProperties.Name="{loc:Loc ui.548}" ToolTip.Tip="{loc:Loc ui.549}">
+                                        <PathIcon Data="{x:Static icons:Icons.Close}"/>
+                                    </controls:AppButton>
+                                </Grid>
+                            </Border>
+                        </Grid>
+                    </Grid>
+                </Grid>
+
+                <Border Grid.Row="1" x:Name="ToolbarSurface">
+                    <local:FinderToolbar x:Name="ToolbarControl" DataContext="{Binding FileList}"/>
+                </Border>
+            </Grid>
+        </ControlTemplate>
+    </UserControl.Resources>
+
     <Border x:Name="WorkspaceSurface" Classes="workspace-surface" ClipToBounds="False">
         <Grid>
         <Border Classes="workspace-shadow" IsHitTestVisible="False"
@@ -118,77 +194,8 @@
                 <Grid x:Name="PageSurface" RowDefinitions="Auto,*">
                     <Border x:Name="ToolbarMaterialHost" Classes="workspace-toolbar-material"
                             IsVisible="{Binding FileList.IsCustomWorkspacePage, Converter={StaticResource BoolNotConverter}}">
-                        <Grid RowDefinitions="Auto,Auto">
-                            <controls:BackgroundThemeSurface Frosted="True" Grid.RowSpan="2"/>
-                            <Grid Grid.Row="0" x:Name="NavigationRow" Height="40"
-                                  IsVisible="{Binding FileList.IsCustomWorkspacePage, Converter={StaticResource BoolNotConverter}}"
-                                  ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" Margin="12,0"
-                                  VerticalAlignment="Center">
-                                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="2">
-                                    <controls:AppButton Classes="workspace-nav-button" controls:ShortcutTip.Command="navigation.back"
-                                            AutomationProperties.Name="{loc:Loc ui.543}" Click="NavigateBack"
-                                            IsEnabled="{Binding FileList.CanGoBack}">
-                                        <PathIcon Data="{x:Static icons:Icons.Back}"/>
-                                    </controls:AppButton>
-                                    <controls:AppButton Classes="workspace-nav-button" controls:ShortcutTip.Command="navigation.forward"
-                                            AutomationProperties.Name="{loc:Loc ui.544}" Click="NavigateForward"
-                                            IsEnabled="{Binding FileList.CanGoForward}">
-                                        <PathIcon Data="{x:Static icons:Icons.Forward}"/>
-                                    </controls:AppButton>
-                                    <controls:AppButton Classes="workspace-nav-button" controls:ShortcutTip.Command="navigation.up"
-                                            AutomationProperties.Name="{loc:Loc ui.545}" Click="NavigateUp">
-                                        <PathIcon Data="{x:Static icons:Icons.Up}"/>
-                                    </controls:AppButton>
-                                    <controls:AppButton x:Name="RefreshButton" Classes="workspace-nav-button" controls:ShortcutTip.Command="navigation.refresh"
-                                            AutomationProperties.Name="{loc:Loc ui.344}" Click="RefreshView">
-                                        <PathIcon Data="{x:Static icons:Icons.Refresh}"/>
-                                    </controls:AppButton>
-                                </StackPanel>
-
-                                <local:BreadcrumbBar Grid.Column="1" x:Name="BreadcrumbControl"
-                                                     DataContext="{Binding FileList}"
-                                                     Margin="-4,0"
-                                                     HorizontalAlignment="Stretch"
-                                                     VerticalAlignment="Center"/>
-
-                                <Grid Grid.Column="2" x:Name="SearchControls">
-                                    <controls:AppButton x:Name="SearchToggleButton" Classes="workspace-nav-button"
-                                            IsVisible="False" Click="OnTogglePageSearch"
-                                            ToolTip.Tip="{loc:Loc ui.546}" AutomationProperties.Name="{loc:Loc ui.546}">
-                                        <PathIcon Data="{x:Static icons:Icons.Search}"/>
-                                    </controls:AppButton>
-                                    <Grid x:Name="SearchHost" Classes="workspace-search-host"
-                                          VerticalAlignment="Center">
-                                        <Border Classes="breadcrumb-bar workspace-search" Padding="4,2">
-                                            <Grid ColumnDefinitions="Auto,*,Auto" Margin="6,0">
-                                                <PathIcon Grid.Column="0" Data="{x:Static icons:Icons.Search}"
-                                                          Width="12" Height="12" Margin="0,0,6,0"
-                                                          VerticalAlignment="Center"
-                                                          Foreground="{DynamicResource TextMutedBrush}"/>
-                                                <TextBox Grid.Column="1" x:Name="SearchBox"
-                                                         Classes="search-input omnibox-input"
-                                                         FontSize="{DynamicResource FontSizeLabel}"
-                                                         Foreground="{DynamicResource TextPrimaryBrush}"
-                                                         PlaceholderText="{loc:Loc ui.547}" AutomationProperties.Name="{loc:Loc ui.547}"
-                                                         Text="{Binding FileList.SearchQuery, Mode=OneWay}"
-                                                         TextChanged="OnSearchTextChanged"
-                                                         KeyDown="OnSearchKeyDown"/>
-                                                <controls:AppButton Grid.Column="2" x:Name="SearchClearButton"
-                                                        Classes="ghost close-btn search-clear-btn"
-                                                        IsVisible="False" Click="ClearSearch"
-                                                        AutomationProperties.Name="{loc:Loc ui.548}" ToolTip.Tip="{loc:Loc ui.549}">
-                                                    <PathIcon Data="{x:Static icons:Icons.Close}"/>
-                                                </controls:AppButton>
-                                            </Grid>
-                                        </Border>
-                                    </Grid>
-                                </Grid>
-                            </Grid>
-
-                            <Border Grid.Row="1" x:Name="ToolbarSurface">
-                                <local:FinderToolbar x:Name="ToolbarControl" DataContext="{Binding FileList}"/>
-                            </Border>
-                        </Grid>
+                        <ContentControl x:Name="ToolbarChromeHost"
+                                        HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
                     </Border>
                     <Border Height="1" VerticalAlignment="Bottom" IsHitTestVisible="False"
                             Background="{DynamicResource WorkspaceDividerBrush}"
@@ -247,7 +254,8 @@
                                     </SplitView.Pane>
                                     <SplitView.Content>
                                         <Grid x:Name="WorkspaceContentRoot">
-                                            <local:FileListView x:Name="FileListControl" DataContext="{Binding FileList}"/>
+                                            <ContentControl x:Name="FileListHost" DataContext="{Binding FileList}" IsVisible="False"
+                                                            HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
                                             <ContentControl x:Name="HomeViewHost" DataContext="{Binding FileList}" IsVisible="False"
                                                             HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
                                             <ContentControl x:Name="NetworkViewHost" DataContext="{Binding FileList}" IsVisible="False"
@@ -311,100 +319,104 @@
                                                         ToolTip.Tip="{loc:Loc file_grid.display_options}">
                                                     <PathIcon Data="{x:Static icons:Icons.Options}" Width="12" Height="12"/>
                                                 </controls:AppButton>
-                                                <Popup x:Name="ThumbnailZoomPopup" Placement="TopEdgeAlignedRight"
+                                                <controls:LazyPopup x:Name="ThumbnailZoomPopup" Placement="TopEdgeAlignedRight"
                                                        PlacementTarget="ThumbnailZoomButton" OverlayInputPassThroughElement="{Binding #ThumbnailZoomButton}"
                                                        HorizontalOffset="12" VerticalOffset="8" IsLightDismissEnabled="True"
                                                        ShouldUseOverlayLayer="True" OverlayDismissEventPassThrough="True"
                                                        WindowManagerAddShadowHint="False"
                                                        Opened="OnThumbnailZoomPopupOpened" Closed="OnThumbnailZoomPopupClosed">
-                                                    <Border Classes="context-submenu-surface">
-                                                        <StackPanel Width="272" Spacing="8" Margin="6,6" KeyDown="OnThumbnailZoomKeyDown">
-                                                            <StackPanel Spacing="5">
-                                                                <TextBlock Classes="popup-section-label" Text="{loc:Loc file_grid.layout}"/>
-                                                                <Border Classes="segmented-control">
-                                                                    <UniformGrid Rows="1">
-                                                                        <Button x:Name="GridLayoutStandardButton" Classes="segment-btn"
-                                                                                Click="OnGridLayoutStandardClick"
-                                                                                AutomationProperties.Name="{loc:Loc file_grid.layout.standard}">
-                                                                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                                                                                <PathIcon Data="{x:Static icons:Icons.Grid}" Width="12" Height="12"/>
-                                                                                <TextBlock Text="{loc:Loc file_grid.layout.standard}" VerticalAlignment="Center"/>
-                                                                            </StackPanel>
-                                                                        </Button>
-                                                                        <Button x:Name="GridLayoutCompactButton" Classes="segment-btn"
-                                                                                Click="OnGridLayoutCompactClick"
-                                                                                AutomationProperties.Name="{loc:Loc file_grid.layout.compact}">
-                                                                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                                                                                <PathIcon Data="{x:Static icons:Icons.Table}" Width="12" Height="12"/>
-                                                                                <TextBlock Text="{loc:Loc file_grid.layout.compact}" VerticalAlignment="Center"/>
-                                                                            </StackPanel>
-                                                                        </Button>
-                                                                        <Button x:Name="GridLayoutWaterfallButton" Classes="segment-btn"
-                                                                                Click="OnGridLayoutWaterfallClick"
-                                                                                AutomationProperties.Name="{loc:Loc file_grid.layout.waterfall}">
-                                                                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                                                                                <PathIcon Data="{x:Static icons:Icons.Workbench}" Width="12" Height="12"/>
-                                                                                <TextBlock Text="{loc:Loc file_grid.layout.waterfall}" VerticalAlignment="Center"/>
-                                                                            </StackPanel>
-                                                                        </Button>
-                                                                    </UniformGrid>
-                                                                </Border>
-                                                            </StackPanel>
+                                                    <controls:LazyPopup.ContentTemplate>
+                                                        <ControlTemplate>
+                                                            <Border Classes="context-submenu-surface">
+                                                                <StackPanel Width="272" Spacing="8" Margin="6,6" KeyDown="OnThumbnailZoomKeyDown">
+                                                                    <StackPanel Spacing="5">
+                                                                        <TextBlock Classes="popup-section-label" Text="{loc:Loc file_grid.layout}"/>
+                                                                        <Border Classes="segmented-control">
+                                                                            <UniformGrid Rows="1">
+                                                                                <Button x:Name="GridLayoutStandardButton" Classes="segment-btn"
+                                                                                        Click="OnGridLayoutStandardClick"
+                                                                                        AutomationProperties.Name="{loc:Loc file_grid.layout.standard}">
+                                                                                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                                                                        <PathIcon Data="{x:Static icons:Icons.Grid}" Width="12" Height="12"/>
+                                                                                        <TextBlock Text="{loc:Loc file_grid.layout.standard}" VerticalAlignment="Center"/>
+                                                                                    </StackPanel>
+                                                                                </Button>
+                                                                                <Button x:Name="GridLayoutCompactButton" Classes="segment-btn"
+                                                                                        Click="OnGridLayoutCompactClick"
+                                                                                        AutomationProperties.Name="{loc:Loc file_grid.layout.compact}">
+                                                                                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                                                                        <PathIcon Data="{x:Static icons:Icons.Table}" Width="12" Height="12"/>
+                                                                                        <TextBlock Text="{loc:Loc file_grid.layout.compact}" VerticalAlignment="Center"/>
+                                                                                    </StackPanel>
+                                                                                </Button>
+                                                                                <Button x:Name="GridLayoutWaterfallButton" Classes="segment-btn"
+                                                                                        Click="OnGridLayoutWaterfallClick"
+                                                                                        AutomationProperties.Name="{loc:Loc file_grid.layout.waterfall}">
+                                                                                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                                                                        <PathIcon Data="{x:Static icons:Icons.Workbench}" Width="12" Height="12"/>
+                                                                                        <TextBlock Text="{loc:Loc file_grid.layout.waterfall}" VerticalAlignment="Center"/>
+                                                                                    </StackPanel>
+                                                                                </Button>
+                                                                            </UniformGrid>
+                                                                        </Border>
+                                                                    </StackPanel>
 
-                                                            <StackPanel x:Name="GridDensitySection" Spacing="5">
-                                                                <TextBlock Classes="popup-section-label" Text="{loc:Loc file_grid.density}"/>
-                                                                <Border Classes="segmented-control">
-                                                                    <UniformGrid Rows="1">
-                                                                        <Button x:Name="GridDensityUltraCompactButton" Classes="segment-btn"
-                                                                                Click="OnGridDensityUltraCompactClick"
-                                                                                Content="{loc:Loc file_grid.density.ultra_compact}"
-                                                                                AutomationProperties.Name="{loc:Loc file_grid.density.ultra_compact}"/>
-                                                                        <Button x:Name="GridDensityCompactButton" Classes="segment-btn"
-                                                                                Click="OnGridDensityCompactClick"
-                                                                                Content="{loc:Loc file_grid.density.compact}"
-                                                                                AutomationProperties.Name="{loc:Loc file_grid.density.compact}"/>
-                                                                        <Button x:Name="GridDensityComfortableButton" Classes="segment-btn"
-                                                                                Click="OnGridDensityComfortableClick"
-                                                                                Content="{loc:Loc file_grid.density.comfortable}"
-                                                                                AutomationProperties.Name="{loc:Loc file_grid.density.comfortable}"/>
-                                                                    </UniformGrid>
-                                                                </Border>
-                                                            </StackPanel>
+                                                                    <StackPanel x:Name="GridDensitySection" Spacing="5">
+                                                                        <TextBlock Classes="popup-section-label" Text="{loc:Loc file_grid.density}"/>
+                                                                        <Border Classes="segmented-control">
+                                                                            <UniformGrid Rows="1">
+                                                                                <Button x:Name="GridDensityUltraCompactButton" Classes="segment-btn"
+                                                                                        Click="OnGridDensityUltraCompactClick"
+                                                                                        Content="{loc:Loc file_grid.density.ultra_compact}"
+                                                                                        AutomationProperties.Name="{loc:Loc file_grid.density.ultra_compact}"/>
+                                                                                <Button x:Name="GridDensityCompactButton" Classes="segment-btn"
+                                                                                        Click="OnGridDensityCompactClick"
+                                                                                        Content="{loc:Loc file_grid.density.compact}"
+                                                                                        AutomationProperties.Name="{loc:Loc file_grid.density.compact}"/>
+                                                                                <Button x:Name="GridDensityComfortableButton" Classes="segment-btn"
+                                                                                        Click="OnGridDensityComfortableClick"
+                                                                                        Content="{loc:Loc file_grid.density.comfortable}"
+                                                                                        AutomationProperties.Name="{loc:Loc file_grid.density.comfortable}"/>
+                                                                            </UniformGrid>
+                                                                        </Border>
+                                                                    </StackPanel>
 
-                                                            <Border Height="1" Background="{DynamicResource DialogDividerBrush}"/>
+                                                                    <Border Height="1" Background="{DynamicResource DialogDividerBrush}"/>
 
-                                                            <StackPanel Spacing="5">
-                                                                <Grid ColumnDefinitions="*,Auto">
-                                                                    <TextBlock Classes="popup-section-label" Text="{loc:Loc file_gallery.zoom}"/>
-                                                                    <Border Grid.Column="1" Classes="popup-value-pill">
-                                                                        <TextBlock x:Name="ThumbnailZoomValueLabel" Classes="popup-value-pill-text"/>
-                                                                    </Border>
-                                                                </Grid>
-                                                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
-                                                                    <controls:AppButton x:Name="ThumbnailZoomDecreaseButton"
-                                                                            Classes="ghost icon-action small" Width="24" Height="24" Padding="4"
-                                                                            Click="OnThumbnailZoomDecreaseClick"
-                                                                            AutomationProperties.Name="{loc:Loc file_grid.zoom_decrease}"
-                                                                            ToolTip.Tip="{loc:Loc file_grid.zoom_decrease}">
-                                                                        <PathIcon Data="{x:Static icons:Icons.Subtract}" Width="12" Height="12"/>
-                                                                    </controls:AppButton>
-                                                                    <Slider x:Name="ThumbnailZoomSlider" Grid.Column="1" Classes="compact-slider continuous"
-                                                                            Minimum="32" Maximum="280" Value="56" SmallChange="1" LargeChange="16"
-                                                                            AutomationProperties.Name="{loc:Loc file_gallery.zoom}"
-                                                                            AutomationProperties.HelpText="{loc:Loc file_gallery.zoom_hint}"
-                                                                            KeyDown="OnThumbnailZoomKeyDown"/>
-                                                                    <controls:AppButton x:Name="ThumbnailZoomIncreaseButton" Grid.Column="2"
-                                                                            Classes="ghost icon-action small" Width="24" Height="24" Padding="4"
-                                                                            Click="OnThumbnailZoomIncreaseClick"
-                                                                            AutomationProperties.Name="{loc:Loc file_grid.zoom_increase}"
-                                                                            ToolTip.Tip="{loc:Loc file_grid.zoom_increase}">
-                                                                        <PathIcon Data="{x:Static icons:Icons.Plus}" Width="12" Height="12"/>
-                                                                    </controls:AppButton>
-                                                                </Grid>
-                                                            </StackPanel>
-                                                        </StackPanel>
-                                                    </Border>
-                                                </Popup>
+                                                                    <StackPanel Spacing="5">
+                                                                        <Grid ColumnDefinitions="*,Auto">
+                                                                            <TextBlock Classes="popup-section-label" Text="{loc:Loc file_gallery.zoom}"/>
+                                                                            <Border Grid.Column="1" Classes="popup-value-pill">
+                                                                                <TextBlock x:Name="ThumbnailZoomValueLabel" Classes="popup-value-pill-text"/>
+                                                                            </Border>
+                                                                        </Grid>
+                                                                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                                                                            <controls:AppButton x:Name="ThumbnailZoomDecreaseButton"
+                                                                                    Classes="ghost icon-action small" Width="24" Height="24" Padding="4"
+                                                                                    Click="OnThumbnailZoomDecreaseClick"
+                                                                                    AutomationProperties.Name="{loc:Loc file_grid.zoom_decrease}"
+                                                                                    ToolTip.Tip="{loc:Loc file_grid.zoom_decrease}">
+                                                                                <PathIcon Data="{x:Static icons:Icons.Subtract}" Width="12" Height="12"/>
+                                                                            </controls:AppButton>
+                                                                            <Slider x:Name="ThumbnailZoomSlider" Grid.Column="1" Classes="compact-slider continuous"
+                                                                                    Minimum="32" Maximum="280" Value="56" SmallChange="1" LargeChange="16"
+                                                                                    AutomationProperties.Name="{loc:Loc file_gallery.zoom}"
+                                                                                    AutomationProperties.HelpText="{loc:Loc file_gallery.zoom_hint}"
+                                                                                    KeyDown="OnThumbnailZoomKeyDown"/>
+                                                                            <controls:AppButton x:Name="ThumbnailZoomIncreaseButton" Grid.Column="2"
+                                                                                    Classes="ghost icon-action small" Width="24" Height="24" Padding="4"
+                                                                                    Click="OnThumbnailZoomIncreaseClick"
+                                                                                    AutomationProperties.Name="{loc:Loc file_grid.zoom_increase}"
+                                                                                    ToolTip.Tip="{loc:Loc file_grid.zoom_increase}">
+                                                                                <PathIcon Data="{x:Static icons:Icons.Plus}" Width="12" Height="12"/>
+                                                                            </controls:AppButton>
+                                                                        </Grid>
+                                                                    </StackPanel>
+                                                                </StackPanel>
+                                                            </Border>
+                                                        </ControlTemplate>
+                                                    </controls:LazyPopup.ContentTemplate>
+                                                </controls:LazyPopup>
                                             </Panel>
                                             <controls:AppButton x:Name="TaskButton"
                                                                 Classes="ghost small status-task-button"

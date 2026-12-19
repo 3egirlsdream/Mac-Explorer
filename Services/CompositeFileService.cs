@@ -61,27 +61,79 @@ public sealed partial class CompositeFileService : IFileService, IBatchTrashFile
         => RunFileOperation(FileOperationPresentation.Delete, BackgroundTaskKind.Delete, "永久删除", sources, null, async context =>
         {
             var deletedLocal = new List<string>(sources.Count);
+            var localPending = new List<string>();
             foreach (var path in sources)
             {
-                await context.CheckpointAsync();
-                context.Task.CurrentFile = path;
                 if (VirtualPath.IsRemotePath(path))
                 {
+                    await context.CheckpointAsync();
+                    context.Task.CurrentFile = path;
                     await DeletePermanentlyAsync(path);
                 }
-                else
+                else if (!context.IsDone("delete:" + path))
                 {
-                    await context.StepAsync("delete:" + path, async () =>
+                    localPending.Add(path);
+                }
+            }
+
+            if (localPending.Count > 1)
+            {
+                var results = new System.Collections.Concurrent.ConcurrentDictionary<string, Exception?>(StringComparer.Ordinal);
+                await Parallel.ForEachAsync(localPending,
+                    new ParallelOptions
                     {
-                        await _localService.DeletePermanentlyAsync(path).ConfigureAwait(false);
-                        return true;
+                        MaxDegreeOfParallelism = Math.Min(Environment.ProcessorCount, 8),
+                        CancellationToken = context.CancellationToken
+                    },
+                    async (path, _) =>
+                    {
+                        await context.CheckpointAsync();
+                        try
+                        {
+                            await _localService.DeletePermanentlyAsync(path).ConfigureAwait(false);
+                            results[path] = null;
+                        }
+                        catch (OperationCanceledException) { throw; }
+                        catch (Exception ex) { results[path] = ex; }
                     });
+                Exception? firstError = null;
+                foreach (var path in localPending)
+                {
+                    if (!results.TryGetValue(path, out var error)) continue;
+                    if (error != null)
+                    {
+                        if (firstError == null)
+                        {
+                            firstError = error;
+                            context.Task.CurrentFile = path;
+                        }
+                        continue;
+                    }
+                    context.MarkDone("delete:" + path);
                     deletedLocal.Add(path);
                     await RecordAsync(h => h.RecordIrreversibleAsync(path, LocalizationText.Get("永久删除不可撤销。")));
                     context.Batch?.Finish(path);
                     context.ReportItem(path, null, FileTaskItemState.Completed);
                 }
+                if (firstError != null)
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(firstError).Throw();
             }
+            else if (localPending.Count == 1)
+            {
+                var path = localPending[0];
+                await context.CheckpointAsync();
+                context.Task.CurrentFile = path;
+                await context.StepAsync("delete:" + path, async () =>
+                {
+                    await _localService.DeletePermanentlyAsync(path).ConfigureAwait(false);
+                    return true;
+                });
+                deletedLocal.Add(path);
+                await RecordAsync(h => h.RecordIrreversibleAsync(path, LocalizationText.Get("永久删除不可撤销。")));
+                context.Batch?.Finish(path);
+                context.ReportItem(path, null, FileTaskItemState.Completed);
+            }
+
             if (deletedLocal.Count > 0 && _homeWorkspace != null && !FileOperationHistoryService.IsUndoing)
                 await _homeWorkspace.RecordPathsDeletedAsync(deletedLocal).ConfigureAwait(false);
             return true;
@@ -286,12 +338,11 @@ public sealed partial class CompositeFileService : IFileService, IBatchTrashFile
             context.Batch?.Finish(path); context.ReportItem(path, output, FileTaskItemState.Completed); return output;
         });
     public Task DeletePermanentlyAsync(string path) => DeleteAsync(path, false);
+    public bool CanEmptyTrashDirectly => _localService.CanEmptyTrashDirectly;
     public Task EmptyTrashAsync() => RunFileOperation(FileOperationPresentation.EmptyTrash, BackgroundTaskKind.Delete, "清空废纸篓", [TrashDirectory], null,
         async context =>
         {
             await context.CheckpointAsync();
-            context.Task.CanCancel = false;
-            if (context.Task.Request?.Operation is { } display) display.FinderRunning = true;
             await _localService.EmptyTrashAsync();
             return true;
         });

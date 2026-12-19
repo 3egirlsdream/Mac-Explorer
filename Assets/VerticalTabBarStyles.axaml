@@ -59,6 +59,7 @@
         <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
         <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
         <Setter Property="VerticalContentAlignment" Value="Stretch"/>
+        <Setter Property="ClipToBounds" Value="False"/>
         <Setter Property="Cursor" Value="Hand"/>
     </Style>
     <Style Selector="ListBox.vertical-tab-strip ListBoxItem /template/ ContentPresenter,

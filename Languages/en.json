@@ -24,6 +24,13 @@
     "operation.resume": "Resume",
     "operation.stop": "Stop",
     "operation.retry": "Retry",
+    "operation.reveal_in_finder": "Show in Finder",
+    "operation.permission_denied_admin": "Administrator permission is required for this location. Please perform this action in Finder.",
+    "operation.empty_trash_failed": "Failed to empty Trash: {0}",
+    "operation.empty_trash_partial": "{0} item(s) in Trash could not be removed (they may be in use or require administrator permission).",
+    "operation.empty_trash_fda_title": "Full Disk Access Required",
+    "operation.empty_trash_fda_message": "Grant Full Disk Access to empty the Trash directly without opening a Finder window.",
+    "operation.open_system_settings": "Open System Settings",
     "operation.item.Completed": "Completed",
     "operation.item.Failed": "Failed",
     "operation.item.Skipped": "Skipped",
@@ -2557,6 +2564,11 @@
     "plugins.perm_host_navigation": "Open folders and Terminal",
     "plugins.menu.no_actions": "No actions available",
     "plugins.page.title": "Plugin Page",
-    "info.xmp_only_tip": "Stored in XMP metadata only, not in standard EXIF"
+    "info.xmp_only_tip": "Stored in XMP metadata only, not in standard EXIF",
+    "settings.keep_running_background": "Keep running in system tray",
+    "settings.keep_running_background.description": "Keep the process alive after closing the last window for instant reopen from the tray icon. Does not enable launch at login.",
+    "tray.open": "Open MExplorer",
+    "tray.new_window": "New Window",
+    "tray.quit": "Quit"
   }
 }

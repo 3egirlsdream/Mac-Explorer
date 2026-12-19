@@ -209,7 +209,22 @@
         <Style Selector="Border.sidebar-item:focus-visible, Border.sidebar-item.active:focus-visible">
             <Setter Property="BoxShadow" Value="{DynamicResource FocusOutlineShadow}"/>
         </Style>
-        <Style Selector="TextBlock.rail-text-hidden">
+        <Style Selector="views|FinderSidebarView:not(.rail-mode) ItemsControl#PinnedFoldersControl">
+            <Setter Property="MinHeight" Value="8"/>
+            <Setter Property="Padding" Value="0,0,0,2"/>
+        </Style>
+        <Style Selector="views|FinderSidebarView.rail-mode Border.sidebar-item">
+            <Setter Property="Width" Value="40"/>
+            <Setter Property="MinWidth" Value="40"/>
+            <Setter Property="MaxWidth" Value="40"/>
+            <Setter Property="Padding" Value="0,3"/>
+            <Setter Property="Margin" Value="0,1"/>
+            <Setter Property="HorizontalAlignment" Value="Center"/>
+        </Style>
+        <Style Selector="views|FinderSidebarView.rail-mode Border.sidebar-item > :is(Panel)">
+            <Setter Property="HorizontalAlignment" Value="Center"/>
+        </Style>
+        <Style Selector="views|FinderSidebarView.rail-mode Border.sidebar-item > :is(Panel) > TextBlock, views|FinderSidebarView.rail-mode Border.sidebar-item > Grid > :is(Panel) > TextBlock, views|FinderSidebarView.rail-mode Grid.sidebar-section-header > :is(Panel) > TextBlock, views|FinderSidebarView.rail-mode Grid.sidebar-section-header > :is(Panel) > Border > TextBlock, views|FinderSidebarView.rail-mode Button#AccessStatusButton > Grid > TextBlock, TextBlock.rail-text-hidden">
             <Setter Property="IsVisible" Value="False"/>
         </Style>
         <Style Selector="Border.sidebar-badge">
@@ -223,14 +238,14 @@
             <Setter Property="VerticalAlignment" Value="Center"/>
             <Setter Property="HorizontalAlignment" Value="Right"/>
         </Style>
-        <Style Selector="Border.sidebar-badge TextBlock">
+        <Style Selector="Border.sidebar-badge > TextBlock">
             <Setter Property="FontSize" Value="{DynamicResource FontSizeMeta}"/>
             <Setter Property="FontWeight" Value="{DynamicResource FontWeightMedium}"/>
             <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
             <Setter Property="HorizontalAlignment" Value="Center"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
         </Style>
-        <Style Selector="Border.sidebar-badge.rail-dot">
+        <Style Selector="Border.sidebar-badge.rail-dot, views|FinderSidebarView.rail-mode Border.sidebar-badge">
             <Setter Property="Grid.Column" Value="0"/>
             <Setter Property="MinWidth" Value="7"/>
             <Setter Property="Width" Value="7"/>
@@ -241,11 +256,18 @@
             <Setter Property="HorizontalAlignment" Value="Right"/>
             <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
         </Style>
-        <Style Selector="Border.sidebar-badge.rail-dot TextBlock">
+        <Style Selector="Border.sidebar-badge.rail-dot > TextBlock, views|FinderSidebarView.rail-mode Border.sidebar-badge > TextBlock">
             <Setter Property="IsVisible" Value="False"/>
         </Style>
-        <Style Selector="Button.sidebar-item-action.rail-action-hidden, Button.sidebar-header-action.rail-action-hidden">
+        <Style Selector="Button.sidebar-item-action.rail-action-hidden, Button.sidebar-header-action.rail-action-hidden, views|FinderSidebarView.rail-mode Button.sidebar-item-action, views|FinderSidebarView.rail-mode Button.sidebar-header-action">
             <Setter Property="IsVisible" Value="False"/>
+        </Style>
+        <Style Selector="views|FinderSidebarView.rail-mode :is(Control).rail-secondary">
+            <Setter Property="MinHeight" Value="0"/>
+            <Setter Property="MaxHeight" Value="0"/>
+            <Setter Property="Opacity" Value="0"/>
+            <Setter Property="Margin" Value="0"/>
+            <Setter Property="IsHitTestVisible" Value="False"/>
         </Style>
         <Style Selector="ItemsControl.rail-secondary.rail-hidden">
             <Setter Property="MaxHeight" Value="0"/>
@@ -302,7 +324,7 @@
                 <StackPanel x:Name="FavoritesSection" Tag="favorites"
                             IsVisible="{Binding ShowSidebarFavoritesSection}" Background="Transparent">
                     <Grid x:Name="PinnedFoldersHeaderRow"
-                          Classes="sidebar-section-header sidebar-section-header-first sidebar-category-header sidebar-draggable-section-header"
+                          Classes="sidebar-section-header sidebar-section-header-first sidebar-category-header sidebar-draggable-section-header rail-secondary"
                           Tag="favorites"
                           ColumnDefinitions="*,Auto"
                           Focusable="True" FocusAdorner="{StaticResource SidebarGlassFocusAdorner}"
@@ -449,7 +471,7 @@
                         <ItemsControl x:Name="PinnedFoldersControl" Classes="sidebar-items rail-secondary"
                                       ItemsSource="{Binding PinnedFolders}"
                                       ItemTemplate="{StaticResource PinnedFolderTemplate}"
-                                      MinHeight="8" Padding="0,0,0,2" Background="Transparent"/>
+                                      Background="Transparent"/>
 
                         <!-- Slot host at tail of pinned folders -->
                         <StackPanel x:Name="FavoritesTailSlotHost" Background="Transparent" Margin="0,0,0,2"/>

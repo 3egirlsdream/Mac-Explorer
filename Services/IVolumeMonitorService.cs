@@ -22,4 +22,13 @@ public interface IVolumeMonitorService : IDisposable
 
     /// <summary>Raised when the external volume list changes (mount/unmount).</summary>
     event Action? VolumesChanged;
+
+    /// <summary>Optional hook for platforms whose volume probing may block on network shares.</summary>
+    Task RefreshStartupVolumesAsync(
+        Action<IReadOnlyList<VolumeInfo>, IReadOnlyList<VolumeInfo>> applyVolumes,
+        CancellationToken cancellationToken = default)
+    {
+        applyVolumes(LocalVolumes, ExternalVolumes);
+        return Task.CompletedTask;
+    }
 }

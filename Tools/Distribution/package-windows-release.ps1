@@ -6,7 +6,12 @@ param(
     [string]$Version = "",
 
     [ValidateSet("NativeAot", "ReadyToRun")]
-    [string]$PublishMode = "NativeAot"
+    [string]$PublishMode = "NativeAot",
+
+    [ValidateSet("", "Speed", "Size")]
+    [string]$OptimizationPreference = "",
+
+    [string]$StageSubDir = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -23,7 +28,11 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
 }
 
 $outRoot = Join-Path $repoRoot "publish\windows"
-$stageDir = Join-Path $outRoot "$RuntimeIdentifier\$($PublishMode.ToLowerInvariant())"
+$stageDir = if ([string]::IsNullOrWhiteSpace($StageSubDir)) {
+    Join-Path $outRoot "$RuntimeIdentifier\$($PublishMode.ToLowerInvariant())"
+} else {
+    Join-Path $outRoot $StageSubDir
+}
 
 if (Test-Path $stageDir) {
     Remove-Item $stageDir -Recurse -Force
@@ -49,6 +58,10 @@ $publishArgs = @(
 if ($PublishMode -eq "NativeAot") {
     $publishArgs += "-p:PublishAot=true"
     $publishArgs += "-p:IlcDehydrate=false"
+    if (-not [string]::IsNullOrWhiteSpace($OptimizationPreference)) {
+        $publishArgs += "-p:OptimizationPreference=$OptimizationPreference"
+        Write-Host "[MExplorer] OptimizationPreference=$OptimizationPreference" -ForegroundColor DarkCyan
+    }
 } else {
     $publishArgs += "-p:PublishAot=false"
     $publishArgs += "-p:PublishReadyToRun=true"
@@ -121,9 +134,10 @@ if ($PublishMode -eq "NativeAot") {
     $zipHash = (Get-FileHash $finalZip -Algorithm SHA256).Hash.ToLowerInvariant()
     Set-Content -Path "$finalZip.sha256" -Value "$zipHash  $(Split-Path $finalZip -Leaf)" -Encoding Ascii
 
+    $exeMb = (Get-Item $brandedExe).Length / 1MB
     $unpackedMb = ((Get-ChildItem -Path $stageDir -Recurse -File | Measure-Object Length -Sum).Sum) / 1MB
     $zipMb = (Get-Item $finalZip).Length / 1MB
-    Write-Host "[MExplorer] NativeAOT portable ZIP ready: $finalZip ($('{0:N1}' -f $zipMb) MB zip, $('{0:N1}' -f $unpackedMb) MB unpacked)" -ForegroundColor Green
+    Write-Host "[MExplorer] NativeAOT portable ZIP ready: $finalZip ($('{0:N2}' -f $exeMb) MB exe, $('{0:N1}' -f $zipMb) MB zip, $('{0:N1}' -f $unpackedMb) MB unpacked)" -ForegroundColor Green
 } else {
     $finalExe = Join-Path $outRoot "MExplorer-$Version-$RuntimeIdentifier.exe"
     Copy-Item -Path $builtExe -Destination $finalExe -Force

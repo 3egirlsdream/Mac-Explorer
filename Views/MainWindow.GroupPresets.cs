@@ -37,7 +37,7 @@ public partial class MainWindow
         ClosePaneLayoutPopup();
         var placement = _verticalTabBarControl != null && ReferenceEquals(target, _verticalTabBarControl.GroupPresetsButton)
             ? PlacementMode.RightEdgeAlignedBottom
-            : PlacementMode.BottomEdgeAlignedRight;
+            : GetHorizontalWindowActionPlacement(OperatingSystem.IsWindows());
         var menu = new ContextMenu { Placement = placement, MinWidth = 260 };
         var presets = TabGroupPresets.Read(App.Services.GetRequiredService<ISettingsService>());
         MenuItem Item(string title, Func<Task> action, string? icon = null, bool enabled = true)

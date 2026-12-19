@@ -252,6 +252,11 @@ public partial class SettingsView : UserControl, IDisposable
         try
         {
             RestoreFolderTabsToggle.IsChecked = _settingsService.Get(FolderTabSession.EnabledKey, false);
+            var isWindows = OperatingSystem.IsWindows();
+            KeepRunningBackgroundRow.IsVisible = isWindows;
+            RestoreFolderTabsRow.Classes.Set("settings-divider", isWindows);
+            if (isWindows)
+                KeepRunningBackgroundToggle.IsChecked = _settingsService.Get(App.KeepRunningBackgroundKey, false);
             RefreshLanguageOptions();
             LoadPrivacySettings();
             if (DistributionChannel.IsAppStore)
@@ -492,6 +497,14 @@ public partial class SettingsView : UserControl, IDisposable
         var enabled = RestoreFolderTabsToggle.IsChecked == true;
         _settingsService.Set(FolderTabSession.EnabledKey, enabled);
         if (!enabled) _settingsService.Set(FolderTabSession.SessionKey, "");
+    }
+
+    private void OnKeepRunningBackgroundChanged(object? sender, RoutedEventArgs e)
+    {
+        if (_initializing) return;
+        var enabled = KeepRunningBackgroundToggle.IsChecked == true;
+        _settingsService.Set(App.KeepRunningBackgroundKey, enabled);
+        App.ApplyKeepRunningBackgroundSetting(enabled);
     }
 
     private void OnSelectAfterPasteChanged(object? sender, RoutedEventArgs e)

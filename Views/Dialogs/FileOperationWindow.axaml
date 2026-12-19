@@ -37,10 +37,11 @@
         <StackPanel Grid.Row="3" HorizontalAlignment="Right" Margin="0,3,0,0" Spacing="9" Orientation="Horizontal">
             <c:AppButton x:Name="Pause" MinWidth="66" Classes="secondary small" Click="PauseOrResume"/>
             <c:AppButton x:Name="Stop" MinWidth="66" Classes="secondary small" Content="{c:Loc operation.stop}" Click="StopOperation"/>
+            <c:AppButton x:Name="RevealInFinder" MinWidth="66" Classes="secondary small" Content="{c:Loc operation.reveal_in_finder}" IsVisible="False" Click="RevealTargetInFinder"/>
             <c:AppButton x:Name="Retry" MinWidth="66" Classes="secondary small" Content="{c:Loc operation.retry}" Click="RetryOperation"/>
         </StackPanel>
-        <Grid x:Name="FailureSummary" Grid.Row="4" RowDefinitions="Auto,*" MaxHeight="154" Margin="0,8,0,0" IsVisible="False">
-            <SelectableTextBlock x:Name="Error" MaxHeight="46" TextWrapping="Wrap" Foreground="{DynamicResource DangerBrush}"/>
+        <Grid x:Name="FailureSummary" Grid.Row="4" RowDefinitions="Auto,*" MaxHeight="172" Margin="0,8,0,0" IsVisible="False">
+            <SelectableTextBlock x:Name="Error" MaxHeight="64" TextWrapping="Wrap" Foreground="{DynamicResource DangerBrush}"/>
             <ListBox Grid.Row="1" x:Name="Results" Background="Transparent" BorderThickness="0">
                 <ListBox.ItemTemplate>
                     <DataTemplate x:DataType="m:FileTaskItemResult">

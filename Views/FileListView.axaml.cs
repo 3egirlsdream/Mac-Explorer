@@ -1029,12 +1029,9 @@ public partial class FileListView : UserControl
                 {
                     try
                     {
-                        btnContent.Children.Add(new PathIcon
-                        {
-                            Data = Geometry.Parse(qa.IconSvg),
-                            Width = 14, Height = 14,
-                            HorizontalAlignment = global::Avalonia.Layout.HorizontalAlignment.Center
-                        });
+                        var icon = CreateMenuActionIcon(qa.IconSvg, qa.IconColor, isQuickAction: true);
+                        icon.HorizontalAlignment = global::Avalonia.Layout.HorizontalAlignment.Center;
+                        btnContent.Children.Add(icon);
                     }
                     catch { btnContent.Children.Add(AppTypography.BindFontSize(new TextBlock { Text = qa.Label, HorizontalAlignment = global::Avalonia.Layout.HorizontalAlignment.Center }, AppTypography.Caption)); }
                 }
@@ -1132,9 +1129,7 @@ public partial class FileListView : UserControl
         {
             try
             {
-                var icon = new PathIcon { Data = Geometry.Parse(action.IconSvg), Width = 14, Height = 14, Margin = new Thickness(1) };
-                if (action.IconColor != null) icon.Foreground = Brush.Parse(action.IconColor);
-                item.Icon = icon;
+                item.Icon = CreateMenuActionIcon(action.IconSvg, action.IconColor, isQuickAction: false);
             }
             catch { }
         }
@@ -1515,6 +1510,34 @@ public partial class FileListView : UserControl
                 RefreshMenuActions(child, next);
     }
 
+    private static Control CreateMenuActionIcon(string iconSvg, string? iconColor, bool isQuickAction)
+    {
+        if (iconColor == null && Assets.MenuTwoToneIcons.TryGet(iconSvg, out var twoTone))
+        {
+            var size = isQuickAction ? 17 : 16;
+            var fluent = new FluentIcon
+            {
+                Data = twoTone.Primary,
+                AccentData = twoTone.Accent,
+                Width = size,
+                Height = size,
+                [!FluentIcon.AccentForegroundProperty] = new Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("MenuIconAccentBrush")
+            };
+            return fluent;
+        }
+
+        var icon = new PathIcon
+        {
+            Data = Geometry.Parse(iconSvg),
+            Width = 14,
+            Height = 14,
+            Margin = isQuickAction ? default : new Thickness(1)
+        };
+        if (iconColor != null)
+            icon.Foreground = Brush.Parse(iconColor);
+        return icon;
+    }
+
     private static bool SameMenuPresentation(ContextMenuAction a, ContextMenuAction b)
         => a.Label == b.Label && a.Tag == b.Tag && a.IsSeparator == b.IsSeparator
             && a.IsEnabled == b.IsEnabled && a.ToolTip == b.ToolTip
@@ -1535,6 +1558,14 @@ public partial class FileListView : UserControl
         {
             if (action.Execute != null)
                 await action.Execute();
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            if (TopLevel.GetTopLevel(this) is Window window)
+                AppToast.ShowError(window, FileOperationErrors.FormatUserMessage(ex));
         }
         finally
         {

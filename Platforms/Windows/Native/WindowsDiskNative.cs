@@ -77,83 +77,103 @@ internal static class WindowsDiskNative
 
     public static IReadOnlyList<DiskInfo> GetMountedDisks()
     {
-        var disks = new List<DiskInfo>();
-        foreach (var drive in DriveInfo.GetDrives())
+        var local = WindowsVolumeSnapshotCache.GetOrScanLocal();
+        var network = WindowsVolumeSnapshotCache.GetOrScanNetwork();
+        if (network.NetworkDisks.Count == 0)
+            return local.LocalDisks;
+        var merged = new List<DiskInfo>(local.LocalDisks.Count + network.NetworkDisks.Count);
+        merged.AddRange(local.LocalDisks);
+        merged.AddRange(network.NetworkDisks);
+        return merged;
+    }
+
+    internal static bool TryReadDiskInfo(DriveInfo drive, out DiskInfo disk, out bool isExternal)
+    {
+        disk = default!;
+        isExternal = false;
+        if (!drive.IsReady)
+            return false;
+
+        var root = drive.RootDirectory.FullName;
+        var driveType = drive.DriveType;
+        var volumeLabel = string.Empty;
+        var format = string.Empty;
+        var isReadOnly = false;
+        uint serial = 0;
+
+        var volNameBuf = new char[261];
+        var fsNameBuf = new char[261];
+        if (GetVolumeInformationW(root, volNameBuf, (uint)volNameBuf.Length, out serial, out _, out var flags, fsNameBuf, (uint)fsNameBuf.Length))
+        {
+            isReadOnly = (flags & FILE_READ_ONLY_VOLUME) != 0;
+            volumeLabel = ReadNullTerminated(volNameBuf);
+            format = ReadNullTerminated(fsNameBuf);
+        }
+        else
+        {
+            try { volumeLabel = drive.VolumeLabel; } catch { }
+            try { format = drive.DriveFormat; } catch { }
+        }
+
+        var label = PlatformPath.FormatWindowsDriveName(root, volumeLabel);
+
+        long totalBytes = 0;
+        long freeBytes = 0;
+        long availableBytes = 0;
+        if (GetDiskFreeSpaceExW(root, out var avail, out var total, out var free))
+        {
+            totalBytes = (long)total;
+            freeBytes = (long)free;
+            availableBytes = (long)avail;
+        }
+        else
         {
             try
             {
-                if (!drive.IsReady) continue;
-
-                var root = drive.RootDirectory.FullName;
-                var label = PlatformPath.FormatWindowsDriveName(root, drive.VolumeLabel);
-
-                var format = drive.DriveFormat;
-                var isReadOnly = false;
-                uint serial = 0;
-
-                var volNameBuf = new char[261];
-                var fsNameBuf = new char[261];
-                if (GetVolumeInformationW(root, volNameBuf, (uint)volNameBuf.Length, out serial, out _, out var flags, fsNameBuf, (uint)fsNameBuf.Length))
-                {
-                    isReadOnly = (flags & FILE_READ_ONLY_VOLUME) != 0;
-                    var fsText = ReadNullTerminated(fsNameBuf);
-                    if (!string.IsNullOrWhiteSpace(fsText))
-                        format = fsText;
-                }
-
-                long totalBytes = drive.TotalSize;
-                long freeBytes = drive.TotalFreeSpace;
-                long availableBytes = drive.AvailableFreeSpace;
-                if (GetDiskFreeSpaceExW(root, out var avail, out var total, out var free))
-                {
-                    totalBytes = (long)total;
-                    freeBytes = (long)free;
-                    availableBytes = (long)avail;
-                }
-
-                var guidBuf = new char[64];
-                string? volumeUuid = GetVolumeNameForVolumeMountPointW(root, guidBuf, (uint)guidBuf.Length)
-                    ? ReadNullTerminated(guidBuf)
-                    : (serial != 0 ? serial.ToString("X8") : null);
-
-                var isExternalFixed = drive.DriveType == DriveType.Fixed && IsExternalDrive(drive);
-                var (connection, isExternal, canEject) = drive.DriveType switch
-                {
-                    DriveType.Fixed when isExternalFixed => ("USB / 移动存储", true, true),
-                    DriveType.Fixed => ("内置存储", false, false),
-                    DriveType.Removable => ("USB / 移动存储", true, true),
-                    DriveType.Network => ("网络驱动器", true, true),
-                    DriveType.CDRom => ("光驱", true, true),
-                    DriveType.Ram => ("内存盘", false, false),
-                    _ => ("本地存储", false, false)
-                };
-
-                disks.Add(new DiskInfo
-                {
-                    Identity = volumeUuid ?? root,
-                    Path = root,
-                    Name = label,
-                    Format = format,
-                    Connection = connection,
-                    DeviceIdentifier = root.TrimEnd('\\'),
-                    VolumeUuid = volumeUuid,
-                    DeviceName = drive.VolumeLabel,
-                    TotalBytes = totalBytes,
-                    FreeBytes = freeBytes,
-                    AvailableBytes = availableBytes,
-                    IsReadOnly = isReadOnly,
-                    IsExternal = isExternal,
-                    IsDiskImage = false,
-                    CanEject = canEject
-                });
+                totalBytes = drive.TotalSize;
+                freeBytes = drive.TotalFreeSpace;
+                availableBytes = drive.AvailableFreeSpace;
             }
-            catch
-            {
-                // Skip drives that disconnect or deny access during enumeration.
-            }
+            catch { }
         }
 
-        return disks;
+        var guidBuf = new char[64];
+        string? volumeUuid = GetVolumeNameForVolumeMountPointW(root, guidBuf, (uint)guidBuf.Length)
+            ? ReadNullTerminated(guidBuf)
+            : (serial != 0 ? serial.ToString("X8") : null);
+
+        var isExternalFixed = driveType == DriveType.Fixed && IsExternalDrive(drive);
+        var (connection, ext, canEject) = driveType switch
+        {
+            DriveType.Fixed when isExternalFixed => ("USB / 移动存储", true, true),
+            DriveType.Fixed => ("内置存储", false, false),
+            DriveType.Removable => ("USB / 移动存储", true, true),
+            DriveType.Network => ("网络驱动器", true, true),
+            DriveType.CDRom => ("光驱", true, true),
+            DriveType.Ram => ("内存盘", false, false),
+            _ => ("本地存储", false, false)
+        };
+        isExternal = ext;
+
+        disk = new DiskInfo
+        {
+            Identity = volumeUuid ?? root,
+            Path = root,
+            Name = label,
+            Format = format,
+            Connection = connection,
+            DeviceIdentifier = root.TrimEnd('\\'),
+            VolumeUuid = volumeUuid,
+            DeviceName = volumeLabel,
+            TotalBytes = totalBytes,
+            FreeBytes = freeBytes,
+            AvailableBytes = availableBytes,
+            IsReadOnly = isReadOnly,
+            IsExternal = ext,
+            IsDiskImage = false,
+            CanEject = canEject
+        };
+        return true;
     }
 
     public static bool TryEjectDrive(string rootPath)
@@ -177,7 +197,9 @@ internal static class WindowsDiskNative
         uint returned = 0;
         DeviceIoControl(handle, FSCTL_LOCK_VOLUME, IntPtr.Zero, 0, IntPtr.Zero, 0, out returned, IntPtr.Zero);
         DeviceIoControl(handle, FSCTL_DISMOUNT_VOLUME, IntPtr.Zero, 0, IntPtr.Zero, 0, out returned, IntPtr.Zero);
-        return DeviceIoControl(handle, IOCTL_STORAGE_EJECT_MEDIA, IntPtr.Zero, 0, IntPtr.Zero, 0, out returned, IntPtr.Zero);
+        var ejected = DeviceIoControl(handle, IOCTL_STORAGE_EJECT_MEDIA, IntPtr.Zero, 0, IntPtr.Zero, 0, out returned, IntPtr.Zero);
+        if (ejected) WindowsVolumeSnapshotCache.Invalidate();
+        return ejected;
     }
 
     private static string ReadNullTerminated(char[] buffer)

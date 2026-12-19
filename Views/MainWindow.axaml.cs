@@ -166,7 +166,9 @@ public partial class MainWindow : AppWindow
         popup.PlacementTarget = _isVerticalTabsEnabled && _verticalTabBarControl != null
             ? _verticalTabBarControl.PaneLayoutButton
             : PaneLayoutButton;
-        popup.Placement = _isVerticalTabsEnabled ? PlacementMode.RightEdgeAlignedBottom : PlacementMode.BottomEdgeAlignedRight;
+        popup.Placement = _isVerticalTabsEnabled
+            ? PlacementMode.RightEdgeAlignedBottom
+            : GetHorizontalWindowActionPlacement(OperatingSystem.IsWindows());
         popup.Closed += (_, _) => _verticalTabBarControl?.CollapseHoverIfPointerOutside();
 
         _paneLayoutPopupView = view;
@@ -316,7 +318,7 @@ public partial class MainWindow : AppWindow
         foreach (var workspace in _paneSlots)
         {
             workspace.ReleaseBackdropBitmap(invalidate: false);
-            workspace.FileListView.ReleaseHiddenCaches();
+            workspace.ReleaseHiddenCachesIfLoaded();
         }
     }
 
@@ -364,6 +366,7 @@ public partial class MainWindow : AppWindow
         _singleSidebarOpen = WorkspaceSidebarPreferences.IsOpen(App.Services.GetService<ISettingsService>());
         WindowDecorationProperties.SetElementRole(TitleBarDragArea,
             OperatingSystem.IsMacOS() ? WindowDecorationsElementRole.User : WindowDecorationsElementRole.TitleBar);
+        ApplyPlatformTitleBarLayout(OperatingSystem.IsWindows(), WindowLayoutActions, WindowLayoutDivider, GroupPresetsButton, PaneLayoutButton);
         TabSurface.TabStrip = TabList;
         _tabInteraction = new TabStripInteraction(TabList, TabStripAvailableArea, TabStripContent, NewTabButton, TabSurface,
             () => _vm != null && !IsModalInteractionBlocked && !_shutdownStarted && !IsGlobalSearchOpen,
@@ -708,7 +711,7 @@ public partial class MainWindow : AppWindow
         if (e.Key == Key.Space
             && e.KeyModifiers == KeyModifiers.None
             && !IsInsideTextInput(e.Source as Visual)
-            && ActiveWorkspace?.FileListView.IsVisible == true
+            && ActiveWorkspace?.IsFileListVisible == true
             && _vm?.FileList.SelectedEntries.Count == 1)
         {
             e.Handled = true;
@@ -812,7 +815,7 @@ public partial class MainWindow : AppWindow
 
     internal void RequestFileListFocus(FileListView? source = null)
     {
-        if (_shutdownStarted || source != null && !ReferenceEquals(source, ActiveWorkspace?.FileListView))
+        if (_shutdownStarted || source != null && !ReferenceEquals(source, ActiveWorkspace?.IsFileListLoaded == true ? ActiveWorkspace.FileListView : null))
             return;
         var request = ++_fileListFocusRequest;
         var previousFocus = FocusManager?.GetFocusedElement();
@@ -823,7 +826,9 @@ public partial class MainWindow : AppWindow
             if (IsModalInteractionBlocked || IsUpgradeOpen || IsMarkdownEditorOpen || IsSuperPreviewOpen
                 || IsGlobalSearchOpen || IsPaneLayoutPopupOpen || _homeFolderTransition != null)
                 return;
-            var list = ActiveWorkspace?.FileListView;
+            if (ActiveWorkspace is not { IsFileListLoaded: true } activeWorkspace)
+                return;
+            var list = activeWorkspace.FileListView;
             if (list == null || source != null && !ReferenceEquals(list, source))
                 return;
             if (!IsActive)
@@ -1147,6 +1152,8 @@ public partial class MainWindow : AppWindow
 
     private async void OnOpened(object? sender, EventArgs e)
     {
+        MacExplorer.Services.Impl.StartupProfiler.Mark("window_opened", once: true);
+        _ = WaitForInitialFrameAsync();
         EnsureTaskHistorySubscribed();
         ApplyAppearanceSettings();
         if (_initialized || _vm == null) return;
@@ -1157,11 +1164,19 @@ public partial class MainWindow : AppWindow
             var windows = _initialFolderWindows;
             _preparedFolderTabs = null;
             _initialFolderWindows = null;
-            await WaitForInitialFrameAsync();
-            if (_shutdownStarted) return;
             var restore = LoadRestoredFolderTabsAsync(folderTabs);
             if (windows != null) App.ShowRestoredFolderWindows(windows);
             await restore;
+            return;
+        }
+
+        if (_prefetchedInitialLoad is { } prefetched)
+        {
+            _prefetchedInitialLoad = null;
+            SchedulePaneLayoutRebuild();
+            await prefetched;
+            SchedulePaneLayoutRebuild();
+            _ = TryShowSidebarOnboardingAsync();
             return;
         }
 
@@ -1188,6 +1203,7 @@ public partial class MainWindow : AppWindow
                     App.NotifyWindowsShellWindowNavigated(this, path);
 #endif
                 await _vm.FileList.NavigateToAsync(path);
+                MacExplorer.Services.Impl.StartupProfiler.Mark("initial_dir_loaded", once: true);
             }
         }
         SchedulePaneLayoutRebuild();
@@ -2013,6 +2029,22 @@ public partial class MainWindow : AppWindow
             workspace.EvictDirectoryCache(closedPath);
     }
 
+    internal static void ApplyPlatformTitleBarLayout(
+        bool isWindows,
+        Control actionsPanel,
+        Control divider,
+        Button groupPresetsButton,
+        Button paneLayoutButton)
+    {
+        Grid.SetColumn(actionsPanel, isWindows ? 0 : 2);
+        divider.IsVisible = isWindows;
+        groupPresetsButton.Classes.Set("win-caption-action", isWindows);
+        paneLayoutButton.Classes.Set("win-caption-action", isWindows);
+    }
+
+    internal static PlacementMode GetHorizontalWindowActionPlacement(bool isWindows)
+        => isWindows ? PlacementMode.BottomEdgeAlignedLeft : PlacementMode.BottomEdgeAlignedRight;
+
     private void TogglePaneLayoutPopup(object? sender, RoutedEventArgs e)
     {
         TogglePaneLayoutPopupForControl(sender as Control ?? PaneLayoutButton);
@@ -2026,7 +2058,7 @@ public partial class MainWindow : AppWindow
         popup.PlacementTarget = target;
         popup.Placement = _verticalTabBarControl != null && ReferenceEquals(target, _verticalTabBarControl.PaneLayoutButton)
             ? PlacementMode.RightEdgeAlignedBottom
-            : PlacementMode.BottomEdgeAlignedRight;
+            : GetHorizontalWindowActionPlacement(OperatingSystem.IsWindows());
         popup.IsOpen = !popup.IsOpen;
         if (popup.IsOpen)
             Dispatcher.UIThread.Post(UpdatePaneLayoutPickerSelection);
@@ -2185,9 +2217,9 @@ public partial class MainWindow : AppWindow
             {
                 leavingTab.LastActiveUtc = DateTime.UtcNow;
                 if (workspace.IsVisible && !leavingTab.IsHibernated && !leavingTab.FileList.IsWakingFromHibernation)
-                    workspace.FileListView.SaveTabViewState(leavingTab);
+                    workspace.SaveTabViewStateIfLoaded(leavingTab);
                 workspace.DeactivateTransientUi();
-                workspace.FileListView.SetWorkspaceVisible(false);
+                workspace.SetFileListWorkspaceVisibleIfLoaded(false);
                 leavingTab.FileList.SetWorkspaceVisible(false);
             }
             reusable.Add(workspace);
@@ -2270,7 +2302,7 @@ public partial class MainWindow : AppWindow
                 if (!string.IsNullOrEmpty(tab.HibernationSnapshotPath))
                     _hibernation.DiscardTab(tab);
                 if (!wasSameTabVisible)
-                    workspace.FileListView.RestoreTabViewState(tab);
+                    workspace.RestoreTabViewStateIfNeeded(tab);
             }
         }
 
@@ -2322,7 +2354,7 @@ public partial class MainWindow : AppWindow
                 if (!_shutdownStarted && FindWorkspace(restored) is { IsVisible: true } workspace)
                 {
                     workspace.SyncSidebarOpenState();
-                    workspace.FileListView.RestoreTabViewState(restored);
+                    workspace.RestoreTabViewStateIfNeeded(restored);
                 }
             });
         }
@@ -2416,12 +2448,12 @@ public partial class MainWindow : AppWindow
 
         if (workspace.Tab is { } tab)
         {
-            if (workspace.IsVisible) workspace.FileListView.SaveTabViewState(tab);
+            if (workspace.IsVisible) workspace.SaveTabViewStateIfLoaded(tab);
             tab.FileList.SetWorkspaceVisible(false);
         }
         workspace.MarkDetaching();
         workspace.IsVisible = false;
-        workspace.FileListView.SetWorkspaceVisible(false);
+        workspace.SetFileListWorkspaceVisibleIfLoaded(false);
         PaneLayoutRoot.Children.Remove(workspace);
         workspace.WorkspaceActivated -= OnWorkspaceActivated;
         workspace.TaskPanelRequested -= OnWorkspaceTaskPanelRequested;

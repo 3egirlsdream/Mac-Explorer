@@ -20,7 +20,13 @@ public sealed class WindowsVolumeMonitorService : IVolumeMonitorService
 
     public WindowsVolumeMonitorService()
     {
-        WindowsNetworkNative.MountedVolumesChanged += NotifyVolumesChanged;
+        WindowsNetworkNative.MountedVolumesChanged += OnMountedVolumesChanged;
+    }
+
+    private void OnMountedVolumesChanged()
+    {
+        WindowsVolumeSnapshotCache.InvalidateNetwork();
+        NotifyVolumesChanged();
     }
 
     public IReadOnlyList<VolumeInfo> LocalVolumes
@@ -30,34 +36,7 @@ public sealed class WindowsVolumeMonitorService : IVolumeMonitorService
             if (RuntimePaths.TestRoot != null)
                 return [];
 
-            var list = new List<VolumeInfo>();
-            try
-            {
-                var systemRoot = Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\";
-                foreach (var drive in DriveInfo.GetDrives())
-                {
-                    if (!drive.IsReady)
-                        continue;
-
-                    var root = drive.RootDirectory.FullName;
-                    if (string.Equals(root, systemRoot, StringComparison.OrdinalIgnoreCase))
-                        continue;
-                    if (drive.DriveType is not (DriveType.Fixed or DriveType.Ram) || WindowsDiskNative.IsExternalDrive(drive))
-                        continue;
-
-                    list.Add(new VolumeInfo
-                    {
-                        Path = root,
-                        DisplayName = PlatformPath.FormatWindowsDriveName(root, drive.VolumeLabel),
-                        IsExternal = false,
-                        IsNetwork = false,
-                        IsRemovable = false
-                    });
-                }
-            }
-            catch { }
-            list.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.Path, b.Path));
-            return list;
+            return WindowsVolumeSnapshotCache.GetOrScanLocal().LocalVolumes;
         }
     }
 
@@ -68,49 +47,52 @@ public sealed class WindowsVolumeMonitorService : IVolumeMonitorService
             if (RuntimePaths.TestRoot != null)
                 return [];
 
-            var list = new List<VolumeInfo>();
-            var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            try
-            {
-                foreach (var drive in DriveInfo.GetDrives())
-                {
-                    if (drive.DriveType == DriveType.Network)
-                        continue;
-                    if (!drive.IsReady || !WindowsDiskNative.IsExternalDrive(drive))
-                        continue;
-
-                    var root = drive.RootDirectory.FullName;
-                    var isRemovable = drive.DriveType is DriveType.Removable or DriveType.CDRom
-                        || drive.DriveType == DriveType.Fixed;
-
-                    if (seenPaths.Add(root))
-                    {
-                        list.Add(new VolumeInfo
-                        {
-                            Path = root,
-                            DisplayName = PlatformPath.FormatWindowsDriveName(root, drive.VolumeLabel),
-                            IsExternal = true,
-                            IsNetwork = false,
-                            IsRemovable = isRemovable
-                        });
-                    }
-                }
-            }
-            catch { }
-
-            try
-            {
-                foreach (var netVol in WindowsNetworkNative.GetMountedNetworkVolumes())
-                {
-                    if (seenPaths.Add(netVol.Path))
-                        list.Add(netVol);
-                }
-            }
-            catch { }
-
-            list.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.Path, b.Path));
-            return list;
+            var local = WindowsVolumeSnapshotCache.GetOrScanLocal().LocalExternalVolumes;
+            var network = WindowsVolumeSnapshotCache.GetOrScanNetwork().NetworkVolumes;
+            return MergeExternalVolumes(local, network);
         }
+    }
+
+    public async Task RefreshStartupVolumesAsync(
+        Action<IReadOnlyList<VolumeInfo>, IReadOnlyList<VolumeInfo>> applyVolumes,
+        CancellationToken cancellationToken = default)
+    {
+        if (RuntimePaths.TestRoot != null)
+        {
+            applyVolumes([], []);
+            return;
+        }
+
+        // Phase 1: fast local drives only (zero WNet / network stall).
+        var localSnapshot = await Task.Run(() => WindowsVolumeSnapshotCache.GetOrScanLocal(), cancellationToken)
+            .ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        var cachedNetwork = WindowsVolumeSnapshotCache.TryGetCachedNetwork()?.NetworkVolumes ?? [];
+        applyVolumes(localSnapshot.LocalVolumes, MergeExternalVolumes(localSnapshot.LocalExternalVolumes, cachedNetwork));
+
+        // Phase 2: isolated WNet / mapped network drives so sleeping NAS shares never delay startup.
+        var networkSnapshot = await Task.Run(() => WindowsVolumeSnapshotCache.GetOrScanNetwork(), cancellationToken)
+            .ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (networkSnapshot.NetworkVolumes.Count > 0 || cachedNetwork.Count > 0)
+            applyVolumes(localSnapshot.LocalVolumes, MergeExternalVolumes(localSnapshot.LocalExternalVolumes, networkSnapshot.NetworkVolumes));
+    }
+
+    private static IReadOnlyList<VolumeInfo> MergeExternalVolumes(
+        IReadOnlyList<VolumeInfo> localExternal,
+        IReadOnlyList<VolumeInfo> networkVolumes)
+    {
+        if (networkVolumes.Count == 0)
+            return localExternal;
+
+        var list = new List<VolumeInfo>(localExternal.Count + networkVolumes.Count);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var v in localExternal)
+            if (seen.Add(v.Path)) list.Add(v);
+        foreach (var v in networkVolumes)
+            if (seen.Add(v.Path)) list.Add(v);
+        list.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.Path, b.Path));
+        return list;
     }
 
     public bool IsExternalVolume(string path)
@@ -164,7 +146,7 @@ public sealed class WindowsVolumeMonitorService : IVolumeMonitorService
 
     public void Dispose()
     {
-        WindowsNetworkNative.MountedVolumesChanged -= NotifyVolumesChanged;
+        WindowsNetworkNative.MountedVolumesChanged -= OnMountedVolumesChanged;
         VolumesChanged = null;
     }
 }

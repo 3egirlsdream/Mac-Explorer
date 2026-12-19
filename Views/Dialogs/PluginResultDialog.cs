@@ -32,7 +32,7 @@ public sealed class PluginResultDialog : DialogWindow
 
         Styles.Add(new DialogSettingsStyles());
 
-        var body = new StackPanel { Spacing = 10, Margin = new Thickness(8, 6, 8, 6) };
+        var body = new StackPanel { Spacing = 10, Margin = new Thickness(8) };
 
         if (!string.IsNullOrWhiteSpace(schema.Summary))
         {
@@ -140,7 +140,7 @@ public sealed class PluginResultDialog : DialogWindow
         var root = new Grid { RowDefinitions = new RowDefinitions("*,Auto"), Margin = new Thickness(16, 12, 16, 16) };
         var scroller = new ScrollViewer
         {
-            Margin = new Thickness(-8, -6, -8, -6),
+            Margin = new Thickness(-8),
             VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
             MaxHeight = 512,

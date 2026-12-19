@@ -144,6 +144,8 @@ internal static class NewFileWriter
             var error = Marshal.GetLastPInvokeError();
             if (error == 17 /* EEXIST */) return false;
             var cause = new Win32Exception(error);
+            if (error == 13 /* EACCES */)
+                throw FileOperationErrors.CreateAdminPermissionException(cause);
             throw new IOException("无法保存文件：" + cause.Message, cause);
         }
         try

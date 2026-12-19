@@ -103,79 +103,87 @@
                         ToolTip.Tip="{loc:Loc ui.434}"/>
             </Grid>
 
-            <Popup x:Name="HiddenBreadcrumbPopup"
+            <controls:LazyPopup x:Name="HiddenBreadcrumbPopup"
                    Placement="BottomEdgeAlignedLeft"
                    IsLightDismissEnabled="True"
                    ShouldUseOverlayLayer="True"
                    WindowManagerAddShadowHint="False">
-                <Border Classes="toolbar-popup" Width="220" MaxHeight="328">
-                    <ListBox x:Name="HiddenBreadcrumbList"
-                             Classes="breadcrumb-directories toolbar-popup-items"
-                             Padding="0" Background="Transparent" BorderThickness="0"
-                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                             ScrollViewer.VerticalScrollBarVisibility="Auto"
-                             Tapped="OnHiddenBreadcrumbTapped"
-                             AutomationProperties.Name="{loc:Loc ui.435}">
-                        <ListBox.ItemTemplate>
-                            <DataTemplate x:DataType="models:BreadcrumbSegment">
-                                <TextBlock Text="{Binding DisplayName}" ToolTip.Tip="{Binding ToolTip}"
-                                           FontSize="{DynamicResource FontSizeBody}"
-                                           Foreground="{DynamicResource TextPrimaryBrush}"
-                                           TextTrimming="CharacterEllipsis"/>
-                            </DataTemplate>
-                        </ListBox.ItemTemplate>
-                    </ListBox>
-                </Border>
-            </Popup>
+                <controls:LazyPopup.ContentTemplate>
+                    <ControlTemplate>
+                        <Border Classes="toolbar-popup" Width="220" MaxHeight="328">
+                            <ListBox x:Name="HiddenBreadcrumbList"
+                                     Classes="breadcrumb-directories toolbar-popup-items"
+                                     Padding="0" Background="Transparent" BorderThickness="0"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                     ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                     Tapped="OnHiddenBreadcrumbTapped"
+                                     AutomationProperties.Name="{loc:Loc ui.435}">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate x:DataType="models:BreadcrumbSegment">
+                                        <TextBlock Text="{Binding DisplayName}" ToolTip.Tip="{Binding ToolTip}"
+                                                   FontSize="{DynamicResource FontSizeBody}"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                                   TextTrimming="CharacterEllipsis"/>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </Border>
+                    </ControlTemplate>
+                </controls:LazyPopup.ContentTemplate>
+            </controls:LazyPopup>
 
-            <Popup x:Name="DirectoryDropdownPopup"
+            <controls:LazyPopup x:Name="DirectoryDropdownPopup"
                    Placement="BottomEdgeAlignedLeft"
                    HorizontalOffset="-12" VerticalOffset="-10"
                    IsLightDismissEnabled="True"
                    ShouldUseOverlayLayer="True"
                    WindowManagerAddShadowHint="False"
                    Closed="OnDirectoryDropdownClosed">
-                <Border Classes="toolbar-popup" Width="220" MaxHeight="328">
-                    <Grid RowDefinitions="Auto,Auto,*">
-                        <Border Background="{DynamicResource ColorSurfaceSecondary}"
-                                CornerRadius="6" Margin="2,2,2,6" Padding="8,0">
-                            <Grid ColumnDefinitions="Auto,*">
-                                <PathIcon Data="{x:Static icons:Icons.Search}" Width="12" Height="12"
-                                          Margin="0,0,6,0" VerticalAlignment="Center"
-                                          Foreground="{DynamicResource TextMutedBrush}"
-                                          IsHitTestVisible="False"/>
-                                <TextBox Grid.Column="1" x:Name="DirectoryDropdownSearch"
-                                         Classes="search-input omnibox-input" Height="28" MinHeight="28"
-                                         Padding="3,0" Background="Transparent" BorderThickness="0"
-                                         PlaceholderText="{loc:Loc ui.436}"
-                                         Foreground="{DynamicResource TextPrimaryBrush}"
-                                         TextChanged="OnDirectorySearchTextChanged"
-                                         AutomationProperties.Name="{loc:Loc ui.437}"/>
+                <controls:LazyPopup.ContentTemplate>
+                    <ControlTemplate>
+                        <Border Classes="toolbar-popup" Width="220" MaxHeight="328">
+                            <Grid RowDefinitions="Auto,Auto,*">
+                                <Border Background="{DynamicResource ColorSurfaceSecondary}"
+                                        CornerRadius="6" Margin="2,2,2,6" Padding="8,0">
+                                    <Grid ColumnDefinitions="Auto,*">
+                                        <PathIcon Data="{x:Static icons:Icons.Search}" Width="12" Height="12"
+                                                  Margin="0,0,6,0" VerticalAlignment="Center"
+                                                  Foreground="{DynamicResource TextMutedBrush}"
+                                                  IsHitTestVisible="False"/>
+                                        <TextBox Grid.Column="1" x:Name="DirectoryDropdownSearch"
+                                                 Classes="search-input omnibox-input" Height="28" MinHeight="28"
+                                                 Padding="3,0" Background="Transparent" BorderThickness="0"
+                                                 PlaceholderText="{loc:Loc ui.436}"
+                                                 Foreground="{DynamicResource TextPrimaryBrush}"
+                                                 TextChanged="OnDirectorySearchTextChanged"
+                                                 AutomationProperties.Name="{loc:Loc ui.437}"/>
+                                    </Grid>
+                                </Border>
+                                <TextBlock Grid.Row="1" x:Name="DirectoryDropdownStatus" Margin="10,8"
+                                           FontSize="{DynamicResource FontSizeBody}"
+                                           Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                <ListBox Grid.Row="2" x:Name="DirectoryDropdownList"
+                                         Classes="breadcrumb-directories toolbar-popup-items"
+                                         Focusable="True"
+                                         Padding="0" Background="Transparent" BorderThickness="0"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                         ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                         Tapped="OnDirectoryTapped"
+                                         AutomationProperties.Name="{loc:Loc ui.438}">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate x:DataType="models:BreadcrumbSegment">
+                                            <TextBlock Text="{Binding DisplayName}" ToolTip.Tip="{Binding DisplayName}"
+                                                       FontSize="{DynamicResource FontSizeBody}"
+                                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                                       TextTrimming="CharacterEllipsis"/>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
                             </Grid>
                         </Border>
-                        <TextBlock Grid.Row="1" x:Name="DirectoryDropdownStatus" Margin="10,8"
-                                   FontSize="{DynamicResource FontSizeBody}"
-                                   Foreground="{DynamicResource TextSecondaryBrush}"/>
-                        <ListBox Grid.Row="2" x:Name="DirectoryDropdownList"
-                                 Classes="breadcrumb-directories toolbar-popup-items"
-                                 Focusable="True"
-                                 Padding="0" Background="Transparent" BorderThickness="0"
-                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                 ScrollViewer.VerticalScrollBarVisibility="Auto"
-                                 Tapped="OnDirectoryTapped"
-                                 AutomationProperties.Name="{loc:Loc ui.438}">
-                            <ListBox.ItemTemplate>
-                                <DataTemplate x:DataType="models:BreadcrumbSegment">
-                                    <TextBlock Text="{Binding DisplayName}" ToolTip.Tip="{Binding DisplayName}"
-                                               FontSize="{DynamicResource FontSizeBody}"
-                                               Foreground="{DynamicResource TextPrimaryBrush}"
-                                               TextTrimming="CharacterEllipsis"/>
-                                </DataTemplate>
-                            </ListBox.ItemTemplate>
-                        </ListBox>
-                    </Grid>
-                </Border>
-            </Popup>
+                    </ControlTemplate>
+                </controls:LazyPopup.ContentTemplate>
+            </controls:LazyPopup>
 
             <TextBox Grid.Column="0"
                      x:Name="PathInput"
@@ -187,46 +195,50 @@
                      TextChanged="OnInputTextChanged"
                      LostFocus="OnInputLostFocus"/>
 
-            <Popup x:Name="PathSuggestionsPopup"
+            <controls:LazyPopup x:Name="PathSuggestionsPopup"
                    Placement="Bottom"
                    IsLightDismissEnabled="False">
-                <Border x:Name="PathSuggestionsSurface"
-                        MaxHeight="340"
-                        Classes="omnibox-popup">
-                    <ListBox x:Name="PathSuggestionList"
-                             Classes="omnibox-suggestions">
-                        <ListBox.ItemTemplate>
-                            <DataTemplate x:DataType="models:OmniboxSuggestion">
-                                <Grid ColumnDefinitions="32,*"
-                                      Background="Transparent"
-                                      Tapped="OnSuggestionTapped">
-                                    <Grid Width="28" Height="28">
-                                        <Border CornerRadius="6" IsVisible="{Binding !HasIconImage}"
-                                                Background="{DynamicResource ColorBgHover}">
-                                            <PathIcon Data="{Binding IconData}"
-                                                      Width="16" Height="16"
-                                                      Foreground="{Binding IconColor}"
-                                                      HorizontalAlignment="Center"
-                                                      VerticalAlignment="Center"/>
-                                        </Border>
-                                        <Image Source="{Binding IconImage}" IsVisible="{Binding HasIconImage}"
-                                               Width="28" Height="28" Stretch="Uniform"/>
-                                    </Grid>
-                                    <StackPanel Grid.Column="1" Margin="8,0,4,0"
-                                                VerticalAlignment="Center" Spacing="1">
-                                        <TextBlock Text="{Binding Title}" FontSize="{DynamicResource FontSizeBody}"
-                                                   Foreground="{DynamicResource TextPrimaryBrush}"
-                                                   TextTrimming="CharacterEllipsis"/>
-                                        <TextBlock Text="{Binding Subtitle}" FontSize="{DynamicResource FontSizeCaption}"
-                                                   Foreground="{DynamicResource TextSecondaryBrush}"
-                                                   TextTrimming="CharacterEllipsis"/>
-                                    </StackPanel>
-                                </Grid>
-                            </DataTemplate>
-                        </ListBox.ItemTemplate>
-                    </ListBox>
-                </Border>
-            </Popup>
+                <controls:LazyPopup.ContentTemplate>
+                    <ControlTemplate>
+                        <Border x:Name="PathSuggestionsSurface"
+                                MaxHeight="340"
+                                Classes="omnibox-popup">
+                            <ListBox x:Name="PathSuggestionList"
+                                     Classes="omnibox-suggestions">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate x:DataType="models:OmniboxSuggestion">
+                                        <Grid ColumnDefinitions="32,*"
+                                              Background="Transparent"
+                                              Tapped="OnSuggestionTapped">
+                                            <Grid Width="28" Height="28">
+                                                <Border CornerRadius="6" IsVisible="{Binding !HasIconImage}"
+                                                        Background="{DynamicResource ColorBgHover}">
+                                                    <PathIcon Data="{Binding IconData}"
+                                                              Width="16" Height="16"
+                                                              Foreground="{Binding IconColor}"
+                                                              HorizontalAlignment="Center"
+                                                              VerticalAlignment="Center"/>
+                                                </Border>
+                                                <Image Source="{Binding IconImage}" IsVisible="{Binding HasIconImage}"
+                                                       Width="28" Height="28" Stretch="Uniform"/>
+                                            </Grid>
+                                            <StackPanel Grid.Column="1" Margin="8,0,4,0"
+                                                        VerticalAlignment="Center" Spacing="1">
+                                                <TextBlock Text="{Binding Title}" FontSize="{DynamicResource FontSizeBody}"
+                                                           Foreground="{DynamicResource TextPrimaryBrush}"
+                                                           TextTrimming="CharacterEllipsis"/>
+                                                <TextBlock Text="{Binding Subtitle}" FontSize="{DynamicResource FontSizeCaption}"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                                           TextTrimming="CharacterEllipsis"/>
+                                            </StackPanel>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </Border>
+                    </ControlTemplate>
+                </controls:LazyPopup.ContentTemplate>
+            </controls:LazyPopup>
         </Grid>
     </Border>
 </UserControl>
