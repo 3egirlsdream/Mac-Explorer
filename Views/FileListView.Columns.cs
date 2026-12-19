@@ -218,7 +218,7 @@ public partial class FileListView
         _dragStartPoint = e.GetPosition(this);
         _dragStartEntry = entry;
         _dragPointerEvent = e;
-        _dragStartPreviewBitmap = null;
+        _dragStartPreviewBitmap = list.GetEntryBitmap(entry);
         _dragStorageItemsTask = null;
         _dragStarted = false;
         _collapseSelectionOnRelease = preserveMultiSelectionForDrag;

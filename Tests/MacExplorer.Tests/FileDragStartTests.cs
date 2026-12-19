@@ -231,6 +231,56 @@ public sealed class FileDragStartViewModelTests : FileListViewModelTestBase
         Assert.Contains("Browser drag activation native checks passed", output);
     }
 
+    [AvaloniaFact]
+    [Trait("Kind", "UI")]
+    public void WindowsDragPreviewBitmapRendersHiDpiSingleAndBatchCards()
+    {
+        using var theme = new FastListTestTheme();
+        var folder = new FileSystemEntry { Name = "Visual Studio 18", FullPath = @"C:\Temp\Visual Studio 18", IsDirectory = true };
+        var file = new FileSystemEntry { Name = "readme.md", FullPath = @"C:\Temp\readme.md", IsDirectory = false };
+        using var single = FileListView.CreateWindowsDragPreviewBitmap(folder, 1, [(folder, null)], renderScaling: 1.5);
+        using var batch = FileListView.CreateWindowsDragPreviewBitmap(folder, 5, [(folder, null), (file, null), (folder, null)], renderScaling: 1.5);
+        using var largeBatch = FileListView.CreateWindowsDragPreviewBitmap(folder, 120, [(folder, null), (file, null)], renderScaling: 1.0, isDarkTheme: true);
+
+        Assert.Equal(168, single.PixelSize.Width);
+        Assert.Equal(168, single.PixelSize.Height);
+        Assert.Equal(168, batch.PixelSize.Width);
+        Assert.Equal(168, batch.PixelSize.Height);
+        Assert.Equal(112, largeBatch.PixelSize.Width);
+        Assert.Equal(112, largeBatch.PixelSize.Height);
+    }
+
+#if WINDOWS
+    [Fact]
+    [Trait("Kind", "Unit")]
+    public void WindowsNativeDragNormalizesFolderSeparatorsAndDeduplicatesCaseInsensitively()
+    {
+        var paths = MacExplorer.Platforms.Windows.Native.WindowsNativeFileDrag.NormalizeWindowsPaths([
+            @"C:\Users\Demo\Visual Studio 18\",
+            @"c:\users\demo\visual studio 18",
+            @"C:\",
+            @"C:\Users\Demo\file.txt",
+            "   "
+        ]);
+
+        Assert.Equal(new[]
+        {
+            @"C:\Users\Demo\Visual Studio 18",
+            @"C:\",
+            @"C:\Users\Demo\file.txt"
+        }, paths);
+    }
+
+    [Fact]
+    [Trait("Kind", "Unit")]
+    public void FileDropPolicyHandlesWindowsCaseInsensitiveDestinations()
+    {
+        Assert.True(FileDropPolicy.IsSameDestination(@"C:\Users\Demo\a.txt", @"c:\users\demo"));
+        Assert.Equal(DragDropEffects.None, FileDropPolicy.GetEffect([@"C:\Users\Demo\Folder"], @"c:\users\demo\folder\sub"));
+        Assert.Equal(DragDropEffects.Move, FileDropPolicy.GetEffect([@"C:\Users\Demo\a.txt"], @"c:\users\demo\target"));
+    }
+#endif
+
 }
 
 public abstract partial class FileListViewModelTestBase

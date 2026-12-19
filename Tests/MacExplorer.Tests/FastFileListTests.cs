@@ -647,6 +647,120 @@ public sealed class FastFileListViewModelTests : FileListViewModelTestBase
         }
     }
 
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Kind", "UI")]
+    public void MovingAcrossItemsReopensTooltipAtNewTargetAndClearsOnBlankGap(bool grid)
+    {
+        using var theme = new FastListTestTheme();
+        var list = new FastFileList
+        {
+            IsGrid = grid,
+            Background = Brushes.Transparent
+        };
+        var first = new FileSystemEntry { Name = "Visual Studio 18", FullPath = "/test/Visual Studio 18", IsDirectory = true };
+        var second = new FileSystemEntry { Name = "Visual Studio 2022", FullPath = "/test/Visual Studio 2022", IsDirectory = true };
+        list.SetRows([first, second]);
+        var window = new Window { Width = 720, Height = 320, Content = list };
+        window.Styles.Add(new Avalonia.Styling.Style(x => Avalonia.Styling.Selectors.OfType<ToolTip>(x))
+        {
+            Setters = { new Avalonia.Styling.Setter(InputElement.IsHitTestVisibleProperty, false) }
+        });
+        var closings = 0;
+        var openings = 0;
+        ToolTip.AddToolTipClosingHandler(list, (_, _) => closings++);
+        ToolTip.AddToolTipOpeningHandler(list, (_, _) => openings++);
+        try
+        {
+            window.Show();
+            window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+
+            var origin = list.TranslatePoint(default, window)!.Value;
+            var firstPoint = origin + (Vector)(grid ? list.GridIconTargetBounds(0).Center : list.NameBounds(0).Center);
+            var secondPoint = origin + (Vector)(grid ? list.GridIconTargetBounds(1).Center : list.NameBounds(1).Center);
+
+            window.MouseMove(firstPoint);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(first.DisplayName, ToolTip.GetTip(list));
+
+            ToolTip.SetIsOpen(list, true);
+            Assert.True(ToolTip.GetIsOpen(list));
+
+            closings = 0;
+            openings = 0;
+            window.MouseMove(secondPoint);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal(second.DisplayName, ToolTip.GetTip(list));
+            Assert.True(ToolTip.GetIsOpen(list));
+            Assert.Equal(1, closings);
+            Assert.Equal(1, openings);
+
+            // Moving onto empty space closes the open tooltip immediately.
+            var blankPoint = origin + new Vector(window.Width - 10, window.Height - 10);
+            window.MouseMove(blankPoint);
+            Dispatcher.UIThread.RunJobs();
+            Assert.False(ToolTip.GetIsOpen(list));
+            Assert.Null(ToolTip.GetTip(list));
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    [Trait("Kind", "UI")]
+    public void ColumnListReopensTooltipWhenMovingBetweenRows()
+    {
+        using var theme = new FastListTestTheme();
+        var list = new FastColumnList { Background = Brushes.Transparent };
+        var first = new FileSystemEntry { Name = "Alpha", FullPath = "/test/Alpha", IsDirectory = true };
+        var second = new FileSystemEntry { Name = "Beta", FullPath = "/test/Beta", IsDirectory = true };
+        list.SetRows([first, second]);
+        var window = new Window { Width = 320, Height = 240, Content = list };
+        window.Styles.Add(new Avalonia.Styling.Style(x => Avalonia.Styling.Selectors.OfType<ToolTip>(x))
+        {
+            Setters = { new Avalonia.Styling.Setter(InputElement.IsHitTestVisibleProperty, false) }
+        });
+        var closings = 0;
+        var openings = 0;
+        ToolTip.AddToolTipClosingHandler(list, (_, _) => closings++);
+        ToolTip.AddToolTipOpeningHandler(list, (_, _) => openings++);
+        try
+        {
+            window.Show();
+            window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+
+            var origin = list.TranslatePoint(default, window)!.Value;
+            var row0 = origin + (Vector)list.RowBounds(0).Center;
+            var row1 = origin + (Vector)list.RowBounds(1).Center;
+
+            window.MouseMove(row0);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(first.DisplayName, ToolTip.GetTip(list));
+            ToolTip.SetIsOpen(list, true);
+            Assert.True(ToolTip.GetIsOpen(list));
+
+            closings = 0;
+            openings = 0;
+            window.MouseMove(row1);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal(second.DisplayName, ToolTip.GetTip(list));
+            Assert.True(ToolTip.GetIsOpen(list));
+            Assert.Equal(1, closings);
+            Assert.Equal(1, openings);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
 }
 
 public abstract partial class FileListViewModelTestBase

@@ -40,6 +40,7 @@ internal sealed class MindMapCanvas : Control
     private bool _needsInitialView;
     private Topic? _hovered;
     private bool _hoveredDisclosure;
+    private readonly DynamicToolTipController _toolTip = new();
 
     private double HorizontalScale => _scale < OverviewThreshold
         ? Math.Max(_scale, Math.Min(0.22, Math.Max(1, Bounds.Width - 48) / _mapBounds.Width))
@@ -351,6 +352,7 @@ internal sealed class MindMapCanvas : Control
 
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
     {
+        _toolTip.Clear(this);
         if (_topics.Count == 0 || e.Delta.Y == 0) return;
         ZoomAt(Math.Pow(1.25, e.Delta.Y), e.GetPosition(this));
         e.Handled = true;
@@ -358,6 +360,7 @@ internal sealed class MindMapCanvas : Control
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
+        _toolTip.Clear(this);
         if (_topics.Count == 0 || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
         Focus();
         _dragStart = e.GetPosition(this);
@@ -388,9 +391,10 @@ internal sealed class MindMapCanvas : Control
         if (ReferenceEquals(topic, _hovered) && disclosure == _hoveredDisclosure) return;
         _hovered = topic;
         _hoveredDisclosure = disclosure;
-        ToolTip.SetTip(this, topic == null ? null : disclosure
+        var tip = topic == null ? null : disclosure
             ? LocalizationText.Get(_collapsed.Contains(topic.Node) ? "preview.action.expand" : "preview.action.collapse")
-            : Title(topic.Node));
+            : Title(topic.Node);
+        _toolTip.Update(this, topic == null ? null : (topic.Node, disclosure), tip, allowImmediateReopen: true);
         InvalidateVisual();
     }
 
@@ -418,10 +422,10 @@ internal sealed class MindMapCanvas : Control
 
     private void ClearHover()
     {
+        _toolTip.Clear(this);
         if (_hovered == null) return;
         _hovered = null;
         _hoveredDisclosure = false;
-        ToolTip.SetTip(this, null);
         InvalidateVisual();
     }
 

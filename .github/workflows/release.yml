@@ -51,6 +51,11 @@ name: Mac Explorer build and release
         required: true
         default: false
         type: boolean
+      rebuild_windows_only:
+        description: Rebuild and replace only Windows assets (win-x64, win-arm64) for the existing current release without moving its tag
+        required: true
+        default: false
+        type: boolean
       verify_only:
         description: Build and verify the release pipeline without QA, publishing assets or updating backend
         required: true
@@ -306,6 +311,7 @@ jobs:
         env:
           SYNC_BACKEND_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.sync_backend_only == true }}
           REBUILD_CURRENT_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.rebuild_current_version == true }}
+          REBUILD_WINDOWS_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.rebuild_windows_only == true }}
           VERIFY_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_only == true }}
         run: |
           set -euo pipefail
@@ -356,16 +362,21 @@ jobs:
           sync_only = os.environ.get("SYNC_BACKEND_ONLY", "false").lower() == "true"
 
           rebuild = os.environ.get("REBUILD_CURRENT_VERSION", "false").lower() == "true"
+          rebuild_windows = os.environ.get("REBUILD_WINDOWS_ONLY", "false").lower() == "true"
           verify_only = os.environ.get("VERIFY_ONLY", "false").lower() == "true"
 
-          if sum([sync_only, rebuild, verify_only]) > 1:
-              sys.exit("sync_backend_only, rebuild_current_version, and verify_only are mutually exclusive")
+          if sum([sync_only, rebuild, rebuild_windows, verify_only]) > 1:
+              sys.exit("sync_backend_only, rebuild_current_version, rebuild_windows_only, and verify_only are mutually exclusive")
           if verify_only:
               mode = "verify_only"
           elif rebuild:
               if current_tag not in release_tags or current_tag != latest_tag:
                   sys.exit("Current-release rebuild requires the existing highest release tag")
               mode = "republish"
+          elif rebuild_windows:
+              if current_tag not in release_tags or current_tag != latest_tag:
+                  sys.exit("Windows-only rebuild requires the existing highest release tag")
+              mode = "republish_windows"
           elif sync_only:
               if not latest_tag:
                   sys.exit("Backend-only sync requires an existing release tag")
@@ -408,7 +419,7 @@ jobs:
           PY
 
       - name: Validate release changelog before publishing
-        if: steps.version.outputs.mode != 'noop'
+        if: steps.version.outputs.mode != 'noop' && steps.version.outputs.mode != 'republish_windows'
         shell: bash
         env:
           TAG: ${{ steps.version.outputs.tag }}
@@ -493,6 +504,7 @@ jobs:
     if: >-
       needs.detect-version.outputs.mode == 'publish' ||
       needs.detect-version.outputs.mode == 'republish' ||
+      needs.detect-version.outputs.mode == 'republish_windows' ||
       needs.detect-version.outputs.mode == 'verify_only'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
@@ -740,6 +752,54 @@ jobs:
           for asset_name in \
             "$DMG_NAME" "$ZIP_NAME" "$INTEL_DMG_NAME" "$INTEL_ZIP_NAME" \
             "$WIN_X64_NAME" "$WIN_X64_SHA" "$WIN_ARM64_NAME" "$WIN_ARM64_SHA"; do
+            jq -e --arg name "$asset_name" '.assets | any(.name == $name)' <<< "$release_json"
+          done
+
+  publish-windows-release:
+    name: Overwrite Windows release assets
+    needs:
+      - detect-version
+      - build-windows
+    if: needs.detect-version.outputs.mode == 'republish_windows'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download Windows artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/published
+
+      - name: Upload and overwrite Windows release assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.detect-version.outputs.tag }}
+          VERSION: ${{ needs.detect-version.outputs.version }}
+        run: |
+          set -euo pipefail
+
+          win_x64_name="MExplorer-${VERSION}-win-x64.zip"
+          win_x64_sha="${win_x64_name}.sha256"
+          win_arm64_name="MExplorer-${VERSION}-win-arm64.zip"
+          win_arm64_sha="${win_arm64_name}.sha256"
+
+          assets=(
+            "${RUNNER_TEMP}/published/mexplorer-windows-win-x64/${win_x64_name}"
+            "${RUNNER_TEMP}/published/mexplorer-windows-win-x64/${win_x64_sha}"
+            "${RUNNER_TEMP}/published/mexplorer-windows-win-arm64/${win_arm64_name}"
+            "${RUNNER_TEMP}/published/mexplorer-windows-win-arm64/${win_arm64_sha}"
+          )
+          for f in "${assets[@]}"; do
+            test -s "$f"
+          done
+
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease \
+            | jq -e '.isDraft == false and .isPrerelease == false' > /dev/null
+          gh release upload "$TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+
+          release_json=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets)
+          for asset_name in \
+            "$win_x64_name" "$win_x64_sha" "$win_arm64_name" "$win_arm64_sha"; do
             jq -e --arg name "$asset_name" '.assets | any(.name == $name)' <<< "$release_json"
           done
 

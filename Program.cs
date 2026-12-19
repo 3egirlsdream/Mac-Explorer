@@ -73,6 +73,10 @@ sealed class Program
             Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             Services.Impl.DatabaseSpaceMaintenance.ReclaimFastOnExit(RuntimePaths.DatabasePath);
         }
+#if WINDOWS
+        // Guarantee no stray native/COM/WebView2 thread keeps a ghost process alive after UI exit.
+        Environment.Exit(Environment.ExitCode);
+#endif
     }
 
     private static async Task WaitForMacDisplayLinkAsync()

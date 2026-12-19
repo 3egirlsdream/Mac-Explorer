@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using Avalonia.Media.TextFormatting;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -84,6 +85,7 @@ public sealed class FastColumnList : Control, ILogicalScrollable
     private double _offset;
     private double _lastRenderedWidth;
     private Point? _pointerPosition;
+    private readonly DynamicToolTipController _toolTip = new();
     private string? _expandedChildPath;
     private string? _dropTargetPath;
     private string? _editingPath;
@@ -126,6 +128,7 @@ public sealed class FastColumnList : Control, ILogicalScrollable
         {
             if (string.Equals(_editingPath, value, StringComparison.Ordinal)) return;
             _editingPath = value;
+            if (value != null) _toolTip.Clear(this);
             InvalidateVisual();
         }
     }
@@ -291,6 +294,8 @@ public sealed class FastColumnList : Control, ILogicalScrollable
             var next = ClampOffset(value.Y);
             if (Math.Abs(_offset - next) < 0.5) return;
             _offset = next;
+            if (_pointerPosition is { } position)
+                UpdatePointerToolTip(position, allowImmediateReopen: false);
             ScheduleVisibleUpdate();
             ViewportChanged?.Invoke();
             InvalidateVisual();
@@ -330,6 +335,7 @@ public sealed class FastColumnList : Control, ILogicalScrollable
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         _attached = false;
+        _toolTip.Clear(this);
         ClearObserved();
         ClearTextCache();
         base.OnDetachedFromVisualTree(e);
@@ -368,15 +374,41 @@ public sealed class FastColumnList : Control, ILogicalScrollable
         base.OnPointerMoved(e);
         var pos = e.GetPosition(this);
         _pointerPosition = pos;
-        ToolTip.SetTip(this, EditingPath != null ? null : EntryAt(pos)?.DisplayName);
+        UpdatePointerToolTip(pos, allowImmediateReopen: true);
         InvalidateVisual();
+    }
+
+    protected override void OnPointerPressed(PointerPressedEventArgs e)
+    {
+        _toolTip.Clear(this);
+        base.OnPointerPressed(e);
+    }
+
+    protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
+    {
+        _toolTip.Clear(this);
+        base.OnPointerWheelChanged(e);
     }
 
     protected override void OnPointerExited(PointerEventArgs e)
     {
         base.OnPointerExited(e);
         _pointerPosition = null;
+        _toolTip.Clear(this);
         InvalidateVisual();
+    }
+
+    internal Bitmap? GetEntryBitmap(FileSystemEntry entry) => _images?.Get(entry);
+
+    private void UpdatePointerToolTip(Point pos, bool allowImmediateReopen)
+    {
+        if (EditingPath != null)
+        {
+            _toolTip.Clear(this);
+            return;
+        }
+        var entry = EntryAt(pos);
+        _toolTip.Update(this, entry?.FullPath, entry?.DisplayName, allowImmediateReopen);
     }
 
     internal IReadOnlyList<FileSystemEntry> CollectVisibleEntries()

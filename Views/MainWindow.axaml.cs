@@ -1223,8 +1223,8 @@ public partial class MainWindow : AppWindow
             IsClosingForSession = true;
             App.SaveLastWindowFolderTabs(this);
             StopRestoringFolderTabs();
-            await CloseCopilotAsync();
-            await ShutdownWorkspaceStateAsync();
+            var closeCleanup = Task.WhenAll(CloseCopilotAsync(), ShutdownWorkspaceStateAsync());
+            await Task.WhenAny(closeCleanup, Task.Delay(TimeSpan.FromSeconds(3)));
         }
         catch (Exception ex)
         {

@@ -37,7 +37,6 @@ public partial class App : Application
     private Task _startupServicesTask = Task.CompletedTask;
 #if WINDOWS
     private Platforms.Windows.Services.WindowsSingleInstanceBridge? _windowsSingleInstance;
-    private TrayIcon? _windowsResidentTrayIcon;
     private static Platforms.Windows.Native.WindowsShellWindowsBridge? _windowsShellWindowsBridge;
 #endif
 
@@ -140,18 +139,7 @@ public partial class App : Application
             }
 
             _desktop = desktop;
-            var startInBackground = OperatingSystem.IsWindows()
-                && desktop.Args != null
-                && Array.Exists(desktop.Args, static a => string.Equals(a, "--background", StringComparison.OrdinalIgnoreCase));
-            var isWindowsDefaultFm = false;
-#if WINDOWS
-            if (RuntimePaths.TestRoot == null
-                && Services.GetService<IDefaultAppService>() is Platforms.Windows.Services.WindowsDefaultAppService startupDefaultApp)
-            {
-                isWindowsDefaultFm = startupDefaultApp.IsDefaultFolderHandler();
-            }
-#endif
-            desktop.ShutdownMode = OperatingSystem.IsMacOS() || isWindowsDefaultFm || startInBackground
+            desktop.ShutdownMode = OperatingSystem.IsMacOS()
                 ? ShutdownMode.OnExplicitShutdown
                 : ShutdownMode.OnLastWindowClose;
             var launchTarget = RuntimePaths.TestRoot != null
@@ -163,13 +151,10 @@ public partial class App : Application
             Tools.Testing.FolderTabRestoreSmoke.Prepare();
             if (Tools.Testing.FolderTabRestoreSmoke.UseSavedSession) { startupPath = null; startupReveal = false; }
 #endif
-            if (!startInBackground)
-            {
-                mainWindow = CreateWindow(
-                    string.IsNullOrEmpty(startupPath) || VirtualPath.IsHomePath(startupPath) ? startupPath : Path.GetFullPath(startupPath),
-                    isPrimary: true,
-                    revealInParent: startupReveal);
-            }
+            mainWindow = CreateWindow(
+                string.IsNullOrEmpty(startupPath) || VirtualPath.IsHomePath(startupPath) ? startupPath : Path.GetFullPath(startupPath),
+                isPrimary: true,
+                revealInParent: startupReveal);
 #if WINDOWS
             if (RuntimePaths.TestRoot == null)
             {
@@ -178,8 +163,8 @@ public partial class App : Application
                 if (Services.GetService<IDefaultAppService>() is Platforms.Windows.Services.WindowsDefaultAppService winDefaultApp)
                 {
                     winDefaultApp.SyncRuntimeHook();
-                    winDefaultApp.DefaultStateChanged += enabled => Dispatcher.UIThread.Post(() => UpdateWindowsTrayResidency(enabled));
-                    UpdateWindowsTrayResidency(winDefaultApp.IsDefaultFolderHandler() || startInBackground);
+                    winDefaultApp.DefaultStateChanged += enabled => Dispatcher.UIThread.Post(() => UpdateWindowsShellBridge(enabled));
+                    UpdateWindowsShellBridge(winDefaultApp.IsDefaultFolderHandler());
                 }
             }
 #endif
@@ -243,8 +228,6 @@ public partial class App : Application
 #if WINDOWS
                 _windowsShellWindowsBridge?.Dispose();
                 _windowsShellWindowsBridge = null;
-                _windowsResidentTrayIcon?.Dispose();
-                _windowsResidentTrayIcon = null;
                 _windowsSingleInstance?.Dispose();
                 _windowsSingleInstance = null;
                 if (Services.GetService<IDefaultAppService>() is IDisposable disposableDefaultApp)
@@ -424,9 +407,19 @@ public partial class App : Application
 #endif
     }
 
+    private static readonly TimeSpan ShutdownStepTimeout = TimeSpan.FromSeconds(3);
+
     private static async Task RunShutdownStepAsync(string step, Func<Task> action)
     {
-        try { await action(); }
+        try
+        {
+            var task = action();
+            var completed = await Task.WhenAny(task, Task.Delay(ShutdownStepTimeout)).ConfigureAwait(false);
+            if (ReferenceEquals(completed, task))
+                await task.ConfigureAwait(false);
+            else
+                Services.GetService<ILogger<App>>()?.LogWarning("Shutdown step {Step} timed out after {TimeoutSeconds}s", step, ShutdownStepTimeout.TotalSeconds);
+        }
         catch (Exception ex) { Services.GetService<ILogger<App>>()?.LogDebug(ex, "Shutdown step {Step} failed", step); }
     }
 
@@ -698,6 +691,22 @@ public partial class App : Application
             NotifyWindowsShellWindowClosed(window);
 #endif
             ReleaseClosedMainWindow(_desktop, window);
+#if WINDOWS
+            // Ensure closing the last MainWindow always exits cleanly on Windows,
+            // even if auxiliary hidden windows (e.g. FileDeliveryWindow) are still alive.
+            if (!IsShuttingDown && _desktop != null
+                && !_desktop.Windows.OfType<MainWindow>().Any(w => !ReferenceEquals(w, window)))
+            {
+                foreach (var extra in _desktop.Windows.ToArray())
+                {
+                    if (!ReferenceEquals(extra, window))
+                    {
+                        try { extra.Close(); } catch { }
+                    }
+                }
+                _desktop.Shutdown();
+            }
+#endif
         }
     }
 
@@ -872,64 +881,22 @@ public partial class App : Application
     }
 
 #if WINDOWS
-    private void UpdateWindowsTrayResidency(bool enabled)
+    private void UpdateWindowsShellBridge(bool enabled)
     {
         if (_desktop == null || IsShuttingDown)
             return;
 
-        _desktop.ShutdownMode = enabled ? ShutdownMode.OnExplicitShutdown : ShutdownMode.OnLastWindowClose;
+        // Never linger in the background on Windows once all windows are closed.
+        _desktop.ShutdownMode = ShutdownMode.OnLastWindowClose;
+
         if (enabled)
         {
             _windowsShellWindowsBridge ??= new Platforms.Windows.Native.WindowsShellWindowsBridge(path => _ = RevealPathInMainWindowAsync(path));
-            if (_windowsResidentTrayIcon != null)
-                return;
-
-            var menu = new NativeMenu();
-            var openItem = new NativeMenuItem("打开 MExplorer");
-            openItem.Click += (_, _) =>
-            {
-                var window = ShowMainWindow();
-                if (window.TryGetPlatformHandle() is { Handle: var hwnd } && hwnd != IntPtr.Zero)
-                    Platforms.Windows.Native.WindowsWinEHook.BringWindowToFront(hwnd);
-            };
-            var exitItem = new NativeMenuItem("退出 MExplorer");
-            exitItem.Click += (_, _) => _desktop?.Shutdown();
-            menu.Items.Add(openItem);
-            menu.Items.Add(new NativeMenuItemSeparator());
-            menu.Items.Add(exitItem);
-
-            WindowIcon? trayIconImage = null;
-            try
-            {
-                using var iconStream = Avalonia.Platform.AssetLoader.Open(new Uri("avares://MacExplorer/Assets/appicon.ico"));
-                trayIconImage = new WindowIcon(iconStream);
-            }
-            catch { }
-
-            _windowsResidentTrayIcon = new TrayIcon
-            {
-                Icon = trayIconImage,
-                ToolTipText = "MExplorer（Win+E 快速打开）",
-                Menu = menu,
-                IsVisible = true
-            };
-            _windowsResidentTrayIcon.Clicked += (_, _) =>
-            {
-                var window = ShowMainWindow();
-                if (window.TryGetPlatformHandle() is { Handle: var hwnd } && hwnd != IntPtr.Zero)
-                    Platforms.Windows.Native.WindowsWinEHook.BringWindowToFront(hwnd);
-            };
         }
         else
         {
             _windowsShellWindowsBridge?.Dispose();
             _windowsShellWindowsBridge = null;
-            if (_windowsResidentTrayIcon != null)
-            {
-                _windowsResidentTrayIcon.IsVisible = false;
-                _windowsResidentTrayIcon.Dispose();
-                _windowsResidentTrayIcon = null;
-            }
         }
     }
 

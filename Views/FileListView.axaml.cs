@@ -1777,6 +1777,29 @@ public partial class FileListView : UserControl
                 _dragStarted = false;
                 e.Pointer.Capture(_dragCaptureControl);
             }
+#if WINDOWS
+            if (_dragStorageItemsTask == null && OperatingSystem.IsWindows()
+                && TopLevel.GetTopLevel(this) is { } winTopLevel)
+            {
+                var dragEntries = ViewModel.SelectedEntries.Count > 0
+                    ? ViewModel.SelectedEntries : (IReadOnlyList<FileSystemEntry>)[representativeEntry];
+                var previewItems = CollectDragPreviewItems(_dragCaptureControl, representativeEntry, dragEntries, _dragStartPreviewBitmap);
+                var isDark = ActualThemeVariant == ThemeVariant.Dark;
+                using var nativePreview = CreateWindowsDragPreviewBitmap(
+                    representativeEntry, dragPaths.Length, previewItems, winTopLevel.RenderScaling, isDark);
+                _dragStarted = true;
+                // Release Avalonia capture before Win32 DoDragDrop takes ownership of the gesture.
+                e.Pointer.Capture(null);
+                if (MacExplorer.Platforms.Windows.Native.WindowsNativeFileDrag.TryBeginFileDrag(
+                    winTopLevel, dragPaths, nativePreview, AllowedDragEffects, OnNativeDragSession))
+                {
+                    ResetDragState();
+                    return;
+                }
+                _dragStarted = false;
+                e.Pointer.Capture(_dragCaptureControl);
+            }
+#endif
 
             var storageItemsTask = _dragStorageItemsTask ??= StartDragStorageItemsResolution();
             if (storageItemsTask == null)
@@ -1888,14 +1911,39 @@ public partial class FileListView : UserControl
         {
             var item = new DataTransferItem();
             item.SetFile(storageItems[index]);
-            if (index == 0 && preview != null) item.SetBitmap(preview);
+            if (index == 0 && preview != null && !OperatingSystem.IsWindows()) item.SetBitmap(preview);
             data.Add(item);
         }
         return data;
     }
 
-    private static Bitmap? GetVisibleEntryBitmap(Control control, FileSystemEntry entry)
-        => (control as MacExplorer.Controls.FastFileList)?.GetEntryBitmap(entry);
+    private static Bitmap? GetVisibleEntryBitmap(Control? control, FileSystemEntry entry) => control switch
+    {
+        MacExplorer.Controls.FastFileList fast => fast.GetEntryBitmap(entry),
+        MacExplorer.Controls.FastColumnList col => col.GetEntryBitmap(entry),
+        _ => null
+    };
+
+    private static (FileSystemEntry Entry, Bitmap? Icon)[] CollectDragPreviewItems(
+        Control? control,
+        FileSystemEntry representativeEntry,
+        IReadOnlyList<FileSystemEntry> entries,
+        Bitmap? representativeBitmap)
+    {
+        var items = new List<(FileSystemEntry Entry, Bitmap? Icon)>(3)
+        {
+            (representativeEntry, representativeBitmap ?? GetVisibleEntryBitmap(control, representativeEntry))
+        };
+        for (var i = 0; i < entries.Count && items.Count < 3; i++)
+        {
+            var candidate = entries[i];
+            if (ReferenceEquals(candidate, representativeEntry)
+                || string.Equals(candidate.FullPath, representativeEntry.FullPath, StringComparison.OrdinalIgnoreCase))
+                continue;
+            items.Add((candidate, GetVisibleEntryBitmap(control, candidate)));
+        }
+        return items.ToArray();
+    }
 
     internal static void PrepareFileDrag()
     {
@@ -1946,6 +1994,117 @@ public partial class FileListView : UserControl
                     label.Length > 2 ? 12 : 15, Brushes.White);
                 drawing.DrawText(text, new Point(badge.Center.X - text.Width / 2, badge.Center.Y - text.Height / 2));
             }
+            return preview;
+        }
+        catch
+        {
+            preview.Dispose();
+            throw;
+        }
+    }
+
+    internal static Bitmap CreateWindowsDragPreviewBitmap(
+        FileSystemEntry entry,
+        int itemCount,
+        IReadOnlyList<(FileSystemEntry Entry, Bitmap? Icon)> sourceItems,
+        double renderScaling = 1.0,
+        bool isDarkTheme = false)
+    {
+        var scale = Math.Clamp(double.IsFinite(renderScaling) && renderScaling > 0 ? renderScaling : 1.0, 1.0, 3.0);
+        const double logicalSize = 112.0;
+        var pixelDim = Math.Max(64, (int)Math.Round(logicalSize * scale));
+        var dpi = 96.0 * scale;
+        var preview = new RenderTargetBitmap(new PixelSize(pixelDim, pixelDim), new Vector(dpi, dpi));
+        try
+        {
+            using var drawing = preview.CreateDrawingContext();
+            var cardRect = new Rect(22, 24, 68, 68);
+            var cardFill = isDarkTheme
+                ? new SolidColorBrush(Color.FromArgb(220, 44, 46, 52))
+                : new SolidColorBrush(Color.FromArgb(232, 252, 253, 255));
+            var cardStroke = isDarkTheme
+                ? new Pen(new SolidColorBrush(Color.FromArgb(90, 255, 255, 255)), 1.0)
+                : new Pen(new SolidColorBrush(Color.FromArgb(56, 15, 23, 42)), 1.0);
+            var shadowFill = new SolidColorBrush(Color.FromArgb(isDarkTheme ? (byte)64 : (byte)36, 0, 0, 0));
+
+            void DrawLayer(FileSystemEntry layerEntry, Bitmap? icon, double offsetX, double offsetY, double angleDeg, double opacity, bool drawCardBacking)
+            {
+                using var op = drawing.PushOpacity(opacity);
+                var center = new Point(cardRect.Center.X + offsetX, cardRect.Center.Y + offsetY);
+                var radians = angleDeg * Math.PI / 180.0;
+                var matrix = Matrix.CreateTranslation(-cardRect.Center.X, -cardRect.Center.Y)
+                    * Matrix.CreateRotation(radians)
+                    * Matrix.CreateTranslation(center.X, center.Y);
+                using var xform = drawing.PushTransform(matrix);
+
+                if (drawCardBacking)
+                {
+                    drawing.DrawRectangle(shadowFill, null, cardRect.Translate(new Vector(0, 3)).Inflate(1), 15, 15);
+                    drawing.DrawRectangle(cardFill, cardStroke, cardRect, 14, 14);
+                }
+
+                if (icon != null)
+                {
+                    var srcSize = icon.PixelSize.ToSize(1);
+                    if (srcSize.Width > 0 && srcSize.Height > 0)
+                    {
+                        var maxDim = drawCardBacking ? 52.0 : 64.0;
+                        var fit = Math.Min(maxDim / srcSize.Width, maxDim / srcSize.Height);
+                        var w = srcSize.Width * fit;
+                        var h = srcSize.Height * fit;
+                        var dest = new Rect(cardRect.Center.X - w / 2, cardRect.Center.Y - h / 2, w, h);
+                        if (!drawCardBacking)
+                            drawing.DrawRectangle(shadowFill, null, dest.Translate(new Vector(0, 2.5)).Deflate(4), 10, 10);
+                        drawing.DrawImage(icon, new Rect(srcSize), dest);
+                    }
+                }
+                else
+                {
+                    var geometry = Geometry.Parse(layerEntry.IsDirectory ? Assets.Icons.Folder : Assets.Icons.File);
+                    var iconSize = drawCardBacking ? 46.0 : 58.0;
+                    var geoMatrix = Matrix.CreateScale(iconSize / 24.0, iconSize / 24.0)
+                        * Matrix.CreateTranslation(cardRect.Center.X - iconSize / 2, cardRect.Center.Y - iconSize / 2);
+                    using var geoXform = drawing.PushTransform(geoMatrix);
+                    drawing.DrawGeometry(
+                        layerEntry.IsDirectory ? new SolidColorBrush(Color.FromRgb(245, 194, 66)) : Brushes.DodgerBlue,
+                        null, geometry);
+                }
+            }
+
+            if (itemCount >= 3)
+            {
+                var back = sourceItems.Count > 2 ? sourceItems[2] : (entry, null);
+                DrawLayer(back.Entry, back.Icon, -9, -5, -9.0, 0.78, drawCardBacking: true);
+            }
+            if (itemCount >= 2)
+            {
+                var mid = sourceItems.Count > 1 ? sourceItems[1] : (entry, null);
+                DrawLayer(mid.Entry, mid.Icon, 9, -4, 8.0, 0.90, drawCardBacking: true);
+            }
+
+            var front = sourceItems.Count > 0 ? sourceItems[0] : (entry, null);
+            DrawLayer(front.Entry, front.Icon, 0, 0, 0, 1.0, drawCardBacking: itemCount > 1);
+
+            if (itemCount > 1)
+            {
+                var label = itemCount > 99 ? "99+" : itemCount.ToString();
+                var fontFamily = Application.Current?.TryFindResource("FontFamilyUi", out var fontRes) == true
+                    && fontRes is FontFamily ff ? ff : FontFamily.Default;
+                var text = new FormattedText(label, System.Globalization.CultureInfo.CurrentCulture,
+                    FlowDirection.LeftToRight, new Typeface(fontFamily, FontStyle.Normal, FontWeight.Bold),
+                    label.Length > 2 ? 11.5 : 13.0, Brushes.White);
+                var pillW = Math.Max(26.0, text.Width + 14.0);
+                const double pillH = 24.0;
+                var badge = new Rect(cardRect.Right - pillW * 0.52, cardRect.Top - pillH * 0.45, pillW, pillH);
+                var badgeShadow = new SolidColorBrush(Color.FromArgb(52, 0, 0, 0));
+                drawing.DrawRectangle(badgeShadow, null, badge.Translate(new Vector(0, 1.5)), pillH / 2, pillH / 2);
+                drawing.DrawRectangle(
+                    new SolidColorBrush(Color.FromRgb(0, 122, 255)),
+                    new Pen(Brushes.White, 1.8),
+                    badge, pillH / 2, pillH / 2);
+                drawing.DrawText(text, new Point(badge.Center.X - text.Width / 2, badge.Center.Y - text.Height / 2));
+            }
+
             return preview;
         }
         catch

@@ -397,6 +397,9 @@ internal sealed class WasmPluginSession : IAsyncDisposable
 
             _process = Process.Start(startInfo)
                 ?? throw new InvalidOperationException($"无法启动 {Path.GetFileName(_workerExecutable)}。");
+#if WINDOWS
+            Platforms.Windows.Native.WindowsChildProcessJob.Attach(_process);
+#endif
 
             _stdoutLoop = Task.Run(() => ReadStdoutLoopAsync(_process.StandardOutput, _sessionCts.Token), CancellationToken.None);
             _stderrLoop = Task.Run(() => ReadStderrLoopAsync(_process.StandardError, _sessionCts.Token), CancellationToken.None);

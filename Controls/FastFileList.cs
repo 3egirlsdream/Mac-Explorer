@@ -145,6 +145,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
     private TopLevel? _topLevel;
     private Control[] _visibilityAncestors = [];
     private Point? _pointerPosition;
+    private readonly DynamicToolTipController _toolTip = new();
     private string? _dropPath;
     private string? _editingPath;
     private bool _folderCoversEnabled;
@@ -304,8 +305,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
             _editingPath = value;
             if (value != null)
             {
-                ToolTip.SetIsOpen(this, false);
-                ToolTip.SetTip(this, null);
+                _toolTip.Clear(this);
             }
             InvalidateVisual();
         }
@@ -352,7 +352,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
         }
         _columnOverflow = overflow;
         UpdateScrollGeometry();
-        if (_pointerPosition is { } position) ToolTip.SetTip(this, GetPointerTip(position));
+        if (_pointerPosition is { } position) UpdatePointerToolTip(position, allowImmediateReopen: false);
         InvalidateVisual();
         ViewportChanged?.Invoke();
     }
@@ -537,7 +537,8 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
                 ScheduleVisibleUpdate();
                 UpdatePortfolioHover();
             }
-            if (movedHorizontally && _pointerPosition is { } position) ToolTip.SetTip(this, GetPointerTip(position));
+            if ((movedHorizontally || movedVertically) && _pointerPosition is { } position)
+                UpdatePointerToolTip(position, allowImmediateReopen: false);
             InvalidateVisual();
             ViewportChanged?.Invoke();
         }
@@ -613,7 +614,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
         {
             if (IsLoading) { CancelLayoutMorph(); CancelWaterfallRatioRead(); ResetPortfolioHover(); }
             _pointerPosition = null;
-            ToolTip.SetTip(this, null);
+            _toolTip.Clear(this);
             ScheduleVisibleUpdate();
         }
         if (change.Property == BoundsProperty || change.Property == IsGridProperty || gridSizeChanged || gridAppearanceChanged || typographyChanged || change.Property == GroupMinHeightProperty)
@@ -712,6 +713,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
         _imageInvalidateTimer?.Stop();
         _imageInvalidatePending = false;
         _isSizing = false;
+        _toolTip.Clear(this);
         ResetPortfolioHover();
         _attached = false;
         if (_topLevel != null) _topLevel.ScalingChanged -= OnScalingChanged;
@@ -937,22 +939,42 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
         base.OnPointerMoved(e);
         var position = e.GetPosition(this);
         UpdatePointerPosition(position);
-        ToolTip.SetTip(this, GetPointerTip(position));
+        UpdatePointerToolTip(position, allowImmediateReopen: true);
     }
 
-    private string? GetPointerTip(Point position)
+    protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
-        if (EditingPath != null) return null;
+        _toolTip.Clear(this);
+        base.OnPointerPressed(e);
+    }
+
+    protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
+    {
+        _toolTip.Clear(this);
+        base.OnPointerWheelChanged(e);
+    }
+
+    private void UpdatePointerToolTip(Point position, bool allowImmediateReopen)
+    {
+        var (key, tip) = GetPointerTipInfo(position);
+        _toolTip.Update(this, key, tip, allowImmediateReopen);
+    }
+
+    private (object? Key, string? Tip) GetPointerTipInfo(Point position)
+    {
+        if (EditingPath != null) return (null, null);
         var disclosure = TreeDisclosureIndexAt(position);
         if (disclosure >= 0 && _treeRows[disclosure].HasError)
-            return LocalizationText.Get("读取失败，点击重试");
+            return (("tree-error", _treeRows[disclosure].Entry.FullPath), LocalizationText.Get("读取失败，点击重试"));
         if (disclosure >= 0 && _treeRows[disclosure].IsLoading)
-            return LocalizationText.Get("正在读取文件夹");
+            return (("tree-loading", _treeRows[disclosure].Entry.FullPath), LocalizationText.Get("正在读取文件夹"));
 
-        var entry = EntryAt(position);
-        return !IsGrid && DrawFileDetails && _columns.Type > 0 && position.X >= ListRowRight - _columns.Type
-            ? entry?.KindText
-            : entry?.DisplayName;
+        var entry = EntryAt(position, contentOnly: IsGrid);
+        if (entry == null) return (null, null);
+        var isKind = !IsGrid && DrawFileDetails && _columns.Type > 0 && position.X >= ListRowRight - _columns.Type;
+        return isKind
+            ? (("kind", entry.FullPath), entry.KindText)
+            : (("name", entry.FullPath), entry.DisplayName);
     }
 
     internal void UpdatePointerPosition(Point point)
@@ -965,6 +987,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
     {
         base.OnPointerExited(e);
         _pointerPosition = null;
+        _toolTip.Clear(this);
         UpdatePortfolioHover();
         InvalidateVisual();
     }
@@ -1012,7 +1035,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
     {
         ClearTexts();
         if (_pointerPosition is { } position)
-            ToolTip.SetTip(this, GetPointerTip(position));
+            UpdatePointerToolTip(position, allowImmediateReopen: false);
         InvalidateVisual();
     }
 

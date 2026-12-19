@@ -24,10 +24,16 @@ internal static class FileDropPolicy
             : allowedEffects & DragDropEffects.Copy;
     }
 
+    private static StringComparison LocalPathComparison
+        => OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
     internal static bool IsSameDestination(string source, string targetDirectory)
     {
         if (VirtualPath.IsRemotePath(source) || VirtualPath.IsRemotePath(targetDirectory)) return false;
-        return Normalize(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(source)) ?? "") == Normalize(targetDirectory);
+        return string.Equals(
+            Normalize(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(source)) ?? ""),
+            Normalize(targetDirectory),
+            LocalPathComparison);
     }
 
     private static bool IsSelfOrDescendant(string source, string targetDirectory)
@@ -45,9 +51,9 @@ internal static class FileDropPolicy
         var parent = Normalize(source);
         var target = Normalize(targetDirectory);
         // A separator is essential: /foo-bar is not a child of /foo.
-        return parent == null || target == null || target == parent
+        return parent == null || target == null || string.Equals(target, parent, LocalPathComparison)
             || target.StartsWith(Path.EndsInDirectorySeparator(parent) ? parent : parent + Path.DirectorySeparatorChar,
-                StringComparison.Ordinal);
+                LocalPathComparison);
     }
 
     private static string? Normalize(string path)

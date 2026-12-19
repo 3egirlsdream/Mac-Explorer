@@ -125,8 +125,9 @@ public sealed class WindowsDefaultAppService : IDefaultAppService, IDisposable
                 key.SetValue("DelegateExecute", WindowsDelegateExecuteServer.ClsidString, RegistryValueKind.String);
             }
 
+            // Never register a background startup entry so closing the app leaves no resident process.
             if (_enableWinEHook)
-                SetBackgroundAutoStart(enabled: true);
+                SetBackgroundAutoStart(enabled: false);
 
             StartRuntimeHooksIfNeeded();
             DefaultStateChanged?.Invoke(true);
@@ -202,6 +203,10 @@ public sealed class WindowsDefaultAppService : IDefaultAppService, IDisposable
 
     public void SyncRuntimeHook()
     {
+        // Clean up any legacy --background auto-start entry from older builds.
+        if (_enableWinEHook)
+            SetBackgroundAutoStart(enabled: false);
+
         if (IsDefaultFolderHandler())
             StartRuntimeHooksIfNeeded();
         else
