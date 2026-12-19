@@ -26,6 +26,7 @@ public sealed class PerformanceAndCrossPlatformTests
         Assert.False(BackgroundTaskManager.Overlaps(@"C:\Work\Repo", @"C:\Work\Repo2\file.txt"));
     }
 
+#if WINDOWS
     [Fact]
     public async Task WindowsEnumerationPreservesLeadingDotExtensionAndLazyFullPath()
     {
@@ -58,6 +59,7 @@ public sealed class PerformanceAndCrossPlatformTests
             try { Directory.Delete(tempDir, recursive: true); } catch { }
         }
     }
+#endif
 
     [Theory]
     [InlineData(SortField.Name, true, SortPriority.Files)]
@@ -163,6 +165,7 @@ public sealed class PerformanceAndCrossPlatformTests
         }
     }
 
+#if WINDOWS
     [Fact]
     public void WindowsFastTreeDeleteRemovesNestedDirectoriesAndReadOnlyFiles()
     {
@@ -191,4 +194,5 @@ public sealed class PerformanceAndCrossPlatformTests
             try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { }
         }
     }
+#endif
 }
