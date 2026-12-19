@@ -182,6 +182,7 @@ public class MacFileService : IFileService, IBatchTrashFileService
             ? new HashSet<string>(StringComparer.OrdinalIgnoreCase) : null;
         if (!TryEnumerateBulk(path, packages, entry =>
         {
+            if (cancellationToken.IsCancellationRequested) return;
             batch.Add(entry);
             knownNames?.Add(entry.Name);
             if (batch.Count >= batchSize)
@@ -189,6 +190,7 @@ public class MacFileService : IFileService, IBatchTrashFileService
                 packages.Flush();
                 var arr = batch.ToArray();
                 batch.Clear();
+                if (cancellationToken.IsCancellationRequested) return;
                 writer.WriteAsync(arr, cancellationToken).AsTask().GetAwaiter().GetResult();
             }
         }, cancellationToken))
@@ -879,8 +881,15 @@ end tell");
         if (isDir)
             MacDirectoryPackages.Confirm(entry, state.Packages);
 
-        state.OnEntry(entry);
-        return 1;
+        try
+        {
+            state.OnEntry(entry);
+        }
+        catch (OperationCanceledException)
+        {
+            return 0;
+        }
+        return state.Token.IsCancellationRequested ? 0 : 1;
     }
 
     private static unsafe bool TryEnumerateBulk(

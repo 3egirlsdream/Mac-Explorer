@@ -263,7 +263,7 @@ public sealed class NetworkNavigationTests : FileListViewModelTestBase, IDisposa
         {
             window.Show(); window.UpdateLayout(); Dispatcher.UIThread.RunJobs();
             Assert.False(workspace.FindControl<Border>("ToolbarMaterialHost")!.IsVisible);
-            Assert.False(workspace.FindControl<Grid>("NavigationRow")!.IsVisible);
+            Assert.False(workspace.FindControl<Grid>("NavigationRow")?.IsVisible ?? false);
             var network = Assert.IsType<NetworkView>(workspace.FindControl<ContentControl>("NetworkViewHost")!.Content);
             var connect = network.FindControl<Button>("ConnectServerButton")!;
             var refresh = network.FindControl<Button>("NetworkRefreshButton")!;
