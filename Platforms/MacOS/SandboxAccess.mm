@@ -432,35 +432,42 @@ static int MERemoveTreeFastCore(const char *path, const int *cancel_flag,
     std::vector<std::vector<std::string>> levels;
     levels.push_back(std::vector<std::string>{ std::string(path) });
     std::mutex err_mutex;
+    std::mutex *err_mutex_ptr = &err_mutex;
     int first_err = 0;
+    int *first_err_ptr = &first_err;
     dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
 
     while (!levels.back().empty()) {
         if (MEIsCancelled(cancel_flag)) return ECANCELED;
         const std::vector<std::string> &current = levels.back();
+        const std::vector<std::string> *current_ptr = &current;
         std::vector<std::string> next_level;
+        std::vector<std::string> *next_level_ptr = &next_level;
         std::mutex next_mutex;
+        std::mutex *next_mutex_ptr = &next_mutex;
         std::atomic<size_t> next_index(0);
+        std::atomic<size_t> *next_index_ptr = &next_index;
         size_t workers = std::min<size_t>(current.size(), 8);
 
+        // Pass pointers into the ObjC++ block because blocks capture locals by const value.
         dispatch_apply(workers, queue, ^(size_t) {
             std::vector<std::string> local_dirs;
             while (true) {
                 if (MEIsCancelled(cancel_flag)) return;
-                size_t idx = next_index.fetch_add(1, std::memory_order_relaxed);
-                if (idx >= current.size()) break;
-                const std::string &dir_path = current[idx];
+                size_t idx = next_index_ptr->fetch_add(1, std::memory_order_relaxed);
+                if (idx >= current_ptr->size()) break;
+                const std::string &dir_path = (*current_ptr)[idx];
                 int fd = open(dir_path.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
                 if (fd < 0) {
                     int open_err = errno;
-                    if (open_err != ENOENT) MERecordRootError(err_mutex, first_err, open_err);
+                    if (open_err != ENOENT) MERecordRootError(*err_mutex_ptr, *first_err_ptr, open_err);
                     continue;
                 }
                 DIR *dir = fdopendir(fd);
                 if (!dir) {
                     int dir_err = errno;
                     close(fd);
-                    MERecordRootError(err_mutex, first_err, dir_err);
+                    MERecordRootError(*err_mutex_ptr, *first_err_ptr, dir_err);
                     continue;
                 }
                 struct dirent *entry;
@@ -477,7 +484,7 @@ static int MERemoveTreeFastCore(const char *path, const int *cancel_flag,
                         if (fstatat(fd, name, &child_st, AT_SYMLINK_NOFOLLOW) == 0)
                             is_dir = S_ISDIR(child_st.st_mode);
                         else if (errno != ENOENT) {
-                            MERecordRootError(err_mutex, first_err, errno);
+                            MERecordRootError(*err_mutex_ptr, *first_err_ptr, errno);
                             continue;
                         }
                     }
@@ -488,7 +495,7 @@ static int MERemoveTreeFastCore(const char *path, const int *cancel_flag,
                         local_dirs.push_back(child);
                     } else {
                         int err = MEUnlinkAtWithUnlock(fd, dir_path, name, 0);
-                        if (err != 0) MERecordRootError(err_mutex, first_err, err);
+                        if (err != 0) MERecordRootError(*err_mutex_ptr, *first_err_ptr, err);
                         else if (done_counter) {
                             int done = done_counter->fetch_add(1, std::memory_order_relaxed) + 1;
                             if (done_out && (done & 31) == 0)
@@ -499,8 +506,8 @@ static int MERemoveTreeFastCore(const char *path, const int *cancel_flag,
                 closedir(dir);
             }
             if (!local_dirs.empty()) {
-                std::lock_guard<std::mutex> lock(next_mutex);
-                next_level.insert(next_level.end(), local_dirs.begin(), local_dirs.end());
+                std::lock_guard<std::mutex> lock(*next_mutex_ptr);
+                next_level_ptr->insert(next_level_ptr->end(), local_dirs.begin(), local_dirs.end());
             }
         });
 
@@ -512,15 +519,17 @@ static int MERemoveTreeFastCore(const char *path, const int *cancel_flag,
     for (size_t i = levels.size(); i > 0; --i) {
         if (MEIsCancelled(cancel_flag)) return ECANCELED;
         const std::vector<std::string> &batch = levels[i - 1];
+        const std::vector<std::string> *batch_ptr = &batch;
         size_t workers = batch.size() >= 8 ? 8 : 1;
         std::atomic<size_t> next_index(0);
+        std::atomic<size_t> *next_index_ptr = &next_index;
         dispatch_apply(workers, queue, ^(size_t) {
             while (true) {
                 if (MEIsCancelled(cancel_flag)) return;
-                size_t idx = next_index.fetch_add(1, std::memory_order_relaxed);
-                if (idx >= batch.size()) break;
-                int err = MEUnlinkPathWithUnlock(batch[idx].c_str(), true);
-                if (err != 0) MERecordRootError(err_mutex, first_err, err);
+                size_t idx = next_index_ptr->fetch_add(1, std::memory_order_relaxed);
+                if (idx >= batch_ptr->size()) break;
+                int err = MEUnlinkPathWithUnlock((*batch_ptr)[idx].c_str(), true);
+                if (err != 0) MERecordRootError(*err_mutex_ptr, *first_err_ptr, err);
             }
         });
     }
@@ -565,13 +574,15 @@ void me_trash_many_ex(const char **paths, int count, char **out_destinations, ch
         if (out_states) out_states[i] = 0;
     }
     std::atomic<int> next_index(0);
+    std::atomic<int> *next_index_ptr = &next_index;
     std::atomic<int> completed(0);
+    std::atomic<int> *completed_ptr = &completed;
     size_t workers = std::min<size_t>((size_t)count, 8);
     dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
     dispatch_apply(workers, queue, ^(size_t) {
         while (true) {
             if (MEIsCancelled(cancel_flag)) return;
-            int i = next_index.fetch_add(1, std::memory_order_relaxed);
+            int i = next_index_ptr->fetch_add(1, std::memory_order_relaxed);
             if (i >= count) break;
             @autoreleasepool {
                 const char *src = paths[i];
@@ -592,7 +603,7 @@ void me_trash_many_ex(const char **paths, int count, char **out_destinations, ch
                     if (out_states) out_states[i] = 1;
                 }
             }
-            int done = completed.fetch_add(1, std::memory_order_relaxed) + 1;
+            int done = completed_ptr->fetch_add(1, std::memory_order_relaxed) + 1;
             if (done_out) __atomic_store_n(done_out, done, __ATOMIC_RELEASE);
         }
     });
@@ -668,20 +679,24 @@ int me_empty_trash_direct(const char *home_path, const int *cancel_flag, int *do
     if (total_out) __atomic_store_n(total_out, (int)items.size(), __ATOMIC_RELEASE);
     if (items.empty()) return 0;
 
+    const std::vector<std::string> *items_ptr = &items;
     std::atomic<size_t> next_index(0);
+    std::atomic<size_t> *next_index_ptr = &next_index;
     std::atomic<int> done_items(0);
+    std::atomic<int> *done_items_ptr = &done_items;
     std::atomic<int> failed_items(0);
+    std::atomic<int> *failed_items_ptr = &failed_items;
     size_t workers = std::min<size_t>(items.size(), 8);
     dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
     dispatch_apply(workers, queue, ^(size_t) {
         while (true) {
             if (MEIsCancelled(cancel_flag)) return;
-            size_t idx = next_index.fetch_add(1, std::memory_order_relaxed);
-            if (idx >= items.size()) break;
-            int err = MERemoveTreeFastCore(items[idx].c_str(), cancel_flag, nullptr, nullptr);
+            size_t idx = next_index_ptr->fetch_add(1, std::memory_order_relaxed);
+            if (idx >= items_ptr->size()) break;
+            int err = MERemoveTreeFastCore((*items_ptr)[idx].c_str(), cancel_flag, nullptr, nullptr);
             if (err != 0 && err != ECANCELED)
-                failed_items.fetch_add(1, std::memory_order_relaxed);
-            int done = done_items.fetch_add(1, std::memory_order_relaxed) + 1;
+                failed_items_ptr->fetch_add(1, std::memory_order_relaxed);
+            int done = done_items_ptr->fetch_add(1, std::memory_order_relaxed) + 1;
             if (done_out) __atomic_store_n(done_out, done, __ATOMIC_RELEASE);
         }
     });
