@@ -538,6 +538,15 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
             {
                 var isKnownFormat = DocumentPreviewExtensions.Contains(extension)
                     || (App.Services?.GetService<IThumbnailService>()?.IsImageFile(extension) ?? false);
+                if (OperatingSystem.IsWindows()
+                    && (DocumentPreviewExtensions.Contains(extension)
+                        || FileIconResolver.ResolveIconKey(extension, fileName) == "file-video")
+                    && (App.Services?.GetService<IQuickLookService>()?.IsAvailable ?? false))
+                {
+                    return PreviewLoadResult.ForPlaceholder(
+                        LocalizationText.Get("preview.info.quicklook_hint"),
+                        canRetry: false);
+                }
                 return PreviewLoadResult.ForPlaceholder(
                     isKnownFormat ? "系统无法为此文件生成预览" : "暂不支持此格式的预览",
                     canRetry: isKnownFormat);

@@ -858,14 +858,15 @@ public sealed partial class SearchCatalog
                 includeHidden = !reader.IsDBNull(2) && reader.GetInt32(2) != 0;
             }
         }
-        if (checkpoint == 0 || phase is not (SearchIndexPhase.Ready or SearchIndexPhase.Partial))
-            return new SearchRootState(checkpoint, phase, false, [], includeHidden);
-        command.CommandText = "SELECT directory, entry, exception_type, hresult, message FROM search_directory_failures WHERE root=@root";
         var failures = new List<SearchIndexer.DirectoryError>();
-        using (var reader = command.ExecuteReader())
+        if (checkpoint > 0 && phase is (SearchIndexPhase.Ready or SearchIndexPhase.Partial))
+        {
+            command.CommandText = "SELECT directory, entry, exception_type, hresult, message FROM search_directory_failures WHERE root=@root";
+            using var reader = command.ExecuteReader();
             while (reader.Read())
                 failures.Add(new(reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1),
                     reader.GetString(2), reader.GetInt32(3), reader.GetString(4)));
+        }
         command.Parameters.Clear();
         command.CommandText = $"SELECT EXISTS(SELECT 1 FROM search_entries WHERE {SqlitePathScope.Descendants("path")} LIMIT 1)";
         SqlitePathScope.Bind(command, root);

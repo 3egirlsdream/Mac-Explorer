@@ -552,7 +552,12 @@ public partial class SuperPreviewView : UserControl
 
             if (OperatingSystem.IsWindows() && ShouldUseExternalQuickLookOnWindows(entry))
             {
-                ShowPlaceholder("未安装 QuickLook，请在「设置 → 通用 → 可选扩展组件」一键下载以快速预览此文件");
+                var quickLookInstalled = await IsWindowsQuickLookAvailableAsync(token);
+                if (version != _operationVersion || token.IsCancellationRequested || !IsVisible)
+                    return;
+                ShowPlaceholder(LocalizationText.Get(quickLookInstalled
+                    ? "preview.quicklook.installed_hint"
+                    : "preview.quicklook.missing_hint"));
                 return;
             }
 
@@ -844,6 +849,28 @@ public partial class SuperPreviewView : UserControl
 
     private static bool IsVideoFile(FileSystemEntry entry)
         => MacExplorer.Services.Impl.FileIconResolver.ResolveIconKey(Path.GetExtension(entry.Name), entry.Name) == "file-video";
+
+    internal static Func<bool>? WindowsQuickLookAvailabilityOverride { get; set; }
+
+    internal static async Task<bool> IsWindowsQuickLookAvailableAsync(CancellationToken token)
+    {
+        if (WindowsQuickLookAvailabilityOverride is { } probe)
+            return probe();
+        try
+        {
+            return await Task.Run(
+                () => App.Services?.GetService<IQuickLookService>()?.IsAvailable ?? false,
+                token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            return false;
+        }
+        catch
+        {
+            return false;
+        }
+    }
 
     internal static bool ShouldUseExternalQuickLookOnWindows(FileSystemEntry entry)
     {

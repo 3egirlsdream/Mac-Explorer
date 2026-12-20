@@ -17,6 +17,7 @@ using MacExplorer.Controls;
 using MacExplorer.Models;
 using MacExplorer.Services;
 using MacExplorer.Services.Impl;
+using MacExplorer.Services.Search;
 using MacExplorer.ViewModels;
 using MacExplorer.Views.Dialogs;
 using Microsoft.Extensions.DependencyInjection;
@@ -41,7 +42,10 @@ public partial class SettingsView : UserControl, IDisposable
     private readonly ILauncher? _launcher;
     private readonly IGlobalSearchScopeService _globalSearchScopeService;
     private readonly ILocalSendService? _localSendService;
+    private readonly OptionalComponentsService _optionalComponents;
     private readonly Func<Task<string?>> _checkGitAvailability;
+    private DispatcherTimer? _searchIndexTimer;
+    private bool _updatingSearchIndexSettings;
     private readonly Dictionary<string, ToggleSwitch> _sidebarToggles = new(StringComparer.Ordinal);
     private List<OpenWithApp> _openWithApps = [];
     private List<AppListItem> _installedApps = [];
@@ -116,6 +120,9 @@ public partial class SettingsView : UserControl, IDisposable
         _launcher = launcher;
         _globalSearchScopeService = globalSearchScopeService ?? new GlobalSearchScopeService(settingsService);
         _localSendService = localSendService;
+        _optionalComponents = App.Services?.GetService<OptionalComponentsService>()
+            ?? new OptionalComponentsService(
+                customQuickLookPathProvider: () => _settingsService.Get(OptionalComponentsService.CustomQuickLookPathSettingKey));
         _checkGitAvailability = checkGitAvailability ?? GitStatusService.CheckAvailabilityAsync;
         _localizationService.LanguageChanged += RefreshLanguage;
         SettingsTabs.SelectionChanged += OnSettingsPageChanged;
@@ -143,6 +150,7 @@ public partial class SettingsView : UserControl, IDisposable
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
+        StopSearchIndexStatusTimer();
         if (_attachedWindow != null)
         {
             _attachedWindow.Activated -= OnSettingsActivated;
@@ -155,6 +163,7 @@ public partial class SettingsView : UserControl, IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        StopSearchIndexStatusTimer();
         if (_attachedWindow != null)
         {
             _attachedWindow.Activated -= OnSettingsActivated;
@@ -576,6 +585,7 @@ public partial class SettingsView : UserControl, IDisposable
 
         _globalSearchScopeService.SetCustomFolders(_globalSearchScopeService.CustomFolders.Concat(selected));
         LoadSearchLocations();
+        SyncCustomSearchIndexRoots();
     }
 
     private void OnRemoveSearchLocation(object? sender, RoutedEventArgs e)
@@ -591,6 +601,185 @@ public partial class SettingsView : UserControl, IDisposable
             _globalSearchScopeService.CustomFolders
                 .Where(path => !path.Equals(selectedPath, StringComparison.OrdinalIgnoreCase)));
         LoadSearchLocations();
+        SyncCustomSearchIndexRoots();
+    }
+
+    private void LoadSearchIndexSettings()
+    {
+        if (StartupIndexToggle == null || StartupIndexScopeCombo == null)
+            return;
+
+        _updatingSearchIndexSettings = true;
+        try
+        {
+            var enabled = SearchIndexSettings.IsEnabled(_settingsService);
+            StartupIndexToggle.IsChecked = enabled;
+            StartupIndexScopeRow.IsVisible = enabled;
+            var scope = SearchIndexSettings.GetScope(_settingsService);
+            StartupIndexScopeCombo.SelectedIndex = scope == StartupIndexScope.Default ? 1 : 0;
+            RefreshSearchIndexStatus();
+        }
+        finally
+        {
+            _updatingSearchIndexSettings = false;
+        }
+    }
+
+    private void OnStartupIndexEnabledChanged(object? sender, RoutedEventArgs e)
+    {
+        if (_initializing || _updatingSearchIndexSettings || StartupIndexToggle == null) return;
+        var enabled = StartupIndexToggle.IsChecked == true;
+        SearchIndexSettings.SetEnabled(_settingsService, enabled);
+        StartupIndexScopeRow.IsVisible = enabled;
+        if (!enabled)
+        {
+            StopActiveSearchIndexing();
+        }
+        else
+        {
+            StartConfiguredSearchIndexing();
+        }
+        RefreshSearchIndexStatus();
+    }
+
+    private void OnStartupIndexScopeChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (_initializing || _updatingSearchIndexSettings || StartupIndexScopeCombo?.SelectedItem is not ComboBoxItem { Tag: string tag })
+            return;
+        var scope = string.Equals(tag, "default", StringComparison.OrdinalIgnoreCase)
+            ? StartupIndexScope.Default
+            : StartupIndexScope.Custom;
+        SearchIndexSettings.SetScope(_settingsService, scope);
+        if (SearchIndexSettings.IsEnabled(_settingsService))
+        {
+            StopActiveSearchIndexing();
+            StartConfiguredSearchIndexing();
+        }
+        RefreshSearchIndexStatus();
+    }
+
+    private void OnIndexNowClicked(object? sender, RoutedEventArgs e)
+    {
+        StartConfiguredSearchIndexing(incrementalRefresh: true);
+        RefreshSearchIndexStatus();
+    }
+
+    private void OnStopIndexClicked(object? sender, RoutedEventArgs e)
+    {
+        StopActiveSearchIndexing();
+        RefreshSearchIndexStatus();
+    }
+
+    private void SyncCustomSearchIndexRoots()
+    {
+        if (!SearchIndexSettings.IsEnabled(_settingsService)
+            || SearchIndexSettings.GetScope(_settingsService) != StartupIndexScope.Custom)
+        {
+            RefreshSearchIndexStatus();
+            return;
+        }
+
+        StopActiveSearchIndexing();
+        StartConfiguredSearchIndexing();
+        RefreshSearchIndexStatus();
+    }
+
+    private void StartConfiguredSearchIndexing(bool incrementalRefresh = false)
+    {
+        var roots = SearchIndexSettings.ResolveStartupRoots(_settingsService, _globalSearchScopeService);
+        if (roots.Count == 0)
+            return;
+
+        var indexer = App.Services?.GetService<SearchIndexer>();
+        if (indexer == null)
+            return;
+
+        var includeHiddenFolders = !_settingsService.Get("HideDotFolders", true);
+        foreach (var root in roots)
+        {
+            if (incrementalRefresh)
+                indexer.EnsureIncrementalUpdate(root, includeHiddenFolders);
+            else
+                indexer.EnsureRoot(root, includeHiddenFolders);
+        }
+    }
+
+    private static void StopActiveSearchIndexing()
+    {
+        if (App.IsSearchIndexerInitialized)
+            App.Services?.GetService<SearchIndexer>()?.StopAllRoots();
+    }
+
+    private void EnsureSearchIndexStatusTimer()
+    {
+        if (_disposed) return;
+        if (_searchIndexTimer == null)
+        {
+            _searchIndexTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+            _searchIndexTimer.Tick += (_, _) =>
+            {
+                if (_disposed || SettingsTabs.SelectedItem is not LazyTabItem { PageKey: "search" })
+                {
+                    StopSearchIndexStatusTimer();
+                    return;
+                }
+                RefreshSearchIndexStatus();
+            };
+        }
+        if (!_searchIndexTimer.IsEnabled)
+            _searchIndexTimer.Start();
+    }
+
+    private void StopSearchIndexStatusTimer()
+    {
+        if (_searchIndexTimer != null && _searchIndexTimer.IsEnabled)
+            _searchIndexTimer.Stop();
+    }
+
+    private void RefreshSearchIndexStatus()
+    {
+        if (StartupIndexStatusText == null || IndexNowButton == null || StopIndexButton == null)
+            return;
+
+        var enabled = SearchIndexSettings.IsEnabled(_settingsService);
+        var scope = SearchIndexSettings.GetScope(_settingsService);
+        var roots = SearchIndexSettings.ResolveStartupRoots(_settingsService, _globalSearchScopeService);
+        var (totalRoots, busyRoots, processedEntries, changedEntries, currentPath, isIncremental) =
+            App.IsSearchIndexerInitialized && App.Services?.GetService<SearchIndexer>() is { } indexer
+                ? indexer.GetRuntimeProgress()
+                : (0, 0, 0L, 0L, null, false);
+
+        if (busyRoots > 0)
+        {
+            var displayName = string.IsNullOrEmpty(currentPath)
+                ? string.Empty
+                : Path.GetFileName(currentPath) is { Length: > 0 } fileName ? fileName : currentPath;
+            StartupIndexStatusText.Text = isIncremental
+                ? (displayName.Length > 0
+                    ? string.Format(LocalizationText.Get("settings.search.status_incremental_item"), processedEntries, changedEntries, displayName)
+                    : string.Format(LocalizationText.Get("settings.search.status_incremental"), processedEntries, changedEntries))
+                : (displayName.Length > 0
+                    ? string.Format(LocalizationText.Get("settings.search.status_running_item"), processedEntries, displayName)
+                    : string.Format(LocalizationText.Get("settings.search.status_running"), busyRoots));
+            ToolTip.SetTip(StartupIndexStatusText, currentPath);
+            EnsureSearchIndexStatusTimer();
+        }
+        else
+        {
+            StopSearchIndexStatusTimer();
+            ToolTip.SetTip(StartupIndexStatusText, null);
+            if (totalRoots > 0)
+                StartupIndexStatusText.Text = string.Format(LocalizationText.Get("settings.search.status_idle"), totalRoots);
+            else if (!enabled)
+                StartupIndexStatusText.Text = LocalizationText.Get("settings.search.status_off");
+            else if (scope == StartupIndexScope.Custom && roots.Count == 0)
+                StartupIndexStatusText.Text = LocalizationText.Get("settings.search.status_empty_custom");
+            else
+                StartupIndexStatusText.Text = string.Format(LocalizationText.Get("settings.search.status_idle"), roots.Count);
+        }
+
+        IndexNowButton.IsEnabled = roots.Count > 0 && busyRoots == 0;
+        StopIndexButton.IsVisible = totalRoots > 0 || busyRoots > 0;
     }
 
     private static string NormalizeSearchLocation(string path)
@@ -664,8 +853,6 @@ public partial class SettingsView : UserControl, IDisposable
             ViewModel.IsAiAnalysisEnabled = AiAnalysisToggle.IsChecked == true;
     }
 
-    private readonly OptionalComponentsService _optionalComponents = new();
-
     private void RefreshWindowsOptionalComponents()
     {
         if (!OperatingSystem.IsWindows())
@@ -675,12 +862,7 @@ public partial class SettingsView : UserControl, IDisposable
         }
 
         WindowsOptionalComponentsGroup.IsVisible = true;
-        UpdateOptionalComponentRow(
-            OptionalComponentId.QuickLook,
-            QuickLookComponentStatus,
-            QuickLookDownloadButton,
-            QuickLookRemoveButton,
-            "按需下载，按空格键快速预览 PDF、Office、视频、音频等各类文件");
+        UpdateQuickLookComponentRow();
         UpdateOptionalComponentRow(
             OptionalComponentId.Ffmpeg,
             FfmpegComponentStatus,
@@ -726,12 +908,78 @@ public partial class SettingsView : UserControl, IDisposable
         downloadBtn.IsEnabled = true;
     }
 
+    private void UpdateQuickLookComponentRow()
+    {
+        var status = _optionalComponents.GetStatus(OptionalComponentId.QuickLook);
+        var customPath = _settingsService.Get(OptionalComponentsService.CustomQuickLookPathSettingKey);
+        var usingCustomPath = status.IsInstalled && status.IsSystemProvided
+            && !string.IsNullOrWhiteSpace(customPath)
+            && string.Equals(
+                OptionalComponentsService.ResolveQuickLookExecutableFromPath(customPath),
+                status.ResolvedPrimaryPath,
+                StringComparison.OrdinalIgnoreCase);
+
+        if (status.IsInstalled)
+        {
+            QuickLookComponentStatus.Text = usingCustomPath
+                ? $"已关联自定义位置（{status.ResolvedPrimaryPath}）"
+                : status.IsSystemProvided
+                    ? $"已检测到系统已安装版本（{status.ResolvedPrimaryPath}）"
+                    : $"已安装（{FormatComponentBytes(status.InstalledBytes)}）";
+            QuickLookDownloadButton.Content = "重新下载";
+            QuickLookRemoveButton.Content = usingCustomPath ? "清除关联" : "移除";
+            QuickLookRemoveButton.IsVisible = !status.IsSystemProvided || usingCustomPath;
+        }
+        else
+        {
+            QuickLookComponentStatus.Text = "按需下载或选择已有 QuickLook 目录，按空格键快速预览 PDF、Office、视频、音频等各类文件";
+            QuickLookDownloadButton.Content = "下载";
+            QuickLookRemoveButton.Content = "移除";
+            QuickLookRemoveButton.IsVisible = false;
+        }
+        QuickLookPickButton.IsVisible = true;
+        QuickLookPickButton.IsEnabled = true;
+        QuickLookDownloadButton.IsEnabled = true;
+    }
+
+    private async void OnPickQuickLookLocation(object? sender, RoutedEventArgs e)
+    {
+        if (HostStorageProvider is not { } storage) return;
+
+        var folders = await storage.OpenAuthorizedFolderPickerAsync(new FolderPickerOpenOptions
+        {
+            Title = "选择 QuickLook 所在目录",
+            AllowMultiple = false
+        });
+        var selectedDir = folders.FirstOrDefault()?.Path.LocalPath;
+        if (string.IsNullOrWhiteSpace(selectedDir)) return;
+
+        var resolvedExe = OptionalComponentsService.ResolveQuickLookExecutableFromPath(selectedDir);
+        if (resolvedExe == null)
+        {
+            QuickLookComponentStatus.Text = $"所选目录未找到 QuickLook.exe：{selectedDir}";
+            return;
+        }
+
+        _settingsService.Set(OptionalComponentsService.CustomQuickLookPathSettingKey, resolvedExe);
+        RefreshWindowsOptionalComponents();
+    }
+
     private async void OnDownloadQuickLookComponent(object? sender, RoutedEventArgs e)
         => await DownloadOptionalComponentAsync(OptionalComponentId.QuickLook, QuickLookComponentStatus, QuickLookDownloadButton, QuickLookRemoveButton);
 
     private void OnRemoveQuickLookComponent(object? sender, RoutedEventArgs e)
     {
-        _optionalComponents.Remove(OptionalComponentId.QuickLook);
+        var status = _optionalComponents.GetStatus(OptionalComponentId.QuickLook);
+        var customPath = _settingsService.Get(OptionalComponentsService.CustomQuickLookPathSettingKey);
+        if (status.IsSystemProvided && !string.IsNullOrWhiteSpace(customPath))
+        {
+            _settingsService.Set(OptionalComponentsService.CustomQuickLookPathSettingKey, string.Empty);
+        }
+        else
+        {
+            _optionalComponents.Remove(OptionalComponentId.QuickLook);
+        }
         RefreshWindowsOptionalComponents();
     }
 

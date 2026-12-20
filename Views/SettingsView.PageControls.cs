@@ -29,6 +29,7 @@ public partial class SettingsView
     private Button OptimizeDatabaseButton => GetPageControl<Button>("general", "OptimizeDatabaseButton");
     private StackPanel WindowsOptionalComponentsGroup => GetPageControl<StackPanel>("general", "WindowsOptionalComponentsGroup");
     private TextBlock QuickLookComponentStatus => GetPageControl<TextBlock>("general", "QuickLookComponentStatus");
+    private Button QuickLookPickButton => GetPageControl<Button>("general", "QuickLookPickButton");
     private Button QuickLookDownloadButton => GetPageControl<Button>("general", "QuickLookDownloadButton");
     private Button QuickLookRemoveButton => GetPageControl<Button>("general", "QuickLookRemoveButton");
     private Border FfmpegComponentRow => GetPageControl<Border>("general", "FfmpegComponentRow");
@@ -81,6 +82,12 @@ public partial class SettingsView
     private NumericUpDown FileTaskConcurrencyInput => GetPageControl<NumericUpDown>("files", "FileTaskConcurrencyInput");
 
     // search
+    private ToggleSwitch StartupIndexToggle => GetPageControl<ToggleSwitch>("search", "StartupIndexToggle");
+    private Border StartupIndexScopeRow => GetPageControl<Border>("search", "StartupIndexScopeRow");
+    private ComboBox StartupIndexScopeCombo => GetPageControl<ComboBox>("search", "StartupIndexScopeCombo");
+    private TextBlock StartupIndexStatusText => GetPageControl<TextBlock>("search", "StartupIndexStatusText");
+    private Button IndexNowButton => GetPageControl<Button>("search", "IndexNowButton");
+    private Button StopIndexButton => GetPageControl<Button>("search", "StopIndexButton");
     private Button RemoveSearchLocationButton => GetPageControl<Button>("search", "RemoveSearchLocationButton");
     private ListBox SearchLocationsList => GetPageControl<ListBox>("search", "SearchLocationsList");
     private ListBox DefaultSearchLocationsList => GetPageControl<ListBox>("search", "DefaultSearchLocationsList");

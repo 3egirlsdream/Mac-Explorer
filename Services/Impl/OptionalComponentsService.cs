@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
@@ -9,6 +10,9 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+#if WINDOWS
+using Microsoft.Win32;
+#endif
 
 namespace MacExplorer.Services.Impl;
 
@@ -33,13 +37,48 @@ public sealed record OptionalComponentStatus(
 /// </summary>
 public sealed class OptionalComponentsService
 {
+    public const string CustomQuickLookPathSettingKey = "windows_quicklook_custom_path";
+    private static readonly ConcurrentDictionary<string, byte> ActiveTempFiles = new(StringComparer.OrdinalIgnoreCase);
+
     private readonly string _componentsRoot;
     private readonly HttpClient? _httpClient;
+    private readonly Func<string?>? _customQuickLookPathProvider;
 
-    public OptionalComponentsService(string? componentsRoot = null, HttpClient? httpClient = null)
+    public OptionalComponentsService(
+        string? componentsRoot = null,
+        HttpClient? httpClient = null,
+        Func<string?>? customQuickLookPathProvider = null)
     {
         _componentsRoot = componentsRoot ?? Path.Combine(RuntimePaths.DataDirectory, "Components");
         _httpClient = httpClient;
+        _customQuickLookPathProvider = customQuickLookPathProvider;
+    }
+
+    public static string? ResolveQuickLookExecutableFromPath(string? selectedPath)
+    {
+        if (string.IsNullOrWhiteSpace(selectedPath))
+            return null;
+
+        try
+        {
+            var trimmed = selectedPath.Trim().Trim('"');
+            if (File.Exists(trimmed)
+                && string.Equals(Path.GetFileName(trimmed), "QuickLook.exe", StringComparison.OrdinalIgnoreCase))
+                return Path.GetFullPath(trimmed);
+
+            if (!Directory.Exists(trimmed))
+                return null;
+
+            var direct = Path.Combine(trimmed, "QuickLook.exe");
+            if (File.Exists(direct))
+                return Path.GetFullPath(direct);
+
+            return FindFileRecursive(trimmed, "QuickLook.exe", maxDepth: 2);
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     public string ComponentsRoot => _componentsRoot;
@@ -72,6 +111,10 @@ public sealed class OptionalComponentsService
             var localExe = FindFileRecursive(dir, "QuickLook.exe");
             if (localExe != null)
                 return new(id, true, false, dir, localExe, ComputeDirectorySize(dir));
+
+            var customExe = ResolveQuickLookExecutableFromPath(_customQuickLookPathProvider?.Invoke());
+            if (customExe != null)
+                return new(id, true, true, dir, customExe, 0);
 
             var systemExe = FindSystemQuickLookExecutable();
             if (systemExe != null)
@@ -117,7 +160,9 @@ public sealed class OptionalComponentsService
             : urlOverride;
 
         Directory.CreateDirectory(_componentsRoot);
+        CleanupStaleDownloads();
         var tempZip = Path.Combine(_componentsRoot, $".download-{id}-{Guid.NewGuid():N}.zip");
+        ActiveTempFiles[tempZip] = 0;
 
         try
         {
@@ -153,8 +198,48 @@ public sealed class OptionalComponentsService
         }
         finally
         {
+            ActiveTempFiles.TryRemove(tempZip, out _);
             try { if (File.Exists(tempZip)) File.Delete(tempZip); } catch { }
         }
+    }
+
+    public int CleanupStaleDownloads(TimeSpan? minAge = null)
+    {
+        if (!Directory.Exists(_componentsRoot))
+            return 0;
+
+        var threshold = DateTime.UtcNow - (minAge ?? TimeSpan.FromMinutes(10));
+        var removed = 0;
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(_componentsRoot, ".download-*.zip", SearchOption.TopDirectoryOnly))
+            {
+                if (ActiveTempFiles.ContainsKey(file))
+                    continue;
+                try
+                {
+                    if (File.GetLastWriteTimeUtc(file) > threshold)
+                        continue;
+                    File.Delete(file);
+                    removed++;
+                }
+                catch { }
+            }
+
+            foreach (var dir in Directory.EnumerateDirectories(_componentsRoot, "*.staging-*", SearchOption.TopDirectoryOnly))
+            {
+                try
+                {
+                    if (Directory.GetLastWriteTimeUtc(dir) > threshold)
+                        continue;
+                    Directory.Delete(dir, recursive: true);
+                    removed++;
+                }
+                catch { }
+            }
+        }
+        catch { }
+        return removed;
     }
 
     public void InstallFromZipArchive(OptionalComponentId id, string zipPath)
@@ -233,17 +318,25 @@ public sealed class OptionalComponentsService
         if (!OperatingSystem.IsWindows())
             return null;
 
+        var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
         string[] candidates =
         [
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "QuickLook", "QuickLook.exe"),
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "QuickLook", "QuickLook.exe"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "QuickLook", "QuickLook.exe")
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "QuickLook", "QuickLook.exe"),
+            string.IsNullOrEmpty(userProfile) ? string.Empty : Path.Combine(userProfile, "scoop", "apps", "quicklook", "current", "QuickLook.exe"),
+            string.IsNullOrEmpty(programData) ? string.Empty : Path.Combine(programData, "chocolatey", "lib", "quicklook", "tools", "QuickLook.exe")
         ];
         foreach (var candidate in candidates)
         {
             if (!string.IsNullOrEmpty(candidate) && File.Exists(candidate))
                 return candidate;
         }
+
+        var fromRegistry = FindQuickLookFromRegistry();
+        if (fromRegistry != null)
+            return fromRegistry;
 
         var onPath = FindExecutableOnPath("QuickLook.exe");
         if (onPath != null)
@@ -255,7 +348,19 @@ public sealed class OptionalComponentsService
             try
             {
                 if (running.Length > 0)
+                {
+                    foreach (var proc in running)
+                    {
+                        try
+                        {
+                            var fileName = proc.MainModule?.FileName;
+                            if (!string.IsNullOrEmpty(fileName) && File.Exists(fileName))
+                                return fileName;
+                        }
+                        catch { }
+                    }
                     return "QuickLook.exe";
+                }
             }
             finally
             {
@@ -264,6 +369,69 @@ public sealed class OptionalComponentsService
         }
         catch { }
 
+        return null;
+    }
+
+    private static string? FindQuickLookFromRegistry()
+    {
+#if WINDOWS
+        const string appPathsSubKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\QuickLook.exe";
+        foreach (var hive in new[] { Registry.CurrentUser, Registry.LocalMachine })
+        {
+            try
+            {
+                using var key = hive.OpenSubKey(appPathsSubKey);
+                var resolved = ResolveQuickLookExecutableFromPath(key?.GetValue(null) as string);
+                if (resolved != null)
+                    return resolved;
+            }
+            catch { }
+        }
+
+        string[] uninstallSubKeys =
+        [
+            @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+            @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"
+        ];
+        foreach (var hive in new[] { Registry.CurrentUser, Registry.LocalMachine })
+        {
+            foreach (var subKeyPath in uninstallSubKeys)
+            {
+                try
+                {
+                    using var rootKey = hive.OpenSubKey(subKeyPath);
+                    if (rootKey == null) continue;
+                    foreach (var name in rootKey.GetSubKeyNames())
+                    {
+                        try
+                        {
+                            using var entry = rootKey.OpenSubKey(name);
+                            var displayName = entry?.GetValue("DisplayName") as string;
+                            if (string.IsNullOrWhiteSpace(displayName)
+                                || !displayName.Contains("QuickLook", StringComparison.OrdinalIgnoreCase))
+                                continue;
+
+                            var fromInstall = ResolveQuickLookExecutableFromPath(entry?.GetValue("InstallLocation") as string);
+                            if (fromInstall != null)
+                                return fromInstall;
+
+                            var icon = entry?.GetValue("DisplayIcon") as string;
+                            if (!string.IsNullOrWhiteSpace(icon))
+                            {
+                                var comma = icon.IndexOf(',');
+                                var iconPath = (comma >= 0 ? icon[..comma] : icon).Trim().Trim('"');
+                                var fromIcon = ResolveQuickLookExecutableFromPath(iconPath);
+                                if (fromIcon != null)
+                                    return fromIcon;
+                            }
+                        }
+                        catch { }
+                    }
+                }
+                catch { }
+            }
+        }
+#endif
         return null;
     }
 
@@ -293,12 +461,26 @@ public sealed class OptionalComponentsService
         catch { }
     }
 
-    private static string? FindFileRecursive(string directory, string fileName)
+    private static string? FindFileRecursive(string directory, string fileName, int maxDepth = int.MaxValue)
     {
         if (!Directory.Exists(directory)) return null;
+        if (maxDepth == int.MaxValue)
+        {
+            try
+            {
+                return Directory.EnumerateFiles(directory, fileName, SearchOption.AllDirectories).FirstOrDefault();
+            }
+            catch { return null; }
+        }
         try
         {
-            return Directory.EnumerateFiles(directory, fileName, SearchOption.AllDirectories).FirstOrDefault();
+            var options = new EnumerationOptions
+            {
+                IgnoreInaccessible = true,
+                RecurseSubdirectories = true,
+                MaxRecursionDepth = maxDepth
+            };
+            return Directory.EnumerateFiles(directory, fileName, options).FirstOrDefault();
         }
         catch { return null; }
     }

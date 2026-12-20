@@ -35,6 +35,7 @@ internal sealed class ApplicationStorageMaintenance : IAsyncDisposable
                     RetireLegacyIndex(Path.Combine(RuntimePaths.HomeDirectory, "Documents", "MacExplorer", "index.db"),
                         RuntimePaths.DatabasePath, _stop.Token);
                 CleanLegacyCaches(RuntimePaths.DataDirectory, RuntimePaths.CacheDirectory, DateTime.UtcNow.AddDays(-7), _stop.Token);
+                new OptionalComponentsService().CleanupStaleDownloads();
 
                 if (onOptimizationRecommended != null
                     && DatabaseSpaceMaintenance.Inspect(RuntimePaths.DatabasePath) is { NeedsOneTimeConversion: true } status)

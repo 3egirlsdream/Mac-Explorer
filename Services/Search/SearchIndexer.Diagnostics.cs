@@ -71,7 +71,11 @@ public sealed partial class SearchIndexer
             }
         }
         catch (OperationCanceledException) when (_diagnosticStop.IsCancellationRequested) { }
-        finally { WriteDiagnostics(); }
+        finally
+        {
+            if (Volatile.Read(ref _diagnosticVersion) != Volatile.Read(ref _writtenVersion))
+                WriteDiagnostics();
+        }
     }
 
     private bool WriteDiagnostics()

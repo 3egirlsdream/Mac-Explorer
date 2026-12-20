@@ -62,7 +62,10 @@ public sealed partial class SearchIndexer
             {
                 foreach (var entry in entries) _access.EnsureAccess(entry.Path);
                 foreach (var path in missing) _access.EnsureAccess(path);
-                RecordWrites(await _catalog.ApplyEntryChangesAsync(entries, missing, ct).ConfigureAwait(false));
+                var writeResult = await _catalog.ApplyEntryChangesAsync(entries, missing, ct).ConfigureAwait(false);
+                RecordWrites(writeResult);
+                var lastPath = entries.Count > 0 ? entries[^1].Path : missing[^1];
+                PublishProgress(state, 0, lastPath, writeResult.Inserted + writeResult.Updated + writeResult.Deleted);
             }
             catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or UnauthorizedAccessException)
             {
@@ -82,6 +85,8 @@ public sealed partial class SearchIndexer
         var complete = true;
         var checkedInDir = 0;
         var progressPending = 0;
+        string? lastItemPath = current;
+        PublishProgress(state, 0, current);
         lock (_gate)
         {
             _directoryScans++;
@@ -143,34 +148,45 @@ public sealed partial class SearchIndexer
                             _pinyin.GetInitials(name), parentKey, size, directory, hidden, createdTicks, modifiedTicks, link));
                     }
                     progressPending++;
+                    lastItemPath = fullName;
                     if (recursive && directory && !link && CanDescend(state, fullName)) children.Add(fullName);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 { complete = false; SetError(state, current, fullName, ex); }
                 if (batch.Count >= 4096)
                 {
-                    RecordWrites(await scan.RecordAsync(batch, ct).ConfigureAwait(false));
-                    PublishProgress(state, progressPending);
+                    var writeResult = await scan.RecordAsync(batch, ct).ConfigureAwait(false);
+                    RecordWrites(writeResult);
+                    PublishProgress(state, progressPending, lastItemPath, writeResult.Inserted + writeResult.Updated + writeResult.Deleted);
                     progressPending = 0;
                     batch.Clear();
                 }
-                else if (progressPending >= 1024)
+                else if (progressPending >= 256)
                 {
-                    PublishProgress(state, progressPending);
+                    PublishProgress(state, progressPending, lastItemPath);
                     progressPending = 0;
                 }
             }
             if (batch.Count > 0)
             {
                 _access.EnsureAccess(current);
-                RecordWrites(await scan.RecordAsync(batch, ct).ConfigureAwait(false));
+                var writeResult = await scan.RecordAsync(batch, ct).ConfigureAwait(false);
+                RecordWrites(writeResult);
+                PublishProgress(state, progressPending, lastItemPath, writeResult.Inserted + writeResult.Updated + writeResult.Deleted);
+                progressPending = 0;
             }
-            if (progressPending > 0)
-                PublishProgress(state, progressPending);
+            else if (progressPending > 0)
+            {
+                PublishProgress(state, progressPending, lastItemPath);
+            }
             _access.EnsureAccess(current);
             if (complete)
             {
-                RecordWrites(await scan.CompleteAsync(ct).ConfigureAwait(false));
+                var completed = await scan.CompleteAsync(ct).ConfigureAwait(false);
+                RecordWrites(completed);
+                var delta = completed.Inserted + completed.Updated + completed.Deleted;
+                if (delta > 0)
+                    PublishProgress(state, 0, lastItemPath, delta);
                 lock (_gate)
                     if (state.DirectoryErrors.Remove(current)) state.DirectoryErrorsRevision++;
             }
@@ -195,13 +211,24 @@ public sealed partial class SearchIndexer
         return children;
     }
 
-    private void PublishProgress(RootState state, int count)
+    private void PublishProgress(RootState state, int count, string? currentPath = null, long changedDelta = 0)
     {
         lock (_gate)
         {
-            state.Status = state.Status with { IndexedEntries = state.Status.IndexedEntries + count };
+            if (state.Stopped) return;
+            if (!string.IsNullOrEmpty(currentPath))
+                state.CurrentPath = currentPath;
+            if (changedDelta > 0)
+                state.ChangedEntries += changedDelta;
+            state.Status = state.Status with
+            {
+                IndexedEntries = state.Status.IndexedEntries + count,
+                CurrentPath = state.CurrentPath,
+                IsIncremental = state.IsIncremental,
+                ChangedEntries = state.ChangedEntries
+            };
             var now = _timeProvider.GetTimestamp();
-            if (_timeProvider.GetElapsedTime(state.LastProgressTick, now) < TimeSpan.FromMilliseconds(200)) return;
+            if (_timeProvider.GetElapsedTime(state.LastProgressTick, now) < TimeSpan.FromMilliseconds(100)) return;
             state.LastProgressTick = now; Pulse(state);
         }
     }

@@ -35,6 +35,8 @@ public partial class App : Application
     internal const string ExitBackgroundCliArgument = "--exit-background";
     internal static bool IsShuttingDown { get; private set; }
     internal static bool IsExplicitExitRequested { get; private set; }
+    private static bool _searchIndexerInitialized;
+    internal static bool IsSearchIndexerInitialized => _searchIndexerInitialized;
     private static WeakReference<MainWindow>? _lastActiveMainWindow;
     private readonly System.Threading.CancellationTokenSource _startupUpdateCancellation = new();
     private Task _startupServicesTask = Task.CompletedTask;
@@ -225,7 +227,9 @@ public partial class App : Application
                             await Services.GetRequiredService<IFileOperationHistoryService>().ClearHistoryAsync();
                         }),
                         RunShutdownStepAsync("localsend", () => ((IAsyncDisposable)Services.GetRequiredService<ILocalSendService>()).DisposeAsync().AsTask()),
-                        RunShutdownStepAsync("search-indexer", () => Services.GetRequiredService<SearchIndexer>().DisposeAsync().AsTask()),
+                        _searchIndexerInitialized
+                            ? RunShutdownStepAsync("search-indexer", () => Services.GetRequiredService<SearchIndexer>().DisposeAsync().AsTask())
+                            : Task.CompletedTask,
                         RunShutdownStepAsync("plugins", () => Services.GetRequiredService<Services.Plugins.PluginManager>().DisposeAsync().AsTask()),
                         RunShutdownStepAsync("storage-maintenance", () => Services.GetRequiredService<ApplicationStorageMaintenance>().DisposeAsync().AsTask()));
                 }
@@ -594,11 +598,22 @@ public partial class App : Application
         var ct = _startupUpdateCancellation.Token;
         try
         {
+            var settings = Services.GetService<ISettingsService>();
+            if (!SearchIndexSettings.IsEnabled(settings))
+                return;
+
             var delay = RuntimePaths.TestRoot != null ? TimeSpan.FromSeconds(2) : TimeSpan.FromSeconds(30);
             await Task.Delay(delay, ct).ConfigureAwait(false);
+            if (!SearchIndexSettings.IsEnabled(settings))
+                return;
+
+            var roots = SearchIndexSettings.ResolveStartupRoots(settings, Services.GetService<IGlobalSearchScopeService>());
+            if (roots.Count == 0)
+                return;
+
             var indexer = Services.GetRequiredService<SearchIndexer>();
-            var includeHiddenFolders = !(Services.GetService<ISettingsService>()?.Get("HideDotFolders", true) ?? true);
-            foreach (var root in RuntimePaths.StartupIndexRoots)
+            var includeHiddenFolders = !(settings?.Get("HideDotFolders", true) ?? true);
+            foreach (var root in roots)
             {
                 ct.ThrowIfCancellationRequested();
                 indexer.EnsureRoot(root, includeHiddenFolders);
@@ -1152,7 +1167,18 @@ public partial class App : Application
         services.AddSingleton<Services.Plugins.PluginManager>();
         services.AddSingleton<Services.Plugins.PluginContributionCoordinator>();
         services.AddSingleton<SearchCatalog>();
-        services.AddSingleton<SearchIndexer>();
+        services.AddSingleton<SearchIndexer>(sp =>
+        {
+            _searchIndexerInitialized = true;
+            return new SearchIndexer(
+                sp.GetRequiredService<SearchCatalog>(),
+                sp.GetRequiredService<IndexConfiguration>(),
+                sp.GetRequiredService<IPinyinInitials>(),
+                sp.GetRequiredService<ISearchChangeSource>())
+            {
+                AutoIndexEnabledProvider = () => SearchIndexSettings.IsEnabled(sp.GetService<ISettingsService>())
+            };
+        });
         services.AddSingleton<Platforms.MacCatalyst.Services.MacSearchService>();
         services.AddSingleton<ISearchService>(sp => sp.GetRequiredService<Platforms.MacCatalyst.Services.MacSearchService>());
         services.AddSingleton<IGlobalSearchService>(sp => sp.GetRequiredService<Platforms.MacCatalyst.Services.MacSearchService>());

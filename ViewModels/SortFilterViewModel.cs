@@ -375,11 +375,11 @@ public partial class SortFilterViewModel : ObservableObject
 
             return sortField switch
             {
-                SortField.Name => Ordered(StringComparer.OrdinalIgnoreCase.Compare(left.Name, right.Name)),
+                SortField.Name => Ordered(Services.Impl.NaturalNameComparer.Compare(left.Name, right.Name)),
                 SortField.Modified => Ordered(left.LastModified.CompareTo(right.LastModified)),
                 SortField.Size => Ordered(left.Size.CompareTo(right.Size)),
                 SortField.Type => TypeOrdered(left, right),
-                _ => Ordered(StringComparer.OrdinalIgnoreCase.Compare(left.Name, right.Name))
+                _ => Ordered(Services.Impl.NaturalNameComparer.Compare(left.Name, right.Name))
             };
         }
 
@@ -390,7 +390,7 @@ public partial class SortFilterViewModel : ObservableObject
             var extension = Ordered(StringComparer.OrdinalIgnoreCase.Compare(left.Extension, right.Extension));
             if (extension != 0) return extension;
             // The name tie-breaker stays ascending in both sort directions.
-            return StringComparer.OrdinalIgnoreCase.Compare(left.Name, right.Name);
+            return Services.Impl.NaturalNameComparer.Compare(left.Name, right.Name);
         }
     }
 }

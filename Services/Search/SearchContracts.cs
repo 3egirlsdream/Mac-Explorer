@@ -5,13 +5,20 @@ namespace MacExplorer.Services.Search;
 public enum SearchIndexPhase { Building, Ready, Partial, Unavailable }
 
 public sealed record SearchIndexStatus(string Root, SearchIndexPhase Phase, long IndexedEntries = 0,
-    int FailedDirectories = 0, string? Error = null, bool IsLiveScan = false)
+    int FailedDirectories = 0, string? Error = null, bool IsLiveScan = false,
+    string? CurrentPath = null, bool IsIncremental = false, long ChangedEntries = 0)
 {
     public bool IsBusy => Phase == SearchIndexPhase.Building;
     public string Description => IsLiveScan
         ? IsBusy ? "正在扫描当前位置，结果仍在补全" : "当前位置扫描完成（按搜索排除规则）"
         : Phase switch
     {
+        SearchIndexPhase.Building when IsIncremental && !string.IsNullOrEmpty(CurrentPath)
+            => $"正在增量更新（已核对 {IndexedEntries:N0} 项，变更 {ChangedEntries:N0} 项）：{(Path.GetFileName(CurrentPath) is { Length: > 0 } incName ? incName : CurrentPath)}",
+        SearchIndexPhase.Building when IsIncremental
+            => $"正在增量更新（已核对 {IndexedEntries:N0} 项，变更 {ChangedEntries:N0} 项）",
+        SearchIndexPhase.Building when !string.IsNullOrEmpty(CurrentPath)
+            => $"索引建立中（已处理 {IndexedEntries:N0} 项）：{(Path.GetFileName(CurrentPath) is { Length: > 0 } name ? name : CurrentPath)}",
         SearchIndexPhase.Building => $"索引建立中（已处理 {IndexedEntries:N0} 项），结果仍在补全",
             SearchIndexPhase.Partial when FailedDirectories == 0 && Error is { } error => error,
         SearchIndexPhase.Partial => $"部分范围未更新（{FailedDirectories} 个目录），结果可能不完整",

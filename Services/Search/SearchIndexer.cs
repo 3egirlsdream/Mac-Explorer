@@ -41,6 +41,7 @@ public sealed partial class SearchIndexer : IAsyncDisposable
     private readonly Task _worker;
     private bool _disposed;
     private Task? _disposeTask;
+    internal Func<bool>? AutoIndexEnabledProvider { get; set; }
     private long _receivedEvents, _filteredEvents, _checkedEntries, _inserted, _updated, _deleted, _directoryScans, _fullScans;
     private long _pendingPeak, _pendingBytesPeak, _coalescedRecoveries, _incrementalStarts;
     private readonly Dictionary<SearchWorkReason, long> _scanReasons = [];
@@ -96,7 +97,7 @@ public sealed partial class SearchIndexer : IAsyncDisposable
         public bool Urgent = work.Any(item => item.Urgent);
         public bool FullScan, IsJournalRecovery;
     }
-    private sealed class RootState(string root, IndexConfiguration configuration)
+    private sealed class RootState(string root, IndexConfiguration configuration, CancellationToken lifetimeToken)
     {
         public string Root { get; } = root;
         public SearchIndexStatus Status = new(root, SearchIndexPhase.Building);
@@ -104,13 +105,16 @@ public sealed partial class SearchIndexer : IAsyncDisposable
         public readonly List<Generation> Generations = [];
         public readonly Dictionary<string, DirectoryError> DirectoryErrors = new(StringComparer.Ordinal);
         public readonly Queue<SearchRecoveryEvent> RecentRecoveries = new(MaxRecentRecoveryEvents);
+        public readonly CancellationTokenSource RunStop = CancellationTokenSource.CreateLinkedTokenSource(lifetimeToken);
         public string? WatcherError;
         public SearchIndexStartupReport? Startup;
         public SearchWork? ActiveWork;
         public TaskCompletionSource<bool> Changed = NewSignal();
         public IDisposable? Watcher;
-        public bool Queued, PriorityQueued, Running, Started, RestartWatcher, IncludeHiddenFolders, Deferred, RequireReconciliation;
-        public bool DeferredRestartWatcher, TrailingRecovery, TrailingRestartWatcher;
+        public bool Queued, PriorityQueued, Running, Started, RestartWatcher, IncludeHiddenFolders, Deferred, RequireReconciliation, Stopped;
+        public bool DeferredRestartWatcher, TrailingRecovery, TrailingRestartWatcher, IsIncremental;
+        public long ChangedEntries;
+        public string? CurrentPath;
         public SearchWorkReason? DeferredReason;
         public ulong ObservedId, Checkpoint, RetiredObserved;
         public long? LastAttemptTick;
@@ -140,7 +144,7 @@ public sealed partial class SearchIndexer : IAsyncDisposable
             var state = FindState(root);
             if (state == null)
             {
-                state = new(root, _configuration) { IncludeHiddenFolders = includeHiddenFolders };
+                state = new(root, _configuration, _lifetime.Token) { IncludeHiddenFolders = includeHiddenFolders };
                 _roots.Add(root, state);
                 Pulse(state);
                 Queue(state);
@@ -185,9 +189,120 @@ public sealed partial class SearchIndexer : IAsyncDisposable
         .Where(state => IsWithinNoAlloc(root, state.Root) && CanDescend(state, root))
         .OrderByDescending(state => state.Root.Length).FirstOrDefault();
 
+    public (int TotalRoots, int BusyRoots) GetRuntimeSummary()
+    {
+        var progress = GetRuntimeProgress();
+        return (progress.TotalRoots, progress.BusyRoots);
+    }
+
+    public (int TotalRoots, int BusyRoots, long ProcessedEntries, long ChangedEntries, string? CurrentPath, bool IsIncremental) GetRuntimeProgress()
+    {
+        lock (_gate)
+        {
+            var busy = 0;
+            long processed = 0;
+            long changed = 0;
+            string? currentPath = null;
+            var isIncremental = false;
+            foreach (var state in _roots.Values)
+            {
+                if (state.Status.IsBusy || state.Running || state.Queued)
+                {
+                    busy++;
+                    processed += state.Status.IndexedEntries;
+                    changed += state.ChangedEntries;
+                    isIncremental |= state.IsIncremental;
+                    if (!string.IsNullOrEmpty(state.CurrentPath))
+                        currentPath = state.CurrentPath;
+                }
+            }
+            return (_roots.Count, busy, processed, changed, currentPath, isIncremental);
+        }
+    }
+
+    public void EnsureIncrementalUpdate(string directory, bool includeHiddenFolders = false)
+    {
+        _access.EnsureAccess(directory);
+        var root = SearchPath.Normalize(directory);
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            var state = FindState(root);
+            if (state == null)
+            {
+                state = new(root, _configuration, _lifetime.Token) { IncludeHiddenFolders = includeHiddenFolders };
+                _roots.Add(root, state);
+                Pulse(state);
+                Queue(state);
+                return;
+            }
+            if (includeHiddenFolders && !state.IncludeHiddenFolders)
+                state.IncludeHiddenFolders = true;
+            if (!state.Running && !state.Queued)
+            {
+                state.IsIncremental = true;
+                state.ChangedEntries = 0;
+                state.Status = state.Status with
+                {
+                    Phase = SearchIndexPhase.Building,
+                    IndexedEntries = 0,
+                    ChangedEntries = 0,
+                    IsIncremental = true,
+                    CurrentPath = state.Root
+                };
+                AddWork(state, new(state.Root, SearchWorkKind.Recursive, SearchWorkReason.JournalRecovery));
+            }
+        }
+    }
+
+    public void StopAllRoots()
+    {
+        var watchers = new List<IDisposable>();
+        var stops = new List<CancellationTokenSource>();
+        lock (_gate)
+        {
+            if (_roots.Count == 0) return;
+            foreach (var state in _roots.Values)
+            {
+                state.Stopped = true;
+                state.Queued = false;
+                state.PriorityQueued = false;
+                state.Pending.Clear();
+                state.Generations.Clear();
+                state.Deferred = false;
+                state.DeferredReason = null;
+                state.DeferredRestartWatcher = false;
+                state.TrailingRecovery = false;
+                state.TrailingRestartWatcher = false;
+                state.Cooldown?.Cancel();
+                stops.Add(state.RunStop);
+                if (state.Watcher != null)
+                {
+                    watchers.Add(state.Watcher);
+                    state.Watcher = null;
+                }
+                state.Status = state.Status with { Phase = SearchIndexPhase.Unavailable, Error = null };
+                Pulse(state, diagnostics: false);
+            }
+            _roots.Clear();
+            _ready.Clear();
+            _urgentReady.Clear();
+            RequestDiagnostics();
+        }
+
+        foreach (var stop in stops)
+        {
+            try { stop.Cancel(); } catch { }
+        }
+        foreach (var watcher in watchers)
+        {
+            try { watcher.Dispose(); } catch { }
+        }
+    }
+
     private void Queue(RootState state)
     {
-        if (_disposed || state.Running) return;
+        if (_disposed || state.Stopped || state.Running) return;
         var urgent = state.Pending.HasUrgent || state.Generations.Any(generation => generation.Urgent);
         if (state.Queued && (!urgent || state.PriorityQueued)) return;
         state.Queued = true; state.PriorityQueued = urgent;
@@ -425,7 +540,11 @@ public sealed partial class SearchIndexer : IAsyncDisposable
             }
         }
         foreach (var watcher in watchers) watcher.Dispose();
-        foreach (var root in _access.AuthorizedRoots) if (Directory.Exists(root)) EnsureRoot(root);
+        if (AutoIndexEnabledProvider?.Invoke() ?? true)
+        {
+            foreach (var root in _access.AuthorizedRoots)
+                if (Directory.Exists(root)) EnsureRoot(root);
+        }
     }
 
     private Generation Capture(RootState state)
@@ -477,7 +596,12 @@ public sealed partial class SearchIndexer : IAsyncDisposable
                     && persisted.HasEntries
                     && Directory.Exists(state.Root);
                 state.Startup = new(persisted.Phase.ToString(), persisted.Checkpoint, persisted.HasEntries,
-                    canResume ? "Resume" : hasQueuedFullScan ? "QueuedFullScan" : "InitialScan");
+                    canResume ? "Resume" : hasQueuedFullScan ? "QueuedFullScan" : persisted.HasEntries ? "IncrementalReconcile" : "InitialScan");
+                if (persisted.HasEntries)
+                {
+                    state.IsIncremental = true;
+                    state.Status = state.Status with { IsIncremental = true };
+                }
                 if (canResume)
                 {
                     state.Checkpoint = state.RetiredObserved = state.ObservedId = persisted.Checkpoint;
@@ -487,10 +611,11 @@ public sealed partial class SearchIndexer : IAsyncDisposable
                 }
                 else
                 {
-                    state.Checkpoint = state.RetiredObserved = hasResumableCoverage && persisted.HasEntries
+                    state.Checkpoint = state.RetiredObserved = (hasResumableCoverage || persisted.HasEntries) && persisted.Checkpoint > 0
                         ? persisted.Checkpoint : 0;
                     if (!hasQueuedFullScan)
-                        AddWork(state, new(state.Root, SearchWorkKind.Recursive, SearchWorkReason.Initial));
+                        AddWork(state, new(state.Root, SearchWorkKind.Recursive,
+                            persisted.HasEntries ? SearchWorkReason.JournalRecovery : SearchWorkReason.Initial));
                 }
             }
             if (!canResume) return;
@@ -515,11 +640,16 @@ public sealed partial class SearchIndexer : IAsyncDisposable
                         retained = true;
                         if (requiresFullScan)
                         {
-                            state.Startup = state.Startup! with { Decision = "StartupFallback" };
-                            state.Checkpoint = state.RetiredObserved = 0;
+                            state.Startup = state.Startup! with { Decision = persisted.HasEntries ? "IncrementalReconcile" : "StartupFallback" };
+                            if (!persisted.HasEntries)
+                                state.Checkpoint = state.RetiredObserved = 0;
+                            else
+                                state.IsIncremental = true;
                             state.ObservedId = baselineEventId;
-                            RecordRecoveryEventLocked(state, state.Root, 0x8u, baselineEventId, "StartupFallback");
-                            AddWork(state, new(state.Root, SearchWorkKind.Recursive, SearchWorkReason.Initial));
+                            RecordRecoveryEventLocked(state, state.Root, 0x8u, baselineEventId,
+                                persisted.HasEntries ? "IncrementalReconcile" : "StartupFallback");
+                            AddWork(state, new(state.Root, SearchWorkKind.Recursive,
+                                persisted.HasEntries ? SearchWorkReason.JournalRecovery : SearchWorkReason.Initial));
                         }
                         else
                         {
@@ -564,79 +694,91 @@ public sealed partial class SearchIndexer : IAsyncDisposable
                 RootState? state;
                 bool needsStartup;
                 bool merge;
+                CancellationToken rootCt;
                 lock (_gate)
                 {
                     state = TakeReady();
                     if (state == null) break;
+                    if (state.Stopped) continue;
                     state.Running = true;
                     needsStartup = !state.Started;
                     merge = !needsStartup && state.Generations.Count == 0 && state.Pending.Count > 0 && !state.Pending.HasUrgent;
+                    rootCt = state.RunStop.Token;
                 }
-                if (needsStartup)
+                try
                 {
-                    await InitializeRootAsync(state, ct).ConfigureAwait(false);
-                    var hasWork = false;
+                    if (needsStartup)
+                    {
+                        await InitializeRootAsync(state, rootCt).ConfigureAwait(false);
+                        var hasWork = false;
+                        lock (_gate)
+                        {
+                            hasWork = !state.Stopped && (state.Pending.Count != 0 || state.Generations.Count != 0);
+                            if (!hasWork) state.Running = false;
+                        }
+                        if (!hasWork) continue;
+                    }
+                    if (merge) await Task.Delay(_configuration.EventMergeDelay, _timeProvider, rootCt).ConfigureAwait(false);
+                    Generation? generation;
+                    SearchWork? item;
                     lock (_gate)
                     {
-                        hasWork = state.Pending.Count != 0 || state.Generations.Count != 0;
-                        if (!hasWork) state.Running = false;
+                        if (state.Stopped) { state.Running = false; continue; }
+                        DeferOverflow(state);
+                        var active = state.Generations.Where(g => g.Urgent).OrderBy(g => g.FullScan).ThenBy(g => g.Number).FirstOrDefault();
+                        if (state.Pending.Count > 0 && (state.Generations.Count == 0 || state.Pending.HasUrgentRoot
+                            || (active == null || active.FullScan) && state.Pending.HasUrgent)) Capture(state);
+                        generation = state.Generations.OrderByDescending(g => g.Urgent).ThenBy(g => g.FullScan).ThenBy(g => g.Number).FirstOrDefault();
+                        item = generation?.Work.Dequeue();
+                        state.ActiveWork = item;
                     }
-                    if (!hasWork) continue;
-                }
-                if (merge) await Task.Delay(_configuration.EventMergeDelay, _timeProvider, ct).ConfigureAwait(false);
-                Generation? generation;
-                SearchWork? item;
-                lock (_gate)
-                {
-                    DeferOverflow(state);
-                    var active = state.Generations.Where(g => g.Urgent).OrderBy(g => g.FullScan).ThenBy(g => g.Number).FirstOrDefault();
-                    if (state.Pending.Count > 0 && (state.Generations.Count == 0 || state.Pending.HasUrgentRoot
-                        || (active == null || active.FullScan) && state.Pending.HasUrgent)) Capture(state);
-                    generation = state.Generations.OrderByDescending(g => g.Urgent).ThenBy(g => g.FullScan).ThenBy(g => g.Number).FirstOrDefault();
-                    item = generation?.Work.Dequeue();
-                    state.ActiveWork = item;
-                }
-                if (generation != null && item != null)
-                {
-                    try
+                    if (generation != null && item != null)
                     {
-                        _access.EnsureAccess(state.Root);
-                        if (!generation.Started) await StartGenerationAsync(state, generation, item, ct).ConfigureAwait(false);
-                        if (item.Kind == SearchWorkKind.Entry)
+                        try
                         {
-                            var entries = new List<string>(16) { item.Path };
-                            lock (_gate)
-                                while (entries.Count < 256 && generation.Work.First is { Kind: SearchWorkKind.Entry })
-                                    entries.Add(generation.Work.Dequeue().Path);
-                            await UpdateEntriesAsync(state, generation, entries, ct).ConfigureAwait(false);
+                            _access.EnsureAccess(state.Root);
+                            if (!generation.Started) await StartGenerationAsync(state, generation, item, rootCt).ConfigureAwait(false);
+                            if (item.Kind == SearchWorkKind.Entry)
+                            {
+                                var entries = new List<string>(16) { item.Path };
+                                lock (_gate)
+                                    while (entries.Count < 256 && generation.Work.First is { Kind: SearchWorkKind.Entry })
+                                        entries.Add(generation.Work.Dequeue().Path);
+                                await UpdateEntriesAsync(state, generation, entries, rootCt).ConfigureAwait(false);
+                            }
+                            else if (CanDescend(state, item.Path))
+                            {
+                                var children = await ScanDirectoryAsync(state, generation, item.Path, item.Kind == SearchWorkKind.Recursive, rootCt).ConfigureAwait(false);
+                                lock (_gate)
+                                    if (!state.Stopped && state.Generations.Contains(generation))
+                                        generation.Work.AddChildren(children, item.Reason);
+                            }
                         }
-                        else if (CanDescend(state, item.Path))
+                        catch (OperationCanceledException) when (rootCt.IsCancellationRequested || ct.IsCancellationRequested) { throw; }
+                        catch (Exception ex)
                         {
-                            var children = await ScanDirectoryAsync(state, generation, item.Path, item.Kind == SearchWorkKind.Recursive, ct).ConfigureAwait(false);
-                            lock (_gate)
-                                if (state.Generations.Contains(generation))
-                                    generation.Work.AddChildren(children, item.Reason);
+                            SetError(state, item.Kind == SearchWorkKind.Entry ? Path.GetDirectoryName(item.Path) ?? state.Root : item.Path,
+                                item.Kind == SearchWorkKind.Entry ? item.Path : null, ex);
+                        }
+                        try { await FinishStepAsync(state, generation, rootCt).ConfigureAwait(false); }
+                        catch (OperationCanceledException) when (rootCt.IsCancellationRequested || ct.IsCancellationRequested) { throw; }
+                        catch (Exception ex)
+                        {
+                            SetError(state, state.Root, null, ex);
+                            lock (_gate) { if (!state.Stopped) { state.Status = CompletedStatus(state); Pulse(state); } }
                         }
                     }
-                    catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-                    catch (Exception ex)
-                    {
-                        SetError(state, item.Kind == SearchWorkKind.Entry ? Path.GetDirectoryName(item.Path) ?? state.Root : item.Path,
-                            item.Kind == SearchWorkKind.Entry ? item.Path : null, ex);
-                    }
-                    try { await FinishStepAsync(state, generation, ct).ConfigureAwait(false); }
-                    catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-                    catch (Exception ex)
-                    {
-                        SetError(state, state.Root, null, ex);
-                        lock (_gate) { state.Status = CompletedStatus(state); Pulse(state); }
-                    }
+                }
+                catch (OperationCanceledException) when (rootCt.IsCancellationRequested && !ct.IsCancellationRequested)
+                {
+                    lock (_gate) { state.ActiveWork = null; state.Running = false; }
+                    continue;
                 }
                 lock (_gate)
                 {
                     state.ActiveWork = null;
                     state.Running = false;
-                    if (state.Pending.Count != 0 || state.Generations.Count != 0) Queue(state);
+                    if (!state.Stopped && (state.Pending.Count != 0 || state.Generations.Count != 0)) Queue(state);
                 }
             }
         }
@@ -757,11 +899,16 @@ public sealed partial class SearchIndexer : IAsyncDisposable
     private SearchIndexStatus CompletedStatus(RootState state)
     {
         var error = state.WatcherError ?? state.DirectoryErrors.Values.LastOrDefault()?.Message;
+        state.CurrentPath = null;
         return state.Status with
         {
             Phase = !_access.CanAccess(state.Root) || !Directory.Exists(state.Root) ? SearchIndexPhase.Unavailable
                 : error != null ? SearchIndexPhase.Partial : SearchIndexPhase.Ready,
-            FailedDirectories = state.DirectoryErrors.Count, Error = error
+            FailedDirectories = state.DirectoryErrors.Count,
+            Error = error,
+            CurrentPath = null,
+            IsIncremental = state.IsIncremental,
+            ChangedEntries = state.ChangedEntries
         };
     }
 
@@ -782,9 +929,9 @@ public sealed partial class SearchIndexer : IAsyncDisposable
 
     private void StartPermissionRetriesLocked(RootState state)
     {
-        if (state.PermissionRetryTask == null && state.Watcher != null
+        if (!state.Stopped && state.PermissionRetryTask == null && state.Watcher != null
             && state.DirectoryErrors.Values.Any(error => IsRetryablePermissionFailure(state, error)))
-            state.PermissionRetryTask = RetryPermissionFailuresAsync(state, _lifetime.Token);
+            state.PermissionRetryTask = RetryPermissionFailuresAsync(state, state.RunStop.Token);
     }
 
     private async Task RetryPermissionFailuresAsync(RootState state, CancellationToken ct)
@@ -914,7 +1061,14 @@ public sealed partial class SearchIndexer : IAsyncDisposable
             try { await _diagnosticWorker.ConfigureAwait(false); }
             finally
             {
-                try { foreach (var state in _roots.Values) state.Watcher?.Dispose(); }
+                try
+                {
+                    foreach (var state in _roots.Values)
+                    {
+                        state.Watcher?.Dispose();
+                        state.RunStop.Dispose();
+                    }
+                }
                 finally { _diagnosticStop.Dispose(); _lifetime.Dispose(); }
             }
         }

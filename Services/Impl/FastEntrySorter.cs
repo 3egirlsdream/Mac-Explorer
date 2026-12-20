@@ -140,40 +140,12 @@ internal static class FastEntrySorter
             output[offset + i] = items[keys[i].Index];
     }
 
-    private readonly struct NameKey(ulong prefix, string name, int index)
+    private readonly struct NameKey(ulong prefix, ulong firstNumber, string name, int index)
     {
         public readonly ulong Prefix = prefix;
+        public readonly ulong FirstNumber = firstNumber;
         public readonly string Name = name;
         public readonly int Index = index;
-    }
-
-    /// <summary>
-    /// Packs up to 8 leading ASCII characters (uppercased for OrdinalIgnoreCase order) big-endian into a ulong.
-    /// Non-ASCII characters abort packing and set bit 0 sentinel so ties always fall back to exact OrdinalIgnoreCase.
-    /// </summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static ulong PackAsciiPrefix(string value)
-    {
-        ulong acc = 0;
-        var len = value.Length;
-        var limit = len < 8 ? len : 8;
-        for (var i = 0; i < limit; i++)
-        {
-            var c = value[i];
-            if (c >= 128)
-            {
-                // Pad remaining bytes with 0xFF so non-ASCII sorts strictly after ASCII (matching OrdinalIgnoreCase),
-                // and all non-ASCII collisions at the same prefix fall through to exact string.Compare.
-                var shift = (8 - i) * 8;
-                return shift == 64 ? ulong.MaxValue : (acc << shift) | ((1UL << shift) - 1UL);
-            }
-            if ((uint)(c - 'a') <= ('z' - 'a'))
-                c = (char)(c - 32);
-            acc = (acc << 8) | c;
-        }
-        if (limit < 8)
-            acc <<= (8 - limit) * 8;
-        return acc;
     }
 
     private readonly struct NameAscComparer : IComparer<NameKey>
@@ -183,7 +155,9 @@ internal static class FastEntrySorter
         {
             if (a.Prefix != b.Prefix)
                 return a.Prefix < b.Prefix ? -1 : 1;
-            var cmp = string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
+            if (a.FirstNumber != b.FirstNumber)
+                return a.FirstNumber < b.FirstNumber ? -1 : 1;
+            var cmp = NaturalNameComparer.Compare(a.Name, b.Name);
             return cmp != 0 ? cmp : a.Index.CompareTo(b.Index);
         }
     }
@@ -195,7 +169,9 @@ internal static class FastEntrySorter
         {
             if (a.Prefix != b.Prefix)
                 return a.Prefix > b.Prefix ? -1 : 1;
-            var cmp = string.Compare(b.Name, a.Name, StringComparison.OrdinalIgnoreCase);
+            if (a.FirstNumber != b.FirstNumber)
+                return a.FirstNumber > b.FirstNumber ? -1 : 1;
+            var cmp = NaturalNameComparer.Compare(b.Name, a.Name);
             return cmp != 0 ? cmp : a.Index.CompareTo(b.Index);
         }
     }
@@ -212,7 +188,8 @@ internal static class FastEntrySorter
         for (var i = 0; i < count; i++)
         {
             var name = items[i].Name;
-            keys[i] = new NameKey(PackAsciiPrefix(name), name, i);
+            var (prefix, firstNumber) = NaturalNameComparer.PackKey(name);
+            keys[i] = new NameKey(prefix, firstNumber, name, i);
         }
 
         if (ascending)
@@ -240,7 +217,7 @@ internal static class FastEntrySorter
                 ? 0
                 : string.Compare(a.Extension, b.Extension, StringComparison.OrdinalIgnoreCase);
             if (ext != 0) return ext;
-            var name = string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
+            var name = NaturalNameComparer.Compare(a.Name, b.Name);
             return name != 0 ? name : a.Index.CompareTo(b.Index);
         }
     }
@@ -255,7 +232,7 @@ internal static class FastEntrySorter
                 : string.Compare(b.Extension, a.Extension, StringComparison.OrdinalIgnoreCase);
             if (ext != 0) return ext;
             // Matches EntriesComparer.TypeOrdered: name tie-breaker stays ascending in both directions.
-            var name = string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
+            var name = NaturalNameComparer.Compare(a.Name, b.Name);
             return name != 0 ? name : a.Index.CompareTo(b.Index);
         }
     }

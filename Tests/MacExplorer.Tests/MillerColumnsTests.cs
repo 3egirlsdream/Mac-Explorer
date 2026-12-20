@@ -272,4 +272,68 @@ public sealed class MillerColumnsTests : FileListViewModelTestBase
             window.Close();
         }
     }
+
+    [AvaloniaFact]
+    public async Task RightClickOnColumnRowKeepsSelectionAndOpensFileMenu()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "FKFinderColumnRightClick_" + Guid.NewGuid().ToString("N"));
+        var files = new FakeFileService(root);
+        files.Seed(new FileSystemEntry { Name = "Sub", FullPath = Path.Combine(root, "Sub"), IsDirectory = true });
+        files.Seed(new FileSystemEntry { Name = "report.txt", FullPath = Path.Combine(root, "report.txt"), IsDirectory = false, Extension = ".txt" });
+
+        using var theme = new FastListTestTheme();
+        using var vm = CreateViewModel(files);
+        await vm.RefreshAsync();
+
+        var fileList = new FileListView { DataContext = vm };
+        var window = new Window { Width = 960, Height = 640, Content = fileList };
+        window.Show();
+        try
+        {
+            vm.SetViewMode(ViewMode.Column);
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+
+            var list = fileList.ColumnsView!.GetColumnList(0)!;
+            var entry = vm.MillerColumns[0].Entries.Single(e => e.Name == "report.txt");
+            var rowIndex = list.Rows.ToList().FindIndex(r => r.FullPath == entry.FullPath);
+            Assert.True(rowIndex >= 0);
+
+            var rowPoint = new Avalonia.Point(40, rowIndex * Controls.FastColumnList.RowHeight + Controls.FastColumnList.RowHeight / 2.0);
+            var pointer = new Avalonia.Input.Pointer(Avalonia.Input.Pointer.GetNextFreeId(), Avalonia.Input.PointerType.Mouse, true);
+            var pressed = new Avalonia.Input.PointerPressedEventArgs(
+                list, pointer, window, rowPoint, 0,
+                new Avalonia.Input.PointerPointProperties(Avalonia.Input.RawInputModifiers.RightMouseButton, Avalonia.Input.PointerUpdateKind.RightButtonPressed),
+                Avalonia.Input.KeyModifiers.None);
+            list.RaiseEvent(pressed);
+
+            Assert.Equal("report.txt", Assert.Single(vm.SelectedEntries).Name);
+
+            var released = new Avalonia.Input.PointerReleasedEventArgs(
+                list, pointer, window, rowPoint, 0,
+                new Avalonia.Input.PointerPointProperties(Avalonia.Input.RawInputModifiers.None, Avalonia.Input.PointerUpdateKind.RightButtonReleased),
+                Avalonia.Input.KeyModifiers.None,
+                Avalonia.Input.MouseButton.Right);
+            list.RaiseEvent(released);
+            Dispatcher.UIThread.RunJobs();
+
+            var actionLabels = vm.ContextMenuActions.Select(a => a.Label).ToArray();
+            Assert.Contains(actionLabels, title => title.Contains("重命名", StringComparison.Ordinal) || title.Contains("Rename", StringComparison.Ordinal));
+            Assert.Contains(actionLabels, title => title.Contains("拷贝", StringComparison.Ordinal) || title.Contains("复制", StringComparison.Ordinal) || title.Contains("Copy", StringComparison.Ordinal));
+            Assert.Contains(actionLabels, title => title.Contains("删除", StringComparison.Ordinal) || title.Contains("Delete", StringComparison.Ordinal));
+
+            // Right-clicking blank space below rows clears selection and builds background menu.
+            var blankPoint = new Avalonia.Point(40, Math.Max(list.Bounds.Height - 8, (list.Rows.Count + 2) * Controls.FastColumnList.RowHeight));
+            var blankPressed = new Avalonia.Input.PointerPressedEventArgs(
+                list, pointer, window, blankPoint, 0,
+                new Avalonia.Input.PointerPointProperties(Avalonia.Input.RawInputModifiers.RightMouseButton, Avalonia.Input.PointerUpdateKind.RightButtonPressed),
+                Avalonia.Input.KeyModifiers.None);
+            list.RaiseEvent(blankPressed);
+            Assert.Empty(vm.SelectedEntries);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
 }

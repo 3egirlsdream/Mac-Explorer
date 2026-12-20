@@ -1357,6 +1357,59 @@ public sealed class SettingsTabTests : FileListViewModelTestBase
         public Task<List<AppListItem>> GetInstalledAppsAsync() => Task.FromResult(new List<AppListItem>());
     }
 
+    [AvaloniaFact]
+    public void SearchPageShowsStartupIndexingToggleOffByDefaultWithCustomAndDefaultScopes()
+    {
+        var settings = new InMemorySettingsService();
+        using var theme = new FastListTestTheme();
+        using var language = new LocalizationService(settings, () => AppLanguage.ChineseSimplified);
+        var dialog = new SettingsDialog(
+            new AppUpdateTests.DefaultAppServiceStub(),
+            settings,
+            new AppUpdateTests.ThemeServiceStub(),
+            new AppUpdateTests.TypographyServiceStub(),
+            new AppUpdateTests.OpenWithAppServiceStub(),
+            new StubUpdateService("2.0.40"),
+            localizationService: language)
+        {
+            Width = 900,
+            Height = 680
+        };
+
+        try
+        {
+            dialog.Show();
+            var tabs = dialog.FindControl<TabControl>("SettingsTabs")!;
+            tabs.SelectedIndex = tabs.Items.OfType<LazyTabItem>().ToList().FindIndex(p => p.PageKey == "search");
+            Dispatcher.UIThread.RunJobs();
+            dialog.UpdateLayout();
+
+            var toggle = dialog.FindControl<ToggleSwitch>("StartupIndexToggle")!;
+            var scopeRow = dialog.FindControl<Border>("StartupIndexScopeRow")!;
+            var scopeCombo = dialog.FindControl<ComboBox>("StartupIndexScopeCombo")!;
+            Assert.False(toggle.IsChecked);
+            Assert.False(scopeRow.IsVisible);
+            Assert.Equal(2, scopeCombo.Items.Count);
+
+            toggle.IsChecked = true;
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(settings.Get(Services.Search.SearchIndexSettings.EnabledKey, false));
+            Assert.True(scopeRow.IsVisible);
+            Assert.Equal(0, scopeCombo.SelectedIndex);
+
+            var tags = scopeCombo.Items.OfType<ComboBoxItem>().Select(i => i.Tag?.ToString() ?? string.Empty).ToArray();
+            Assert.Equal(["custom", "default"], tags);
+
+            scopeCombo.SelectedIndex = 1;
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(Services.Search.StartupIndexScope.Default, Services.Search.SearchIndexSettings.GetScope(settings));
+        }
+        finally
+        {
+            dialog.Close();
+        }
+    }
+
     private static double RightEdgeX(Control control, Visual root)
     {
         var point = control.TranslatePoint(new Point(control.Bounds.Width, 0), root);

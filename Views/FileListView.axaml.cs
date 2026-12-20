@@ -1648,6 +1648,34 @@ public partial class FileListView : UserControl
 
         ViewModel.NotifyTransientInteractionStarted();
         var sourceVisual = e.Source as Visual;
+        if (IsColumnViewVisible)
+        {
+            if (IsWithinVisual(sourceVisual, ColumnHost))
+            {
+                DismissContextMenu();
+                return;
+            }
+            if (e.Source?.GetType().FullName == "Avalonia.Controls.Primitives.LightDismissOverlayLayer"
+                && _columnsView?.HitTestColumn(e) is { ColumnIndex: >= 0 } hit)
+            {
+                DismissContextMenu();
+                _rightPressedEntry = hit.Entry;
+                _rightPressedAnchor = hit.List;
+                if (hit.Entry != null)
+                {
+                    if (!ViewModel.IsEntrySelected(hit.Entry) || ViewModel.ActiveColumnIndex != hit.ColumnIndex)
+                        ViewModel.SelectSingleColumnEntry(hit.ColumnIndex, hit.Entry);
+                }
+                else
+                {
+                    ViewModel.FocusColumn(hit.ColumnIndex, trimRight: false, clearSelection: true);
+                }
+                _columnsView.RefreshVisuals();
+                e.Handled = true;
+                return;
+            }
+            return;
+        }
         var entry = IsGalleryVisible ? GalleryItemFromSource(e.Source) : EntryAtPointer(e);
         if (IsGalleryVisible && entry == null) return;
         if (FastListActive && entry != null) _fastFocusedPath = entry.FullPath;

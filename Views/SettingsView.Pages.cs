@@ -97,6 +97,7 @@ public partial class SettingsView
                     LoadFilesSettings();
                     break;
                 case "search":
+                    LoadSearchIndexSettings();
                     LoadSearchLocations();
                     break;
                 case "integrations":

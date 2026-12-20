@@ -333,6 +333,20 @@ public partial class MillerColumnsView : UserControl
         return (-1, null, null);
     }
 
+    internal (int ColumnIndex, FileSystemEntry? Entry, FastColumnList? List) HitTestColumn(PointerEventArgs e)
+    {
+        for (var i = 0; i < _slots.Count; i++)
+        {
+            var slot = _slots[i];
+            var posInRoot = e.GetPosition(slot.Root);
+            if (posInRoot.X < 0 || posInRoot.Y < 0 || posInRoot.X > slot.Root.Bounds.Width || posInRoot.Y > slot.Root.Bounds.Height)
+                continue;
+            var posInList = e.GetPosition(slot.List);
+            return (i, slot.List.EntryAt(posInList), slot.List);
+        }
+        return (-1, null, null);
+    }
+
     public void SetDropTargetHighlight(int columnIndex, FileSystemEntry? folder)
     {
         for (var i = 0; i < _slots.Count; i++)
@@ -486,14 +500,14 @@ public partial class MillerColumnsView : UserControl
         list.PointerMoved += (_, e) => EntryPointerMoved?.Invoke(slot.ColumnIndex, e);
         list.PointerReleased += (_, e) => EntryPointerReleased?.Invoke(slot.ColumnIndex, e);
 
-        verticalScroll.AddHandler(PointerPressedEvent, (_, e) =>
+        grid.AddHandler(PointerPressedEvent, (_, e) =>
         {
             if (e.Handled) return;
             var source = e.Source as Visual;
+            if (ReferenceEquals(source, list) || ReferenceEquals(source, resizeHandle)) return;
             if (source is ScrollBar || source?.FindAncestorOfType<ScrollBar>() != null) return;
             if (source is Button || source?.FindAncestorOfType<Button>() != null) return;
             if (source is TextBox || source?.FindAncestorOfType<TextBox>() != null) return;
-            if (ReferenceEquals(source, list)) return;
             ColumnBlankPressed?.Invoke(slot.ColumnIndex, e);
         }, RoutingStrategies.Bubble);
 

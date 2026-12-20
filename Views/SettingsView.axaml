@@ -154,6 +154,7 @@
                                                                Text="按需下载，按空格键快速预览 PDF、Office、视频、音频等各类文件" TextWrapping="Wrap"/>
                                                 </StackPanel>
                                                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                    <controls:AppButton x:Name="QuickLookPickButton" Content="选择位置" Classes="ghost compact" Click="OnPickQuickLookLocation"/>
                                                     <controls:AppButton x:Name="QuickLookDownloadButton" Content="下载" Classes="secondary compact" Click="OnDownloadQuickLookComponent"/>
                                                     <controls:AppButton x:Name="QuickLookRemoveButton" Content="移除" Classes="ghost compact" IsVisible="False" Click="OnRemoveQuickLookComponent"/>
                                                 </StackPanel>
@@ -1048,6 +1049,49 @@
                                     <PathIcon Data="{x:Static icons:Icons.Plus}"/>
                                 </controls:AppButton>
                             </Grid>
+                            <StackPanel Spacing="6">
+                                <TextBlock Classes="settings-section-title" Text="{loc:Loc settings.search.indexing}"/>
+                                <Border Classes="settings-group">
+                                    <StackPanel>
+                                        <Border Classes="settings-row settings-divider">
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                                    <TextBlock Classes="settings-label" Text="{loc:Loc settings.search.startup_index_enabled}" TextWrapping="Wrap"/>
+                                                    <TextBlock Classes="settings-description" Text="{loc:Loc settings.search.startup_index_enabled.description}" TextWrapping="Wrap"/>
+                                                </StackPanel>
+                                                <ToggleSwitch Grid.Column="1" x:Name="StartupIndexToggle" Classes="settings-toggle compact"
+                                                              AutomationProperties.Name="{loc:Loc settings.search.startup_index_enabled}"
+                                                              ToolTip.Tip="{loc:Loc settings.search.startup_index_enabled.description}"
+                                                              VerticalAlignment="Center" IsCheckedChanged="OnStartupIndexEnabledChanged"/>
+                                            </Grid>
+                                        </Border>
+                                        <Border x:Name="StartupIndexScopeRow" Classes="settings-row settings-divider" IsVisible="False">
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                                <TextBlock Classes="settings-label" Text="{loc:Loc settings.search.startup_index_scope}" VerticalAlignment="Center"/>
+                                                <controls:AppComboBox Grid.Column="1" x:Name="StartupIndexScopeCombo"
+                                                                      AutomationProperties.Name="{loc:Loc settings.search.startup_index_scope}"
+                                                                      Width="188" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                                      Classes="compact" SelectionChanged="OnStartupIndexScopeChanged">
+                                                    <ComboBoxItem Content="{loc:Loc settings.search.scope_custom}" Tag="custom"/>
+                                                    <ComboBoxItem Content="{loc:Loc settings.search.scope_default}" Tag="default"/>
+                                                </controls:AppComboBox>
+                                            </Grid>
+                                        </Border>
+                                        <Border Classes="settings-row">
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                                <TextBlock x:Name="StartupIndexStatusText" Classes="settings-description"
+                                                           TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" VerticalAlignment="Center"/>
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                    <controls:AppButton x:Name="IndexNowButton" Content="{loc:Loc settings.search.index_now}"
+                                                                        Classes="secondary compact" Click="OnIndexNowClicked"/>
+                                                    <controls:AppButton x:Name="StopIndexButton" Content="{loc:Loc settings.search.stop_index}"
+                                                                        Classes="ghost compact" IsVisible="False" Click="OnStopIndexClicked"/>
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
                             <StackPanel Spacing="6">
                                 <TextBlock Classes="settings-section-title" Text="{loc:Loc ui.190}"/>
                                 <Border Classes="settings-group">
