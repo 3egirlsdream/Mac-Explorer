@@ -69,6 +69,12 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
     private Border? _toolbarSurface;
     private FinderToolbar? _toolbarControl;
 
+    private bool _infoPanelPaneLoaded;
+    private Grid? _infoPanelPane;
+    private Border? _infoPanelResizeHandle;
+    private ContentControl? _infoPanelHost;
+    private Border? _inactivePreviewPlaceholder;
+
     private Slider? _thumbnailZoomSlider;
     private TextBlock? _thumbnailZoomValueLabel;
     private AppButton? _thumbnailZoomDecreaseButton;
@@ -258,13 +264,47 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
     }
     internal void SetFileListWorkspaceVisibleIfLoaded(bool visible) => _fileListView?.SetWorkspaceVisible(visible);
     internal void ReleaseHiddenCachesIfLoaded() => _fileListView?.ReleaseHiddenCaches();
+    private void EnsureInfoPanelPane()
+    {
+        if (_infoPanelPaneLoaded || _disposed) return;
+        if (!Resources.TryGetResource("InfoPanelPaneTemplate", ActualThemeVariant, out var raw)
+            || raw is not Avalonia.Controls.Templates.IControlTemplate template)
+            return;
+
+        _infoPanelPaneLoaded = true;
+        var built = template.Build(InfoPanelPaneHost);
+        if (built == null) return;
+
+        var scope = built.NameScope;
+        _infoPanelPane = scope.Find<Grid>("InfoPanelPane");
+        _infoPanelResizeHandle = scope.Find<Border>("InfoPanelResizeHandle");
+        _infoPanelHost = scope.Find<ContentControl>("InfoPanelHost");
+        _inactivePreviewPlaceholder = scope.Find<Border>("InactivePreviewPlaceholder");
+
+        MutableOverlayNameScope.Register(this, "InfoPanelPane", _infoPanelPane);
+        MutableOverlayNameScope.Register(this, "InfoPanelResizeHandle", _infoPanelResizeHandle);
+        MutableOverlayNameScope.Register(this, "InfoPanelHost", _infoPanelHost);
+        MutableOverlayNameScope.Register(this, "InactivePreviewPlaceholder", _inactivePreviewPlaceholder);
+
+        InfoPanelPaneHost.Content = built.Result;
+        if (_tab != null && _infoPanelPane != null && _infoPanelResizeHandle != null)
+        {
+            var expanded = _tab.IsPreviewExpanded;
+            _infoPanelResizeHandle.IsVisible = !expanded;
+            _infoPanelPane.ColumnDefinitions[0].Width = new GridLength(expanded ? 0 : 6);
+        }
+        if (_inactivePreviewPlaceholder != null)
+            _inactivePreviewPlaceholder.IsVisible = !IsLivePreviewEnabled;
+    }
+
     private InfoPanelView? _infoPanel;
     private InfoPanelView InfoPanelControl
     {
         get
         {
             if (_infoPanel != null) return _infoPanel;
-            _infoPanel = LoadPage<InfoPanelView>(InfoPanelHost, "InfoPanelControl");
+            EnsureInfoPanelPane();
+            _infoPanel = LoadPage<InfoPanelView>(_infoPanelHost!, "InfoPanelControl");
             _infoPanel.PreviewExpandedChanged += OnPreviewExpandedChanged;
             _infoPanel.RestorePreviewExpanded(_tab?.IsPreviewExpanded == true);
             if (IsLivePreviewEnabled) _ = _infoPanel.SetLivePreviewStateAsync(true, _activationGeneration);
@@ -416,8 +456,8 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
                 _tab.FileList.PluginSurfaceLaunchRequested += OnPluginSurfaceLaunchRequested;
                 _normalPreviewWidth = _tab.InfoPanelWidth;
                 var expanded = _tab.IsPreviewExpanded;
-                InfoPanelResizeHandle.IsVisible = !expanded;
-                InfoPanelPane.ColumnDefinitions[0].Width = new GridLength(expanded ? 0 : 6);
+                if (_infoPanelResizeHandle != null) _infoPanelResizeHandle.IsVisible = !expanded;
+                if (_infoPanelPane != null) _infoPanelPane.ColumnDefinitions[0].Width = new GridLength(expanded ? 0 : 6);
                 _infoPanel?.RestorePreviewExpanded(expanded);
                 _infoPanel?.SetExpandedChrome(expanded);
                 if (Bounds.Width > 0)
@@ -1001,8 +1041,8 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         InfoDrawer.Classes.Set("reduced-motion", ViewMotion.PrefersReducedMotion);
         if (shouldOpen) _ = InfoPanelControl;
         InfoDrawer.IsPaneOpen = shouldOpen;
-        if (shouldOpen && !wasOpen)
-            ViewMotion.AnimateEnter(InfoPanelPane, fromX: 20, fromOpacity: 0, durationMs: ViewMotion.StandardDurationMs);
+        if (shouldOpen && !wasOpen && _infoPanelPane != null)
+            ViewMotion.AnimateEnter(_infoPanelPane, fromX: 20, fromOpacity: 0, durationMs: ViewMotion.StandardDurationMs);
     }
 
     private void OnWorkspacePointerPressed(object? sender, PointerPressedEventArgs e)
@@ -1255,7 +1295,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
     {
         _activationGeneration = activationGeneration;
         IsLivePreviewEnabled = enabled;
-        InactivePreviewPlaceholder.IsVisible = !enabled;
+        if (_inactivePreviewPlaceholder != null) _inactivePreviewPlaceholder.IsVisible = !enabled;
         if (_infoPanel == null && _tab?.FileList.IsInfoPanelVisible != true) return;
         await InfoPanelControl.SetLivePreviewStateAsync(enabled, activationGeneration);
     }
@@ -1434,8 +1474,8 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         if (expanded)
             _normalPreviewWidth = _tab.InfoPanelWidth;
         _tab.IsPreviewExpanded = expanded;
-        InfoPanelResizeHandle.IsVisible = !expanded;
-        InfoPanelPane.ColumnDefinitions[0].Width = new GridLength(expanded ? 0 : 6);
+        if (_infoPanelResizeHandle != null) _infoPanelResizeHandle.IsVisible = !expanded;
+        if (_infoPanelPane != null) _infoPanelPane.ColumnDefinitions[0].Width = new GridLength(expanded ? 0 : 6);
         InfoPanelControl.SetExpandedChrome(expanded);
         var targetWidth = expanded
             ? GetInfoPanelMaxWidth()
@@ -1443,7 +1483,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         InfoDrawer.SetCurrentValue(SplitView.OpenPaneLengthProperty, targetWidth);
         if (!expanded)
             _tab.InfoPanelWidth = targetWidth;
-        ViewMotion.AnimateEnter(InfoPanelHost, fromOpacity: 0.4, durationMs: ViewMotion.FastDurationMs);
+        if (_infoPanelHost != null) ViewMotion.AnimateEnter(_infoPanelHost, fromOpacity: 0.4, durationMs: ViewMotion.FastDurationMs);
         InfoPanelControl.CompletePreviewTransition(expanded);
     }
 
@@ -1570,7 +1610,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         FinishSidebarResize();
         _memoryLifetime?.SetState(DiagnosticObjectState.Disposed);
         _infoPanel?.ReleaseDiagnosticLifetime();
-        InfoPanelHost.Content = null;
+        if (_infoPanelHost != null) _infoPanelHost.Content = null;
         FileListHost.Content = null;
         HomeViewHost.Content = null;
         AiViewHost.Content = null;

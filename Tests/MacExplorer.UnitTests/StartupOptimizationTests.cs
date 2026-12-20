@@ -254,6 +254,108 @@ public sealed class StartupOptimizationTests : IDisposable
         Assert.Same(lazy, scope.Find("LazyButton"));
     }
 
+    [Fact]
+    public void SqliteSchema_FreshDbCreatesExpectedV18TablesAndSeededRows()
+    {
+        var dbPath = Path.Combine(_tempDir, "fresh.db");
+        var factory = new DatabaseConnectionFactory(dbPath);
+        MacExplorer.Indexing.SqliteSchema.EnsureInitialized(factory);
+        using var conn = factory.GetConnection();
+
+        using var verCmd = conn.CreateCommand();
+        verCmd.CommandText = "SELECT MAX(version) FROM schema_version";
+        Assert.Equal(MacExplorer.Indexing.SqliteSchema.CurrentVersion, Convert.ToInt32(verCmd.ExecuteScalar()));
+
+        using var colCmd = conn.CreateCommand();
+        colCmd.CommandText = "SELECT COUNT(*) FROM pragma_table_info('pinned_folder_groups') WHERE name='sort_order'";
+        Assert.Equal(1, Convert.ToInt32(colCmd.ExecuteScalar()));
+
+        using var pfCmd = conn.CreateCommand();
+        pfCmd.CommandText = "SELECT COUNT(*) FROM pragma_table_info('pinned_folders') WHERE name='group_id'";
+        Assert.Equal(1, Convert.ToInt32(pfCmd.ExecuteScalar()));
+
+        using var appsCmd = conn.CreateCommand();
+        appsCmd.CommandText = "SELECT COUNT(*) FROM open_with_apps WHERE bundle_id='com.microsoft.VSCode' AND is_top_level=0 AND sort_order=2";
+        Assert.Equal(1, Convert.ToInt32(appsCmd.ExecuteScalar()));
+
+        using var termCmd = conn.CreateCommand();
+        termCmd.CommandText = "SELECT COUNT(*) FROM open_with_apps WHERE bundle_id=@id AND is_top_level=1 AND sort_order=1";
+        termCmd.Parameters.AddWithValue("@id", BuiltInOpenWithActions.OpenInTerminalBundleId);
+        Assert.Equal(1, Convert.ToInt32(termCmd.ExecuteScalar()));
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+    }
+
+    [Fact]
+    public void AppFileLoggerProvider_BuffersAndFlushesOnDispose()
+    {
+        var logDir = Path.Combine(_tempDir, "logs");
+        using (var provider = new AppFileLoggerProvider(logDir, Microsoft.Extensions.Logging.LogLevel.Information))
+        {
+            var logger = provider.CreateLogger("StartupTest");
+            logger.Log(Microsoft.Extensions.Logging.LogLevel.Information, 0, "hello-async-log", null, static (s, _) => s);
+        }
+
+        var logFile = Path.Combine(logDir, AppFileLoggerProvider.MainLogFileName);
+        Assert.True(File.Exists(logFile));
+        Assert.Contains("hello-async-log", File.ReadAllText(logFile));
+    }
+
+    [Fact]
+    public void FileListViewModel_LazyColdServicesAreNotResolvedOnAttach()
+    {
+        var resolved = 0;
+        var nav = new MacExplorer.ViewModels.NavigationViewModel(new DummyFileService());
+        using var vm = new MacExplorer.ViewModels.FileListViewModel(
+            nav,
+            new MacExplorer.ViewModels.FileOpsViewModel(null, new DummyFileService()),
+            new MacExplorer.ViewModels.SearchViewModel(),
+            new MacExplorer.ViewModels.ArchiveViewModel(),
+            new MacExplorer.ViewModels.AiViewModel(),
+            new MacExplorer.ViewModels.PinnedFoldersViewModel(),
+            new MacExplorer.ViewModels.SortFilterViewModel(),
+            new DummyFileService());
+        vm.UseLazyColdServices(
+            remoteConnectionServiceFactory: () => { resolved++; return null; },
+            sftpFileServiceFactory: () => { resolved++; return null; },
+            remoteFileEditServiceFactory: () => { resolved++; return null; },
+            openWithAppServiceFactory: () => { resolved++; return null; },
+            localSendServiceFactory: () => { resolved++; return null; });
+        vm.UseDocumentIndex(() => { resolved++; return null; });
+
+        Assert.Equal(0, resolved);
+        Assert.False(vm.HasResolvedOpenWithService);
+        Assert.False(vm.HasResolvedLocalSendService);
+        Assert.False(vm.HasResolvedRemoteEditService);
+        Assert.False(vm.HasResolvedDocumentIndex);
+    }
+
+    private sealed class DummyFileService : MacExplorer.Services.IFileService
+    {
+        public string HomeDirectory => Path.GetTempPath();
+        public string RootDirectory => Path.GetPathRoot(Path.GetTempPath()) ?? "C:\\";
+        public string TrashDirectory => Path.GetTempPath();
+        public Task<IReadOnlyList<FileSystemEntry>> GetDirectoryContentsAsync(string path, CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<FileSystemEntry>>([]);
+        public IAsyncEnumerable<IReadOnlyList<FileSystemEntry>> EnumerateDirectoryBatchesAsync(string path, int batchSize = 256, CancellationToken cancellationToken = default) => EmptyBatches();
+        private static async IAsyncEnumerable<IReadOnlyList<FileSystemEntry>> EmptyBatches() { await Task.CompletedTask; yield break; }
+        public Task<FileSystemEntry?> GetEntryAsync(string path) => Task.FromResult<FileSystemEntry?>(null);
+        public Task<bool> ExistsAsync(string path) => Task.FromResult(false);
+        public string GetParentPath(string path) => path;
+        public string CombinePath(string directory, string name) => Path.Combine(directory, name);
+        public IReadOnlyList<string> GetVolumes() => [];
+        public bool IsCrossVolume(string sourcePath, string destinationPath) => false;
+        public Task CopyAsync(string sourcePath, string destinationDirectory) => Task.CompletedTask;
+        public Task MoveAsync(string sourcePath, string destinationDirectory, bool overwrite = false) => Task.CompletedTask;
+        public Task MoveWithProgressAsync(IReadOnlyList<string> sourcePaths, string destinationDirectory, IProgress<FileOperationProgress>? progress = null, CancellationToken ct = default) => Task.CompletedTask;
+        public Task RenameAsync(string path, string newName) => Task.CompletedTask;
+        public Task DeleteAsync(string path, bool moveToTrash = true) => Task.CompletedTask;
+        public Task DeletePermanentlyAsync(string path) => Task.CompletedTask;
+        public Task EmptyTrashAsync() => Task.CompletedTask;
+        public Task<string> CreateFolderAsync(string parentPath, string name) => Task.FromResult(Path.Combine(parentPath, name));
+        public Task<string> CreateFileAsync(string parentPath, string name) => Task.FromResult(Path.Combine(parentPath, name));
+        public Task<string> CreateFileWithContentAsync(string parentPath, string name, byte[] content) => Task.FromResult(Path.Combine(parentPath, name));
+        public Task ResolveAppIconsAsync(IEnumerable<FileSystemEntry> entries, Action? onBatchResolved = null, CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
+
     public void Dispose()
     {
         try { Directory.Delete(_tempDir, recursive: true); } catch { }

@@ -43,12 +43,28 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     private readonly IGitStatusService? _gitStatusService;
     private readonly IDisplayNameService? _displayNameService;
     private readonly IVolumeMonitorService? _volumeMonitorService;
-    private readonly IRemoteConnectionService? _remoteConnectionService;
-    private readonly IRemoteFileService? _sftpFileService;
-    private readonly IRemoteFileEditService? _remoteFileEditService;
-    private readonly IOpenWithAppService? _openWithAppService;
+    private IRemoteConnectionService? _remoteConnectionService;
+    private Func<IRemoteConnectionService?>? _remoteConnectionServiceFactory;
+    private IRemoteFileService? _sftpFileService;
+    private Func<IRemoteFileService?>? _sftpFileServiceFactory;
+    private IRemoteFileEditService? _remoteFileEditService;
+    private Func<IRemoteFileEditService?>? _remoteFileEditServiceFactory;
+    private IOpenWithAppService? _openWithAppService;
+    private Func<IOpenWithAppService?>? _openWithAppServiceFactory;
     private readonly IFileTagService? _fileTagService;
-    private readonly ILocalSendService? _localSendService;
+    private ILocalSendService? _localSendService;
+    private Func<ILocalSendService?>? _localSendServiceFactory;
+
+    private IRemoteConnectionService? RemoteConnections
+        => _remoteConnectionService ??= _remoteConnectionServiceFactory?.Invoke();
+    private IRemoteFileService? RemoteFiles
+        => _sftpFileService ??= _sftpFileServiceFactory?.Invoke();
+    private IRemoteFileEditService? RemoteEdits
+        => _remoteFileEditService ??= _remoteFileEditServiceFactory?.Invoke();
+    private IOpenWithAppService? OpenWithApps
+        => _openWithAppService ??= _openWithAppServiceFactory?.Invoke();
+    private ILocalSendService? LocalSend
+        => _localSendService ??= _localSendServiceFactory?.Invoke();
     private readonly IAirDropService? _airDropService;
     private static readonly Lazy<Bitmap> AirDropIcon = new(() =>
         new Bitmap(AssetLoader.Open(new Uri("avares://MacExplorer/Assets/airdrop-logo.png"))));
@@ -752,6 +768,24 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         _ = LoadSidebarDataDeferredAsync(_startupSidebarCts.Token);
     }
 
+    internal void UseLazyColdServices(
+        Func<IRemoteConnectionService?>? remoteConnectionServiceFactory = null,
+        Func<IRemoteFileService?>? sftpFileServiceFactory = null,
+        Func<IRemoteFileEditService?>? remoteFileEditServiceFactory = null,
+        Func<IOpenWithAppService?>? openWithAppServiceFactory = null,
+        Func<ILocalSendService?>? localSendServiceFactory = null)
+    {
+        _remoteConnectionServiceFactory = remoteConnectionServiceFactory;
+        _sftpFileServiceFactory = sftpFileServiceFactory;
+        _remoteFileEditServiceFactory = remoteFileEditServiceFactory;
+        _openWithAppServiceFactory = openWithAppServiceFactory;
+        _localSendServiceFactory = localSendServiceFactory;
+    }
+
+    internal bool HasResolvedOpenWithService => _openWithAppService != null;
+    internal bool HasResolvedLocalSendService => _localSendService != null;
+    internal bool HasResolvedRemoteEditService => _remoteFileEditService != null;
+
     internal void UseColumnLayoutService(FileListColumnLayoutService columnLayoutService)
     {
         _columnLayoutService = columnLayoutService;
@@ -795,9 +829,9 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         if (_navigation.IsRemoteView && !string.IsNullOrWhiteSpace(_navigation.CurrentRemoteServerId))
         {
             var serverId = _navigation.CurrentRemoteServerId;
-            var server = _remoteConnectionService?.GetSavedServers()
+            var server = RemoteConnections?.GetSavedServers()
                 .FirstOrDefault(candidate => string.Equals(candidate.Id, serverId, StringComparison.Ordinal));
-            var connected = _remoteConnectionService?.IsConnected(serverId) == true;
+            var connected = RemoteConnections?.IsConnected(serverId) == true;
             var displayName = string.IsNullOrWhiteSpace(server?.DisplayName) ? serverId : server.DisplayName;
             var status = FileListStatusFormatter.GetRemoteLocationStatus(displayName, connected);
 
@@ -1986,12 +2020,12 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         // Remote view: file -> download to temp and open
         if (IsRemoteView && !entry.IsDirectory)
         {
-            if (_remoteFileEditService == null || _remoteConnectionService == null) return;
+            if (RemoteEdits is not { } remoteEdits || RemoteConnections == null) return;
             try
             {
                 var (serverId, remotePath) = VirtualPath.ParseRemotePath(entry.FullPath);
-                var localPath = await _remoteFileEditService.DownloadForEditAsync(remotePath, serverId);
-                _remoteFileEditService.WatchForChanges(localPath, remotePath, serverId);
+                var localPath = await remoteEdits.DownloadForEditAsync(remotePath, serverId);
+                remoteEdits.WatchForChanges(localPath, remotePath, serverId);
                 if (_launcherService != null)
                     await _launcherService.OpenFileAsync(localPath);
             }
@@ -2182,7 +2216,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     private async Task NavigateToRemoteAsync(string sentinelPath)
     {
         if (!FeatureAccess.TryUse(PremiumFeature.Network)) return;
-        if (_remoteConnectionService == null || _sftpFileService == null)
+        if (RemoteConnections is not { } remoteConnections || RemoteFiles is not { } sftpFiles)
         {
             StatusText = MacExplorer.Services.Impl.LocalizationText.Get("远程连接服务未初始化");
             return;
@@ -2212,7 +2246,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
 
         try
         {
-            if (!_remoteConnectionService.IsConnected(serverId))
+            if (!remoteConnections.IsConnected(serverId))
             {
                 if (IsCurrentDirectoryWork(work))
                 {
@@ -2222,9 +2256,9 @@ public partial class FileListViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            _sftpFileService.SetCurrentServer(serverId);
+            sftpFiles.SetCurrentServer(serverId);
             await StreamDirectoryEntriesAsync(
-                _sftpFileService,
+                sftpFiles,
                 remotePath,
                 work,
                 selectionState,
@@ -2253,7 +2287,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
 
     private async Task RefreshRemoteDirectoryAsync(bool showLoadingOverlay = false)
     {
-        if (_remoteConnectionService == null || _sftpFileService == null
+        if (RemoteConnections is not { } remoteConnections || RemoteFiles is not { } sftpFiles
             || string.IsNullOrEmpty(_navigation.CurrentRemoteServerId)
             || !VirtualPath.IsRemotePath(_navigation.CurrentPath))
             return;
@@ -2269,16 +2303,16 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             IsLoading = true;
         try
         {
-            if (!_remoteConnectionService.IsConnected(serverId))
+            if (!remoteConnections.IsConnected(serverId))
             {
                 if (IsCurrentDirectoryWork(work))
                     StatusText = MacExplorer.Services.Impl.LocalizationText.Get("服务器未连接");
                 return;
             }
 
-            _sftpFileService.SetCurrentServer(serverId);
+            sftpFiles.SetCurrentServer(serverId);
             await StreamDirectoryEntriesAsync(
-                _sftpFileService,
+                sftpFiles,
                 remotePath,
                 work,
                 selectionState,
@@ -2296,7 +2330,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
 
     public async Task ConnectToServerAsync(RemoteServerInfo server)
     {
-        if (_remoteConnectionService == null) return;
+        if (RemoteConnections is not { } remoteConnections) return;
         var coordinator = App.Services?.GetService<IServerConnectionCoordinator>();
         if (coordinator?.GetMountedVolume(server) is { } mounted)
         {
@@ -2308,7 +2342,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             if (coordinator != null) await NavigateToAsync(await coordinator.ConnectAsync(server));
             else
             {
-                await _remoteConnectionService.GetOrConnectAsync(server);
+                await remoteConnections.GetOrConnectAsync(server);
                 await NavigateToAsync(VirtualPath.BuildRemotePath(server.Id, server.DefaultPath));
             }
         }
@@ -2321,7 +2355,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
 
     public void DisconnectServer(string serverId)
     {
-        _remoteConnectionService?.Disconnect(serverId);
+        RemoteConnections?.Disconnect(serverId);
         if (_navigation.CurrentRemoteServerId == serverId)
             GoHome();
     }
@@ -2939,7 +2973,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
                         return Task.CompletedTask;
                     }
                 });
-            if (_localSendService is { Enabled: true } localSend)
+            if (LocalSend is { Enabled: true } localSend)
                 sendItems.Add(new ContextMenuAction
                 {
                     Label = LocalizationText.Get("localsend.send_by_ip"),
@@ -3066,10 +3100,10 @@ public partial class FileListViewModel : ObservableObject, IDisposable
 
     private async Task<(bool RevealInFinder, bool OpenInTerminal)> GetBuiltInOpenWithStatesAsync()
     {
-        if (_openWithAppService == null)
+        if (OpenWithApps is not { } openWith)
             return (!OperatingSystem.IsWindows(), true);
 
-        var topLevel = await _openWithAppService.GetTopLevelAppsAsync();
+        var topLevel = await openWith.GetTopLevelAppsAsync();
         return (
             !OperatingSystem.IsWindows() && topLevel.Any(app => BuiltInOpenWithActions.IsRevealInFinder(app.BundleId)),
             topLevel.Any(app => BuiltInOpenWithActions.IsOpenInTerminal(app.BundleId)));
@@ -3100,9 +3134,9 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         {
             Label = LocalizationText.Get(BuiltInOpenWithActions.RevealInFinderLabel),
             IconSvg = Icons.Finder,
-            LoadIconBase64Async = _openWithAppService == null
+            LoadIconBase64Async = OpenWithApps is not { } openWith
                 ? null
-                : () => _openWithAppService.GetAppIconBase64Async(BuiltInOpenWithActions.RevealInFinderBundleId),
+                : () => openWith.GetAppIconBase64Async(BuiltInOpenWithActions.RevealInFinderBundleId),
             Execute = () => _launcherService!.RevealInFinderAsync(targetPaths)
         };
     }
@@ -3115,9 +3149,9 @@ public partial class FileListViewModel : ObservableObject, IDisposable
                 ? BuiltInOpenWithActions.WindowsTerminalLabel
                 : LocalizationText.Get(BuiltInOpenWithActions.OpenInTerminalLabel),
             IconSvg = Icons.Terminal,
-            LoadIconBase64Async = _openWithAppService == null
+            LoadIconBase64Async = OpenWithApps is not { } openWith
                 ? null
-                : () => _openWithAppService.GetAppIconBase64Async(BuiltInOpenWithActions.OpenInTerminalBundleId),
+                : () => openWith.GetAppIconBase64Async(BuiltInOpenWithActions.OpenInTerminalBundleId),
             Execute = () => _launcherService!.OpenInTerminalAsync(directoryPath)
         };
     }
@@ -3129,11 +3163,11 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         string currentPath,
         (bool RevealInFinder, bool OpenInTerminal) builtInStates)
     {
-        if (_openWithAppService == null || _launcherService == null)
+        if (OpenWithApps is not { } openWith || _launcherService == null)
             return [];
 
         var actions = new List<ContextMenuAction>();
-        foreach (var app in await _openWithAppService.GetSubmenuAppsAsync())
+        foreach (var app in await openWith.GetSubmenuAppsAsync())
         {
             if (BuiltInOpenWithActions.IsBuiltIn(app.BundleId))
                 continue;
@@ -3143,7 +3177,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             {
                 Label = configuredApp.Label,
                 IconSvg = Icons.Open,
-                LoadIconBase64Async = () => _openWithAppService.GetAppIconBase64Async(configuredApp.BundleId),
+                LoadIconBase64Async = () => openWith.GetAppIconBase64Async(configuredApp.BundleId),
                 Execute = () => _launcherService.OpenFileWithAppAsync(currentPath, configuredApp.BundleId)
             });
         }
@@ -3156,14 +3190,14 @@ public partial class FileListViewModel : ObservableObject, IDisposable
 
     private async Task<IReadOnlyList<ContextMenuAction>> BuildOpenWithActionsForRemoteAsync(FileSystemEntry entry)
     {
-        if (_remoteFileEditService == null || _remoteConnectionService == null || _openWithAppService == null || _launcherService == null)
+        if (RemoteEdits == null || RemoteConnections == null || OpenWithApps is not { } openWith || _launcherService == null)
             return [];
 
         try
         {
             var actions = new List<ContextMenuAction>();
 
-            foreach (var app in await _openWithAppService.GetSubmenuAppsAsync())
+            foreach (var app in await openWith.GetSubmenuAppsAsync())
             {
                 if (BuiltInOpenWithActions.IsBuiltIn(app.BundleId))
                     continue;
@@ -3181,13 +3215,13 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     private async Task<IReadOnlyList<ContextMenuAction>> BuildTopLevelOpenWithActionsForRemoteAsync(
         FileSystemEntry entry)
     {
-        if (_remoteFileEditService == null || _remoteConnectionService == null
-            || _openWithAppService == null || _launcherService == null)
+        if (RemoteEdits == null || RemoteConnections == null
+            || OpenWithApps is not { } openWith || _launcherService == null)
             return [];
 
         try
         {
-            return (await _openWithAppService.GetTopLevelAppsAsync())
+            return (await openWith.GetTopLevelAppsAsync())
                 .Where(app => !BuiltInOpenWithActions.IsBuiltIn(app.BundleId))
                 .Select(app => BuildRemoteOpenWithAction(entry, app, LocalizationText.Get("在 {0} 中打开", app.DisplayLabel)))
                 .ToList();
@@ -3209,15 +3243,15 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         {
             Label = label,
             IconSvg = Icons.Open,
-            LoadIconBase64Async = () => _openWithAppService!.GetAppIconBase64Async(bundleId),
+            LoadIconBase64Async = () => OpenWithApps!.GetAppIconBase64Async(bundleId),
             Execute = async () =>
             {
                 try
                 {
                     var (serverId, remotePath) = VirtualPath.ParseRemotePath(entry.FullPath);
                     StatusText = MacExplorer.Services.Impl.LocalizationText.Get("正在下载 {0}...", entry.Name);
-                    var localPath = await _remoteFileEditService!.DownloadForEditAsync(remotePath, serverId);
-                    _remoteFileEditService.WatchForChanges(localPath, remotePath, serverId);
+                    var localPath = await RemoteEdits!.DownloadForEditAsync(remotePath, serverId);
+                    RemoteEdits.WatchForChanges(localPath, remotePath, serverId);
                     StatusText = "";
                     await _launcherService!.OpenFileWithAppAsync(localPath, bundleId);
                 }

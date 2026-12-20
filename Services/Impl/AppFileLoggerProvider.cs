@@ -1,10 +1,13 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 
 namespace MacExplorer.Services.Impl;
@@ -23,6 +26,9 @@ internal sealed partial class AppFileLoggerProvider : ILoggerProvider
     private readonly string _logDirectory;
     private readonly LogLevel _minimumLevel;
     private readonly object _gate = new();
+    private readonly ConcurrentQueue<string> _pendingLines = new();
+    private int _flushScheduled;
+    private Task _flushTask = Task.CompletedTask;
     private TraceListener? _traceListener;
     private bool _disposed;
 
@@ -64,6 +70,7 @@ internal sealed partial class AppFileLoggerProvider : ILoggerProvider
         }
         if (listener != null)
             Trace.Listeners.Remove(listener);
+        FlushPendingSync();
     }
 
     internal bool IsEnabled(LogLevel level) => !_disposed && level != LogLevel.None && level >= _minimumLevel;
@@ -78,15 +85,47 @@ internal sealed partial class AppFileLoggerProvider : ILoggerProvider
         if (exception != null)
             sb.AppendLine(exception.ToString());
 
+        _pendingLines.Enqueue(sb.ToString());
+        ScheduleFlush();
+    }
+
+    private void ScheduleFlush()
+    {
+        if (_disposed || Interlocked.CompareExchange(ref _flushScheduled, 1, 0) != 0)
+            return;
+        _flushTask = Task.Run(FlushLoop);
+    }
+
+    private void FlushLoop()
+    {
+        try
+        {
+            FlushPendingSync();
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _flushScheduled, 0);
+            if (!_disposed && !_pendingLines.IsEmpty)
+                ScheduleFlush();
+        }
+    }
+
+    internal void FlushPendingSync()
+    {
+        if (_pendingLines.IsEmpty) return;
+        var batch = new StringBuilder(512);
+        while (_pendingLines.TryDequeue(out var line))
+            batch.Append(line);
+        if (batch.Length == 0) return;
+
         lock (_gate)
         {
-            if (_disposed) return;
             try
             {
                 Directory.CreateDirectory(_logDirectory);
                 var path = MainLogPath;
                 RotateIfNeeded(path);
-                File.AppendAllText(path, sb.ToString(), Encoding.UTF8);
+                File.AppendAllText(path, batch.ToString(), Encoding.UTF8);
             }
             catch
             {

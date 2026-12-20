@@ -56,7 +56,7 @@ public partial class FileListViewModel
             var wasCurrent = CurrentRemoteServerId == server.Id;
             var connections = App.Services?.GetService<IServerConnectionCoordinator>();
             if (connections != null) await connections.DisconnectAsync(server);
-            else _remoteConnectionService?.Disconnect(server.Id);
+            else RemoteConnections?.Disconnect(server.Id);
             if (wasCurrent) await NavigateToAsync(VirtualPath.Network);
             return;
         }

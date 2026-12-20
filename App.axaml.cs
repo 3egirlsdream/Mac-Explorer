@@ -39,6 +39,7 @@ public partial class App : Application
     private readonly System.Threading.CancellationTokenSource _startupUpdateCancellation = new();
     private Task _startupServicesTask = Task.CompletedTask;
     private MacExplorer.Services.MemoryDiagnostics? _memoryDiagnostics;
+    private static AppFileLoggerProvider? _fileLoggerProvider;
 #if WINDOWS
     private Platforms.Windows.Services.WindowsSingleInstanceBridge? _windowsSingleInstance;
     private static Platforms.Windows.Services.WindowsTrayController? _windowsTray;
@@ -183,21 +184,14 @@ public partial class App : Application
                     quit: () => Dispatcher.UIThread.Post(RequestExplicitExit));
                 if (IsKeepRunningBackgroundEnabled())
                     _windowsTray.SetVisible(true);
-                if (Services.GetService<IDefaultAppService>() is Platforms.Windows.Services.WindowsDefaultAppService winDefaultApp)
-                {
-                    winDefaultApp.SyncRuntimeHook();
-                    winDefaultApp.DefaultStateChanged += enabled => Dispatcher.UIThread.Post(() => UpdateWindowsShellBridge(enabled));
-                    UpdateWindowsShellBridge(winDefaultApp.IsDefaultFolderHandler());
-                }
             }
 #endif
-            _ = Task.Run(() => TabHibernationStore.Default.CleanupOrphanedSessions());
-            MemoryPressureRelief.Current.Start();
             if (mainWindow != null)
             {
                 desktop.MainWindow = mainWindow;
                 mainWindow.Opened += OnStartupWindowOpened;
             }
+            StartupProfiler.Mark("app_post_window_done", once: true);
             if (Services.GetRequiredService<IBackgroundTaskManager>() is BackgroundTaskManager operations)
                 operations.OperationQueued += task => FileOperationWindow.Observe(operations, task, desktop);
             var stoppingPlugins = false;
@@ -250,6 +244,7 @@ public partial class App : Application
                 Services.GetService<StartupSnapshotService>()?.Dispose();
                 DirectoryAccess.Current.Dispose();
                 System.Threading.Interlocked.Exchange(ref _memoryDiagnostics, null)?.Dispose();
+                _fileLoggerProvider?.FlushPendingSync();
 #if WINDOWS
                 _windowsTray?.Dispose();
                 _windowsTray = null;
@@ -557,7 +552,28 @@ public partial class App : Application
             var compositor = Avalonia.Rendering.Composition.ElementComposition.GetElementVisual(window)?.Compositor;
             if (compositor != null) await compositor.RequestCommitAsync().WaitAsync(token);
             token.ThrowIfCancellationRequested();
+            _fileLoggerProvider?.AttachTraceErrorListener();
             StartMemoryDiagnosticsDeferred();
+            MemoryPressureRelief.Current.Start();
+            _ = Task.Run(() => TabHibernationStore.Default.CleanupOrphanedSessions(), token);
+#if WINDOWS
+            if (RuntimePaths.TestRoot == null
+                && Services.GetService<IDefaultAppService>() is Platforms.Windows.Services.WindowsDefaultAppService winDefaultApp)
+            {
+                _ = Task.Run(() =>
+                {
+                    if (token.IsCancellationRequested || IsShuttingDown) return;
+                    try
+                    {
+                        winDefaultApp.SyncRuntimeHook();
+                        winDefaultApp.DefaultStateChanged += enabled => Dispatcher.UIThread.Post(() => UpdateWindowsShellBridge(enabled));
+                        var isDefault = winDefaultApp.IsDefaultFolderHandler();
+                        Dispatcher.UIThread.Post(() => UpdateWindowsShellBridge(isDefault));
+                    }
+                    catch { }
+                }, token);
+            }
+#endif
             var plugins = Services.GetRequiredService<Services.Plugins.PluginManager>();
             var tags = Services.GetRequiredService<IFileTagService>();
             await Task.Run(async () =>
@@ -946,6 +962,19 @@ public partial class App : Application
         bool hasRemainingMainWindows)
         => !isShuttingDown && !isExplicitExitRequested && keepRunningBackground && !hasRemainingMainWindows;
 
+    internal static bool ShouldHideInsteadOfClose(Window window)
+    {
+        if (!OperatingSystem.IsWindows() || _desktop == null)
+            return false;
+        var hasOtherMainWindows = _desktop.Windows.OfType<MainWindow>()
+            .Any(w => !ReferenceEquals(w, window) && !w.IsClosingForSession);
+        return ShouldStayAliveOnMainWindowClose(
+            IsKeepRunningBackgroundEnabled(),
+            IsExplicitExitRequested,
+            IsShuttingDown,
+            hasOtherMainWindows);
+    }
+
     internal static void ApplyKeepRunningBackgroundSetting(bool enabled)
     {
 #if WINDOWS
@@ -1219,11 +1248,17 @@ public partial class App : Application
         services.AddScoped<SortFilterViewModel>();
         services.AddScoped<FileListViewModel>(sp =>
         {
+            var nav = sp.GetRequiredService<NavigationViewModel>();
+            var ops = sp.GetRequiredService<FileOpsViewModel>();
+            var search = sp.GetRequiredService<SearchViewModel>();
+            var archive = sp.GetRequiredService<ArchiveViewModel>();
+            var ai = sp.GetRequiredService<AiViewModel>();
+            var pinned = sp.GetRequiredService<PinnedFoldersViewModel>();
+            var sort = sp.GetRequiredService<SortFilterViewModel>();
+            StartupProfiler.Mark("di_filelist_subvms_done", once: true);
             var viewModel = new FileListViewModel(
-                sp.GetRequiredService<NavigationViewModel>(), sp.GetRequiredService<FileOpsViewModel>(),
-                sp.GetRequiredService<SearchViewModel>(), sp.GetRequiredService<ArchiveViewModel>(),
-                sp.GetRequiredService<AiViewModel>(), sp.GetRequiredService<PinnedFoldersViewModel>(),
-                sp.GetRequiredService<SortFilterViewModel>(), sp.GetRequiredService<IFileService>(),
+                nav, ops, search, archive, ai, pinned, sort,
+                sp.GetRequiredService<IFileService>(),
                 sp.GetService<IContextMenuService>(),
                 sp.GetService<IMetadataService>(), sp.GetService<IThumbnailService>(),
                 sp.GetService<IQuickLookService>(), sp.GetService<INativeContextMenuService>(),
@@ -1232,17 +1267,23 @@ public partial class App : Application
                 sp.GetService<IDragDropBridge>(), sp.GetRequiredService<IDirectoryChangeNotifier>(),
                 sp.GetService<ILoggerFactory>(), sp.GetService<IGitStatusService>(),
                 sp.GetService<IDisplayNameService>(), sp.GetService<IVolumeMonitorService>(),
-                sp.GetService<IRemoteConnectionService>(), sp.GetService<IRemoteFileService>(),
-                sp.GetService<IRemoteFileEditService>(), sp.GetService<IOpenWithAppService>(),
+                null, null, null, null,
                 sp.GetService<IFileTagService>(), sp.GetService<Services.Plugins.PluginManager>(),
                 sp.GetService<IBackgroundTaskManager>(), null,
-                sp.GetService<ILocalSendService>(), airDropService: sp.GetRequiredService<IAirDropService>(),
+                null, airDropService: sp.GetRequiredService<IAirDropService>(),
                 appCapabilitiesFactory: () => sp.GetRequiredService<Copilot.IAppCapabilityRegistry>(),
                 gitWorkspaceService: sp.GetService<IGitWorkspaceService>());
+            viewModel.UseLazyColdServices(
+                remoteConnectionServiceFactory: () => sp.GetService<IRemoteConnectionService>(),
+                sftpFileServiceFactory: () => sp.GetService<IRemoteFileService>(),
+                remoteFileEditServiceFactory: () => sp.GetService<IRemoteFileEditService>(),
+                openWithAppServiceFactory: () => sp.GetService<IOpenWithAppService>(),
+                localSendServiceFactory: () => sp.GetService<ILocalSendService>());
             viewModel.UseColumnLayoutService(sp.GetRequiredService<FileListColumnLayoutService>());
             viewModel.UseDirectoryPreferences(sp.GetRequiredService<IDirectoryPreferencesService>());
-            viewModel.UseDocumentIndex(sp.GetRequiredService<DocumentIndexService>());
+            viewModel.UseDocumentIndex(() => sp.GetService<DocumentIndexService>());
             viewModel.UseStartupSnapshot(sp.GetService<StartupSnapshotService>());
+            StartupProfiler.Mark("di_filelist_ctor_done", once: true);
             return viewModel;
         });
         services.AddScoped<MainWindowViewModel>();
@@ -1250,7 +1291,7 @@ public partial class App : Application
         {
             builder.AddDebug();
             var fileLogger = new AppFileLoggerProvider(RuntimePaths.LogDirectory, LogLevel.Information);
-            fileLogger.AttachTraceErrorListener();
+            _fileLoggerProvider = fileLogger;
             builder.AddProvider(fileLogger);
             builder.SetMinimumLevel(LogLevel.Debug);
         });

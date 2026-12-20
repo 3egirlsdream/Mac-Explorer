@@ -8,8 +8,13 @@ param(
     [int]$Runs = 10,
     [string]$OutDir = "",
     [string]$ReportName = "",
-    [ValidateSet("", "angle", "wgl", "software")]
+    [ValidateSet("", "angle", "wgl", "vulkan", "software")]
     [string]$RenderMode = "",
+    [ValidateSet("", "winui", "dcomp", "swapchain", "redirect")]
+    [string]$CompositionMode = "",
+    [switch]$FastGpuAdapter,
+    [switch]$PreloadAngle,
+    [switch]$DeferHomeCollections,
     [int]$TimeoutSeconds = 25,
     [switch]$CompareWithBaseline
 )
@@ -110,6 +115,26 @@ function New-ProcessStartInfo(
         $psi.EnvironmentVariables["MACEXPLORER_WIN32_RENDER_MODE"] = $RenderMode
     } elseif ($psi.EnvironmentVariables.ContainsKey("MACEXPLORER_WIN32_RENDER_MODE")) {
         [void]$psi.EnvironmentVariables.Remove("MACEXPLORER_WIN32_RENDER_MODE")
+    }
+    if (-not [string]::IsNullOrWhiteSpace($CompositionMode)) {
+        $psi.EnvironmentVariables["MACEXPLORER_WIN32_COMP_MODE"] = $CompositionMode
+    } elseif ($psi.EnvironmentVariables.ContainsKey("MACEXPLORER_WIN32_COMP_MODE")) {
+        [void]$psi.EnvironmentVariables.Remove("MACEXPLORER_WIN32_COMP_MODE")
+    }
+    if ($FastGpuAdapter) {
+        $psi.EnvironmentVariables["MACEXPLORER_FAST_GPU_ADAPTER"] = "1"
+    } elseif ($psi.EnvironmentVariables.ContainsKey("MACEXPLORER_FAST_GPU_ADAPTER")) {
+        [void]$psi.EnvironmentVariables.Remove("MACEXPLORER_FAST_GPU_ADAPTER")
+    }
+    if ($PreloadAngle) {
+        $psi.EnvironmentVariables["MACEXPLORER_PRELOAD_ANGLE"] = "1"
+    } elseif ($psi.EnvironmentVariables.ContainsKey("MACEXPLORER_PRELOAD_ANGLE")) {
+        [void]$psi.EnvironmentVariables.Remove("MACEXPLORER_PRELOAD_ANGLE")
+    }
+    if ($DeferHomeCollections) {
+        $psi.EnvironmentVariables["MACEXPLORER_DEFER_HOME_COLLECTIONS"] = "1"
+    } elseif ($psi.EnvironmentVariables.ContainsKey("MACEXPLORER_DEFER_HOME_COLLECTIONS")) {
+        [void]$psi.EnvironmentVariables.Remove("MACEXPLORER_DEFER_HOME_COLLECTIONS")
     }
     if ($psi.EnvironmentVariables.ContainsKey("MACEXPLORER_TEST_ROOT")) { [void]$psi.EnvironmentVariables.Remove("MACEXPLORER_TEST_ROOT") }
     if ($psi.EnvironmentVariables.ContainsKey("MACEXPLORER_DB_PATH")) { [void]$psi.EnvironmentVariables.Remove("MACEXPLORER_DB_PATH") }
@@ -220,8 +245,13 @@ $allStages = @(
     "services_configured",
     "db_schema_done",
     "settings_loaded",
+    "di_filelist_subvms_done",
+    "di_filelist_ctor_done",
     "filelist_vm_created",
+    "mw_xaml_loaded",
+    "mw_ctor_done",
     "window_created",
+    "app_post_window_done",
     "show_called",
     "window_opened",
     "first_frame_committed",
@@ -229,6 +259,10 @@ $allStages = @(
     "wall_to_revealed_ms",
     "sidebar_volumes_ready",
     "sidebar_pins_tags_ready",
+    "home_snap_storage_done",
+    "home_snap_workspaces_done",
+    "home_snap_inbox_done",
+    "home_snap_collections_done",
     "home_snapshot_rendered",
     "home_storage_ready",
     "home_workspaces_ready",

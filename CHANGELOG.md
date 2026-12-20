@@ -1,5 +1,15 @@
 # 更新日志
 
+## [2.0.40] - 2026-12-20
+
+> 本次仅发布 Windows 版（`win-x64` / `win-arm64`），macOS 版保持 `2.0.38`。
+
+1. 进一步优化冷启动耗时：延后启动期非首屏钩子（休眠定时器、更新监控、插件监听、Windows 默认文件管理器运行时 Hook、内存压力释放与孤立会话清理），移除 `MainWindow` 冗余的手动 `NameScope` 扫描。
+2. `FileListViewModel` 改为按需懒解析冷服务（远程连接/SFTP/远程编辑、打开方式、LocalSend、文档索引），减少启动期对象初始化与 DI 依赖图开销。
+3. 新增 `SqliteSchema.CreateFreshSchema` 新库直建快路径，跳过逐版迁移查询；`AppFileLoggerProvider` 升级为异步批量缓冲写入并在退出时同步刷盘。
+4. 修复 Windows 开启「关闭窗口时保留在系统托盘」后关闭窗口的隐藏驻留逻辑（释放瞬态弹层并触发内存回收）；新增 Windows 合成模式、`vulkan` 渲染、独立显卡优先与 ANGLE 预加载环境变量开关，并补充相应单元测试与基准脚本。
+5. 包含此前修复的 macOS QA 问题：`PerformanceAndCrossPlatformTests` `#if WINDOWS` 保护、`SandboxAccess.mm` 并发块指针捕获、`PluginWorker.mm` 去除重复 `_initialize` 调用、`MacFileService` 枚举取消异常安全处理与 `NetworkNavigationTests` 工具栏懒加载适配。
+
 ## [2.0.39] - 2026-12-20
 
 > 本次仅发布 Windows 版（`win-x64` / `win-arm64`），macOS 版保持 `2.0.38`。

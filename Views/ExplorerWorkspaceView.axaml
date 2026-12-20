@@ -151,6 +151,39 @@
                 </Border>
             </Grid>
         </ControlTemplate>
+
+        <ControlTemplate x:Key="InfoPanelPaneTemplate">
+            <Grid x:Name="InfoPanelPane" ClipToBounds="True"
+                  Background="{DynamicResource WorkspaceInfoBrush}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="6"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <controls:BackgroundThemeSurface x:Name="InfoPanelMaterial" Frosted="True" Grid.Column="1"/>
+                <Border Grid.Column="0" x:Name="InfoPanelResizeHandle"
+                        Background="Transparent" Cursor="SizeWestEast"
+                        PointerPressed="OnInfoPanelResizePressed"
+                        PointerMoved="OnInfoPanelResizeMoved"
+                        PointerReleased="OnInfoPanelResizeReleased"/>
+                <ContentControl Grid.Column="1" x:Name="InfoPanelHost" DataContext="{Binding FileList}"
+                                HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+                <Border Grid.Column="1" x:Name="InactivePreviewPlaceholder"
+                        Classes="inactive-preview-placeholder"
+                        IsVisible="True"
+                        Focusable="True"
+                        AutomationProperties.Name="{loc:Loc ui.550}"
+                        PointerPressed="OnInactivePreviewPressed">
+                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8">
+                        <PathIcon Data="{x:Static icons:Icons.Info}" Width="18" Height="18"
+                                  HorizontalAlignment="Center"
+                                  Foreground="{DynamicResource TextMutedBrush}"/>
+                        <TextBlock Text="{loc:Loc ui.551}"
+                                   FontSize="{DynamicResource FontSizeLabel}"
+                                   Foreground="{DynamicResource TextMutedBrush}"/>
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </ControlTemplate>
     </UserControl.Resources>
 
     <Border x:Name="WorkspaceSurface" Classes="workspace-surface" ClipToBounds="False">
@@ -221,36 +254,8 @@
                                            CompactPaneLength="0"
                                            IsPaneOpen="False">
                                     <SplitView.Pane>
-                                        <Grid x:Name="InfoPanelPane" ClipToBounds="True"
-                                              Background="{DynamicResource WorkspaceInfoBrush}">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="6"/>
-                                                <ColumnDefinition Width="*"/>
-                                            </Grid.ColumnDefinitions>
-                                            <controls:BackgroundThemeSurface x:Name="InfoPanelMaterial" Frosted="True" Grid.Column="1"/>
-                                            <Border Grid.Column="0" x:Name="InfoPanelResizeHandle"
-                                                    Background="Transparent" Cursor="SizeWestEast"
-                                                    PointerPressed="OnInfoPanelResizePressed"
-                                                    PointerMoved="OnInfoPanelResizeMoved"
-                                                    PointerReleased="OnInfoPanelResizeReleased"/>
-                                            <ContentControl Grid.Column="1" x:Name="InfoPanelHost" DataContext="{Binding FileList}"
-                                                            HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
-                                            <Border Grid.Column="1" x:Name="InactivePreviewPlaceholder"
-                                                    Classes="inactive-preview-placeholder"
-                                                    IsVisible="True"
-                                                    Focusable="True"
-                                                    AutomationProperties.Name="{loc:Loc ui.550}"
-                                                    PointerPressed="OnInactivePreviewPressed">
-                                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8">
-                                                    <PathIcon Data="{x:Static icons:Icons.Info}" Width="18" Height="18"
-                                                              HorizontalAlignment="Center"
-                                                              Foreground="{DynamicResource TextMutedBrush}"/>
-                                                    <TextBlock Text="{loc:Loc ui.551}"
-                                                               FontSize="{DynamicResource FontSizeLabel}"
-                                                               Foreground="{DynamicResource TextMutedBrush}"/>
-                                                </StackPanel>
-                                            </Border>
-                                        </Grid>
+                                        <ContentControl x:Name="InfoPanelPaneHost"
+                                                        HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
                                     </SplitView.Pane>
                                     <SplitView.Content>
                                         <Grid x:Name="WorkspaceContentRoot">

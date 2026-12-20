@@ -58,39 +58,46 @@ public static class SqliteSchema
 
         // Run migrations based on current stored version
         var storedVersion = GetStoredVersion(connection, transaction);
-        if (storedVersion < 2)
-            MigrateToV2(connection, transaction);
-        if (storedVersion < 3)
-            MigrateToV3(connection, transaction);
-        if (storedVersion < 4)
-            MigrateToV4(connection, transaction);
-        if (storedVersion < 5)
-            MigrateToV5(connection, transaction);
-        if (storedVersion < 6)
-            MigrateToV6(connection, transaction);
-        if (storedVersion < 7)
-            MigrateToV7(connection, transaction);
+        if (storedVersion == 0)
+        {
+            CreateFreshSchema(connection, transaction);
+        }
+        else
+        {
+            if (storedVersion < 2)
+                MigrateToV2(connection, transaction);
+            if (storedVersion < 3)
+                MigrateToV3(connection, transaction);
+            if (storedVersion < 4)
+                MigrateToV4(connection, transaction);
+            if (storedVersion < 5)
+                MigrateToV5(connection, transaction);
+            if (storedVersion < 6)
+                MigrateToV6(connection, transaction);
+            if (storedVersion < 7)
+                MigrateToV7(connection, transaction);
 
-        if (storedVersion < 8)
-            FileTagSchema.MigrateCollections(connection, transaction);
+            if (storedVersion < 8)
+                FileTagSchema.MigrateCollections(connection, transaction);
 
-        if (storedVersion < 9)
-            MigrateToV9(connection, transaction);
+            if (storedVersion < 9)
+                MigrateToV9(connection, transaction);
 
-        if (storedVersion < 11)
-            FileTagSchema.Ensure(connection, transaction);
+            if (storedVersion < 11)
+                FileTagSchema.Ensure(connection, transaction);
 
-        FeatureUpgradeSchema.Ensure(connection, transaction);
-        if (storedVersion < 14)
-            MigrateToV14(connection, transaction);
-        if (storedVersion < 15)
-            ExecuteNonQuery(connection, "CREATE INDEX IF NOT EXISTS idx_pf_folder_path ON pinned_folders(folder_path)", transaction);
-        if (storedVersion > 0 && storedVersion < 16)
-            DropRetiredTables(connection, transaction);
-        if (storedVersion < 17)
-            MigrateToV17(connection, transaction);
-        if (storedVersion > 0 && storedVersion < 18)
-            DropRetiredTables(connection, transaction);
+            FeatureUpgradeSchema.Ensure(connection, transaction);
+            if (storedVersion < 14)
+                MigrateToV14(connection, transaction);
+            if (storedVersion < 15)
+                ExecuteNonQuery(connection, "CREATE INDEX IF NOT EXISTS idx_pf_folder_path ON pinned_folders(folder_path)", transaction);
+            if (storedVersion < 16)
+                DropRetiredTables(connection, transaction);
+            if (storedVersion < 17)
+                MigrateToV17(connection, transaction);
+            if (storedVersion < 18)
+                DropRetiredTables(connection, transaction);
+        }
 
         // Record current version
         ExecuteNonQuery(connection, """
@@ -99,6 +106,86 @@ public static class SqliteSchema
             ("@version", CurrentVersion));
 
         transaction.Commit();
+    }
+
+    private static void CreateFreshSchema(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        MigrateToV2(connection, transaction);
+        MigrateToV3(connection, transaction);
+        MigrateToV4(connection, transaction);
+
+        // Create final v18 pinned_folders & pinned_folder_groups directly without legacy RENAME/ALTER/DROP steps.
+        ExecuteNonQuery(connection, """
+            CREATE TABLE IF NOT EXISTS pinned_folder_groups (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                sort_order INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS pinned_folders (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                group_id INTEGER NOT NULL DEFAULT 0,
+                folder_path TEXT NOT NULL,
+                display_name TEXT NOT NULL,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                pinned_at INTEGER NOT NULL,
+                UNIQUE(group_id, folder_path)
+            );
+            CREATE INDEX IF NOT EXISTS idx_pf_sort_order ON pinned_folders(group_id, sort_order);
+            CREATE INDEX IF NOT EXISTS idx_pf_folder_path ON pinned_folders(folder_path);
+            """, transaction);
+
+        MigrateToV6(connection, transaction);
+
+        // Seed final open_with_apps rows directly without two follow-up UPDATE passes.
+        ExecuteNonQuery(connection, """
+            CREATE TABLE IF NOT EXISTS open_with_apps (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                bundle_id TEXT NOT NULL UNIQUE,
+                label TEXT NOT NULL,
+                is_top_level INTEGER NOT NULL DEFAULT 1,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                icon_base64 TEXT,
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )
+            """, transaction);
+        var seededEditors = new[]
+        {
+            ("com.microsoft.VSCode", "VS Code", 0, 2),
+            ("com.todesktop.230313mzl4w4u92", "Cursor", 0, 3),
+            ("dev.kiro.desktop", "Kiro", 0, 4),
+            ("com.qoder.ide", "Qoder", 0, 5),
+        };
+        foreach (var (bundleId, label, isTopLevel, sortOrder) in seededEditors)
+        {
+            ExecuteNonQuery(connection, """
+                INSERT OR IGNORE INTO open_with_apps (bundle_id, label, is_top_level, sort_order)
+                VALUES (@bundleId, @label, @isTopLevel, @sortOrder)
+                """, transaction,
+                ("@bundleId", bundleId),
+                ("@label", label),
+                ("@isTopLevel", isTopLevel),
+                ("@sortOrder", sortOrder));
+        }
+        if (!OperatingSystem.IsWindows())
+        {
+            ExecuteNonQuery(connection, """
+                INSERT OR IGNORE INTO open_with_apps (bundle_id, label, is_top_level, sort_order)
+                VALUES (@bundleId, @label, 1, @sortOrder)
+                """, transaction,
+                ("@bundleId", BuiltInOpenWithActions.RevealInFinderBundleId),
+                ("@label", BuiltInOpenWithActions.RevealInFinderLabel),
+                ("@sortOrder", 0));
+        }
+        ExecuteNonQuery(connection, """
+            INSERT OR IGNORE INTO open_with_apps (bundle_id, label, is_top_level, sort_order)
+            VALUES (@bundleId, @label, 1, @sortOrder)
+            """, transaction,
+            ("@bundleId", BuiltInOpenWithActions.OpenInTerminalBundleId),
+            ("@label", OperatingSystem.IsWindows() ? BuiltInOpenWithActions.WindowsTerminalLabel : BuiltInOpenWithActions.OpenInTerminalLabel),
+            ("@sortOrder", 1));
+
+        FileTagSchema.Ensure(connection, transaction);
+        FeatureUpgradeSchema.Ensure(connection, transaction);
     }
 
     private static void MigrateToV17(SqliteConnection connection, SqliteTransaction transaction)

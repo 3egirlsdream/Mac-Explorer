@@ -73,7 +73,8 @@ public partial class MainWindow : AppWindow
     private readonly IDragDropBridge _dragDropBridge;
     private readonly IBackgroundTaskManager _taskManager;
     private readonly ILocalizationService? _taskLocalization;
-    private readonly Services.Plugins.PluginManager? _pluginManager;
+    private Services.Plugins.PluginManager? _pluginManager;
+    private bool _deferredHooksStarted;
     private readonly IGlobalSearchScopeService _globalSearchScopeService;
     private bool _changingGlobalSearchScope;
     private bool _dialogSyncRunning;
@@ -118,15 +119,10 @@ public partial class MainWindow : AppWindow
     internal GlobalSearchOverlayView EnsureGlobalSearchOverlayForTesting() => EnsureGlobalSearchOverlay();
     internal Popup EnsurePaneLayoutPopupForTesting() => EnsurePaneLayoutPopup();
 
-    private readonly NameScope _dynamicNameScope = new();
-
     private void RegisterHostNames(params (string Name, Control Control)[] entries)
     {
         foreach (var (name, control) in entries)
-        {
-            if (_dynamicNameScope.Find(name) == null)
-                _dynamicNameScope.Register(name, control);
-        }
+            MutableOverlayNameScope.Register(this, name, control);
     }
 
     private static void AttachLazyHost(ContentControl host, Control content)
@@ -343,24 +339,7 @@ public partial class MainWindow : AppWindow
     public MainWindow()
     {
         InitializeComponent();
-        if (NameScope.GetNameScope(this) is { } completedScope)
-        {
-            ILogical?[] roots = [this, TitleBarContent, TitleBarBackgroundContent, BackgroundContent];
-            foreach (var root in roots)
-            {
-                if (root == null) continue;
-                foreach (var named in root.GetSelfAndLogicalDescendants().OfType<INamed>())
-                {
-                    if (!string.IsNullOrEmpty(named.Name)
-                        && ReferenceEquals(completedScope.Find(named.Name), named)
-                        && _dynamicNameScope.Find(named.Name) == null)
-                    {
-                        _dynamicNameScope.Register(named.Name, named);
-                    }
-                }
-            }
-            NameScope.SetNameScope(this, _dynamicNameScope);
-        }
+        MacExplorer.Services.Impl.StartupProfiler.Mark("mw_xaml_loaded", once: true);
         if (App.Services.GetService<Services.Impl.BackgroundThemeService>() is { } backgroundTheme)
             _ = new WindowBackgroundTheme(this, backgroundTheme);
         _singleSidebarOpen = WorkspaceSidebarPreferences.IsOpen(App.Services.GetService<ISettingsService>());
@@ -383,7 +362,6 @@ public partial class MainWindow : AppWindow
         Closed += (_, _) => { _tabContextMenu?.Close(); _tabInteraction.Dispose(); DisposeVerticalTabBar(); };
         _dragDropBridge = App.Services.GetRequiredService<IDragDropBridge>();
         _hibernationTimer.Tick += OnHibernationTimerTick;
-        _hibernationTimer.Start();
         _taskManager = App.Services.GetRequiredService<IBackgroundTaskManager>();
         _globalSearchScopeService = App.Services.GetRequiredService<IGlobalSearchScopeService>();
         _livePreviewCoordinator = new LivePreviewCoordinator(workspace =>
@@ -414,13 +392,6 @@ public partial class MainWindow : AppWindow
             _taskLocalization.LanguageChanged += OnUpdateBadgeLanguageChanged;
         }
         UpdateTaskButton();
-        _updateMonitor = App.Services.GetService<Services.Impl.AppUpdateMonitor>();
-        if (_updateMonitor != null)
-            _updateMonitor.AvailableUpdateChanged += OnAvailableUpdateChanged;
-        ApplyAvailableUpdate(_updateMonitor?.AvailableUpdate);
-        _pluginManager = App.Services.GetService<Services.Plugins.PluginManager>();
-        if (_pluginManager != null)
-            _pluginManager.Changed += OnPluginsChanged;
         App.Services.GetRequiredService<ISettingsService>().SettingChanged += OnCopilotSettingChanged;
         ApplyCopilotEnabled();
         ApplyAppearanceSettings();
@@ -447,6 +418,24 @@ public partial class MainWindow : AppWindow
                 SyncAllWorkspaceVisibility();
             }
         };
+        MacExplorer.Services.Impl.StartupProfiler.Mark("mw_ctor_done", once: true);
+    }
+
+    private void StartDeferredWindowHooks()
+    {
+        if (_deferredHooksStarted || _shutdownStarted)
+            return;
+        _deferredHooksStarted = true;
+        _hibernationTimer.Start();
+        _updateMonitor = App.Services.GetService<Services.Impl.AppUpdateMonitor>();
+        if (_updateMonitor != null)
+        {
+            _updateMonitor.AvailableUpdateChanged += OnAvailableUpdateChanged;
+            ApplyAvailableUpdate(_updateMonitor.AvailableUpdate);
+        }
+        _pluginManager = App.Services.GetService<Services.Plugins.PluginManager>();
+        if (_pluginManager != null)
+            _pluginManager.Changed += OnPluginsChanged;
         _occlusionObserver = Platforms.MacOS.MacWindowOcclusion.Observe(this, occluded =>
         {
             if (!occluded)
@@ -1154,6 +1143,7 @@ public partial class MainWindow : AppWindow
     {
         MacExplorer.Services.Impl.StartupProfiler.Mark("window_opened", once: true);
         _ = WaitForInitialFrameAsync();
+        Dispatcher.UIThread.Post(StartDeferredWindowHooks, DispatcherPriority.Background);
         EnsureTaskHistorySubscribed();
         ApplyAppearanceSettings();
         if (_initialized || _vm == null) return;
@@ -1244,10 +1234,29 @@ public partial class MainWindow : AppWindow
         _ = ActivateSelectedWorkspaceAsync();
     }
 
+    private void HideForTrayResident()
+    {
+        ActiveWorkspace?.CloseTransientUi(null);
+        ClosePaneLayoutPopup();
+        SetWindowOccluded(true);
+        SyncAllWorkspaceVisibility();
+        Hide();
+        MemoryPressureRelief.Current.NotifyTabClosed();
+    }
+
     private async void OnClosing(object? sender, WindowClosingEventArgs e)
     {
         if (_shutdownCompleted)
             return;
+
+        if (!_shutdownStarted
+            && e.CloseReason == WindowCloseReason.WindowClosing
+            && App.ShouldHideInsteadOfClose(this))
+        {
+            e.Cancel = true;
+            HideForTrayResident();
+            return;
+        }
 
         e.Cancel = true;
         if (_shutdownStarted)

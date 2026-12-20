@@ -140,9 +140,50 @@ sealed class Program
             {
                 "angle" => [Win32RenderingMode.AngleEgl, Win32RenderingMode.Software],
                 "wgl" => [Win32RenderingMode.Wgl, Win32RenderingMode.Software],
+                "vulkan" => [Win32RenderingMode.Vulkan, Win32RenderingMode.AngleEgl, Win32RenderingMode.Software],
                 "software" => [Win32RenderingMode.Software],
                 _ => win32Options.RenderingMode
             };
+        }
+        var compModeEnv = Environment.GetEnvironmentVariable("MACEXPLORER_WIN32_COMP_MODE");
+        if (!string.IsNullOrWhiteSpace(compModeEnv))
+        {
+            win32Options.CompositionMode = compModeEnv.Trim().ToLowerInvariant() switch
+            {
+                "winui" => [Win32CompositionMode.WinUIComposition, Win32CompositionMode.DirectComposition, Win32CompositionMode.RedirectionSurface],
+                "dcomp" => [Win32CompositionMode.DirectComposition, Win32CompositionMode.RedirectionSurface],
+                "swapchain" => [Win32CompositionMode.LowLatencyDxgiSwapChain, Win32CompositionMode.RedirectionSurface],
+                "redirect" => [Win32CompositionMode.RedirectionSurface],
+                _ => win32Options.CompositionMode
+            };
+        }
+        if (Environment.GetEnvironmentVariable("MACEXPLORER_FAST_GPU_ADAPTER") == "1")
+        {
+            win32Options.GraphicsAdapterSelectionCallback = static adapters =>
+            {
+                for (var i = 0; i < adapters.Count; i++)
+                {
+                    var desc = adapters[i].Description;
+                    if (desc?.Contains("Oray", StringComparison.OrdinalIgnoreCase) != true
+                        && desc?.Contains("Basic Render", StringComparison.OrdinalIgnoreCase) != true)
+                        return i;
+                }
+                return 0;
+            };
+        }
+        if (Environment.GetEnvironmentVariable("MACEXPLORER_PRELOAD_ANGLE") == "1")
+        {
+            _ = Task.Run(static () =>
+            {
+                try { NativeLibrary.TryLoad("dxgi.dll", out _); } catch { }
+                try { NativeLibrary.TryLoad("d3d11.dll", out _); } catch { }
+                try
+                {
+                    var anglePath = Path.Combine(AppContext.BaseDirectory, "av_libglesv2.dll");
+                    NativeLibrary.TryLoad(anglePath, out _);
+                }
+                catch { }
+            });
         }
 #endif
         var builder = AppBuilder.Configure<App>()

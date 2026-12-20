@@ -414,59 +414,105 @@ public partial class HomeDashboard : UserControl
 
         if (_prefs.ShowStorage && snap.Disks.Length > 0)
         {
-            _currentDisks = snap.Disks.Where(d => !string.IsNullOrWhiteSpace(d.Path)).Take(6).ToArray();
-            StorageSection.IsVisible = _currentDisks.Count > 0;
-            if (StorageSection.IsVisible)
+            var count = 0;
+            foreach (var d in snap.Disks)
+                if (!string.IsNullOrWhiteSpace(d.Path)) count++;
+            if (count > 0)
             {
+                var limit = Math.Min(count, 6);
+                var disks = new DiskInfo[limit];
+                var idx = 0;
+                foreach (var d in snap.Disks)
+                {
+                    if (string.IsNullOrWhiteSpace(d.Path)) continue;
+                    disks[idx++] = d;
+                    if (idx == limit) break;
+                }
+                _currentDisks = disks;
+                StorageSection.IsVisible = true;
                 _lastStorageCompact = _currentDisks.Count == 1 && width >= 540;
                 _lastStorageColumns = width >= 640 ? 3 : width >= 430 ? 2 : 1;
                 RenderStorageCardsIfChanged(_currentDisks, _lastStorageColumns, _lastStorageCompact);
                 renderedAny = true;
             }
+            StartupProfiler.Mark("home_snap_storage_done", once: true);
         }
 
         if (_prefs.ShowWorkspaces)
         {
             if (snap.Presets.Length > 0)
             {
-                _currentPresets = snap.Presets.Take(6).ToArray();
+                var presetLen = Math.Min(snap.Presets.Length, 6);
+                var presets = presetLen == snap.Presets.Length ? snap.Presets : snap.Presets[..presetLen];
+                _currentPresets = presets;
                 WorkgroupsStripSection.IsVisible = true;
                 WorkgroupsActionButton.IsVisible = false;
                 var maxCols = width >= 680 ? 3 : width >= 420 ? 2 : 1;
-                _lastPresetColumns = Math.Min(maxCols, _currentPresets.Length);
+                _lastPresetColumns = Math.Min(maxCols, presets.Length);
                 RenderPresetsIfChanged(_currentPresets, _lastPresetColumns);
                 renderedAny = true;
             }
             if (snap.FrequentFolders.Length > 0)
             {
-                var entries = snap.FrequentFolders.Select(r => r.Entry.ToEntry()).ToArray();
-                var times = snap.FrequentFolders.ToDictionary(r => r.Entry.FullPath, r => r.LastUsedUtc, StringComparer.Ordinal);
-                var branches = snap.FrequentFolders
-                    .Where(r => !string.IsNullOrWhiteSpace(r.GitBranch))
-                    .ToDictionary(r => r.Entry.FullPath, r => r.GitBranch!, StringComparer.Ordinal);
-                RenderFrequentFoldersIfChanged(entries, homeDir, times, branches, _actions);
+                var count = snap.FrequentFolders.Length;
+                var entries = new FileSystemEntry[count];
+                var times = new Dictionary<string, DateTime>(count, StringComparer.Ordinal);
+                Dictionary<string, string>? branches = null;
+                for (var i = 0; i < count; i++)
+                {
+                    var row = snap.FrequentFolders[i];
+                    var entry = row.Entry.ToEntry();
+                    entries[i] = entry;
+                    times[entry.FullPath] = row.LastUsedUtc;
+                    if (!string.IsNullOrWhiteSpace(row.GitBranch))
+                    {
+                        branches ??= new Dictionary<string, string>(count, StringComparer.Ordinal);
+                        branches[entry.FullPath] = row.GitBranch!;
+                    }
+                }
+                RenderFrequentFoldersIfChanged(entries, homeDir, times, branches ?? new Dictionary<string, string>(0, StringComparer.Ordinal), _actions);
                 renderedAny = true;
             }
+            StartupProfiler.Mark("home_snap_workspaces_done", once: true);
         }
 
         if (_prefs.ShowInbox && _inboxFilter == HomeInboxFilter.All && snap.InboxItems.Length > 0)
         {
-            var entries = snap.InboxItems.Select(r => r.Entry.ToEntry()).ToArray();
-            var times = snap.InboxItems.ToDictionary(r => r.Entry.FullPath, r => r.TimestampUtc, StringComparer.Ordinal);
+            var count = snap.InboxItems.Length;
+            var entries = new FileSystemEntry[count];
+            var times = new Dictionary<string, DateTime>(count, StringComparer.Ordinal);
+            for (var i = 0; i < count; i++)
+            {
+                var row = snap.InboxItems[i];
+                var entry = row.Entry.ToEntry();
+                entries[i] = entry;
+                times[entry.FullPath] = row.TimestampUtc;
+            }
             RenderInboxIfChanged(entries, homeDir, times, _actions);
             renderedAny = true;
+            StartupProfiler.Mark("home_snap_inbox_done", once: true);
         }
 
         if (_prefs.ShowCollections && (snap.CollectionTags.Length > 0 || snap.CollectionMemberships.Length > 0))
         {
-            var cached = new CachedTagCollectionsSnapshot(
-                snap.CollectionTags,
-                snap.CollectionMemberships.Select(m => (m.TagName, m.FilePath)).ToArray());
-            ApplyCollectionSnapshot(BuildCollectionSnapshot(cached));
-            foreach (var snapEntry in snap.CollectionEntries)
-                _entryCache[snapEntry.FullPath] = snapEntry.ToEntry();
-            RenderTagPillsIfChanged();
-            RenderCollectionsBodyFromCache();
+            var memberships = new (string TagName, string FilePath)[snap.CollectionMemberships.Length];
+            for (var i = 0; i < snap.CollectionMemberships.Length; i++)
+                memberships[i] = (snap.CollectionMemberships[i].TagName, snap.CollectionMemberships[i].FilePath);
+            var cached = new CachedTagCollectionsSnapshot(snap.CollectionTags, memberships);
+            void RenderCollectionsNow()
+            {
+                if (!_attached || _navigation?.IsHomePage != true) return;
+                ApplyCollectionSnapshot(BuildCollectionSnapshot(cached));
+                foreach (var snapEntry in snap.CollectionEntries)
+                    _entryCache[snapEntry.FullPath] = snapEntry.ToEntry();
+                RenderTagPillsIfChanged();
+                RenderCollectionsBodyFromCache();
+                StartupProfiler.Mark("home_snap_collections_done", once: true);
+            }
+            if (Environment.GetEnvironmentVariable("MACEXPLORER_DEFER_HOME_COLLECTIONS") == "1")
+                Dispatcher.UIThread.Post(RenderCollectionsNow, DispatcherPriority.Loaded);
+            else
+                RenderCollectionsNow();
             renderedAny = true;
         }
 
