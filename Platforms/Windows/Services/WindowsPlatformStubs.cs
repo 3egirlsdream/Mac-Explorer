@@ -20,6 +20,8 @@ public sealed class WindowsNativeContextMenuService : INativeContextMenuService
 /// </summary>
 public sealed class WindowsFileTagStore : IFileTagStore
 {
+    public bool IsSupported => false;
+
     public Task<IReadOnlyList<NativeFileTag>> ReadAsync(string filePath, CancellationToken cancellationToken = default)
         => Task.FromResult<IReadOnlyList<NativeFileTag>>([]);
 

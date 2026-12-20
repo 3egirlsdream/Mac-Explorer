@@ -323,6 +323,7 @@ public sealed class SearchIndexWriteTests : IDisposable
         internal bool LastFullScanFollows;
         internal ulong NextInitialEventId;
         internal bool NextRequiresFullScan;
+        internal bool NextSupportsDeferredReconciliation;
         public IDisposable Watch(string root, ulong sinceEventId, Action<SearchChange> onChange, bool fullScanFollows)
             => Watch(root, sinceEventId, onChange, fullScanFollows, null);
         public IDisposable Watch(string root, ulong sinceEventId, Action<SearchChange> onChange, bool fullScanFollows,
@@ -333,8 +334,9 @@ public sealed class SearchIndexWriteTests : IDisposable
             LastFullScanFollows = fullScanFollows;
             Publish = onChange;
             OnRecovery = onRecoverySignal;
-            var handle = new Registration(NextInitialEventId, NextRequiresFullScan);
+            var handle = new Registration(NextInitialEventId, NextRequiresFullScan, NextSupportsDeferredReconciliation);
             NextRequiresFullScan = false;
+            NextSupportsDeferredReconciliation = false;
             return handle;
         }
         internal void Emit(string path, bool directory = false, bool rescan = false, SearchChangeKind kind = SearchChangeKind.Unknown, bool restart = false) =>
@@ -345,10 +347,11 @@ public sealed class SearchIndexWriteTests : IDisposable
             OnRecovery?.Invoke(path, flags, id);
             Publish(new(path, true, true, id, RestartWatcher: restart));
         }
-        private sealed class Registration(ulong initialEventId, bool requiresFullScan) : ISearchWatchHandle
+        private sealed class Registration(ulong initialEventId, bool requiresFullScan, bool supportsDeferredReconciliation) : ISearchWatchHandle
         {
             public ulong InitialEventId { get; } = initialEventId;
             public bool RequiresFullScan { get; } = requiresFullScan;
+            public bool SupportsDeferredReconciliation { get; } = supportsDeferredReconciliation;
             public void Dispose() { }
         }
     }
@@ -396,9 +399,9 @@ public sealed class SearchIndexWriteTests : IDisposable
     public async Task DefaultSearchExcludesExistingUserLibraryRowsAndAllowsExplicitScope()
     {
         var home = RuntimePaths.HomeDirectory;
-        var library = Path.Combine(home, "Library");
+        var library = SearchPath.UserLibrary;
         var cached = Path.Combine(library, "Caches", "probe-report.txt");
-        var ordinary = Path.Combine(home, "Library-notes", "probe-report.txt");
+        var ordinary = Path.Combine(home, Path.GetFileName(library) + "-notes", "probe-report.txt");
         var catalog = Catalog();
         using var access = new DirectoryAccess(Path.Combine(_folder, "home.json"), true, new Bookmarks(), [home]);
         using var scope = DirectoryAccess.UseForTests(access);
@@ -1122,5 +1125,211 @@ public sealed class SearchIndexWriteTests : IDisposable
         var replaced = Assert.Single(await catalog.SearchAsync(Root, SearchQuery.Parse("dir-to-file"), new(), 10, false, _cancellation));
         Assert.False(replaced.IsDirectory);
         Assert.Empty(await catalog.SearchAsync(Root, SearchQuery.Parse("child"), new(), 10, false, _cancellation));
+    }
+
+    [Fact]
+    [Trait("Kind", "Unit")]
+    public async Task ExcludedSegmentsAndConfiguredPathsAreFilteredByCanDescendAndOnChange()
+    {
+        var excludedDir = Path.Combine(Root, "ExcludedCache");
+        var tempSegmentDir = Path.Combine(Root, "AppData", "Local", "Temp", "nested");
+        Directory.CreateDirectory(excludedDir);
+        Directory.CreateDirectory(tempSegmentDir);
+        File.WriteAllText(Path.Combine(excludedDir, "skip-config.txt"), "x");
+        File.WriteAllText(Path.Combine(tempSegmentDir, "skip-temp.txt"), "x");
+        File.WriteAllText(Path.Combine(Root, "keep.txt"), "ok");
+
+        var config = new IndexConfiguration { DatabasePath = Database, EventMergeDelay = TimeSpan.Zero };
+        config.ExcludedPaths.Add(excludedDir);
+        var catalog = Catalog();
+        var changes = new Changes();
+        await using var indexer = new SearchIndexer(catalog, config, new Pinyin(), changes);
+
+        Assert.False(indexer.CanDescend(Root, excludedDir));
+        if (OperatingSystem.IsWindows())
+            Assert.False(indexer.CanDescend(Root, tempSegmentDir));
+
+        indexer.EnsureRoot(Root);
+        await Ready(indexer, Root);
+
+        changes.Emit(Path.Combine(excludedDir, "new-skip.txt"), kind: SearchChangeKind.Created);
+        if (OperatingSystem.IsWindows())
+            changes.Emit(Path.Combine(tempSegmentDir, "new-temp.txt"), kind: SearchChangeKind.Created);
+        var keptLive = Path.Combine(Root, "kept-live.txt");
+        File.WriteAllText(keptLive, "live");
+        changes.Emit(keptLive, kind: SearchChangeKind.Created);
+
+        await Eventually(async () =>
+            (await catalog.SearchAsync(Root, SearchQuery.Parse("kept-live"), new(), 10, false, _cancellation)).Count == 1);
+
+        Assert.Empty(await catalog.SearchAsync(Root, SearchQuery.Parse("skip-config"), new(), 10, false, _cancellation));
+        Assert.Empty(await catalog.SearchAsync(Root, SearchQuery.Parse("new-skip"), new(), 10, false, _cancellation));
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Empty(await catalog.SearchAsync(Root, SearchQuery.Parse("skip-temp"), new(), 10, false, _cancellation));
+            Assert.Empty(await catalog.SearchAsync(Root, SearchQuery.Parse("new-temp"), new(), 10, false, _cancellation));
+        }
+    }
+
+    [Fact]
+    [Trait("Kind", "Unit")]
+    public async Task DeferredReconciliationSkipsStartupFullScanAndKeepsWatcherActive()
+    {
+        File.WriteAllText(Path.Combine(Root, "existing.txt"), "initial");
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 20, 12, 0, 0, TimeSpan.Zero));
+        var catalog = Catalog();
+        var initialChanges = new Changes { NextInitialEventId = 42 };
+        long initialFullScanTicks;
+        await using (var initial = new SearchIndexer(catalog, new() { DatabasePath = Database, EventMergeDelay = TimeSpan.Zero }, new Pinyin(), initialChanges, clock))
+        {
+            initial.EnsureRoot(Root);
+            await Ready(initial, Root);
+            Assert.Equal(1, initial.GetStatistics().FullScans);
+            initialFullScanTicks = (await catalog.GetRootStateAsync(Root, _cancellation)).LastFullScanTicks;
+            Assert.Equal(clock.GetUtcNow().UtcTicks, initialFullScanTicks);
+        }
+
+        clock.Advance(TimeSpan.FromHours(1));
+        var changes = new Changes { NextInitialEventId = 1, NextRequiresFullScan = true, NextSupportsDeferredReconciliation = true };
+        await using var indexer = new SearchIndexer(catalog, new() { DatabasePath = Database, EventMergeDelay = TimeSpan.Zero, DiagnosticWriteInterval = TimeSpan.Zero }, new Pinyin(), changes, clock);
+        indexer.EnsureRoot(Root);
+        await Ready(indexer, Root);
+
+        Assert.Equal(0, indexer.GetStatistics().FullScans);
+        Assert.Equal(0, indexer.GetStatistics().DeferredRoots);
+        Assert.Equal(1, changes.WatchStarts);
+
+        var reportPath = Path.Combine(_folder, "Logs", "search-index-status.json");
+        await Eventually(() => Task.FromResult(File.Exists(reportPath)));
+        using (var doc = JsonDocument.Parse(File.ReadAllText(reportPath)))
+        {
+            Assert.Equal("DeferredReconcile", doc.RootElement.GetProperty("Roots")[0].GetProperty("Startup").GetProperty("Decision").GetString());
+        }
+
+        var livePath = Path.Combine(Root, "live-after-deferred.txt");
+        File.WriteAllText(livePath, "fresh");
+        changes.Id = 1;
+        changes.Emit(livePath, kind: SearchChangeKind.Created);
+        await Eventually(async () =>
+            (await catalog.SearchAsync(Root, SearchQuery.Parse("live-after-deferred"), new(), 10, false, _cancellation)).Count == 1);
+        await Eventually(async () => (await catalog.GetCheckpointAsync(Root, _cancellation)) >= 2ul);
+        Assert.Equal(initialFullScanTicks, (await catalog.GetRootStateAsync(Root, _cancellation)).LastFullScanTicks);
+    }
+
+    [Fact]
+    [Trait("Kind", "Unit")]
+    public async Task DeferredReconciliationSchedulesNonUrgentScanOnlyWhenStale()
+    {
+        File.WriteAllText(Path.Combine(Root, "base.txt"), "initial");
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 20, 12, 0, 0, TimeSpan.Zero));
+        var catalog = Catalog();
+        var initialChanges = new Changes { NextInitialEventId = 10 };
+        await using (var initial = new SearchIndexer(catalog, new() { DatabasePath = Database, EventMergeDelay = TimeSpan.Zero }, new Pinyin(), initialChanges, clock))
+        {
+            initial.EnsureRoot(Root);
+            await Ready(initial, Root);
+        }
+
+        clock.Advance(TimeSpan.FromHours(25));
+        var staleChanges = new Changes { NextInitialEventId = 1, NextRequiresFullScan = true, NextSupportsDeferredReconciliation = true };
+        var config = new IndexConfiguration
+        {
+            DatabasePath = Database,
+            EventMergeDelay = TimeSpan.Zero,
+            DeferredReconcileInterval = TimeSpan.FromHours(24),
+            DeferredReconcileDelay = TimeSpan.FromMinutes(2)
+        };
+        await using var indexer = new SearchIndexer(catalog, config, new Pinyin(), staleChanges, clock);
+        indexer.EnsureRoot(Root);
+        await Ready(indexer, Root);
+
+        // Must stay Ready (non-blocking) with no immediate scan, while waiting for the idle delay.
+        Assert.Equal(0, indexer.GetStatistics().FullScans);
+        Assert.Equal(1, indexer.GetStatistics().DeferredRoots);
+
+        clock.Advance(TimeSpan.FromMinutes(2));
+        await Eventually(() => Task.FromResult(indexer.GetStatistics().FullScans == 1));
+        await Ready(indexer, Root);
+
+        Assert.Equal(1, indexer.GetStatistics().FullScanReasons["ScheduledReconcile"]);
+        Assert.Equal(clock.GetUtcNow().UtcTicks, (await catalog.GetRootStateAsync(Root, _cancellation)).LastFullScanTicks);
+    }
+
+    [Fact]
+    [Trait("Kind", "Unit")]
+    public async Task ReconcileDirectoryIsThrottledAndDoesNotCreateRoot()
+    {
+        var unindexed = Directory.CreateDirectory(Path.Combine(_folder, "unindexed")).FullName;
+        var sub = Directory.CreateDirectory(Path.Combine(Root, "sub")).FullName;
+        File.WriteAllText(Path.Combine(sub, "a.txt"), "a");
+
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 20, 12, 0, 0, TimeSpan.Zero));
+        var catalog = Catalog();
+        var changes = new Changes { NextInitialEventId = 5 };
+        var config = new IndexConfiguration
+        {
+            DatabasePath = Database,
+            EventMergeDelay = TimeSpan.Zero,
+            DirectoryReconcileCooldown = TimeSpan.FromSeconds(60),
+            ForcedDirectoryReconcileCooldown = TimeSpan.FromSeconds(5)
+        };
+        await using var indexer = new SearchIndexer(catalog, config, new Pinyin(), changes, clock);
+
+        indexer.ReconcileDirectory(unindexed);
+        Assert.Equal(0, indexer.GetRuntimeSummary().TotalRoots);
+
+        indexer.EnsureRoot(Root);
+        await Ready(indexer, Root);
+        var scansAfterInitial = indexer.GetStatistics().DirectoryScans;
+
+        File.WriteAllText(Path.Combine(sub, "b.txt"), "b");
+        indexer.ReconcileDirectory(sub);
+        await Eventually(async () =>
+            (await catalog.SearchAsync(Root, SearchQuery.Parse("b.txt"), new(), 10, false, _cancellation)).Count == 1);
+        Assert.Equal(scansAfterInitial + 1, indexer.GetStatistics().DirectoryScans);
+
+        // Repeat within 60s cooldown must be throttled.
+        File.WriteAllText(Path.Combine(sub, "c.txt"), "c");
+        indexer.ReconcileDirectory(sub);
+        await Task.Delay(50, _cancellation);
+        Assert.Equal(scansAfterInitial + 1, indexer.GetStatistics().DirectoryScans);
+
+        // Forced refresh after 5s bypasses the normal 60s cooldown.
+        clock.Advance(TimeSpan.FromSeconds(5));
+        indexer.ReconcileDirectory(sub, force: true);
+        await Eventually(async () =>
+            (await catalog.SearchAsync(Root, SearchQuery.Parse("c.txt"), new(), 10, false, _cancellation)).Count == 1);
+        Assert.Equal(scansAfterInitial + 2, indexer.GetStatistics().DirectoryScans);
+    }
+
+    [Fact]
+    [Trait("Kind", "Unit")]
+    public void SearchSchemaMigrationAddsAndBackfillsLastFullScanTicks()
+    {
+        var dbPath = Path.Combine(_folder, "migrate.db");
+        var factory = new DatabaseConnectionFactory(dbPath);
+        using (var conn = factory.GetConnection())
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                CREATE TABLE search_roots (
+                    path TEXT PRIMARY KEY COLLATE BINARY,
+                    checkpoint TEXT NOT NULL DEFAULT '0',
+                    phase TEXT NOT NULL DEFAULT 'Building',
+                    updated_ticks INTEGER NOT NULL DEFAULT 0,
+                    include_hidden INTEGER NOT NULL DEFAULT 0
+                );
+                INSERT INTO search_roots(path,checkpoint,phase,updated_ticks,include_hidden) VALUES('/ready','10','Ready',123456,0);
+                INSERT INTO search_roots(path,checkpoint,phase,updated_ticks,include_hidden) VALUES('/building','0','Building',789,0);
+                """;
+            cmd.ExecuteNonQuery();
+            Assert.True(SearchSchema.Initialize(conn));
+            Assert.True(SearchSchema.Initialize(conn));
+
+            cmd.CommandText = "SELECT last_full_scan_ticks FROM search_roots WHERE path='/ready'";
+            Assert.Equal(123456L, Convert.ToInt64(cmd.ExecuteScalar()));
+            cmd.CommandText = "SELECT last_full_scan_ticks FROM search_roots WHERE path='/building'";
+            Assert.Equal(0L, Convert.ToInt64(cmd.ExecuteScalar()));
+        }
     }
 }

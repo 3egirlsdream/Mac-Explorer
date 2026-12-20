@@ -1,12 +1,16 @@
 using System.Diagnostics;
 using System.Reflection;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
+using Avalonia.Layout;
+using Avalonia.Media;
 using Avalonia.Rendering.Composition;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using MacExplorer.Controls;
 using MacExplorer.Models;
 using MacExplorer.Services;
 using MacExplorer.Services.Impl;
@@ -105,6 +109,80 @@ public sealed class TaskPanelMotionTests : FileListViewModelTestBase
         Assert.Equal(1, panel.Opacity);
     }
 
+    [AvaloniaTheory(Explicit = true)]
+    [InlineData(1.0)]
+    [InlineData(1.5)]
+    [InlineData(2.0)]
+    public void CaptureVisualSnapshotUsesLogicalSizeAndScaledDpi(double scale)
+    {
+        var panel = new Border
+        {
+            Width = 200,
+            Height = 120,
+            Child = new Border
+            {
+                Margin = new Thickness(10),
+                Background = Brushes.White,
+                CornerRadius = new CornerRadius(12),
+                BoxShadow = BoxShadows.Parse("0 6 16 -4 #40000000"),
+                Child = new Border
+                {
+                    Margin = new Thickness(12, 8),
+                    Background = Brushes.White,
+                    CornerRadius = new CornerRadius(6),
+                    BoxShadow = BoxShadows.Parse("0 1 3 #30000000"),
+                    Child = new Border
+                    {
+                        Width = 20,
+                        Height = 14,
+                        HorizontalAlignment = HorizontalAlignment.Left,
+                        VerticalAlignment = VerticalAlignment.Top,
+                        Background = Brushes.Black
+                    }
+                }
+            }
+        };
+        var window = new Window { Width = 300, Height = 200, Content = panel };
+        window.Show();
+        try
+        {
+            panel.Measure(new Size(200, 120));
+            panel.Arrange(new Rect(0, 0, 200, 120));
+            using var bitmap = ViewMotion.CaptureVisualSnapshot(panel, panel.Bounds.Size, scale);
+            Assert.Equal(new PixelSize((int)Math.Ceiling(200 * scale), (int)Math.Ceiling(120 * scale)), bitmap.PixelSize);
+            Assert.Equal(new Vector(96 * scale, 96 * scale), bitmap.Dpi);
+            Assert.Equal(new Size(200, 120), bitmap.Size);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact(Explicit = true)]
+    public void AnimateFromRectPreservesUnscaledVisual()
+    {
+        var previous = ViewMotion.ForceReducedMotionForTesting;
+        ViewMotion.ForceReducedMotionForTesting = false;
+        var target = new Border { Width = 600, Height = 700, Background = Brushes.White };
+        var window = new Window { Width = 1200, Height = 700, Content = target };
+        window.Show();
+        try
+        {
+            var visual = ElementComposition.GetElementVisual(target);
+            Assert.NotNull(visual);
+            visual!.Scale = new Vector3D(1.5, 0.8, 1);
+            ViewMotion.AnimateFromRect(target, new Rect(0, 0, 1200, 700), new Rect(600, 0, 600, 700), 220);
+            Assert.Equal(new Vector3D(1, 1, 1), visual.Scale);
+            Assert.Equal(1f, visual.Opacity);
+        }
+        finally
+        {
+            ViewMotion.ForceReducedMotionForTesting = previous;
+            window.Close();
+        }
+    }
+
     private static FieldInfo Field(string name) => typeof(MainWindow).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!;
     private static Task Slide(MainWindow window, bool show) => (Task)typeof(MainWindow)
         .GetMethod("SlideTaskPanelAsync", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, [show])!;
@@ -120,3 +198,4 @@ public sealed class TaskPanelMotionTests : FileListViewModelTestBase
         }
     }
 }
+

@@ -79,6 +79,7 @@ public sealed record NativeFileTag(string Name, int ColorId = 0);
 
 public interface IFileTagStore
 {
+    bool IsSupported => true;
     Task<IReadOnlyList<NativeFileTag>> ReadAsync(string filePath, CancellationToken cancellationToken = default);
     Task WriteAsync(string filePath, IReadOnlyList<NativeFileTag> tags, CancellationToken cancellationToken = default);
 }

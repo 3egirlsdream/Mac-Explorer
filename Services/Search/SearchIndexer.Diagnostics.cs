@@ -96,7 +96,10 @@ public sealed partial class SearchIndexer
                     state.Checkpoint, state.Deferred, state.DeferredReason?.ToString(),
                     state.CoalescedRecoveries, state.RecentRecoveries.ToArray(), state.Startup,
                     state.ActiveWork?.Kind.ToString(), state.ActiveWork?.Reason.ToString(),
-                    state.Pending.Count, state.Generations.Sum(generation => generation.Work.Count))).ToArray();
+                    state.Pending.Count, state.Generations.Sum(generation => generation.Work.Count),
+                    state.LastFullScanCompletedUtcTicks is { } lastTicks && lastTicks > 0
+                        ? new DateTimeOffset(lastTicks, TimeSpan.Zero)
+                        : null)).ToArray();
             report = new SearchIndexReport(_timeProvider.GetUtcNow(), Environment.ProcessId, GetStatistics(), roots);
         }
         if (_traceToStderr) WriteTrace(report);
@@ -149,7 +152,8 @@ internal sealed record SearchIndexReport(DateTimeOffset UpdatedUtc, int ProcessI
 internal sealed record SearchRootReport(string Root, string Phase, long IndexedEntries, int FailedDirectories,
     string? Error, bool WatcherActive, string? WatcherError, SearchIndexer.DirectoryError[] Failures,
     ulong Checkpoint, bool Deferred, string? DeferredReason, long CoalescedRecoveries, SearchRecoveryEvent[] RecentRecoveries,
-    SearchIndexStartupReport? Startup, string? ActiveWorkKind, string? ActiveWorkReason, int PendingWork, int TraversalWork);
+    SearchIndexStartupReport? Startup, string? ActiveWorkKind, string? ActiveWorkReason, int PendingWork, int TraversalWork,
+    DateTimeOffset? LastFullScanUtc = null);
 internal sealed record SearchIndexStartupReport(string PersistedPhase, ulong PersistedCheckpoint, bool HadEntries, string Decision);
 internal sealed record SearchRecoveryEvent(DateTimeOffset TimestampUtc, string Scope, uint RawFlags,
     string Flags, ulong EventId, string Disposition);

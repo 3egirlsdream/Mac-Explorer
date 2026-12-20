@@ -7,6 +7,7 @@ internal interface ISearchWatchHandle : IDisposable
 {
     ulong InitialEventId { get; }
     bool RequiresFullScan { get; }
+    bool SupportsDeferredReconciliation => false;
 }
 
 internal interface IDiagnosticSearchChangeSource : ISearchChangeSource
@@ -121,6 +122,8 @@ public sealed partial class SearchIndexer : IAsyncDisposable
         public long NextGeneration, LastProgressTick, CoalescedRecoveries;
         public long DirectoryErrorsRevision, PersistedDirectoryErrorsRevision;
         public long? LastFullScanTick, LastJournalRecoveryTick;
+        public long? LastFullScanCompletedUtcTicks;
+        public Dictionary<string, long> RecentDirectoryReconciles { get; } = new(Platforms.Abstractions.PlatformPath.Comparer);
         public (string Path, uint RawFlags, ulong EventId)? PendingRecoverySignal;
         public CancellationTokenSource? Cooldown;
         public Task? CooldownTask;
@@ -171,6 +174,63 @@ public sealed partial class SearchIndexer : IAsyncDisposable
             var state = FindState(SearchPath.Normalize(directory))!;
             state.RestartWatcher = true;
             AddWork(state, new(state.Root, SearchWorkKind.Recursive, SearchWorkReason.Refresh));
+        }
+    }
+
+    public void ReconcileDirectory(string directory, bool force = false)
+    {
+        if (string.IsNullOrWhiteSpace(directory) || !Path.IsPathFullyQualified(directory))
+            return;
+        string path;
+        try { path = SearchPath.Normalize(directory); }
+        catch { return; }
+
+        lock (_gate)
+        {
+            if (_disposed) return;
+            var state = FindState(path);
+            if (state == null || state.Stopped || !state.Started || state.Watcher == null)
+                return;
+            if (IsIndexArtifact(path) || IsExcludedUserLibrary(state, path)
+                || !_configuration.ShouldIndexUnderRoot(state.Root, path)
+                || !_access.CanAccess(path))
+                return;
+            if (state.Generations.Any(g => g.FullScan) || state.Pending.HasUrgentRoot)
+                return;
+
+            var now = _timeProvider.GetTimestamp();
+            var cooldown = force
+                ? _configuration.ForcedDirectoryReconcileCooldown
+                : _configuration.DirectoryReconcileCooldown;
+            if (state.RecentDirectoryReconciles.TryGetValue(path, out var lastTick)
+                && _timeProvider.GetElapsedTime(lastTick, now) < cooldown)
+                return;
+
+            if (state.RecentDirectoryReconciles.Count >= 512)
+                PruneRecentDirectoryReconcilesLocked(state, now);
+            state.RecentDirectoryReconciles[path] = now;
+            AddWork(state, new(path, SearchWorkKind.Directory, SearchWorkReason.Change));
+        }
+    }
+
+    private void PruneRecentDirectoryReconcilesLocked(RootState state, long now)
+    {
+        var expired = _configuration.DirectoryReconcileCooldown;
+        var stale = state.RecentDirectoryReconciles
+            .Where(kv => _timeProvider.GetElapsedTime(kv.Value, now) >= expired)
+            .Select(kv => kv.Key)
+            .ToArray();
+        foreach (var key in stale)
+            state.RecentDirectoryReconciles.Remove(key);
+        if (state.RecentDirectoryReconciles.Count >= 512)
+        {
+            var oldest = state.RecentDirectoryReconciles
+                .OrderBy(kv => kv.Value)
+                .Take(state.RecentDirectoryReconciles.Count - 256)
+                .Select(kv => kv.Key)
+                .ToArray();
+            foreach (var key in oldest)
+                state.RecentDirectoryReconciles.Remove(key);
         }
     }
 
@@ -408,6 +468,26 @@ public sealed partial class SearchIndexer : IAsyncDisposable
         return "Queued";
     }
 
+    private static bool HasBlockingDeferredWork(RootState state) =>
+        state.Deferred && state.DeferredReason != SearchWorkReason.ScheduledReconcile;
+
+    private void ScheduleDeferredReconcileIfStaleLocked(RootState state)
+    {
+        var interval = _configuration.DeferredReconcileInterval;
+        if (interval <= TimeSpan.Zero)
+            return;
+        var lastTicks = state.LastFullScanCompletedUtcTicks ?? 0;
+        var nowTicks = _timeProvider.GetUtcNow().UtcTicks;
+        var elapsed = lastTicks > 0 && nowTicks >= lastTicks
+            ? TimeSpan.FromTicks(nowTicks - lastTicks)
+            : TimeSpan.MaxValue;
+        if (elapsed < interval)
+            return;
+        state.Deferred = true;
+        state.DeferredReason = SearchWorkReason.ScheduledReconcile;
+        EnsureCooldownLocked(state, _configuration.DeferredReconcileDelay);
+    }
+
     private async Task RequeueDeferredAsync(RootState state, TimeSpan delay, CancellationTokenSource cancellation)
     {
         try
@@ -421,6 +501,15 @@ public sealed partial class SearchIndexer : IAsyncDisposable
                 state.Deferred = false;
                 state.DeferredReason = null;
                 state.DeferredRestartWatcher = false;
+                if (reason == SearchWorkReason.ScheduledReconcile)
+                {
+                    if (state.Stopped || state.Generations.Any(g => g.FullScan) || state.Pending.HasUrgentRoot)
+                        return;
+                    state.Pending.Add(new(state.Root, SearchWorkKind.Recursive, reason));
+                    Pulse(state);
+                    Queue(state);
+                    return;
+                }
                 if (state.Generations.Any(g => g.FullScan))
                 {
                     state.TrailingRecovery = true;
@@ -461,7 +550,7 @@ public sealed partial class SearchIndexer : IAsyncDisposable
             _receivedEvents++;
             if (_disposed || IsIndexArtifact(change.Path))
             { _filteredEvents++; return; }
-            if (IsExcludedUserLibrary(state, change.Path))
+            if (IsExcludedUserLibrary(state, change.Path) || !_configuration.ShouldIndexUnderRoot(state.Root, change.Path))
             {
                 state.ObservedId = Math.Max(state.ObservedId, change.EventId);
                 _filteredEvents++;
@@ -605,6 +694,7 @@ public sealed partial class SearchIndexer : IAsyncDisposable
                 if (canResume)
                 {
                     state.Checkpoint = state.RetiredObserved = state.ObservedId = persisted.Checkpoint;
+                    state.LastFullScanCompletedUtcTicks = persisted.LastFullScanTicks > 0 ? persisted.LastFullScanTicks : null;
                     foreach (var failure in persisted.Failures)
                         if (IsExcludedUserLibrary(state, failure.Directory)) state.DirectoryErrorsRevision++;
                         else state.DirectoryErrors.Add(failure.Directory, failure);
@@ -624,10 +714,12 @@ public sealed partial class SearchIndexer : IAsyncDisposable
             {
                 var watcher = CreateWatch(state, persisted.Checkpoint, fullScanFollows: false);
                 var requiresFullScan = false;
+                var supportsDeferredReconciliation = false;
                 ulong baselineEventId = 0;
                 if (watcher is ISearchWatchHandle handle)
                 {
                     requiresFullScan = handle.RequiresFullScan;
+                    supportsDeferredReconciliation = handle.SupportsDeferredReconciliation;
                     baselineEventId = handle.InitialEventId;
                 }
                 var retained = false;
@@ -638,7 +730,15 @@ public sealed partial class SearchIndexer : IAsyncDisposable
                         state.Watcher = watcher;
                         state.WatcherError = null;
                         retained = true;
-                        if (requiresFullScan)
+                        if (requiresFullScan && supportsDeferredReconciliation)
+                        {
+                            state.Startup = state.Startup! with { Decision = "DeferredReconcile" };
+                            state.IsIncremental = true;
+                            state.ObservedId = baselineEventId;
+                            state.Checkpoint = state.RetiredObserved = Math.Max(1ul, baselineEventId);
+                            ScheduleDeferredReconcileIfStaleLocked(state);
+                        }
+                        else if (requiresFullScan)
                         {
                             state.Startup = state.Startup! with { Decision = persisted.HasEntries ? "IncrementalReconcile" : "StartupFallback" };
                             if (!persisted.HasEntries)
@@ -665,7 +765,7 @@ public sealed partial class SearchIndexer : IAsyncDisposable
             {
                 state.Status = CompletedStatus(state);
                 StartPermissionRetriesLocked(state);
-                if (state.Pending.Count != 0 || state.Generations.Count != 0 || state.Deferred || state.TrailingRecovery)
+                if (state.Pending.Count != 0 || state.Generations.Count != 0 || HasBlockingDeferredWork(state) || state.TrailingRecovery)
                     state.Status = state.Status with { Phase = SearchIndexPhase.Building };
                 Pulse(state);
             }
@@ -843,6 +943,7 @@ public sealed partial class SearchIndexer : IAsyncDisposable
         DirectoryError[]? failures;
         long failureRevision;
         bool persistedIncludeHidden;
+        long? lastFullScanTicksToSave = null;
         lock (_gate)
         {
             if (generation.Work.Count != 0 || !state.Generations.Contains(generation)) return;
@@ -863,7 +964,7 @@ public sealed partial class SearchIndexer : IAsyncDisposable
                     state.TrailingRestartWatcher = false;
                     HandleRootJournalRecoveryLocked(state, restart);
                 }
-                state.RequireReconciliation = state.Deferred || state.TrailingRecovery || state.Pending.HasUrgentRoot;
+                state.RequireReconciliation = HasBlockingDeferredWork(state) || state.TrailingRecovery || state.Pending.HasUrgentRoot;
             }
             var completed = CompletedStatus(state);
             var canPersistCheckpoint = state.Watcher != null && !state.RequireReconciliation
@@ -873,23 +974,31 @@ public sealed partial class SearchIndexer : IAsyncDisposable
                        && state.DirectoryErrors.Count > 0
                        && state.DirectoryErrors.Values.All(error => IsRetryablePermissionFailure(state, error)));
             if (canPersistCheckpoint)
+            {
                 state.Checkpoint = Math.Max(state.Checkpoint, state.RetiredObserved);
+                if (generation.FullScan)
+                {
+                    var nowUtcTicks = _timeProvider.GetUtcNow().UtcTicks;
+                    state.LastFullScanCompletedUtcTicks = nowUtcTicks;
+                    lastFullScanTicksToSave = nowUtcTicks;
+                }
+            }
             // An unfinished traversal or a failed watcher cannot authorize replay from a checkpoint.
             // Ordinary events still queued beyond this checkpoint will be replayed on the next launch.
-            var workOutstanding = state.Pending.Count != 0 || state.Generations.Count != 0 || state.Deferred || state.TrailingRecovery;
+            var workOutstanding = state.Pending.Count != 0 || state.Generations.Count != 0 || HasBlockingDeferredWork(state) || state.TrailingRecovery;
             checkpoint = canPersistCheckpoint || workOutstanding ? state.Checkpoint : 0;
             phase = !canPersistCheckpoint && workOutstanding ? SearchIndexPhase.Building : completed.Phase;
             failureRevision = state.DirectoryErrorsRevision;
             failures = failureRevision != state.PersistedDirectoryErrorsRevision ? state.DirectoryErrors.Values.ToArray() : null;
             persistedIncludeHidden = state.IncludeHiddenFolders;
         }
-        await _catalog.SaveRootStateAsync(state.Root, checkpoint, phase, failures, ct, persistedIncludeHidden).ConfigureAwait(false);
+        await _catalog.SaveRootStateAsync(state.Root, checkpoint, phase, failures, ct, persistedIncludeHidden, lastFullScanTicksToSave).ConfigureAwait(false);
         lock (_gate)
         {
             state.PersistedDirectoryErrorsRevision = failureRevision;
             state.Status = CompletedStatus(state);
             StartPermissionRetriesLocked(state);
-            if (state.Pending.Count != 0 || state.Generations.Count != 0 || state.Deferred || state.TrailingRecovery)
+            if (state.Pending.Count != 0 || state.Generations.Count != 0 || HasBlockingDeferredWork(state) || state.TrailingRecovery)
                 state.Status = state.Status with { Phase = SearchIndexPhase.Building };
             else state.Running = false;
             Pulse(state);
@@ -984,19 +1093,18 @@ public sealed partial class SearchIndexer : IAsyncDisposable
 
     private static bool IsWithinNoAlloc(string path, string root)
     {
-        if (string.Equals(path, root, StringComparison.Ordinal)) return true;
-        if (!path.StartsWith(root, StringComparison.Ordinal)) return false;
+        var cmp = SearchPath.Comparison;
+        if (string.Equals(path, root, cmp)) return true;
+        if (!path.StartsWith(root, cmp)) return false;
         if (root.Length > 0 && root[^1] == Path.DirectorySeparatorChar) return true;
         return path.Length > root.Length && path[root.Length] == Path.DirectorySeparatorChar;
     }
 
     private bool CanDescend(string root, string directory, bool includeHiddenFolders)
     {
-        if (string.Equals(root, directory, StringComparison.Ordinal)) return true; // Explicit scopes can opt into otherwise excluded locations.
+        if (string.Equals(root, directory, SearchPath.Comparison)) return true; // Explicit scopes can opt into otherwise excluded locations.
         if (!IsWithinNoAlloc(directory, root)) return false;
-        foreach (var excluded in _configuration.ExcludedPaths)
-            if (!string.Equals(excluded, root, StringComparison.Ordinal)
-                && IsWithinNoAlloc(excluded, root) && IsWithinNoAlloc(directory, excluded)) return false;
+        if (!_configuration.ShouldIndexUnderRoot(root, directory)) return false;
         if (IsWithinNoAlloc(directory, _userLibraryPath) && SearchPath.ExcludesUserLibrary(root, _userLibraryPath)) return false;
         var sep = Path.DirectorySeparatorChar;
         var pos = root.Length;
@@ -1027,12 +1135,12 @@ public sealed partial class SearchIndexer : IAsyncDisposable
     }
 
     private bool IsIndexArtifact(string path) =>
-        string.Equals(path, _databasePath, StringComparison.Ordinal)
-        || string.Equals(path, _databaseWalPath, StringComparison.Ordinal)
-        || string.Equals(path, _databaseShmPath, StringComparison.Ordinal)
-        || string.Equals(path, _databaseJournalPath, StringComparison.Ordinal)
-        || string.Equals(path, _diagnosticsDirectory, StringComparison.Ordinal)
-        || path.StartsWith(_diagnosticsDirectoryPrefix, StringComparison.Ordinal);
+        string.Equals(path, _databasePath, SearchPath.Comparison)
+        || string.Equals(path, _databaseWalPath, SearchPath.Comparison)
+        || string.Equals(path, _databaseShmPath, SearchPath.Comparison)
+        || string.Equals(path, _databaseJournalPath, SearchPath.Comparison)
+        || string.Equals(path, _diagnosticsDirectory, SearchPath.Comparison)
+        || path.StartsWith(_diagnosticsDirectoryPrefix, SearchPath.Comparison);
 
     public ValueTask DisposeAsync()
     {

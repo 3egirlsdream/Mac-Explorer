@@ -65,6 +65,7 @@ public sealed class WindowsSearchChangeSource : ISearchChangeSource
     {
         public ulong InitialEventId { get; } = initialEventId;
         public bool RequiresFullScan { get; } = requiresFullScan;
+        public bool SupportsDeferredReconciliation => true;
         public void Dispose() => watcher.Dispose();
     }
 

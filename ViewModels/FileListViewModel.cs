@@ -5319,6 +5319,16 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             FolderCoversRefreshRequested?.Invoke();
         }
         StartDirectoryBackgroundWork(entries, work, includeAnalysis: true);
+        if (App.IsSearchIndexerInitialized
+            && !IsRemoteView && !IsArchiveView && !IsHomePage && !IsSettingsPage
+            && !IsAiView && !IsTagView && !IsDiskManagementPage && !IsNetworkPage
+            && !IsGitWorkspacePage && !IsDeliveryStaging && !IsSearchMode
+            && path != _fileService.TrashDirectory
+            && Path.IsPathFullyQualified(path))
+        {
+            App.Services?.GetService<MacExplorer.Services.Search.SearchIndexer>()
+                ?.ReconcileDirectory(path, force: forceRefresh);
+        }
         _ = RefreshOpenTreeBranchesAsync();
         _ = RefreshOpenColumnBranchesAsync();
         RefreshLocationStatus();

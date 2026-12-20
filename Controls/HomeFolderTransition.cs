@@ -76,8 +76,6 @@ internal sealed class HomeFolderTransition : Grid, IDisposable
         if (_source.Bounds.Width > 0 && _source.Bounds.Height > 0)
         {
             var scale = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
-            _snapshot = new RenderTargetBitmap(new PixelSize((int)Math.Ceiling(_source.Bounds.Width * scale),
-                (int)Math.Ceiling(_source.Bounds.Height * scale)), new Vector(96 * scale, 96 * scale));
             // Snapshot only the content. The same live glass supplies the material
             // throughout the animation; compositing another glass image changes alpha.
             var sourceGlass = _source.GetVisualDescendants().OfType<BackdropGlassSurface>()
@@ -85,7 +83,7 @@ internal sealed class HomeFolderTransition : Grid, IDisposable
             try
             {
                 foreach (var item in sourceGlass) item.Glass.Opacity = 0;
-                _snapshot.Render(_source);
+                _snapshot = ViewMotion.CaptureVisualSnapshot(_source, _source.Bounds.Size, scale);
             }
             finally
             {

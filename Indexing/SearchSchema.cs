@@ -49,7 +49,8 @@ public static class SearchSchema
             checkpoint TEXT NOT NULL DEFAULT '0',
             phase TEXT NOT NULL DEFAULT 'Building',
             updated_ticks INTEGER NOT NULL DEFAULT 0,
-            include_hidden INTEGER NOT NULL DEFAULT 0
+            include_hidden INTEGER NOT NULL DEFAULT 0,
+            last_full_scan_ticks INTEGER NOT NULL DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS search_directory_failures (
             root TEXT NOT NULL COLLATE BINARY REFERENCES search_roots(path) ON DELETE CASCADE,
@@ -158,6 +159,16 @@ public static class SearchSchema
         if ((long)command.ExecuteScalar()! == 0)
         {
             command.CommandText = "ALTER TABLE search_roots ADD COLUMN include_hidden INTEGER NOT NULL DEFAULT 0";
+            command.ExecuteNonQuery();
+        }
+        command.CommandText = "SELECT count(*) FROM pragma_table_info('search_roots') WHERE name='last_full_scan_ticks'";
+        if ((long)command.ExecuteScalar()! == 0)
+        {
+            command.CommandText = """
+                ALTER TABLE search_roots ADD COLUMN last_full_scan_ticks INTEGER NOT NULL DEFAULT 0;
+                UPDATE search_roots SET last_full_scan_ticks = updated_ticks
+                WHERE last_full_scan_ticks = 0 AND phase IN ('Ready', 'Partial') AND updated_ticks > 0;
+                """;
             command.ExecuteNonQuery();
         }
         if (legacy)

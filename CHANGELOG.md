@@ -1,5 +1,15 @@
 # 更新日志
 
+## [2.0.42] - 2026-12-20
+
+> 本次仅发布 Windows 版（`win-x64` / `win-arm64`），macOS 版保持 `2.0.38`。
+
+1. 优化 Windows 后台搜索索引启动策略：`WindowsSearchChangeSource` 启用延迟核对（`SupportsDeferredReconciliation`），重启直接复用现有索引并保持监听，不再阻塞启动做全量扫描；`search_roots` 新增 `last_full_scan_ticks` 字段并兼容旧库自动迁移回填，距上次全量核对超过 24 小时后延迟 2 分钟在后台触发非阻塞全量核对。
+2. 新增 `SearchIndexer.ReconcileDirectory` 并在浏览或刷新普通本地目录时按冷却时间（60 秒／强制刷新 5 秒）触发当前目录增量核对；统一 Windows 下大小写不敏感路径比较（`SearchPath.Comparison`），默认排除 `AppData` 目录，并在遍历与变更事件中拦截显式排除路径。
+3. 修复 Windows 本地文件标签写入与同步行为：`IFileTagStore` 新增 `IsSupported`，`WindowsFileTagStore` 标记为仅本地 SQLite 模式，跳过 Finder 查询、校验与挂起同步任务，并自动将旧版 `pending_tag_changes` 刷回本地 `file_tags` 表。
+4. 修复高 DPI 下视图快照模糊与缩放异常：新增 `ViewMotion.CaptureVisualSnapshot`（基于 `VisualBrush`），规避 Avalonia 12 `RenderTargetBitmap.Render` 与 `BoxShadow` 的复合 DPI 缩放问题，并统一用于 `HomeFolderTransition`、`TaskPanelMotion`（同步修正绘制源矩形为 `bitmap.PixelSize`）与关闭残影；`AnimateFromRect` 与主窗口工作区切入动画移除缩放插值，保持动画期间文字清晰。
+5. 补齐延迟核对、目录增量核对、排除路径、本地标签持久化及高 DPI 快照/无缩放动画相关回归测试。
+
 ## [2.0.41] - 2026-12-20
 
 > 本次仅发布 Windows 版（`win-x64` / `win-arm64`），macOS 版保持 `2.0.38`。

@@ -13,6 +13,10 @@ public sealed class FileTagService : IFileTagService, IDisposable
     private readonly IFileTagStore? _store;
     private readonly IBackgroundTaskManager? _tasks;
     private readonly ILogger<FileTagService>? _logger;
+    // Windows registers an unsupported store so tags live strictly in SQLite without Finder sync.
+    // Leaving _store null preserves legacy unit-test semantics where writes stay pending until synced.
+    private bool UsesLocalTagsOnly => _store is { IsSupported: false };
+    private bool HasNativeTagStore => _store is { IsSupported: true };
     // All reads, pending edits and native writes share this gate. Never write a stale per-view snapshot.
     private readonly SemaphoreSlim _connectionLock = new(1, 1);
     private readonly SemaphoreSlim _retryLock = new(1, 1);
@@ -155,7 +159,7 @@ public sealed class FileTagService : IFileTagService, IDisposable
     public async Task<IReadOnlyList<string>> FindFilePathsAsync(FileTag tag, CancellationToken cancellationToken = default)
     {
         var paths = new HashSet<string>(StringComparer.Ordinal);
-        if (_finderTagQueryService != null)
+        if (!UsesLocalTagsOnly && _finderTagQueryService != null)
         {
             try { paths.UnionWith(await _finderTagQueryService.FindFilePathsAsync(tag, cancellationToken)); }
             catch (OperationCanceledException) { throw; }
@@ -167,7 +171,7 @@ public sealed class FileTagService : IFileTagService, IDisposable
         {
             paths.UnionWith(ReadPaths("SELECT file_path FROM file_tags WHERE tag = @tag COLLATE NOCASE", ("@tag", tag.Name)));
             paths.ExceptWith(ReadPaths("SELECT file_path FROM pending_tag_changes WHERE tag = @tag COLLATE NOCASE AND applied = 0", ("@tag", tag.Name)));
-            if (_store != null)
+            if (HasNativeTagStore)
             {
                 foreach (var path in paths.ToArray())
                 {
@@ -230,7 +234,7 @@ public sealed class FileTagService : IFileTagService, IDisposable
 
     public async Task<bool> VerifyCachedPathsAsync(IReadOnlyList<string> filePaths, CancellationToken cancellationToken = default)
     {
-        if (Volatile.Read(ref _disposed) || _store == null || filePaths.Count == 0)
+        if (Volatile.Read(ref _disposed) || !HasNativeTagStore || filePaths.Count == 0)
             return false;
 
         var candidates = filePaths
@@ -273,7 +277,7 @@ public sealed class FileTagService : IFileTagService, IDisposable
 
     public async Task<bool> ReconcileFinderTagsAsync(CancellationToken cancellationToken = default)
     {
-        if (Volatile.Read(ref _disposed) || (_finderTagQueryService == null && _store == null))
+        if (Volatile.Read(ref _disposed) || UsesLocalTagsOnly || (_finderTagQueryService == null && _store == null))
             return false;
 
         IReadOnlyList<FileTag> tags;
@@ -326,7 +330,7 @@ public sealed class FileTagService : IFileTagService, IDisposable
             _connectionLock.Release();
         }
 
-        if (candidates.Length == 0 || _store == null)
+        if (candidates.Length == 0 || !HasNativeTagStore)
             return false;
 
         var changed = false;
@@ -647,6 +651,22 @@ public sealed class FileTagService : IFileTagService, IDisposable
         {
             if (Volatile.Read(ref _disposing) || Volatile.Read(ref _disposed))
                 return new TagSyncResult(0, 0);
+            if (UsesLocalTagsOnly)
+            {
+                int flushed;
+                await _connectionLock.WaitAsync(effectiveToken).ConfigureAwait(false);
+                try
+                {
+                    if (Volatile.Read(ref _disposing) || Volatile.Read(ref _disposed))
+                        return new TagSyncResult(0, 0);
+                    flushed = FlushPendingToLocalIndexLocked();
+                }
+                finally { _connectionLock.Release(); }
+                if (existingTask != null) _tasks?.CompleteTask(existingTask.Id);
+                if (flushed > 0 && !Volatile.Read(ref _disposing) && !Volatile.Read(ref _disposed))
+                    TagsChanged?.Invoke(this, EventArgs.Empty);
+                return new TagSyncResult(flushed, 0);
+            }
             IReadOnlyList<string> paths;
             await _connectionLock.WaitAsync(effectiveToken).ConfigureAwait(false);
             try
@@ -678,6 +698,11 @@ public sealed class FileTagService : IFileTagService, IDisposable
     {
         if (Volatile.Read(ref _disposing) || Volatile.Read(ref _disposed))
             return new TagSyncResult(0, paths.Count);
+        if (UsesLocalTagsOnly)
+        {
+            if (existingTask != null) _tasks?.CompleteTask(existingTask.Id);
+            return new TagSyncResult(paths.Count, 0);
+        }
         BackgroundTaskInfo? progress = existingTask;
         if (progress == null && paths.Count > 0 && _tasks != null)
         {
@@ -730,6 +755,11 @@ public sealed class FileTagService : IFileTagService, IDisposable
     {
         var pending = ReadPending(path);
         if (pending.Count == 0) return true;
+        if (UsesLocalTagsOnly)
+        {
+            ApplyPendingToLocalIndexLocked(path, pending);
+            return true;
+        }
         if (_store == null || !IsSupportedPath(path) || !DirectoryAccess.Current.CanAccess(path)) return false;
         try
         {
@@ -755,9 +785,9 @@ public sealed class FileTagService : IFileTagService, IDisposable
 
     private async Task<IReadOnlyList<NativeFileTag>> ReadEffectiveLockedAsync(string path, CancellationToken cancellationToken)
     {
-        if (_store != null && IsSupportedPath(path) && DirectoryAccess.Current.CanAccess(path))
+        if (HasNativeTagStore && IsSupportedPath(path) && DirectoryAccess.Current.CanAccess(path))
         {
-            try { return OverlayPending(path, await _store.ReadAsync(path, cancellationToken).ConfigureAwait(false)); }
+            try { return OverlayPending(path, await _store!.ReadAsync(path, cancellationToken).ConfigureAwait(false)); }
             catch (OperationCanceledException) { throw; }
             catch (Exception ex) { _logger?.LogDebug(ex, "Cannot refresh tags for {Path}", path); }
         }
@@ -821,13 +851,62 @@ public sealed class FileTagService : IFileTagService, IDisposable
         owned?.Commit();
     }
 
+    private void ApplyPendingToLocalIndexLocked(string path, IReadOnlyList<(string Name, bool Applied, int Color)> pending)
+    {
+        using var transaction = _connection.BeginTransaction();
+        foreach (var change in pending)
+            ApplyPendingRowLocked(path, change.Name, change.Applied, change.Color, transaction);
+        Execute("DELETE FROM pending_tag_changes WHERE file_path = @path", transaction, ("@path", path));
+        transaction.Commit();
+    }
+
+    private int FlushPendingToLocalIndexLocked()
+    {
+        var pending = new List<(string Path, string Name, bool Applied, int Color)>();
+        using (var command = _connection.CreateCommand())
+        {
+            command.CommandText = "SELECT file_path, tag, applied, color_id FROM pending_tag_changes";
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+                pending.Add((reader.GetString(0), reader.GetString(1), reader.GetInt32(2) != 0, reader.GetInt32(3)));
+        }
+        if (pending.Count == 0) return 0;
+        using var transaction = _connection.BeginTransaction();
+        foreach (var change in pending)
+            ApplyPendingRowLocked(change.Path, change.Name, change.Applied, change.Color, transaction);
+        Execute("DELETE FROM pending_tag_changes", transaction);
+        transaction.Commit();
+        return pending.Select(p => p.Path).Distinct(StringComparer.Ordinal).Count();
+    }
+
+    private void ApplyPendingRowLocked(string path, string rawName, bool applied, int color, SqliteTransaction transaction)
+    {
+        var name = FileTagCatalog.NormalizeName(rawName);
+        if (name.Length == 0) return;
+        if (!applied)
+        {
+            Execute("DELETE FROM file_tags WHERE file_path = @path AND tag = @tag COLLATE NOCASE",
+                transaction, ("@path", path), ("@tag", name));
+            return;
+        }
+        EnsureDefinition(name, color, transaction);
+        Execute("""
+            INSERT OR IGNORE INTO file_tags(file_path, tag, is_system, created_at)
+            VALUES (@path, (SELECT name FROM tag_definitions WHERE name = @tag COLLATE NOCASE), @system, @time)
+            """, transaction, ("@path", path), ("@tag", name),
+            ("@system", FileTagCatalog.TryGetFinderColor(name, out _) ? 1 : 0), ("@time", DateTime.UtcNow.Ticks));
+    }
+
     private void QueueChange(string path, string name, bool applied, int color, SqliteTransaction transaction)
     {
-        Execute("""
-            DELETE FROM file_tags WHERE file_path = @path AND tag = @tag COLLATE NOCASE;
-            INSERT INTO pending_tag_changes(file_path, tag, applied, color_id) VALUES (@path, @tag, @applied, @color)
-            ON CONFLICT(file_path, tag) DO UPDATE SET tag = excluded.tag, applied = excluded.applied, color_id = excluded.color_id;
-            """, transaction, ("@path", path), ("@tag", name), ("@applied", applied ? 1 : 0), ("@color", color));
+        Execute("DELETE FROM file_tags WHERE file_path = @path AND tag = @tag COLLATE NOCASE", transaction, ("@path", path), ("@tag", name));
+        if (UsesLocalTagsOnly)
+            Execute("DELETE FROM pending_tag_changes WHERE file_path = @path AND tag = @tag COLLATE NOCASE", transaction, ("@path", path), ("@tag", name));
+        else
+            Execute("""
+                INSERT INTO pending_tag_changes(file_path, tag, applied, color_id) VALUES (@path, @tag, @applied, @color)
+                ON CONFLICT(file_path, tag) DO UPDATE SET tag = excluded.tag, applied = excluded.applied, color_id = excluded.color_id;
+                """, transaction, ("@path", path), ("@tag", name), ("@applied", applied ? 1 : 0), ("@color", color));
         if (applied)
             Execute("INSERT OR IGNORE INTO file_tags(file_path, tag, is_system, created_at) VALUES (@path, @tag, @system, @time)",
                 transaction, ("@path", path), ("@tag", name), ("@system", FileTagCatalog.TryGetFinderColor(name, out _) ? 1 : 0), ("@time", DateTime.UtcNow.Ticks));

@@ -122,7 +122,7 @@ internal static class ViewMotion
         }
     }
 
-    /// <summary>Animates a visual from an old rect to its new bounds inside the same parent coordinate space.</summary>
+    /// <summary>Animates a visual from an old origin to its new bounds inside the same parent coordinate space without scaling text.</summary>
     internal static void AnimateFromRect(Visual? visual, Rect fromRect, Rect toRect, int durationMs = 220)
     {
         if (visual == null) return;
@@ -139,9 +139,7 @@ internal static class ViewMotion
 
         var dx = fromRect.X - toRect.X;
         var dy = fromRect.Y - toRect.Y;
-        var sx = Math.Clamp(fromRect.Width / toRect.Width, 0.25, 4.0);
-        var sy = Math.Clamp(fromRect.Height / toRect.Height, 0.25, 4.0);
-        if (Math.Abs(dx) < 0.5 && Math.Abs(dy) < 0.5 && Math.Abs(sx - 1) < 0.005 && Math.Abs(sy - 1) < 0.005)
+        if (Math.Abs(dx) < 0.5 && Math.Abs(dy) < 0.5)
         {
             ResetCompositionVisual(composition);
             return;
@@ -151,7 +149,9 @@ internal static class ViewMotion
         var easing = new CubicEaseOut();
         var compositor = composition.Compositor;
 
+        composition.Opacity = 1f;
         composition.CenterPoint = default;
+        composition.Scale = new Vector3D(1, 1, 1);
 
         var translationAnim = compositor.CreateVector3DKeyFrameAnimation();
         translationAnim.Duration = duration;
@@ -159,13 +159,6 @@ internal static class ViewMotion
         translationAnim.InsertKeyFrame(1f, default, easing);
         composition.Translation = default;
         composition.StartAnimation(nameof(CompositionVisual.Translation), translationAnim);
-
-        var scaleAnim = compositor.CreateVector3DKeyFrameAnimation();
-        scaleAnim.Duration = duration;
-        scaleAnim.InsertKeyFrame(0f, new Vector3D(sx, sy, 1));
-        scaleAnim.InsertKeyFrame(1f, new Vector3D(1, 1, 1), easing);
-        composition.Scale = new Vector3D(1, 1, 1);
-        composition.StartAnimation(nameof(CompositionVisual.Scale), scaleAnim);
     }
 
     /// <summary>Slides a visual along X on the compositor thread without layout invalidation.</summary>
@@ -215,6 +208,35 @@ internal static class ViewMotion
     }
 
     /// <summary>
+    /// Captures a visual subtree at HiDPI without triggering Avalonia 12's
+    /// RenderTargetBitmap.Render + BoxShadow compound DPI scaling bug.
+    /// </summary>
+    internal static RenderTargetBitmap CaptureVisualSnapshot(Visual visual, Size size, double scale)
+    {
+        var pixelWidth = (int)Math.Ceiling(size.Width * scale);
+        var pixelHeight = (int)Math.Ceiling(size.Height * scale);
+        var bitmap = new RenderTargetBitmap(new PixelSize(pixelWidth, pixelHeight), new Vector(96 * scale, 96 * scale));
+        try
+        {
+            using var context = bitmap.CreateDrawingContext();
+            var brush = new VisualBrush(visual)
+            {
+                Stretch = Stretch.None,
+                AlignmentX = AlignmentX.Left,
+                AlignmentY = AlignmentY.Top,
+                SourceRect = new RelativeRect(0, 0, size.Width, size.Height, RelativeUnit.Absolute)
+            };
+            context.DrawRectangle(brush, null, new Rect(size));
+            return bitmap;
+        }
+        catch
+        {
+            bitmap.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
     /// Captures a lightweight snapshot of a closing overlay before it hides synchronously,
     /// animating the ghost out inside <paramref name="host"/> so IsVisible transitions remain immediate.
     /// </summary>
@@ -241,8 +263,7 @@ internal static class ViewMotion
         RenderTargetBitmap? bitmap = null;
         try
         {
-            bitmap = new RenderTargetBitmap(new PixelSize(pixelWidth, pixelHeight), new Vector(96 * scale, 96 * scale));
-            bitmap.Render(source);
+            bitmap = CaptureVisualSnapshot(source, source.Bounds.Size, scale);
         }
         catch
         {

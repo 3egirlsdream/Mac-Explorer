@@ -327,6 +327,8 @@ public sealed partial class SearchCatalog
             {
                 ct.ThrowIfCancellationRequested();
                 return (!isRestricted || Services.DirectoryAccess.Current.CanAccess(path))
+                    && (!excludeUserLibrary || !OperatingSystem.IsWindows()
+                        || !SearchPath.IsWithin(path, userLibrary, StringComparison.OrdinalIgnoreCase))
                     && options.IsVisible(path, name, directory != 0, root);
             });
         connection.CreateFunction<string, string, bool>("search_contains",
@@ -828,7 +830,7 @@ public sealed partial class SearchCatalog
     }, ct, heavyRead: true);
 
     internal readonly record struct SearchRootState(ulong Checkpoint, SearchIndexPhase Phase, bool HasEntries,
-        SearchIndexer.DirectoryError[] Failures, bool IncludeHidden = false);
+        SearchIndexer.DirectoryError[] Failures, bool IncludeHidden = false, long LastFullScanTicks = 0);
 
     public Task<ulong> GetCheckpointAsync(string root, CancellationToken ct = default) => RunAsync(false, (connection, _) =>
     {
@@ -844,10 +846,11 @@ public sealed partial class SearchCatalog
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.Parameters.AddWithValue("@root", root);
-        command.CommandText = "SELECT checkpoint, phase, include_hidden FROM search_roots WHERE path=@root COLLATE BINARY";
+        command.CommandText = "SELECT checkpoint, phase, include_hidden, last_full_scan_ticks FROM search_roots WHERE path=@root COLLATE BINARY";
         ulong checkpoint = 0;
         var phase = SearchIndexPhase.Building;
         var includeHidden = false;
+        long lastFullScanTicks = 0;
         using (var reader = command.ExecuteReader())
         {
             if (reader.Read())
@@ -856,6 +859,7 @@ public sealed partial class SearchCatalog
                     checkpoint = 0;
                 phase = ParsePhase(reader.GetString(1));
                 includeHidden = !reader.IsDBNull(2) && reader.GetInt32(2) != 0;
+                lastFullScanTicks = reader.IsDBNull(3) ? 0L : reader.GetInt64(3);
             }
         }
         var failures = new List<SearchIndexer.DirectoryError>();
@@ -871,7 +875,7 @@ public sealed partial class SearchCatalog
         command.CommandText = $"SELECT EXISTS(SELECT 1 FROM search_entries WHERE {SqlitePathScope.Descendants("path")} LIMIT 1)";
         SqlitePathScope.Bind(command, root);
         var hasEntries = Convert.ToInt64(command.ExecuteScalar()) != 0;
-        return new SearchRootState(checkpoint, phase, hasEntries, failures.ToArray(), includeHidden);
+        return new SearchRootState(checkpoint, phase, hasEntries, failures.ToArray(), includeHidden, lastFullScanTicks);
     }, ct);
 
     private static SearchIndexPhase ParsePhase(string value) => value switch
@@ -886,22 +890,33 @@ public sealed partial class SearchCatalog
         SaveRootStateAsync(root, checkpoint, phase, null, ct);
 
     internal Task SaveRootStateAsync(string root, ulong checkpoint, SearchIndexPhase phase,
-        SearchIndexer.DirectoryError[]? failures, CancellationToken ct, bool includeHidden = false) =>
+        SearchIndexer.DirectoryError[]? failures, CancellationToken ct, bool includeHidden = false,
+        long? lastFullScanTicks = null) =>
         RunAsync(true, (connection, _) =>
         {
             using var transaction = failures == null ? null : connection.BeginTransaction();
             using var command = connection.CreateCommand();
             command.Transaction = transaction;
             command.CommandText = """
-                INSERT INTO search_roots(path,checkpoint,phase,updated_ticks,include_hidden) VALUES(@root,@checkpoint,@phase,@now,@includeHidden)
-                ON CONFLICT(path) DO UPDATE SET checkpoint=excluded.checkpoint,phase=excluded.phase,updated_ticks=excluded.updated_ticks,include_hidden=excluded.include_hidden
-                WHERE search_roots.checkpoint IS NOT excluded.checkpoint OR search_roots.phase IS NOT excluded.phase OR search_roots.include_hidden IS NOT excluded.include_hidden
+                INSERT INTO search_roots(path,checkpoint,phase,updated_ticks,include_hidden,last_full_scan_ticks)
+                VALUES(@root,@checkpoint,@phase,@now,@includeHidden,COALESCE(@lastFullScanTicks, 0))
+                ON CONFLICT(path) DO UPDATE SET
+                    checkpoint=excluded.checkpoint,
+                    phase=excluded.phase,
+                    updated_ticks=excluded.updated_ticks,
+                    include_hidden=excluded.include_hidden,
+                    last_full_scan_ticks=COALESCE(@lastFullScanTicks, search_roots.last_full_scan_ticks)
+                WHERE search_roots.checkpoint IS NOT excluded.checkpoint
+                    OR search_roots.phase IS NOT excluded.phase
+                    OR search_roots.include_hidden IS NOT excluded.include_hidden
+                    OR (@lastFullScanTicks IS NOT NULL AND search_roots.last_full_scan_ticks IS NOT @lastFullScanTicks)
                 """;
             command.Parameters.AddWithValue("@root", root);
             command.Parameters.AddWithValue("@checkpoint", checkpoint.ToString(CultureInfo.InvariantCulture));
             command.Parameters.AddWithValue("@phase", phase.ToString());
             command.Parameters.AddWithValue("@now", DateTime.UtcNow.Ticks);
             command.Parameters.AddWithValue("@includeHidden", includeHidden ? 1 : 0);
+            command.Parameters.AddWithValue("@lastFullScanTicks", (object?)lastFullScanTicks ?? DBNull.Value);
             command.ExecuteNonQuery();
             if (failures != null)
             {

@@ -48,6 +48,10 @@ public class IndexConfiguration
 
     public TimeSpan DiagnosticWriteInterval { get; set; } = TimeSpan.FromSeconds(10);
     public TimeSpan OverflowFullScanCooldown { get; set; } = TimeSpan.FromMinutes(10);
+    internal TimeSpan DeferredReconcileInterval { get; set; } = TimeSpan.FromHours(24);
+    internal TimeSpan DeferredReconcileDelay { get; set; } = TimeSpan.FromMinutes(2);
+    internal TimeSpan DirectoryReconcileCooldown { get; set; } = TimeSpan.FromSeconds(60);
+    internal TimeSpan ForcedDirectoryReconcileCooldown { get; set; } = TimeSpan.FromSeconds(5);
     internal TimeSpan PermissionRetryInterval { get; set; } = TimeSpan.FromMinutes(10);
     internal TimeSpan EventMergeDelay { get; set; } = TimeSpan.FromMilliseconds(200);
     internal int PendingLimit { get; set; } = 4096;
@@ -83,6 +87,12 @@ public class IndexConfiguration
     {
         if (ShouldIndex(root))
             return ShouldIndex(path);
+
+        foreach (var excluded in ExcludedPaths)
+        {
+            if (!IsPathPrefix(root, excluded) && IsPathPrefix(path, excluded))
+                return false;
+        }
 
         if (OperatingSystem.IsWindows() && path.Length > root.Length)
         {

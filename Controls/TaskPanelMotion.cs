@@ -78,7 +78,7 @@ internal sealed class TaskPanelMotion : IDisposable
 
         if (ViewMotion.PrefersReducedMotion
             || ElementComposition.GetElementVisual(_host) is not { } hostVisual
-            || TryCaptureSnapshot(out var bitmap, out var origin, out var size, out var scale) == false
+            || TryCaptureSnapshot(out var bitmap, out var origin, out var size) == false
             || bitmap == null)
         {
             ApplyFinalState(show);
@@ -95,7 +95,6 @@ internal sealed class TaskPanelMotion : IDisposable
         var handler = new PopoverVisualHandler(
             bitmap,
             size,
-            scale,
             completedRevision => Dispatcher.UIThread.Post(() => CompleteTransition(completedRevision))
 #if DEBUG
             , () => Interlocked.Increment(ref _renderedFrames)
@@ -161,18 +160,17 @@ internal sealed class TaskPanelMotion : IDisposable
         _visual = null;
     }
 
-    private bool TryCaptureSnapshot(out RenderTargetBitmap? bitmap, out Point origin, out Size size, out double scale)
+    private bool TryCaptureSnapshot(out RenderTargetBitmap? bitmap, out Point origin, out Size size)
     {
         bitmap = null;
         origin = default;
         size = _panel.Bounds.Size;
-        scale = 1;
         if (size.Width <= 1 || size.Height <= 1) return false;
         var topLevel = TopLevel.GetTopLevel(_host);
         if (topLevel == null) return false;
         if (_panel.TranslatePoint(default, _host) is not { } translated) return false;
 
-        scale = Math.Clamp(topLevel.RenderScaling, 1, 3);
+        var scale = Math.Clamp(topLevel.RenderScaling, 1, 3);
         var pixelWidth = (int)Math.Ceiling(size.Width * scale);
         var pixelHeight = (int)Math.Ceiling(size.Height * scale);
         if (pixelWidth <= 0 || pixelHeight <= 0 || pixelWidth > 4096 || pixelHeight > 4096)
@@ -180,8 +178,7 @@ internal sealed class TaskPanelMotion : IDisposable
 
         try
         {
-            bitmap = new RenderTargetBitmap(new PixelSize(pixelWidth, pixelHeight), new Vector(96 * scale, 96 * scale));
-            bitmap.Render(_panel);
+            bitmap = ViewMotion.CaptureVisualSnapshot(_panel, size, scale);
             origin = translated;
             return true;
         }
@@ -198,7 +195,6 @@ internal sealed class TaskPanelMotion : IDisposable
     private sealed class PopoverVisualHandler(
         RenderTargetBitmap bitmap,
         Size logicalSize,
-        double scale,
         Action<int> complete
 #if DEBUG
         , Action frameRendered
@@ -298,7 +294,7 @@ internal sealed class TaskPanelMotion : IDisposable
             {
                 context.DrawBitmap(
                     bitmap,
-                    new Rect(0, 0, logicalSize.Width * scale, logicalSize.Height * scale),
+                    new Rect(0, 0, bitmap.PixelSize.Width, bitmap.PixelSize.Height),
                     destRect);
             }
         }

@@ -86,17 +86,24 @@ public sealed record SearchQuery(
 
 public static class SearchPath
 {
-    internal static string UserLibrary => Normalize(Path.Combine(RuntimePaths.HomeDirectory, "Library"));
+    internal static StringComparison Comparison =>
+        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+    internal static string UserLibrary => Normalize(Path.Combine(
+        RuntimePaths.HomeDirectory,
+        OperatingSystem.IsWindows() ? "AppData" : "Library"));
 
     internal static bool ExcludesUserLibrary(string root, string userLibrary) =>
-        root != userLibrary && IsWithin(userLibrary, root);
+        !string.Equals(root, userLibrary, Comparison) && IsWithin(userLibrary, root, Comparison);
 
     public static string Normalize(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
     public static string Prefix(string root) => root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
 
     // macOS can mount case-sensitive APFS volumes. Case-folding is ONLY for matching names.
-    public static bool IsWithin(string path, string root) =>
-        string.Equals(path, root, StringComparison.Ordinal) || path.StartsWith(Prefix(root), StringComparison.Ordinal);
+    public static bool IsWithin(string path, string root) => IsWithin(path, root, StringComparison.Ordinal);
+
+    internal static bool IsWithin(string path, string root, StringComparison comparison) =>
+        string.Equals(path, root, comparison) || path.StartsWith(Prefix(root), comparison);
 
     // A slash-terminated prefix has a simple exclusive upper bound for SQLite BINARY ranges.
     public static string UpperBound(string root)

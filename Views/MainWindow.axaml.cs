@@ -2330,7 +2330,7 @@ public partial class MainWindow : AppWindow
                     if (capturedRects.TryGetValue(tab, out var fromRect) && origin.HasValue)
                         ViewMotion.AnimateFromRect(workspace, fromRect, new Rect(origin.Value, workspace.Bounds.Size), 220);
                     else
-                        ViewMotion.AnimateEnter(workspace, fromScale: 0.96, fromOpacity: 0, durationMs: 220);
+                        ViewMotion.AnimateEnter(workspace, fromOpacity: 0, durationMs: 220);
                 }
             }, DispatcherPriority.Render);
         }

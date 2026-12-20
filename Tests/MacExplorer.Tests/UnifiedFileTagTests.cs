@@ -467,6 +467,82 @@ public sealed class UnifiedFileTagTests : IDisposable
         SqliteSchema.Initialize(connection);
     }
 
+    [Fact]
+    [Trait("Kind", "Unit")]
+    public async Task UnsupportedStorePersistsLocallyWithoutFinderSyncTasksAndFlushesLegacyPending()
+    {
+        var store = new UnsupportedStore();
+        var query = new ThrowingQuery();
+        var tasks = new BackgroundTaskManager();
+        var fileA = Path.Combine(_directory, "a.txt");
+        var fileB = Path.Combine(_directory, "b.txt");
+        var fileC = Path.Combine(_directory, "c.txt");
+        var fileD = Path.Combine(_directory, "d.txt");
+        Directory.CreateDirectory(_directory);
+        await File.WriteAllTextAsync(fileA, "a", Ct);
+        await File.WriteAllTextAsync(fileB, "b", Ct);
+        await File.WriteAllTextAsync(fileC, "c", Ct);
+        await File.WriteAllTextAsync(fileD, "d", Ct);
+
+        using (var connection = Factory.GetConnection())
+        {
+            SqliteSchema.Initialize(connection);
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO file_tags(file_path, tag, is_system, created_at) VALUES (@c, '旧标签', 0, 1);
+                INSERT INTO pending_tag_changes(file_path, tag, applied, color_id) VALUES
+                    (@c, '旧标签', 0, 0),
+                    (@c, '遗留添加', 1, 2),
+                    (@d, 'Red', 1, 6);
+                """;
+            cmd.Parameters.AddWithValue("@c", fileC);
+            cmd.Parameters.AddWithValue("@d", fileD);
+            cmd.ExecuteNonQuery();
+        }
+
+        using var service = new FileTagService(Factory, query, store: store, tasks: tasks);
+
+        var dTags = await service.GetFileTagsAsync(fileD, Ct);
+        Assert.Equal("红色", Assert.Single(dTags).Name);
+        Assert.Equal(new TagSyncResult(1, 0), await service.RetryPendingAsync(Ct));
+        Assert.Equal(new TagSyncResult(0, 0), await service.RetryPendingAsync(Ct));
+        var cTags = await service.GetFileTagsAsync(fileC, Ct);
+        Assert.Equal("遗留添加", Assert.Single(cTags).Name);
+        Assert.Equal(2, cTags[0].ColorId);
+
+        var source = await service.CreateTagAsync("来源", Ct);
+        var target = await service.CreateTagAsync("目标", Ct);
+        Assert.Equal(new TagSyncResult(1, 0), await service.SetTagAsync([fileA], source, true, Ct));
+        Assert.Equal(new TagSyncResult(1, 0), await service.MoveTagMembershipAsync([fileA], source, target, Ct));
+        Assert.Equal(new TagSyncResult(1, 0), await service.SetTagAsync([fileB], target, true, Ct));
+        Assert.Contains(fileA, await service.FindFilePathsAsync(target, Ct));
+        Assert.Contains(fileB, await service.FindFilePathsAsync(target, Ct));
+        Assert.Equal("目标", Assert.Single(await service.GetFileTagsAsync(fileA, Ct)).Name);
+
+        await service.SetTagColorAsync(target, 4, Ct);
+        Assert.Equal(4, Assert.Single(await service.GetFileTagsAsync(fileA, Ct)).ColorId);
+
+        await service.RenameTagAsync(target, "已重命名", Ct);
+        var renamed = Assert.Single(await service.GetSidebarTagsAsync(Ct), t => t.Name == "已重命名");
+        Assert.Equal("已重命名", Assert.Single(await service.GetFileTagsAsync(fileA, Ct)).Name);
+
+        Assert.Equal(new TagSyncResult(1, 0), await service.SetTagAsync([fileB], renamed, false, Ct));
+        Assert.Empty(await service.GetFileTagsAsync(fileB, Ct));
+        await service.DeleteTagAsync(renamed, Ct);
+        Assert.Empty(await service.GetFileTagsAsync(fileA, Ct));
+
+        Assert.False(await service.VerifyCachedPathsAsync([fileC, fileD], Ct));
+        Assert.False(await service.ReconcileFinderTagsAsync(Ct));
+        Assert.Empty(tasks.Tasks);
+        Assert.Equal(0, store.Calls);
+        Assert.Equal(0, query.Calls);
+
+        using var verifyConn = Factory.GetConnection();
+        using var countCmd = verifyConn.CreateCommand();
+        countCmd.CommandText = "SELECT COUNT(*) FROM pending_tag_changes";
+        Assert.Equal(0L, countCmd.ExecuteScalar());
+    }
+
     private static void Execute(SqliteConnection connection, string sql)
     {
         using var command = connection.CreateCommand(); command.CommandText = sql; command.ExecuteNonQuery();
@@ -497,6 +573,30 @@ public sealed class UnifiedFileTagTests : IDisposable
     private sealed class FixedQuery(IReadOnlyList<string> paths) : IFinderTagQueryService
     {
         public Task<IReadOnlyList<string>> FindFilePathsAsync(FileTag tag, CancellationToken cancellationToken = default) => Task.FromResult(paths);
+    }
+    private sealed class UnsupportedStore : IFileTagStore
+    {
+        public bool IsSupported => false;
+        public int Calls { get; private set; }
+        public Task<IReadOnlyList<NativeFileTag>> ReadAsync(string filePath, CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            throw new InvalidOperationException("Unsupported store should not be read");
+        }
+        public Task WriteAsync(string filePath, IReadOnlyList<NativeFileTag> tags, CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            throw new InvalidOperationException("Unsupported store should not be written");
+        }
+    }
+    private sealed class ThrowingQuery : IFinderTagQueryService
+    {
+        public int Calls { get; private set; }
+        public Task<IReadOnlyList<string>> FindFilePathsAsync(FileTag tag, CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            throw new InvalidOperationException("Finder query should not be called");
+        }
     }
     public void Dispose()
     {
