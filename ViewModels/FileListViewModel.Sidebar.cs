@@ -22,6 +22,14 @@ public partial class FileListViewModel
     internal const string SidebarLocationsItemOrderSettingKey = "sidebar_locations_item_order";
     internal const string SidebarAiItemOrderSettingKey = "sidebar_ai_item_order";
     internal const string SidebarOnboardingCompletedSettingKey = "sidebar_onboarding_completed";
+    internal const string SidebarLayoutModeSettingKey = "sidebar_layout_mode";
+    internal const string SidebarLayoutList = "list";
+    internal const string SidebarLayoutCards = "cards";
+
+    internal static string NormalizeSidebarLayoutMode(string? raw)
+        => string.Equals(raw?.Trim(), SidebarLayoutCards, StringComparison.OrdinalIgnoreCase)
+            ? SidebarLayoutCards
+            : SidebarLayoutList;
 
     public static readonly string[] DefaultSidebarFavoritesItemOrder =
         ["username", "desktop", "documents", "downloads", "pictures", "music"];
@@ -393,6 +401,7 @@ public partial class FileListViewModel
         _settingsService.Set("sidebar_show_ai_dates", true);
         _settingsService.Set("sidebar_show_ai_text_search", true);
         _settingsService.Set("sidebar_show_folder_tree_expand_button", true);
+        _settingsService.Set(SidebarLayoutModeSettingKey, SidebarLayoutList);
         _settingsService.Set(SidebarHiddenVolumesSettingKey, "");
         _settingsService.Set(SidebarHiddenPluginItemsSettingKey, "");
         _settingsService.Set(SidebarSectionOrderSettingKey, string.Join(",", DefaultSidebarSectionOrder));

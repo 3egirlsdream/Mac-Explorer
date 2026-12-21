@@ -3,6 +3,9 @@ using Avalonia.Controls;
 using Avalonia.Controls.Shapes;
 using Avalonia.Input;
 using Avalonia.Layout;
+using Avalonia.Markup.Xaml.MarkupExtensions;
+using Avalonia.Media;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using MacExplorer.Models;
 using MacExplorer.Services;
@@ -17,13 +20,14 @@ public partial class FinderSidebarView
         int GroupId,
         int? AnchorId,
         bool AfterAnchor,
-        Panel Host,
-        int InsertIndex,
+        Control Guide,
         string Label);
 
     private Border? _externalPinSlot;
     private TextBlock? _externalPinSlotText;
     private ExternalPinDropSlot? _activePinSlot;
+    private DispatcherTimer? _pinSlotLeaveTimer;
+    private static readonly TimeSpan PinSlotLeaveDebounce = TimeSpan.FromMilliseconds(140);
 
     private Border EnsureExternalPinSlot()
     {
@@ -39,7 +43,7 @@ public partial class FinderSidebarView
         var icon = new PathIcon
         {
             Classes = { "sidebar-pin-slot-icon" },
-            Data = Avalonia.Media.Geometry.Parse(Assets.Icons.Pin)
+            Data = Geometry.Parse(Assets.Icons.Pin)
         };
 
         var content = new StackPanel
@@ -51,23 +55,44 @@ public partial class FinderSidebarView
             Children = { icon, _externalPinSlotText }
         };
 
+        var opaqueBacking = new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            IsHitTestVisible = false
+        };
+        opaqueBacking.Bind(Border.BackgroundProperty, new DynamicResourceExtension("WorkspaceSurfaceBrush"));
+
+        var tintBacking = new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            IsHitTestVisible = false
+        };
+        tintBacking.Bind(Border.BackgroundProperty, new DynamicResourceExtension("SidebarPinSlotBgBrush"));
+
         var border = new Rectangle
         {
-            Classes = { "sidebar-pin-slot-border" }
+            Classes = { "sidebar-pin-slot-border" },
+            IsHitTestVisible = false
         };
 
         var grid = new Grid
         {
-            Children = { border, content }
+            Children = { opaqueBacking, tintBacking, border, content }
         };
 
+        // Host on PinDropOverlay so showing the slot never shifts rows under the pointer.
         _externalPinSlot = new Border
         {
             Classes = { "sidebar-pin-slot" },
+            Height = 30,
+            Margin = default,
+            Background = Brushes.Transparent,
+            ClipToBounds = false,
             Child = grid,
-            IsHitTestVisible = true,
+            IsHitTestVisible = false,
             Opacity = 1
         };
+        _externalPinSlot.Bind(Border.BoxShadowProperty, new DynamicResourceExtension("ControlSurfaceShadow"));
         return _externalPinSlot;
     }
 
@@ -94,115 +119,184 @@ public partial class FinderSidebarView
              visual != null && visual != this;
              visual = visual.GetVisualParent())
         {
-            // Keep current slot stable while pointer moves over the newly opened gap.
-            if (_externalPinSlot != null && ReferenceEquals(visual, _externalPinSlot) && _activePinSlot != null)
-                return _activePinSlot;
-
             if (visual is Border { DataContext: PinnedFolder pin } row && row.Classes.Contains("sidebar-item"))
             {
                 var local = this.TranslatePoint(position, row);
                 if (local == null || row.Bounds.Height <= 0)
                     return null;
                 var ratio = local.Value.Y / row.Bounds.Height;
-                // Middle 50% keeps move-into-folder semantics; top/bottom 25% opens a pin insertion slot.
+                // Middle 50% keeps move-into-folder semantics; top/bottom 25% shows the pin insertion slot.
                 if (ratio >= 0.25 && ratio <= 0.75)
                     return null;
 
-                if (row.Parent is not Panel rowHost)
-                    return null;
-
                 var after = ratio > 0.75;
-                return new ExternalPinDropSlot(
-                    pin.GroupId,
-                    pin.Id,
-                    after,
-                    rowHost,
-                    after ? rowHost.Children.Count : 0,
-                    label);
+                return new ExternalPinDropSlot(pin.GroupId, pin.Id, after, row, label);
             }
 
             // Do not hijack drags over system folders, disks, network, trash, etc.
             if (visual is Border item && item.Classes.Contains("sidebar-item"))
                 return null;
 
-            if (ReferenceEquals(visual, PinnedFoldersHeaderRow) || ReferenceEquals(visual, FavoritesPinDivider))
+            if (ReferenceEquals(visual, PinnedFoldersHeaderRow) || ReferenceEquals(visual, FavoritesPinDivider)
+                || ReferenceEquals(visual, FavoritesTopSlotHost))
             {
                 var firstPin = ViewModel.PinnedFolders.FirstOrDefault();
-                return new ExternalPinDropSlot(
-                    0,
-                    firstPin?.Id,
-                    AfterAnchor: firstPin == null,
-                    FavoritesTopSlotHost,
-                    0,
-                    label);
-            }
-
-            if (ReferenceEquals(visual, FavoritesTopSlotHost))
-            {
-                var firstPin = ViewModel.PinnedFolders.FirstOrDefault();
-                return new ExternalPinDropSlot(0, firstPin?.Id, firstPin == null, FavoritesTopSlotHost, 0, label);
+                var guide = ReferenceEquals(visual, FavoritesPinDivider) ? (Control)FavoritesPinDivider : PinnedFoldersHeaderRow;
+                return new ExternalPinDropSlot(0, firstPin?.Id, AfterAnchor: firstPin == null, guide, label);
             }
 
             if (ReferenceEquals(visual, PinnedFoldersControl) || ReferenceEquals(visual, FavoritesTailSlotHost))
             {
-                return new ExternalPinDropSlot(0, null, AfterAnchor: true, FavoritesTailSlotHost, 0, label);
+                var nearest = FindNearestPinRowSlot(PinnedFoldersControl, 0, position, label);
+                return nearest ?? new ExternalPinDropSlot(0, null, AfterAnchor: true,
+                    PinnedFoldersHeaderRow, label);
             }
 
             if (visual is Grid { DataContext: PinnedFolderGroup headerGroup } header
                 && header.Classes.Contains("custom-group-header"))
             {
-                var container = header.Parent as StackPanel;
-                var topHost = container?.GetVisualDescendants().OfType<StackPanel>()
-                    .FirstOrDefault(p => p.Classes.Contains("custom-group-top-slot"));
                 var first = headerGroup.Folders.FirstOrDefault();
-                // Collapsed groups still accept drop on header without forcing layout expansion.
-                var host = topHost is { IsEffectivelyVisible: true } ? topHost : FavoritesTailSlotHost;
-                return new ExternalPinDropSlot(headerGroup.Id, first?.Id, first == null, host, 0, label);
+                return new ExternalPinDropSlot(headerGroup.Id, first?.Id, AfterAnchor: first == null, header, label);
             }
 
             if (visual is StackPanel { DataContext: PinnedFolderGroup bodyGroup } body
                 && body.Classes.Contains("pinned-folder-group"))
             {
-                var tailHost = body.GetVisualDescendants().OfType<StackPanel>()
-                    .FirstOrDefault(p => p.Classes.Contains("custom-group-tail-slot"));
-                if (tailHost is { IsEffectivelyVisible: true })
-                    return new ExternalPinDropSlot(bodyGroup.Id, null, AfterAnchor: true, tailHost, 0, label);
-                return new ExternalPinDropSlot(bodyGroup.Id, null, AfterAnchor: true, FavoritesTailSlotHost, 0, label);
+                var items = body.GetVisualDescendants().OfType<ItemsControl>().FirstOrDefault();
+                var headerGuide = body.GetVisualDescendants().OfType<Grid>()
+                    .FirstOrDefault(g => g.Classes.Contains("custom-group-header")) ?? (Control)body;
+                var nearest = items != null ? FindNearestPinRowSlot(items, bodyGroup.Id, position, label) : null;
+                return nearest ?? new ExternalPinDropSlot(bodyGroup.Id, null, AfterAnchor: true, headerGuide, label);
             }
         }
 
         return null;
     }
 
+    private ExternalPinDropSlot? FindNearestPinRowSlot(ItemsControl itemsControl, int groupId, Point sidebarPosition, string label)
+    {
+        var rows = itemsControl.GetVisualDescendants()
+            .OfType<Border>()
+            .Where(b => b.Classes.Contains("sidebar-item") && b.DataContext is PinnedFolder && b.IsEffectivelyVisible)
+            .Select(b => (Row: b, Pin: (PinnedFolder)b.DataContext!, TopLeft: b.TranslatePoint(default, this)))
+            .Where(t => t.TopLeft != null)
+            .OrderBy(t => t.TopLeft!.Value.Y)
+            .ToArray();
+
+        if (rows.Length == 0)
+            return null;
+
+        // Snap margin gaps between rows to the adjacent row seam instead of jumping to the tail.
+        for (var i = 0; i < rows.Length; i++)
+        {
+            var (row, pin, topLeft) = rows[i];
+            var top = topLeft!.Value.Y;
+            var mid = top + row.Bounds.Height / 2;
+            if (sidebarPosition.Y < mid)
+                return new ExternalPinDropSlot(groupId, pin.Id, AfterAnchor: false, row, label);
+        }
+
+        var last = rows[^1];
+        return new ExternalPinDropSlot(groupId, last.Pin.Id, AfterAnchor: true, last.Row, label);
+    }
+
+    private bool IsSameLogicalPinSlot(ExternalPinDropSlot a, ExternalPinDropSlot b)
+    {
+        if (a.GroupId != b.GroupId) return false;
+        if (a.AnchorId == b.AnchorId && a.AfterAnchor == b.AfterAnchor) return true;
+
+        var folders = a.GroupId == 0
+            ? ViewModel?.PinnedFolders
+            : ViewModel?.CustomGroups.FirstOrDefault(g => g.Id == a.GroupId)?.Folders;
+        if (folders == null || folders.Count == 0) return false;
+
+        var indexA = ResolveSlotIndex(folders, a);
+        var indexB = ResolveSlotIndex(folders, b);
+        return indexA >= 0 && indexA == indexB;
+    }
+
+    private static int ResolveSlotIndex(IReadOnlyList<PinnedFolder> folders, ExternalPinDropSlot slot)
+    {
+        if (slot.AnchorId == null)
+            return slot.AfterAnchor ? folders.Count : 0;
+
+        for (var i = 0; i < folders.Count; i++)
+        {
+            if (folders[i].Id == slot.AnchorId.Value)
+                return slot.AfterAnchor ? i + 1 : i;
+        }
+        return -1;
+    }
+
     private void ShowExternalPinDropSlot(ExternalPinDropSlot slot)
     {
-        var showVisualHost = !ReferenceEquals(slot.Host, FavoritesTailSlotHost)
-            || slot.GroupId == 0;
+        CancelExternalPinSlotClear();
+        if (PinDropOverlay == null) return;
 
-        if (_activePinSlot != null
-            && _activePinSlot.GroupId == slot.GroupId
-            && _activePinSlot.AnchorId == slot.AnchorId
-            && _activePinSlot.AfterAnchor == slot.AfterAnchor
-            && ReferenceEquals(_activePinSlot.Host, slot.Host)
-            && _activePinSlot.InsertIndex == slot.InsertIndex)
+        if (_activePinSlot != null && IsSameLogicalPinSlot(_activePinSlot, slot))
         {
             if (_externalPinSlotText != null) _externalPinSlotText.Text = slot.Label;
+            if (_externalPinSlot != null) PositionExternalPinSlot(_externalPinSlot, _activePinSlot);
             return;
         }
 
-        ClearExternalPinDropSlot();
         _activePinSlot = slot;
-
-        if (!showVisualHost)
-            return;
-
         var indicator = EnsureExternalPinSlot();
         if (_externalPinSlotText != null)
             _externalPinSlotText.Text = slot.Label;
 
-        DetachExternalPinSlot();
-        var clamped = Math.Clamp(slot.InsertIndex, 0, slot.Host.Children.Count);
-        slot.Host.Children.Insert(clamped, indicator);
+        if (!ReferenceEquals(indicator.Parent, PinDropOverlay))
+        {
+            DetachExternalPinSlot();
+            PinDropOverlay.Children.Add(indicator);
+        }
+
+        PositionExternalPinSlot(indicator, slot);
+    }
+
+    private void PositionExternalPinSlot(Border indicator, ExternalPinDropSlot slot)
+    {
+        var guide = slot.Guide;
+        var useBottom = slot.AfterAnchor || ReferenceEquals(guide, PinnedFoldersHeaderRow)
+            || ReferenceEquals(guide, FavoritesPinDivider) || guide.Classes.Contains("custom-group-header");
+        var anchorPoint = new Point(0, useBottom ? guide.Bounds.Height : 0);
+        var seam = guide.TranslatePoint(anchorPoint, PinDropOverlay);
+        if (seam == null)
+            return;
+
+        var overlayWidth = PinDropOverlay.Bounds.Width > 0 ? PinDropOverlay.Bounds.Width : Bounds.Width;
+        var overlayHeight = PinDropOverlay.Bounds.Height > 0 ? PinDropOverlay.Bounds.Height : Bounds.Height;
+        var width = Math.Max(0, overlayWidth - 16);
+        var maxTop = Math.Max(2, overlayHeight - indicator.Height - 2);
+        var top = Math.Clamp(seam.Value.Y - indicator.Height / 2, 2, maxTop);
+
+        if (Math.Abs(indicator.Width - width) > 0.5)
+            indicator.Width = width;
+        if (Math.Abs(Canvas.GetLeft(indicator) - 8) > 0.5)
+            Canvas.SetLeft(indicator, 8);
+        if (double.IsNaN(Canvas.GetTop(indicator)) || Math.Abs(Canvas.GetTop(indicator) - top) > 0.5)
+            Canvas.SetTop(indicator, top);
+    }
+
+    private void ScheduleExternalPinSlotClear()
+    {
+        if (_activePinSlot == null) return;
+        if (_pinSlotLeaveTimer == null)
+        {
+            _pinSlotLeaveTimer = new DispatcherTimer { Interval = PinSlotLeaveDebounce };
+            _pinSlotLeaveTimer.Tick += (_, _) =>
+            {
+                _pinSlotLeaveTimer.Stop();
+                ClearExternalPinDropSlot();
+            };
+        }
+        _pinSlotLeaveTimer.Stop();
+        _pinSlotLeaveTimer.Start();
+    }
+
+    private void CancelExternalPinSlotClear()
+    {
+        _pinSlotLeaveTimer?.Stop();
     }
 
     private void DetachExternalPinSlot()
@@ -213,6 +307,7 @@ public partial class FinderSidebarView
 
     private void ClearExternalPinDropSlot()
     {
+        CancelExternalPinSlotClear();
         _activePinSlot = null;
         DetachExternalPinSlot();
     }
@@ -222,13 +317,22 @@ public partial class FinderSidebarView
         if (FavoritesSystemItemsHost == null) return;
         var order = ViewModel?.SidebarFavoritesItemOrder ?? FileListViewModel.DefaultSidebarFavoritesItemOrder;
         ReorderChildrenByTag(FavoritesSystemItemsHost, order);
+        ApplyFavoritesGridLayout(_isCardLayoutApplied);
     }
 
     private void ApplyLocationsItemOrder()
     {
         if (LocationsItemsHost == null) return;
         var order = ViewModel?.SidebarLocationsItemOrder ?? FileListViewModel.DefaultSidebarLocationsItemOrder;
-        ReorderChildrenByTag(LocationsItemsHost, order);
+        if (_locationsInCardGrid && LocationsQuickTilesHost != null)
+        {
+            ReorderChildrenByTag(LocationsQuickTilesHost, order);
+            ApplyLocationsGridLayout(useCards: true, narrow: _isNarrowCards);
+        }
+        else
+        {
+            ReorderChildrenByTag(LocationsItemsHost, order);
+        }
     }
 
     private void ApplyAiItemOrder()
@@ -236,6 +340,7 @@ public partial class FinderSidebarView
         if (AiPanel == null) return;
         var order = ViewModel?.SidebarAiItemOrder ?? FileListViewModel.DefaultSidebarAiItemOrder;
         ReorderChildrenByTag(AiPanel, order);
+        ApplyAiGridLayout(_isCardLayoutApplied);
     }
 
     private void ApplyPluginItemsSplit()
@@ -286,7 +391,7 @@ public partial class FinderSidebarView
         foreach (var child in host.Children)
         {
             if (child.Tag is string tag)
-                byTag[tag] = child;
+                byTag[string.Equals(tag, VirtualPath.Network, StringComparison.Ordinal) ? "network" : tag] = child;
         }
 
         var desired = new List<Control>(host.Children.Count);

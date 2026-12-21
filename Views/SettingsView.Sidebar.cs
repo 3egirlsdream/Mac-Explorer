@@ -39,6 +39,8 @@ public partial class SettingsView
     private StackPanel SidebarSectionsEditorHost => GetPageControl<StackPanel>("sidebar", "SidebarSectionsEditorHost");
     private SidebarMiniPreviewControl SidebarSettingsPreview => GetPageControl<SidebarMiniPreviewControl>("sidebar", "SidebarSettingsPreview");
     private ToggleSwitch ShowSidebarFolderTreeExpandToggle => GetPageControl<ToggleSwitch>("sidebar", "ShowSidebarFolderTreeExpandToggle");
+    private Button SidebarLayoutListButton => GetPageControl<Button>("sidebar", "SidebarLayoutListButton");
+    private Button SidebarLayoutCardsButton => GetPageControl<Button>("sidebar", "SidebarLayoutCardsButton");
     private Grid SidebarEditorGrid => GetPageControl<Grid>("sidebar", "SidebarEditorGrid");
     private StackPanel SidebarPreviewPane => GetPageControl<StackPanel>("sidebar", "SidebarPreviewPane");
 
@@ -47,6 +49,7 @@ public partial class SettingsView
         AttachSidebarConfigViewModel();
         ShowSidebarFolderTreeExpandToggle.IsChecked = _settingsService.Get("sidebar_show_folder_tree_expand_button", true);
         _sidebarToggles["sidebar_show_folder_tree_expand_button"] = ShowSidebarFolderTreeExpandToggle;
+        SyncSidebarLayoutModeButtons();
         RebuildSidebarConfigCards();
         UpdateSidebarResponsiveLayout(GetPageControl<StackPanel>("sidebar", "PanelSidebar").Bounds.Width);
     }
@@ -108,12 +111,17 @@ public partial class SettingsView
                  or nameof(FileListViewModel.ShowSidebarRecentFilesSection)
                  or nameof(FileListViewModel.VisibleSidebarRecentFilesCount)
                  or nameof(FileListViewModel.LocationsSectionTitle)
+                 or nameof(FileListViewModel.SidebarLayoutMode)
+                 or nameof(FileListViewModel.UseSidebarCardLayout)
                  or "SidebarVisibilityChanged")
         {
             Dispatcher.UIThread.Post(() =>
             {
                 if (!_disposed && IsPageLoaded("sidebar"))
+                {
+                    SyncSidebarLayoutModeButtons();
                     RefreshSidebarBadgesAndPreview();
+                }
             });
         }
     }
@@ -134,6 +142,13 @@ public partial class SettingsView
                     var expected = _settingsService.Get(key, true);
                     if (ShowSidebarFolderTreeExpandToggle.IsChecked != expected)
                         ShowSidebarFolderTreeExpandToggle.IsChecked = expected;
+                    RefreshSidebarPreviewOnly();
+                    return;
+                }
+
+                if (key == FileListViewModel.SidebarLayoutModeSettingKey)
+                {
+                    SyncSidebarLayoutModeButtons();
                     RefreshSidebarPreviewOnly();
                     return;
                 }
@@ -161,13 +176,44 @@ public partial class SettingsView
         });
     }
 
+    private void SyncSidebarLayoutModeButtons()
+    {
+        if (!IsPageLoaded("sidebar")) return;
+        var isCards = FileListViewModel.NormalizeSidebarLayoutMode(
+            _settingsService.Get(FileListViewModel.SidebarLayoutModeSettingKey, FileListViewModel.SidebarLayoutList))
+            == FileListViewModel.SidebarLayoutCards;
+        SidebarLayoutListButton.Classes.Set("active", !isCards);
+        SidebarLayoutCardsButton.Classes.Set("active", isCards);
+    }
+
+    private void OnSidebarLayoutModeClicked(object? sender, RoutedEventArgs e)
+    {
+        if (_initializing || sender is not Button { Tag: string rawMode }) return;
+        var mode = FileListViewModel.NormalizeSidebarLayoutMode(rawMode);
+        _updatingSidebarToggleInPlace = true;
+        try
+        {
+            _settingsService.Set(FileListViewModel.SidebarLayoutModeSettingKey, mode);
+            ViewModel?.LoadSidebarVisibility();
+            ViewModel?.NotifySidebarVisibilityChanged();
+            SyncSidebarLayoutModeButtons();
+            RefreshSidebarPreviewOnly();
+        }
+        finally { _updatingSidebarToggleInPlace = false; }
+    }
+
     private void RefreshSidebarPreviewOnly()
     {
         if (!IsPageLoaded("sidebar")) return;
         if (ViewModel != null)
             SidebarSettingsPreview.Update(SidebarPreviewSnapshot.FromViewModel(ViewModel));
         else
-            SidebarSettingsPreview.Update(SidebarPreviewSnapshot.FromPreset(SidebarOnboardingPreset.Recommended));
+        {
+            var useCards = FileListViewModel.NormalizeSidebarLayoutMode(
+                _settingsService.Get(FileListViewModel.SidebarLayoutModeSettingKey, FileListViewModel.SidebarLayoutList))
+                == FileListViewModel.SidebarLayoutCards;
+            SidebarSettingsPreview.Update(SidebarPreviewSnapshot.FromPreset(SidebarOnboardingPreset.Recommended) with { UseCardLayout = useCards });
+        }
     }
 
     private void RefreshSidebarBadgesAndPreview()
@@ -227,6 +273,7 @@ public partial class SettingsView
         else
         {
             _settingsService.Set("sidebar_show_folder_tree_expand_button", true);
+            _settingsService.Set(FileListViewModel.SidebarLayoutModeSettingKey, FileListViewModel.SidebarLayoutList);
             _settingsService.Set(FileListViewModel.SidebarSectionOrderSettingKey,
                 string.Join(",", FileListViewModel.DefaultSidebarSectionOrder));
         }
@@ -236,6 +283,7 @@ public partial class SettingsView
         try
         {
             ShowSidebarFolderTreeExpandToggle.IsChecked = _settingsService.Get("sidebar_show_folder_tree_expand_button", true);
+            SyncSidebarLayoutModeButtons();
             RebuildSidebarConfigCards();
         }
         finally { _initializing = initializing; }

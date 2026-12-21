@@ -16,7 +16,9 @@ public sealed record SidebarPreviewItem(
     string IconBrushKey,
     string? FallbackHex = null,
     bool CanExpandTree = false,
-    string? BadgeText = null);
+    string? BadgeText = null,
+    bool IsCardTile = false,
+    bool IsFullRowInGrid = false);
 
 public sealed record SidebarPreviewSection(
     string Key,
@@ -26,7 +28,8 @@ public sealed record SidebarPreviewSection(
 
 public sealed record SidebarPreviewSnapshot(
     IReadOnlyList<SidebarPreviewSection> Sections,
-    bool ShowTreeExpandButton)
+    bool ShowTreeExpandButton,
+    bool UseCardLayout = false)
 {
     public static SidebarPreviewSnapshot FromViewModel(FileListViewModel vm)
     {
@@ -104,7 +107,7 @@ public sealed record SidebarPreviewSnapshot(
                 }
             }
         }
-        return new SidebarPreviewSnapshot(sections, vm.ShowSidebarFolderTreeExpandButton);
+        return new SidebarPreviewSnapshot(sections, vm.ShowSidebarFolderTreeExpandButton, vm.UseSidebarCardLayout);
     }
 
     public static SidebarPreviewSnapshot FromPreset(SidebarOnboardingPreset preset, FileListViewModel? vm = null)
@@ -182,22 +185,22 @@ public sealed record SidebarPreviewSnapshot(
             switch (key)
             {
                 case "username" when vm.ShowSidebarUsername:
-                    items.Add(new(vm.UserName, Assets.Icons.Person, "", "#3B82F6"));
+                    items.Add(new(vm.UserName, Assets.Icons.Person, "", "#3B82F6", IsCardTile: true));
                     break;
                 case "desktop" when vm.ShowSidebarDesktop:
-                    items.Add(new(vm.DesktopName, Assets.Icons.Desktop, "", "#0EA5E9"));
+                    items.Add(new(vm.DesktopName, Assets.Icons.Desktop, "", "#0EA5E9", IsCardTile: true));
                     break;
                 case "documents" when vm.ShowSidebarDocuments:
-                    items.Add(new(vm.DocumentsName, Assets.Icons.FileText, "", "#6366F1"));
+                    items.Add(new(vm.DocumentsName, Assets.Icons.FileText, "", "#6366F1", IsCardTile: true));
                     break;
                 case "downloads" when vm.ShowSidebarDownloads:
-                    items.Add(new(vm.DownloadsName, Assets.Icons.Download, "", "#10B981"));
+                    items.Add(new(vm.DownloadsName, Assets.Icons.Download, "", "#10B981", IsCardTile: true));
                     break;
                 case "pictures" when vm.ShowSidebarPictures:
-                    items.Add(new(vm.PicturesName, Assets.Icons.Image, "", "#F59E0B"));
+                    items.Add(new(vm.PicturesName, Assets.Icons.Image, "", "#F59E0B", IsCardTile: true));
                     break;
                 case "music" when vm.ShowSidebarMusic:
-                    items.Add(new(vm.MusicName, Assets.Icons.Music, "", "#EC4899"));
+                    items.Add(new(vm.MusicName, Assets.Icons.Music, "", "#EC4899", IsCardTile: true));
                     break;
             }
         }
@@ -218,13 +221,13 @@ public sealed record SidebarPreviewSnapshot(
                         items.Add(new(disk.DisplayName, Assets.Icons.ExternalDrive, "SidebarIconVolumeBrush", CanExpandTree: true));
                     break;
                 case "network" when vm.ShowSidebarNetwork:
-                    items.Add(new(LocalizationText.Get("network.title"), Assets.Icons.Network, "", "#0EA5E9"));
+                    items.Add(new(LocalizationText.Get("network.title"), Assets.Icons.Network, "", "#0EA5E9", IsCardTile: true));
                     break;
                 case "applications" when vm.ShowSidebarApplications:
-                    items.Add(new(vm.ApplicationsName, Assets.Icons.Apps, "", "#8B5CF6"));
+                    items.Add(new(vm.ApplicationsName, Assets.Icons.Apps, "", "#8B5CF6", IsCardTile: true));
                     break;
                 case "trash" when vm.ShowSidebarTrash:
-                    items.Add(new(vm.TrashName, Assets.Icons.Trash, "", "#94A3B8"));
+                    items.Add(new(vm.TrashName, Assets.Icons.Trash, "", "#94A3B8", IsCardTile: true));
                     break;
             }
         }
@@ -260,19 +263,19 @@ public sealed record SidebarPreviewSnapshot(
             switch (key)
             {
                 case "people" when vm.ShowSidebarAiPeople:
-                    items.Add(new(LocalizationText.Get("ui.143"), Assets.Icons.People, "SidebarIconAiBrush"));
+                    items.Add(new(LocalizationText.Get("ui.143"), Assets.Icons.People, "SidebarIconAiBrush", IsCardTile: true));
                     break;
                 case "categories" when vm.ShowSidebarAiCategories:
-                    items.Add(new(LocalizationText.Get("ui.152"), Assets.Icons.Grid, "SidebarIconAiBrush"));
+                    items.Add(new(LocalizationText.Get("ui.152"), Assets.Icons.Grid, "SidebarIconAiBrush", IsCardTile: true));
                     break;
                 case "locations" when vm.ShowSidebarAiLocations:
-                    items.Add(new(LocalizationText.Get("ui.163"), Assets.Icons.Location, "SidebarIconAiBrush"));
+                    items.Add(new(LocalizationText.Get("ui.163"), Assets.Icons.Location, "SidebarIconAiBrush", IsCardTile: true));
                     break;
                 case "dates" when vm.ShowSidebarAiDates:
-                    items.Add(new(LocalizationText.Get("ui.200"), Assets.Icons.Calendar, "SidebarIconAiBrush"));
+                    items.Add(new(LocalizationText.Get("ui.200"), Assets.Icons.Calendar, "SidebarIconAiBrush", IsCardTile: true));
                     break;
                 case "textsearch" when vm.ShowSidebarAiTextSearch:
-                    items.Add(new(LocalizationText.Get("ui.196"), Assets.Icons.Search, "SidebarIconAiBrush"));
+                    items.Add(new(LocalizationText.Get("ui.196"), Assets.Icons.Search, "SidebarIconAiBrush", IsCardTile: true, IsFullRowInGrid: true));
                     break;
             }
         }
@@ -336,6 +339,29 @@ public sealed class SidebarMiniPreviewControl : Border
                 empty.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("TextMutedBrush"));
                 panel.Children.Add(empty);
             }
+            else if (snapshot.UseCardLayout && section.Items.Any(i => i.IsCardTile))
+            {
+                var tiles = section.Items.Where(i => i.IsCardTile).ToArray();
+                var rows = section.Items.Where(i => !i.IsCardTile).ToArray();
+                if (section.Key == "locations")
+                {
+                    foreach (var item in rows)
+                        panel.Children.Add(BuildPreviewRow(item, snapshot.ShowTreeExpandButton));
+                    panel.Children.Add(BuildPreviewVerticalTileGrid(tiles));
+                }
+                else
+                {
+                    panel.Children.Add(BuildPreviewHorizontalGrid(tiles));
+                    if (rows.Length > 0)
+                    {
+                        var divider = new Border { Height = 1, Margin = new Thickness(4, 3, 4, 2) };
+                        divider.Bind(BackgroundProperty, new DynamicResourceExtension("SidebarDividerBrush"));
+                        panel.Children.Add(divider);
+                        foreach (var item in rows)
+                            panel.Children.Add(BuildPreviewRow(item, snapshot.ShowTreeExpandButton));
+                    }
+                }
+            }
             else
             {
                 foreach (var item in section.Items)
@@ -357,6 +383,112 @@ public sealed class SidebarMiniPreviewControl : Border
             emptyAll.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("TextMutedBrush"));
             _content.Children.Add(emptyAll);
         }
+    }
+
+    private static Grid BuildPreviewHorizontalGrid(IReadOnlyList<SidebarPreviewItem> items)
+    {
+        var grid = new Grid { ColumnSpacing = 4, RowSpacing = 1 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition(1, GridUnitType.Star));
+        grid.ColumnDefinitions.Add(new ColumnDefinition(1, GridUnitType.Star));
+
+        var row = 0;
+        var i = 0;
+        while (i < items.Count)
+        {
+            grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+            var current = items[i];
+            if (current.IsFullRowInGrid || i + 1 >= items.Count || items[i + 1].IsFullRowInGrid)
+            {
+                var cell = BuildPreviewRow(current, showTreeExpandButton: false);
+                Grid.SetRow(cell, row);
+                Grid.SetColumn(cell, 0);
+                Grid.SetColumnSpan(cell, 2);
+                grid.Children.Add(cell);
+                i++;
+            }
+            else
+            {
+                var left = BuildPreviewRow(current, showTreeExpandButton: false);
+                Grid.SetRow(left, row);
+                Grid.SetColumn(left, 0);
+                grid.Children.Add(left);
+
+                var right = BuildPreviewRow(items[i + 1], showTreeExpandButton: false);
+                Grid.SetRow(right, row);
+                Grid.SetColumn(right, 1);
+                grid.Children.Add(right);
+                i += 2;
+            }
+            row++;
+        }
+        return grid;
+    }
+
+    private static Grid BuildPreviewVerticalTileGrid(IReadOnlyList<SidebarPreviewItem> items)
+    {
+        var cols = items.Count <= 1 ? 1 : (items.Count == 2 ? 2 : 3);
+        var grid = new Grid { ColumnSpacing = 4, RowSpacing = 2, Margin = new Thickness(0, 2, 0, 0) };
+        for (var c = 0; c < cols; c++)
+            grid.ColumnDefinitions.Add(new ColumnDefinition(1, GridUnitType.Star));
+        var rows = (int)Math.Ceiling(items.Count / (double)cols);
+        for (var r = 0; r < rows; r++)
+            grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+
+        for (var i = 0; i < items.Count; i++)
+        {
+            var item = items[i];
+            var row = i / cols;
+            var col = i % cols;
+            var span = i == items.Count - 1 ? cols - col : 1;
+
+            var stack = new StackPanel
+            {
+                Spacing = 2,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            stack.Children.Add(CreatePreviewIcon(item, 12, HorizontalAlignment.Center));
+            var label = new TextBlock
+            {
+                Text = item.Label,
+                FontSize = 9.5,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                TextAlignment = TextAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            label.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("TextPrimaryBrush"));
+            stack.Children.Add(label);
+
+            var tile = new Border
+            {
+                CornerRadius = new CornerRadius(5),
+                Padding = new Thickness(2, 4),
+                Child = stack
+            };
+            ToolTip.SetTip(tile, item.Label);
+            Grid.SetRow(tile, row);
+            Grid.SetColumn(tile, col);
+            Grid.SetColumnSpan(tile, span);
+            grid.Children.Add(tile);
+        }
+        return grid;
+    }
+
+    private static PathIcon CreatePreviewIcon(SidebarPreviewItem item, double size, HorizontalAlignment alignment)
+    {
+        var icon = new PathIcon
+        {
+            Data = Geometry.Parse(string.IsNullOrWhiteSpace(item.IconData) ? Assets.Icons.FolderSolid : item.IconData),
+            Width = size,
+            Height = size,
+            HorizontalAlignment = alignment,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        if (!string.IsNullOrEmpty(item.IconBrushKey))
+            icon.Bind(PathIcon.ForegroundProperty, new DynamicResourceExtension(item.IconBrushKey));
+        else if (!string.IsNullOrEmpty(item.FallbackHex) && Color.TryParse(item.FallbackHex, out var color))
+            icon.Foreground = new SolidColorBrush(color);
+        return icon;
     }
 
     private static Border BuildPreviewRow(SidebarPreviewItem item, bool showTreeExpandButton)

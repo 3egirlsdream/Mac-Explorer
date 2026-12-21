@@ -66,7 +66,7 @@ public partial class FileListViewModel
             });
             return;
         }
-        if (key.StartsWith("sidebar_show_", StringComparison.Ordinal) && !_disposed)
+        if ((key.StartsWith("sidebar_show_", StringComparison.Ordinal) || key == SidebarLayoutModeSettingKey) && !_disposed)
         {
             if (Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
                 LoadSidebarVisibility();

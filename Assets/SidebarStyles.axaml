@@ -172,6 +172,17 @@
         <Setter Property="LineHeight" Value="{DynamicResource LineHeightCaption}"/>
     </Style>
 
+    <Style Selector="Border.sidebar-item StackPanel.sidebar-tile-content">
+        <Setter Property="Orientation" Value="Horizontal"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+
+    <Style Selector="Border.sidebar-item TextBlock.sidebar-item-label">
+        <Setter Property="Margin" Value="8,0,0,0"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+    </Style>
+
     <Style Selector="TextBox.tag-name-editor">
         <Setter Property="FontFamily" Value="{StaticResource FontFamilySidebar}"/>
         <Setter Property="FontWeight" Value="{StaticResource FontWeightRegular}"/>

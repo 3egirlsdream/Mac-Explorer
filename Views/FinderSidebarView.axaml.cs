@@ -85,6 +85,7 @@ public partial class FinderSidebarView : UserControl
         Classes.Set("rail-mode", railMode);
         UpdateShowFolderTreeExpandButton();
         UpdatePrimarySectionContentVisibility();
+        UpdateSidebarLayoutMode(force: true);
         ApplySidebarSectionOrder();
         SidebarToggleButton.Classes.Set("expand", railMode);
         foreach (var control in this.GetLogicalDescendants().OfType<Control>())
@@ -156,6 +157,7 @@ public partial class FinderSidebarView : UserControl
             ApplyLocationsItemOrder();
             ApplyAiItemOrder();
             ApplyPluginItemsSplit();
+            UpdateSidebarLayoutMode(force: true);
             UpdateActiveStates();
             RefreshNetworkLocations();
             if (preservedScrollOffset.Y > 0 && SidebarScroll != null)
@@ -173,6 +175,7 @@ public partial class FinderSidebarView : UserControl
             _subscribedViewModel = null;
             UpdateShowFolderTreeExpandButton();
             UpdatePrimarySectionContentVisibility();
+            UpdateSidebarLayoutMode(force: true);
         }
     }
 
@@ -218,6 +221,7 @@ public partial class FinderSidebarView : UserControl
         {
             ViewModel!.LoadSidebarVisibility();
             UpdateShowFolderTreeExpandButton();
+            UpdateSidebarLayoutMode(force: true);
             RefreshNetworkLocations();
             ApplyPluginItemsSplit();
             UpdateFirstSectionHeaderClass();
@@ -225,6 +229,11 @@ public partial class FinderSidebarView : UserControl
         else if (e.PropertyName == nameof(FileListViewModel.ShowSidebarFolderTreeExpandButton))
         {
             UpdateShowFolderTreeExpandButton();
+        }
+        else if (e.PropertyName is nameof(FileListViewModel.SidebarLayoutMode)
+                 or nameof(FileListViewModel.UseSidebarCardLayout))
+        {
+            UpdateSidebarLayoutMode(force: true);
         }
         else if (e.PropertyName is nameof(FileListViewModel.IsFavoritesSectionCollapsed)
             or nameof(FileListViewModel.IsLocationsSectionCollapsed)
@@ -675,7 +684,7 @@ public partial class FinderSidebarView : UserControl
     private void OnSidebarDragLeave(object? sender, DragEventArgs e)
     {
         ClearFolderDropTarget();
-        ClearExternalPinDropSlot();
+        ScheduleExternalPinSlotClear();
     }
 
     private async void OnSidebarDrop(object? sender, DragEventArgs e)
@@ -789,11 +798,13 @@ public partial class FinderSidebarView : UserControl
         if (_networkLocations != null) _networkLocations.Changed += OnConnectionsChanged;
         UpdateShowFolderTreeExpandButton();
         UpdatePrimarySectionContentVisibility();
+        UpdateSidebarLayoutMode(force: true);
         ApplySidebarSectionOrder();
         ApplyFavoritesItemOrder();
         ApplyLocationsItemOrder();
         ApplyAiItemOrder();
         ApplyPluginItemsSplit();
+        UpdateSidebarLayoutMode(force: true);
         RefreshNetworkLocations();
         UpdateActiveStates();
     }

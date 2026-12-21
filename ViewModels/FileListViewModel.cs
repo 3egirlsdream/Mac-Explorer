@@ -381,6 +381,8 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     public bool ShowSidebarAiDates { get; set; } = AiViewModel.IsSupportedOnCurrentPlatform;
     public bool ShowSidebarAiTextSearch { get; set; } = AiViewModel.IsSupportedOnCurrentPlatform;
     public bool ShowSidebarFolderTreeExpandButton { get; set; } = true;
+    public string SidebarLayoutMode { get; set; } = SidebarLayoutList;
+    public bool UseSidebarCardLayout => string.Equals(SidebarLayoutMode, SidebarLayoutCards, StringComparison.OrdinalIgnoreCase);
     public bool ShowSidebarAiSection => ShowSidebarAiPeople || ShowSidebarAiCategories
         || ShowSidebarAiLocations || ShowSidebarAiDates || ShowSidebarAiTextSearch;
     public int VisibleSidebarFavoritesCount =>
@@ -4982,6 +4984,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         ShowSidebarAiDates = aiSupported && _settingsService.Get("sidebar_show_ai_dates", true);
         ShowSidebarAiTextSearch = aiSupported && _settingsService.Get("sidebar_show_ai_text_search", true);
         ShowSidebarFolderTreeExpandButton = _settingsService.Get("sidebar_show_folder_tree_expand_button", true);
+        SidebarLayoutMode = NormalizeSidebarLayoutMode(_settingsService.Get(SidebarLayoutModeSettingKey, SidebarLayoutList));
         RefreshLocalDiskTreeItems();
         OnPropertyChanged(nameof(ShowSidebarUsername));
         OnPropertyChanged(nameof(ShowSidebarDesktop));
@@ -5002,6 +5005,8 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ShowSidebarAiDates));
         OnPropertyChanged(nameof(ShowSidebarAiTextSearch));
         OnPropertyChanged(nameof(ShowSidebarFolderTreeExpandButton));
+        OnPropertyChanged(nameof(SidebarLayoutMode));
+        OnPropertyChanged(nameof(UseSidebarCardLayout));
         RefreshSidebarComputedVisibilityProperties();
     }
 

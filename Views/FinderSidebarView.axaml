@@ -13,7 +13,8 @@
              DragDrop.AllowDrop="True"
              DragDrop.DragOver="OnSidebarDragOver"
              DragDrop.DragLeave="OnSidebarDragLeave"
-             DragDrop.Drop="OnSidebarDrop">
+             DragDrop.Drop="OnSidebarDrop"
+             SizeChanged="OnSidebarSizeChanged">
 
     <UserControl.Resources>
         <ResourceDictionary>
@@ -311,6 +312,69 @@
             <Setter Property="Margin" Value="0"/>
             <Setter Property="IsHitTestVisible" Value="False"/>
         </Style>
+
+        <!-- Scheme A compact grid layout: transparent resting surface, list-identical hover & selected styles -->
+        <Style Selector="views|FinderSidebarView.card-mode:not(.rail-mode) Border.sidebar-grid-item">
+            <Setter Property="Margin" Value="0,1"/>
+            <Setter Property="Padding" Value="10,3,8,3"/>
+            <Setter Property="MinHeight" Value="{DynamicResource TypographyListRowMinHeight}"/>
+        </Style>
+        <Style Selector="views|FinderSidebarView.card-mode:not(.rail-mode) Border.sidebar-grid-item StackPanel.sidebar-tile-content">
+            <Setter Property="Orientation" Value="Horizontal"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Spacing" Value="7"/>
+        </Style>
+        <Style Selector="views|FinderSidebarView.card-mode:not(.rail-mode) Border.sidebar-grid-item TextBlock.sidebar-item-label">
+            <Setter Property="Margin" Value="0"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+        </Style>
+
+        <!-- Locations short entries (Network / Applications / Trash): 3-col vertical icon items when wide enough -->
+        <Style Selector="views|FinderSidebarView.card-mode:not(.rail-mode):not(.narrow-cards) Border.sidebar-location-tile">
+            <Setter Property="Margin" Value="0,1"/>
+            <Setter Property="Padding" Value="4,6"/>
+            <Setter Property="MinHeight" Value="48"/>
+        </Style>
+        <Style Selector="views|FinderSidebarView.card-mode:not(.rail-mode):not(.narrow-cards) Border.sidebar-location-tile StackPanel.sidebar-tile-content">
+            <Setter Property="Orientation" Value="Vertical"/>
+            <Setter Property="HorizontalAlignment" Value="Center"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Spacing" Value="4"/>
+        </Style>
+        <Style Selector="views|FinderSidebarView.card-mode:not(.rail-mode):not(.narrow-cards) Border.sidebar-location-tile PathIcon.sidebar-icon">
+            <Setter Property="Width" Value="16"/>
+            <Setter Property="Height" Value="16"/>
+            <Setter Property="HorizontalAlignment" Value="Center"/>
+        </Style>
+        <Style Selector="views|FinderSidebarView.card-mode:not(.rail-mode):not(.narrow-cards) Border.sidebar-location-tile TextBlock.sidebar-item-label">
+            <Setter Property="Margin" Value="0"/>
+            <Setter Property="FontSize" Value="11.5"/>
+            <Setter Property="LineHeight" Value="14"/>
+            <Setter Property="HorizontalAlignment" Value="Center"/>
+            <Setter Property="TextAlignment" Value="Center"/>
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+        </Style>
+
+        <!-- Narrow width (< 212px): locations tiles fold cleanly to 2-col horizontal list-like items -->
+        <Style Selector="views|FinderSidebarView.card-mode.narrow-cards:not(.rail-mode) Border.sidebar-location-tile">
+            <Setter Property="Margin" Value="0,1"/>
+            <Setter Property="Padding" Value="10,3,8,3"/>
+            <Setter Property="MinHeight" Value="{DynamicResource TypographyListRowMinHeight}"/>
+        </Style>
+        <Style Selector="views|FinderSidebarView.card-mode.narrow-cards:not(.rail-mode) Border.sidebar-location-tile StackPanel.sidebar-tile-content">
+            <Setter Property="Orientation" Value="Horizontal"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Spacing" Value="7"/>
+        </Style>
+        <Style Selector="views|FinderSidebarView.card-mode.narrow-cards:not(.rail-mode) Border.sidebar-location-tile TextBlock.sidebar-item-label">
+            <Setter Property="Margin" Value="0"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="HorizontalAlignment" Value="Left"/>
+            <Setter Property="TextAlignment" Value="Left"/>
+        </Style>
     </UserControl.Styles>
 
     <Grid RowDefinitions="*,Auto,Auto">
@@ -356,109 +420,97 @@
                     </Grid>
 
                     <StackPanel x:Name="FavoritesContent">
-                        <StackPanel x:Name="FavoritesSystemItemsHost" Background="Transparent">
+                        <Grid x:Name="FavoritesSystemItemsHost" Background="Transparent">
                             <!-- Username -->
-                            <Border Classes="sidebar-item"
+                            <Border Classes="sidebar-item sidebar-grid-item"
                                     Tag="username"
                                     IsVisible="{Binding ShowSidebarUsername}"
                                     x:Name="UsernameItem"
                                     ToolTip.Tip="{Binding UserName}"
                                     AutomationProperties.Name="{Binding UserName}"
                                     PointerPressed="OnSidebarItemPressed">
-                                <StackPanel Orientation="Horizontal" Background="Transparent">
+                                <StackPanel Classes="sidebar-tile-content" Background="Transparent">
                                     <PathIcon Data="{x:Static icons:Icons.Person}"
                                               Classes="sidebar-icon sidebar-icon-home"/>
-                                    <TextBlock Text="{Binding UserName}"
-                                               Margin="8,0,0,0"
-                                               VerticalAlignment="Center"/>
+                                    <TextBlock Classes="sidebar-item-label" Text="{Binding UserName}"/>
                                 </StackPanel>
                             </Border>
 
                             <!-- Desktop -->
-                            <Border Classes="sidebar-item"
+                            <Border Classes="sidebar-item sidebar-grid-item"
                                     Tag="desktop"
                                     IsVisible="{Binding ShowSidebarDesktop}"
                                     x:Name="DesktopItem"
                                     ToolTip.Tip="{Binding DesktopName}"
                                     AutomationProperties.Name="{loc:Loc ui.219}"
                                     PointerPressed="OnSidebarItemPressed">
-                                <StackPanel Orientation="Horizontal" Background="Transparent">
+                                <StackPanel Classes="sidebar-tile-content" Background="Transparent">
                                     <PathIcon Data="{x:Static icons:Icons.Desktop}"
                                               Classes="sidebar-icon sidebar-icon-desktop"/>
-                                    <TextBlock Text="{Binding DesktopName}"
-                                               Margin="8,0,0,0"
-                                               VerticalAlignment="Center"/>
+                                    <TextBlock Classes="sidebar-item-label" Text="{Binding DesktopName}"/>
                                 </StackPanel>
                             </Border>
 
                             <!-- Documents -->
-                            <Border Classes="sidebar-item"
+                            <Border Classes="sidebar-item sidebar-grid-item"
                                     Tag="documents"
                                     IsVisible="{Binding ShowSidebarDocuments}"
                                     x:Name="DocumentsItem"
                                     ToolTip.Tip="{Binding DocumentsName}"
                                     AutomationProperties.Name="{loc:Loc ui.199}"
                                     PointerPressed="OnSidebarItemPressed">
-                                <StackPanel Orientation="Horizontal" Background="Transparent">
+                                <StackPanel Classes="sidebar-tile-content" Background="Transparent">
                                     <PathIcon Data="{x:Static icons:Icons.FileText}"
                                               Classes="sidebar-icon sidebar-icon-documents"/>
-                                    <TextBlock Text="{Binding DocumentsName}"
-                                               Margin="8,0,0,0"
-                                               VerticalAlignment="Center"/>
+                                    <TextBlock Classes="sidebar-item-label" Text="{Binding DocumentsName}"/>
                                 </StackPanel>
                             </Border>
 
                             <!-- Downloads -->
-                            <Border Classes="sidebar-item"
+                            <Border Classes="sidebar-item sidebar-grid-item"
                                     Tag="downloads"
                                     IsVisible="{Binding ShowSidebarDownloads}"
                                     x:Name="DownloadsItem"
                                     ToolTip.Tip="{Binding DownloadsName}"
                                     AutomationProperties.Name="{loc:Loc ui.137}"
                                     PointerPressed="OnSidebarItemPressed">
-                                <StackPanel Orientation="Horizontal" Background="Transparent">
+                                <StackPanel Classes="sidebar-tile-content" Background="Transparent">
                                     <PathIcon Data="{x:Static icons:Icons.Download}"
                                               Classes="sidebar-icon sidebar-icon-downloads"/>
-                                    <TextBlock Text="{Binding DownloadsName}"
-                                               Margin="8,0,0,0"
-                                               VerticalAlignment="Center"/>
+                                    <TextBlock Classes="sidebar-item-label" Text="{Binding DownloadsName}"/>
                                 </StackPanel>
                             </Border>
 
                             <!-- Pictures -->
-                            <Border Classes="sidebar-item"
+                            <Border Classes="sidebar-item sidebar-grid-item"
                                     Tag="pictures"
                                     IsVisible="{Binding ShowSidebarPictures}"
                                     x:Name="PicturesItem"
                                     ToolTip.Tip="{Binding PicturesName}"
                                     AutomationProperties.Name="{loc:Loc ui.160}"
                                     PointerPressed="OnSidebarItemPressed">
-                                <StackPanel Orientation="Horizontal" Background="Transparent">
+                                <StackPanel Classes="sidebar-tile-content" Background="Transparent">
                                     <PathIcon Data="{x:Static icons:Icons.Image}"
                                               Classes="sidebar-icon sidebar-icon-pictures"/>
-                                    <TextBlock Text="{Binding PicturesName}"
-                                               Margin="8,0,0,0"
-                                               VerticalAlignment="Center"/>
+                                    <TextBlock Classes="sidebar-item-label" Text="{Binding PicturesName}"/>
                                 </StackPanel>
                             </Border>
 
                             <!-- Music -->
-                            <Border Classes="sidebar-item"
+                            <Border Classes="sidebar-item sidebar-grid-item"
                                     Tag="music"
                                     IsVisible="{Binding ShowSidebarMusic}"
                                     x:Name="MusicItem"
                                     ToolTip.Tip="{Binding MusicName}"
                                     AutomationProperties.Name="{loc:Loc ui.271}"
                                     PointerPressed="OnSidebarItemPressed">
-                                <StackPanel Orientation="Horizontal" Background="Transparent">
+                                <StackPanel Classes="sidebar-tile-content" Background="Transparent">
                                     <PathIcon Data="{x:Static icons:Icons.Music}"
                                               Classes="sidebar-icon sidebar-icon-music"/>
-                                    <TextBlock Text="{Binding MusicName}"
-                                               Margin="8,0,0,0"
-                                               VerticalAlignment="Center"/>
+                                    <TextBlock Classes="sidebar-item-label" Text="{Binding MusicName}"/>
                                 </StackPanel>
                             </Border>
-                        </StackPanel>
+                        </Grid>
 
                         <!-- Subtle divider between system favorites and pinned folders -->
                         <Border x:Name="FavoritesPinDivider" Classes="sidebar-divider rail-secondary"
@@ -601,49 +653,46 @@
                                               ItemTemplate="{StaticResource SidebarDiskTreeTemplate}"/>
                             </StackPanel>
 
-                            <Border x:Name="NetworkItem" Classes="sidebar-item" Tag="__network__"
+                            <Border x:Name="NetworkItem" Classes="sidebar-item sidebar-location-tile" Tag="__network__"
                                     IsVisible="{Binding ShowSidebarNetwork}"
                                     ToolTip.Tip="{loc:Loc network.title}" AutomationProperties.Name="{loc:Loc network.title}" PointerPressed="OnSidebarItemPressed">
-                                <StackPanel Orientation="Horizontal" Background="Transparent">
+                                <StackPanel Classes="sidebar-tile-content" Background="Transparent">
                                     <PathIcon Data="{x:Static icons:Icons.Network}" Classes="sidebar-icon sidebar-icon-network"/>
-                                    <TextBlock Text="{loc:Loc network.title}" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                                    <TextBlock Classes="sidebar-item-label" Text="{loc:Loc network.title}"/>
                                 </StackPanel>
                             </Border>
 
                             <!-- Applications (macOS only) -->
-                            <Border Classes="sidebar-item"
+                            <Border Classes="sidebar-item sidebar-location-tile"
                                     Tag="applications"
                                     IsVisible="{Binding ShowSidebarApplications}"
                                     x:Name="ApplicationsItem"
                                     ToolTip.Tip="{Binding ApplicationsName}"
                                     AutomationProperties.Name="{loc:Loc ui.172}"
                                     PointerPressed="OnSidebarItemPressed">
-                                <StackPanel Orientation="Horizontal" Background="Transparent">
+                                <StackPanel Classes="sidebar-tile-content" Background="Transparent">
                                     <PathIcon Data="{x:Static icons:Icons.Apps}"
                                               Classes="sidebar-icon sidebar-icon-apps"/>
-                                    <TextBlock Text="{Binding ApplicationsName}"
-                                               Margin="8,0,0,0"
-                                               VerticalAlignment="Center"/>
+                                    <TextBlock Classes="sidebar-item-label" Text="{Binding ApplicationsName}"/>
                                 </StackPanel>
                             </Border>
 
                             <!-- Trash / Recycle Bin -->
-                            <Border Classes="sidebar-item"
+                            <Border Classes="sidebar-item sidebar-location-tile"
                                     Tag="trash"
                                     IsVisible="{Binding ShowSidebarTrash}"
                                     x:Name="TrashItem"
                                     ToolTip.Tip="{Binding TrashName}"
                                     AutomationProperties.Name="{loc:Loc ui.173}"
                                     PointerPressed="OnSidebarItemPressed">
-                                <StackPanel Orientation="Horizontal" Background="Transparent">
+                                <StackPanel Classes="sidebar-tile-content" Background="Transparent">
                                     <PathIcon Data="{x:Static icons:Icons.Trash}"
                                               Classes="sidebar-icon sidebar-icon-trash"/>
-                                    <TextBlock Text="{Binding TrashName}"
-                                               Margin="8,0,0,0"
-                                               VerticalAlignment="Center"/>
+                                    <TextBlock Classes="sidebar-item-label" Text="{Binding TrashName}"/>
                                 </StackPanel>
                             </Border>
                         </StackPanel>
+                        <Grid x:Name="LocationsQuickTilesHost" Background="Transparent" IsVisible="False"/>
                     </StackPanel>
                 </StackPanel>
 
@@ -855,78 +904,84 @@
                         </Grid>
                     </Grid>
 
-                    <StackPanel Classes="rail-secondary" IsVisible="{Binding !IsAiSectionCollapsed}"
-                                x:Name="AiPanel">
+                    <Grid Classes="rail-secondary" Background="Transparent"
+                          IsVisible="{Binding !IsAiSectionCollapsed}"
+                          x:Name="AiPanel">
                         <!-- People -->
-                        <Border Classes="sidebar-item"
+                        <Border Classes="sidebar-item sidebar-grid-item"
                                 Tag="people"
                                 IsVisible="{Binding ShowSidebarAiPeople}"
                                 x:Name="AiPeopleItem"
+                                ToolTip.Tip="{loc:Loc ui.143}"
+                                AutomationProperties.Name="{loc:Loc ui.143}"
                                 PointerPressed="OnSidebarItemPressed">
-                            <StackPanel Orientation="Horizontal" Background="Transparent">
+                            <StackPanel Classes="sidebar-tile-content" Background="Transparent">
                                 <PathIcon Data="{x:Static icons:Icons.People}"
                                           Classes="sidebar-icon sidebar-icon-ai"/>
-                                <TextBlock Text="{loc:Loc ui.143}" Margin="8,0,0,0"
-                                           VerticalAlignment="Center"/>
+                                <TextBlock Classes="sidebar-item-label" Text="{loc:Loc ui.143}"/>
                             </StackPanel>
                         </Border>
 
                         <!-- Categories -->
-                        <Border Classes="sidebar-item"
+                        <Border Classes="sidebar-item sidebar-grid-item"
                                 Tag="categories"
                                 IsVisible="{Binding ShowSidebarAiCategories}"
                                 x:Name="AiCategoriesItem"
+                                ToolTip.Tip="{loc:Loc ui.152}"
+                                AutomationProperties.Name="{loc:Loc ui.152}"
                                 PointerPressed="OnSidebarItemPressed">
-                            <StackPanel Orientation="Horizontal" Background="Transparent">
+                            <StackPanel Classes="sidebar-tile-content" Background="Transparent">
                                 <PathIcon Data="{x:Static icons:Icons.Grid}"
                                           Classes="sidebar-icon sidebar-icon-ai"/>
-                                <TextBlock Text="{loc:Loc ui.152}" Margin="8,0,0,0"
-                                           VerticalAlignment="Center"/>
+                                <TextBlock Classes="sidebar-item-label" Text="{loc:Loc ui.152}"/>
                             </StackPanel>
                         </Border>
 
                         <!-- Locations -->
-                        <Border Classes="sidebar-item"
+                        <Border Classes="sidebar-item sidebar-grid-item"
                                 Tag="locations"
                                 IsVisible="{Binding ShowSidebarAiLocations}"
                                 x:Name="AiLocationsItem"
+                                ToolTip.Tip="{loc:Loc ui.163}"
+                                AutomationProperties.Name="{loc:Loc ui.163}"
                                 PointerPressed="OnSidebarItemPressed">
-                            <StackPanel Orientation="Horizontal" Background="Transparent">
+                            <StackPanel Classes="sidebar-tile-content" Background="Transparent">
                                 <PathIcon Data="{x:Static icons:Icons.Location}"
                                           Classes="sidebar-icon sidebar-icon-ai"/>
-                                <TextBlock Text="{loc:Loc ui.163}" Margin="8,0,0,0"
-                                           VerticalAlignment="Center"/>
+                                <TextBlock Classes="sidebar-item-label" Text="{loc:Loc ui.163}"/>
                             </StackPanel>
                         </Border>
 
                         <!-- Dates -->
-                        <Border Classes="sidebar-item"
+                        <Border Classes="sidebar-item sidebar-grid-item"
                                 Tag="dates"
                                 IsVisible="{Binding ShowSidebarAiDates}"
                                 x:Name="AiDatesItem"
+                                ToolTip.Tip="{loc:Loc ui.200}"
+                                AutomationProperties.Name="{loc:Loc ui.200}"
                                 PointerPressed="OnSidebarItemPressed">
-                            <StackPanel Orientation="Horizontal" Background="Transparent">
+                            <StackPanel Classes="sidebar-tile-content" Background="Transparent">
                                 <PathIcon Data="{x:Static icons:Icons.Calendar}"
                                           Classes="sidebar-icon sidebar-icon-ai"/>
-                                <TextBlock Text="{loc:Loc ui.200}" Margin="8,0,0,0"
-                                           VerticalAlignment="Center"/>
+                                <TextBlock Classes="sidebar-item-label" Text="{loc:Loc ui.200}"/>
                             </StackPanel>
                         </Border>
 
                         <!-- Text Search -->
-                        <Border Classes="sidebar-item"
+                        <Border Classes="sidebar-item sidebar-grid-item"
                                 Tag="textsearch"
                                 IsVisible="{Binding ShowSidebarAiTextSearch}"
                                 x:Name="AiTextSearchItem"
+                                ToolTip.Tip="{loc:Loc ui.196}"
+                                AutomationProperties.Name="{loc:Loc ui.196}"
                                 PointerPressed="OnSidebarItemPressed">
-                            <StackPanel Orientation="Horizontal" Background="Transparent">
+                            <StackPanel Classes="sidebar-tile-content" Background="Transparent">
                                 <PathIcon Data="{x:Static icons:Icons.Search}"
                                           Classes="sidebar-icon sidebar-icon-ai"/>
-                                <TextBlock Text="{loc:Loc ui.196}" Margin="8,0,0,0"
-                                           VerticalAlignment="Center"/>
+                                <TextBlock Classes="sidebar-item-label" Text="{loc:Loc ui.196}"/>
                             </StackPanel>
                         </Border>
-                    </StackPanel>
+                    </Grid>
                 </StackPanel>
 
                 <!-- ═══ 自定义分组 Custom Groups ═══ -->

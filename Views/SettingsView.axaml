@@ -820,26 +820,65 @@
                                 </StackPanel>
                             </Grid>
 
-                            <!-- Priority #1: Global File Tree Expand Button (applies across the entire sidebar) -->
+                            <!-- Priority #1: Layout style & Global File Tree Expand Button -->
                             <Border Classes="settings-group" ToolTip.Tip="{loc:Loc sidebar.settings.tree_priority_hint}">
-                                <Border Classes="settings-compact-row" Padding="14,8" MinHeight="44">
-                                    <Grid ColumnDefinitions="22,*,Auto" ColumnSpacing="10">
-                                        <PathIcon Classes="settings-row-icon" Width="17" Height="17"
-                                                  Data="{x:Static icons:Icons.ListTree}"/>
-                                        <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
-                                            <TextBlock Classes="settings-label" FontWeight="{StaticResource FontWeightSemibold}"
-                                                       Text="{loc:Loc sidebar.groups.show_tree_expand_button}"/>
-                                            <TextBlock Classes="settings-description"
-                                                       Text="{loc:Loc sidebar.groups.show_tree_expand_button_desc}"/>
-                                        </StackPanel>
-                                        <ToggleSwitch Grid.Column="2" x:Name="ShowSidebarFolderTreeExpandToggle"
-                                                      Classes="settings-toggle compact"
-                                                      AutomationProperties.Name="{loc:Loc sidebar.groups.show_tree_expand_button}"
-                                                      Tag="sidebar_show_folder_tree_expand_button"
-                                                      VerticalAlignment="Center"
-                                                      IsCheckedChanged="OnSidebarSettingChanged"/>
-                                    </Grid>
-                                </Border>
+                                <StackPanel>
+                                    <Border Classes="settings-compact-row settings-divider" Padding="14,8" MinHeight="46">
+                                        <Grid ColumnDefinitions="22,*,Auto" ColumnSpacing="10">
+                                            <PathIcon Classes="settings-row-icon" Width="17" Height="17"
+                                                      Data="{x:Static icons:Icons.Grid}"/>
+                                            <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                                <TextBlock Classes="settings-label" FontWeight="{StaticResource FontWeightSemibold}"
+                                                           Text="{loc:Loc sidebar.settings.layout_mode}"/>
+                                                <TextBlock Classes="settings-description"
+                                                           Text="{loc:Loc sidebar.settings.layout_mode_desc}"/>
+                                            </StackPanel>
+                                            <Border Grid.Column="2" Classes="settings-pill-track" VerticalAlignment="Center">
+                                                <Grid ColumnDefinitions="*,*" ColumnSpacing="3">
+                                                    <controls:AppButton x:Name="SidebarLayoutListButton"
+                                                                        Tag="list"
+                                                                        Classes="settings-pill-item"
+                                                                        Click="OnSidebarLayoutModeClicked"
+                                                                        AutomationProperties.Name="{loc:Loc sidebar.settings.layout_list}">
+                                                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                            <PathIcon Classes="settings-pill-icon" Data="{x:Static icons:Icons.List}"/>
+                                                            <TextBlock Text="{loc:Loc sidebar.settings.layout_list}" VerticalAlignment="Center"/>
+                                                        </StackPanel>
+                                                    </controls:AppButton>
+                                                    <controls:AppButton Grid.Column="1"
+                                                                        x:Name="SidebarLayoutCardsButton"
+                                                                        Tag="cards"
+                                                                        Classes="settings-pill-item"
+                                                                        Click="OnSidebarLayoutModeClicked"
+                                                                        AutomationProperties.Name="{loc:Loc sidebar.settings.layout_cards}">
+                                                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                            <PathIcon Classes="settings-pill-icon" Data="{x:Static icons:Icons.Grid}"/>
+                                                            <TextBlock Text="{loc:Loc sidebar.settings.layout_cards}" VerticalAlignment="Center"/>
+                                                        </StackPanel>
+                                                    </controls:AppButton>
+                                                </Grid>
+                                            </Border>
+                                        </Grid>
+                                    </Border>
+                                    <Border Classes="settings-compact-row" Padding="14,8" MinHeight="44">
+                                        <Grid ColumnDefinitions="22,*,Auto" ColumnSpacing="10">
+                                            <PathIcon Classes="settings-row-icon" Width="17" Height="17"
+                                                      Data="{x:Static icons:Icons.ListTree}"/>
+                                            <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                                <TextBlock Classes="settings-label" FontWeight="{StaticResource FontWeightSemibold}"
+                                                           Text="{loc:Loc sidebar.groups.show_tree_expand_button}"/>
+                                                <TextBlock Classes="settings-description"
+                                                           Text="{loc:Loc sidebar.groups.show_tree_expand_button_desc}"/>
+                                            </StackPanel>
+                                            <ToggleSwitch Grid.Column="2" x:Name="ShowSidebarFolderTreeExpandToggle"
+                                                          Classes="settings-toggle compact"
+                                                          AutomationProperties.Name="{loc:Loc sidebar.groups.show_tree_expand_button}"
+                                                          Tag="sidebar_show_folder_tree_expand_button"
+                                                          VerticalAlignment="Center"
+                                                          IsCheckedChanged="OnSidebarSettingChanged"/>
+                                        </Grid>
+                                    </Border>
+                                </StackPanel>
                             </Border>
 
                             <!-- Responsive 2-column workspace: left editor cards, right live preview -->
