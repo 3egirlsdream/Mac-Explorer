@@ -12,7 +12,7 @@ internal static class PluginOutputCommitter
         if (outputs is not { Length: > 0 and <= 500 }) throw new InvalidDataException("插件未返回有效输出文件。");
         token.ThrowIfCancellationRequested();
         var sources = files.Select(file => Path.GetFullPath(file.Path)).ToHashSet(PlatformPath.Comparer);
-        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(workDirectory));
+        var root = PlatformPath.Normalize(workDirectory);
         var validated = new List<(string Path, string ParentDirectory, string? Subdirectory, string SuggestedName)>(outputs.Length);
         // Validate the entire batch before exposing any output in a user directory.
         foreach (var output in outputs)
@@ -42,7 +42,7 @@ internal static class PluginOutputCommitter
             var source = ResolveSource(output, files, sources);
             validated.Add((path, Path.GetDirectoryName(source)!, subdirectory, output.SuggestedName));
         }
-        var allocatedSubdirectories = new Dictionary<(string Parent, string Name), string>();
+        var allocatedSubdirectories = new Dictionary<(string Parent, string Name), string>(PathSubdirKeyComparer.Instance);
         var results = new List<string>(validated.Count);
         foreach (var (path, parentDirectory, subdirectory, suggestedName) in validated)
         {
@@ -92,6 +92,20 @@ internal static class PluginOutputCommitter
         var destination = Path.Combine(Path.GetDirectoryName(source)!, Path.GetFileNameWithoutExtension(source)
             + (extension.Length == 0 ? "" : "." + extension));
         return CopyOutputAsync(temporaryOutput, destination, token);
+    }
+
+    private sealed class PathSubdirKeyComparer : IEqualityComparer<(string Parent, string Name)>
+    {
+        public static readonly PathSubdirKeyComparer Instance = new();
+
+        public bool Equals((string Parent, string Name) x, (string Parent, string Name) y)
+            => PlatformPath.PathsEqual(PlatformPath.Normalize(x.Parent), PlatformPath.Normalize(y.Parent)) &&
+               string.Equals(x.Name, y.Name, PlatformPath.Comparison);
+
+        public int GetHashCode((string Parent, string Name) obj)
+            => HashCode.Combine(
+                PlatformPath.Comparer.GetHashCode(PlatformPath.Normalize(obj.Parent)),
+                PlatformPath.Comparer.GetHashCode(obj.Name));
     }
 
     private static Task<string> CopyOutputAsync(string temporaryOutput, string destination, CancellationToken token)

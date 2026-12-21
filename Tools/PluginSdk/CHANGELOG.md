@@ -1,5 +1,11 @@
 # 版本记录
 
+## 2.3.0
+
+- **跨平台路径 Host API（`path.*`，无需额外权限）**：新增纯计算、零 I/O 的 `path.info`、`path.join`、`path.relative`、`path.equals`，由宿主统一通过 `PlatformPath` / `System.IO.Path` 计算真实磁盘路径并返回平台标识（`windows` / `osx` / `linux`）、大小写敏感性及正斜杠相对路径，同时保持 `/work`、`/data`、`/in/...` 虚拟沙盒路径严格使用 POSIX `/`。
+- **扩展点请求预计算字段**：`PluginDecorateDirectoryRequest`、`PluginDynamicMenuRequest`、`PluginMenuInvokeRequest` 新增可选字段 `relativeDirectory` 与 `platform`（向后兼容旧插件）。
+- **Rust Guest SDK v3.6.0（`macexplorer_plugin_sdk`）**：新增 `host::path_info`、`host::path_join`、`host::path_relative`、`host::path_equals` 与 `PathInfo` / `PathRelativeResult` 类型，并补充对应请求结构体可选字段。
+
 ## 2.2.0
 
 - **托管后台进程 Host API（`process:exec`）**：新增 `process.spawn`、`process.stop`、`process.list`、`process.readLogs`，支持插件非阻塞启动并管理多个并发长驻进程（每插件上限 16 个运行中 / 32 条最近记录，单任务 512 KB–2 MB 环形日志缓冲，`startupWaitMs` 0–2500ms 快速捕捉启动失败），在插件停用、卸载或主程序退出时由宿主自动终止进程树。

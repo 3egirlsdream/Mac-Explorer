@@ -447,19 +447,17 @@ public sealed class PluginStorageService
     public bool IsPathWithinAuthorizedDirectories(string pluginId, string candidatePath)
     {
         if (string.IsNullOrWhiteSpace(candidatePath) || !Path.IsPathFullyQualified(candidatePath)) return false;
-        var full = NormalizeDirectory(candidatePath);
         var roots = ListAuthorizedDirectories(pluginId);
         foreach (var root in roots)
         {
-            if (string.Equals(full, root, PlatformPath.Comparison) ||
-                full.StartsWith(root + Path.DirectorySeparatorChar, PlatformPath.Comparison))
+            if (PlatformPath.IsSameOrChild(candidatePath, root))
                 return true;
         }
         return false;
     }
 
     private static string NormalizeDirectory(string path)
-        => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        => PlatformPath.Normalize(path);
 
     private static void ValidateKey(string key)
     {

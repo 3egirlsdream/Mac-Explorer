@@ -83,6 +83,13 @@ internal static class ImageConversionEngine
         var quality = Math.Clamp(options?.Quality ?? (request.Format is FileConversionFormat.Webp or FileConversionFormat.Heic ? 85 : 90), 10, 100);
         var strip = options?.StripMetadata == true;
 
+        // Windows without the macOS FileConversion helper falls back to cross-platform SkiaSharp.
+        if (FileConversionService.UseSkiaFallback(service.HasNativeHelper))
+        {
+            await ConvertWithSkiaAsync(request, temporaryOutput, warnings, token);
+            return;
+        }
+
         // Decode RAW via native ImageIO first; if unsupported camera RAW, fall back to bundled libraw.dylib.
         string effectiveInput = sourcePath;
         string effectiveExt = sourceExt;
@@ -234,6 +241,182 @@ internal static class ImageConversionEngine
             token);
         if (sourceExt == ".webp" && helperOutput.Trim() == "webp-first-frame")
             warnings.Add(ConversionLocalization.Get("WebP 动画仅导出第一帧，本次转换不保留动画。"));
+    }
+
+    internal static ConversionImageSize ReadImageSizeWithSkia(string path)
+    {
+        if (!File.Exists(path))
+            throw new FileNotFoundException(ConversionLocalization.Get("源文件不存在。"), path);
+        using var codec = SKCodec.Create(path)
+            ?? throw new InvalidDataException(ConversionLocalization.Get("Windows 暂不支持读取此图片格式（如 HEIC / RAW）。"));
+        var info = codec.Info;
+        var swap = codec.EncodedOrigin is SKEncodedOrigin.LeftTop or SKEncodedOrigin.RightTop
+            or SKEncodedOrigin.RightBottom or SKEncodedOrigin.LeftBottom;
+        var w = swap ? info.Height : info.Width;
+        var h = swap ? info.Width : info.Height;
+        if (w <= 0 || h <= 0)
+            throw new InvalidDataException(ConversionLocalization.Get("无法确定图像尺寸。"));
+        return new ConversionImageSize(w, h);
+    }
+
+    internal static async Task ConvertWithSkiaAsync(
+        FileConversionRequest request,
+        string temporaryOutput,
+        List<string> warnings,
+        CancellationToken token)
+    {
+        var sourcePath = request.SourcePath;
+        var sourceExt = Path.GetExtension(sourcePath).ToLowerInvariant();
+        var options = request.Options;
+        var quality = Math.Clamp(options?.Quality ?? (request.Format == FileConversionFormat.Webp ? 85 : 90), 10, 100);
+
+        if (request.Format == FileConversionFormat.Heic)
+            throw new NotSupportedException(ConversionLocalization.Get("Windows 暂不支持导出 HEIC 格式。"));
+        if (IsRawExtension(sourceExt) || sourceExt is ".heic" or ".heif")
+            throw new NotSupportedException(ConversionLocalization.Get("Windows 暂不支持解码 HEIC / 相机 RAW 图片。"));
+
+        if (request.Format is FileConversionFormat.Ico or FileConversionFormat.Icns)
+        {
+            var stagePng = Path.Combine(Path.GetDirectoryName(temporaryOutput)!, "skia-icon-src.png");
+            if (sourceExt == ".svg")
+            {
+                var svgSize = await Task.Run(() => FileConversionService.ReadSvg(sourcePath).Size, token);
+                var iconSize = new ConversionImageSize(
+                    Math.Min(1024, Math.Max(256, svgSize.Width)),
+                    Math.Min(1024, Math.Max(256, svgSize.Height)));
+                await Task.Run(() => FileConversionService.RenderSvg(sourcePath, stagePng, iconSize, false, 100), token);
+            }
+            else
+            {
+                await Task.Run(() => RenderWithSkia(sourcePath, stagePng, FileConversionFormat.Png, null, options, 100, token), token);
+            }
+            await Task.Run(() =>
+            {
+                if (request.Format == FileConversionFormat.Ico) WriteIco(stagePng, temporaryOutput);
+                else WriteIcns(stagePng, temporaryOutput);
+            }, token);
+            return;
+        }
+
+        if (sourceExt == ".svg")
+        {
+            var svgSize = await Task.Run(() => FileConversionService.ReadSvg(sourcePath).Size, token);
+            var targetSize = ComputeTargetSize(svgSize, request.ImageSize, options);
+            if (request.Format is FileConversionFormat.Png or FileConversionFormat.Jpg)
+            {
+                await Task.Run(() => FileConversionService.RenderSvg(
+                    sourcePath, temporaryOutput, targetSize, request.Format == FileConversionFormat.Jpg, quality), token);
+                return;
+            }
+            if (request.Format == FileConversionFormat.Webp)
+            {
+                var stagePng = Path.Combine(Path.GetDirectoryName(temporaryOutput)!, "skia-svg-webp.png");
+                await Task.Run(() => FileConversionService.RenderSvg(sourcePath, stagePng, targetSize, false, 100), token);
+                await Task.Run(() => EncodeWebp(stagePng, temporaryOutput, quality), token);
+                return;
+            }
+            throw new NotSupportedException(ConversionLocalization.Get("Windows 暂不支持此图片格式的转换。"));
+        }
+
+        if (request.Format == FileConversionFormat.Tiff)
+            throw new NotSupportedException(ConversionLocalization.Get("Windows 暂不支持导出 TIFF 格式。"));
+
+        await Task.Run(() => RenderWithSkia(sourcePath, temporaryOutput, request.Format, request.ImageSize, options, quality, token), token);
+    }
+
+    private static void RenderWithSkia(
+        string sourcePath,
+        string outputPath,
+        FileConversionFormat format,
+        ConversionImageSize? explicitSize,
+        ConversionOptions? options,
+        int quality,
+        CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        using var codec = SKCodec.Create(sourcePath)
+            ?? throw new InvalidDataException(ConversionLocalization.Get("无法读取图像文件。"));
+        var origin = codec.EncodedOrigin;
+        var swap = origin is SKEncodedOrigin.LeftTop or SKEncodedOrigin.RightTop
+            or SKEncodedOrigin.RightBottom or SKEncodedOrigin.LeftBottom;
+        var origSize = new ConversionImageSize(
+            swap ? codec.Info.Height : codec.Info.Width,
+            swap ? codec.Info.Width : codec.Info.Height);
+        var targetSize = ComputeTargetSize(origSize, explicitSize, options);
+
+        var decodeInfo = new SKImageInfo(codec.Info.Width, codec.Info.Height, SKColorType.Rgba8888, SKAlphaType.Premul);
+        using var decoded = new SKBitmap(decodeInfo);
+        var codecResult = codec.GetPixels(decodeInfo, decoded.GetPixels());
+        if (codecResult is not (SKCodecResult.Success or SKCodecResult.IncompleteInput))
+            throw new InvalidDataException(ConversionLocalization.Get("无法解码图像文件。"));
+
+        using var oriented = ApplyOrientation(decoded, origin);
+        using var surface = SKSurface.Create(new SKImageInfo(targetSize.Width, targetSize.Height, SKColorType.Rgba8888, SKAlphaType.Premul))
+            ?? throw new IOException(ConversionLocalization.Get("无法创建图像。"));
+        var canvas = surface.Canvas;
+        canvas.Clear(format == FileConversionFormat.Jpg ? SKColors.White : SKColors.Transparent);
+        using var srcImage = SKImage.FromBitmap(oriented);
+        canvas.DrawImage(srcImage, SKRect.Create(0, 0, targetSize.Width, targetSize.Height), new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
+
+        var encodedFormat = format switch
+        {
+            FileConversionFormat.Png => SKEncodedImageFormat.Png,
+            FileConversionFormat.Webp => SKEncodedImageFormat.Webp,
+            _ => SKEncodedImageFormat.Jpeg
+        };
+        using var snapshot = surface.Snapshot();
+        using var encoded = snapshot.Encode(encodedFormat, quality)
+            ?? throw new IOException(ConversionLocalization.Get("无法编码图像文件。"));
+        using var fs = File.Create(outputPath);
+        encoded.SaveTo(fs);
+    }
+
+    private static SKBitmap ApplyOrientation(SKBitmap bitmap, SKEncodedOrigin origin)
+    {
+        if (origin is SKEncodedOrigin.Default or SKEncodedOrigin.TopLeft)
+            return bitmap.Copy();
+
+        var swap = origin is SKEncodedOrigin.LeftTop or SKEncodedOrigin.RightTop
+            or SKEncodedOrigin.RightBottom or SKEncodedOrigin.LeftBottom;
+        var w = swap ? bitmap.Height : bitmap.Width;
+        var h = swap ? bitmap.Width : bitmap.Height;
+        var result = new SKBitmap(new SKImageInfo(w, h, bitmap.ColorType, bitmap.AlphaType));
+        using var canvas = new SKCanvas(result);
+        switch (origin)
+        {
+            case SKEncodedOrigin.TopRight:
+                canvas.Translate(w, 0);
+                canvas.Scale(-1, 1);
+                break;
+            case SKEncodedOrigin.BottomRight:
+                canvas.Translate(w, h);
+                canvas.RotateDegrees(180);
+                break;
+            case SKEncodedOrigin.BottomLeft:
+                canvas.Translate(0, h);
+                canvas.Scale(1, -1);
+                break;
+            case SKEncodedOrigin.LeftTop:
+                canvas.Translate(w, 0);
+                canvas.Scale(-1, 1);
+                canvas.RotateDegrees(90);
+                break;
+            case SKEncodedOrigin.RightTop:
+                canvas.Translate(w, 0);
+                canvas.RotateDegrees(90);
+                break;
+            case SKEncodedOrigin.RightBottom:
+                canvas.Translate(0, h);
+                canvas.Scale(1, -1);
+                canvas.RotateDegrees(270);
+                break;
+            case SKEncodedOrigin.LeftBottom:
+                canvas.Translate(0, h);
+                canvas.RotateDegrees(270);
+                break;
+        }
+        canvas.DrawBitmap(bitmap, 0, 0);
+        return result;
     }
 
     private static void EncodeWebp(string sourcePng, string webpOutput, int quality)

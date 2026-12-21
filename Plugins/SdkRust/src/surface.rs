@@ -428,6 +428,10 @@ pub struct PluginDecorateDirectoryRequest {
     pub entry_names: Vec<String>,
     #[serde(default)]
     pub culture: String,
+    #[serde(default)]
+    pub relative_directory: Option<String>,
+    #[serde(default)]
+    pub platform: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -477,6 +481,10 @@ pub struct PluginDynamicMenuRequest {
     pub files: Vec<PluginFile>,
     #[serde(default)]
     pub culture: String,
+    #[serde(default)]
+    pub relative_directory: Option<String>,
+    #[serde(default)]
+    pub platform: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -537,6 +545,10 @@ pub struct PluginMenuInvokeRequest {
     pub payload: Option<BTreeMap<String, Value>>,
     #[serde(default)]
     pub culture: String,
+    #[serde(default)]
+    pub relative_directory: Option<String>,
+    #[serde(default)]
+    pub platform: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

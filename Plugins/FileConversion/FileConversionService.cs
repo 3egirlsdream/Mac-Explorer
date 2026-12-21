@@ -114,10 +114,17 @@ public sealed class FileConversionService
         _ => format.ToString().ToLowerInvariant()
     };
 
+    internal bool HasNativeHelper => File.Exists(_helperPath);
+
+    internal static bool UseSkiaFallback(bool hasNativeHelper)
+        => !hasNativeHelper && OperatingSystem.IsWindows();
+
     public async Task<ConversionImageSize> GetImageSizeAsync(string path, CancellationToken cancellationToken = default)
     {
         if (Path.GetExtension(path).Equals(".svg", StringComparison.OrdinalIgnoreCase))
             return await Task.Run(() => ReadSvg(path).Size, cancellationToken);
+        if (UseSkiaFallback(HasNativeHelper))
+            return await Task.Run(() => ImageConversionEngine.ReadImageSizeWithSkia(path), cancellationToken);
         var output = await RunHelperAsync(["image-info", path], cancellationToken);
         var parts = output.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length != 2 || !int.TryParse(parts[0], out var width) || !int.TryParse(parts[1], out var height))

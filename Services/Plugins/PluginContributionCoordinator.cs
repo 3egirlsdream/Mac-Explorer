@@ -5,8 +5,10 @@ using Avalonia.Threading;
 using MacExplorer.Controls;
 using MacExplorer.Controls.PluginUi;
 using MacExplorer.Models;
+using MacExplorer.Platforms.Abstractions;
 using MacExplorer.PluginSdk;
 using MacExplorer.Services.Impl;
+using MacExplorer.Services.Plugins.Capabilities;
 using MacExplorer.Views.Dialogs;
 
 namespace MacExplorer.Services.Plugins;
@@ -76,7 +78,7 @@ public sealed class PluginContributionCoordinator : IDisposable, IIdleMemoryCach
     }
 
     private readonly PluginManager _manager;
-    private readonly Dictionary<string, DecorationCacheEntry> _decorationCache = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, DecorationCacheEntry> _decorationCache = new(PlatformPath.Comparer);
     private readonly List<PluginSidebarItemModel> _sidebarItems = [];
     private readonly object _sidebarGate = new();
     private readonly object _decorationGate = new();
@@ -134,12 +136,12 @@ public sealed class PluginContributionCoordinator : IDisposable, IIdleMemoryCach
         }
         else
         {
-            var normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(rootPath));
+            var normalized = PlatformPath.Normalize(rootPath);
             lock (_decorationGate)
             {
                 foreach (var key in _decorationCache.Keys.ToArray())
                 {
-                    if (key.Contains(normalized, StringComparison.Ordinal))
+                    if (key.Contains(normalized, PlatformPath.Comparison))
                         RemoveDecorationEntryLocked(key);
                 }
             }
@@ -275,7 +277,9 @@ public sealed class PluginContributionCoordinator : IDisposable, IIdleMemoryCach
             var markerRoot = FindMarkerRoot(directoryPath, dec.MarkerDirectories, dec.MarkerFiles);
             if (markerRoot == null) continue;
 
-            var cacheKey = $"{plugin.Manifest.Id}|{directoryPath}|{markerRoot}";
+            var normalizedDir = PlatformPath.Normalize(directoryPath);
+            var normalizedRoot = PlatformPath.Normalize(markerRoot);
+            var cacheKey = $"{plugin.Manifest.Id}|{normalizedDir}|{normalizedRoot}";
             PluginDecorateDirectoryResult? result = null;
             if (TryGetDecorationResult(cacheKey, DateTime.UtcNow, out var cachedResult))
             {
@@ -289,7 +293,11 @@ public sealed class PluginContributionCoordinator : IDisposable, IIdleMemoryCach
                         plugin.Manifest.Id,
                         (session, ct) => session.DecorateDirectoryAsync(
                             dec.Action,
-                            new PluginDecorateDirectoryRequest(directoryPath, markerRoot, entryNames, culture),
+                            new PluginDecorateDirectoryRequest(normalizedDir, normalizedRoot, entryNames, culture)
+                            {
+                                RelativeDirectory = PluginPathOperations.ComputeRelativeDirectory(normalizedRoot, normalizedDir),
+                                Platform = PluginPathOperations.CurrentPlatformName()
+                            },
                             TimeSpan.FromSeconds(10),
                             ct),
                         token).ConfigureAwait(false);
@@ -464,7 +472,11 @@ public sealed class PluginContributionCoordinator : IDisposable, IIdleMemoryCach
                                 pluginId,
                                 (session, innerCt) => session.LoadDynamicMenuAsync(
                                     menuContrib.DynamicAction,
-                                    new PluginDynamicMenuRequest(menuContrib.Id, scope, directoryPath, capturedRoot, capturedFiles, culture),
+                                    new PluginDynamicMenuRequest(menuContrib.Id, scope, directoryPath, capturedRoot, capturedFiles, culture)
+                                    {
+                                        RelativeDirectory = PluginPathOperations.ComputeRelativeDirectory(capturedRoot, directoryPath),
+                                        Platform = PluginPathOperations.CurrentPlatformName()
+                                    },
                                     TimeSpan.FromSeconds(10),
                                     innerCt),
                                 ct).ConfigureAwait(false);
@@ -551,7 +563,11 @@ public sealed class PluginContributionCoordinator : IDisposable, IIdleMemoryCach
                     var result = await _manager.InvokeServiceAsync(
                         pluginId,
                         (session, ct) => session.InvokeMenuActionAsync(
-                            new PluginMenuInvokeRequest(menuId, item.Id, directoryPath, markerRoot, files, item.Payload, culture),
+                            new PluginMenuInvokeRequest(menuId, item.Id, directoryPath, markerRoot, files, item.Payload, culture)
+                            {
+                                RelativeDirectory = PluginPathOperations.ComputeRelativeDirectory(markerRoot, directoryPath),
+                                Platform = PluginPathOperations.CurrentPlatformName()
+                            },
                             TimeSpan.FromSeconds(45),
                             ct),
                         lifetimeToken);
@@ -639,7 +655,7 @@ public sealed class PluginContributionCoordinator : IDisposable, IIdleMemoryCach
                 foreach (var m in markerDirs)
                 {
                     if (!string.IsNullOrWhiteSpace(m) && Directory.Exists(Path.Combine(dir, m)))
-                        return Path.TrimEndingDirectorySeparator(dir);
+                        return PlatformPath.Normalize(dir);
                 }
             }
             if (markerFiles != null)
@@ -647,12 +663,12 @@ public sealed class PluginContributionCoordinator : IDisposable, IIdleMemoryCach
                 foreach (var m in markerFiles)
                 {
                     if (!string.IsNullOrWhiteSpace(m) && File.Exists(Path.Combine(dir, m)))
-                        return Path.TrimEndingDirectorySeparator(dir);
+                        return PlatformPath.Normalize(dir);
                 }
             }
 
             var parent = Path.GetDirectoryName(dir);
-            if (string.Equals(parent, dir, StringComparison.Ordinal)) break;
+            if (PlatformPath.PathsEqual(parent, dir)) break;
             dir = parent;
         }
         return null;

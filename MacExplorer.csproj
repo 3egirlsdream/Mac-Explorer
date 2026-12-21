@@ -212,7 +212,7 @@
   <Target Name="BuildWindowsPluginWorker"
           BeforeTargets="AssignTargetPaths;GetCopyToOutputDirectoryItems"
           Condition="$([MSBuild]::IsOSPlatform('windows')) and '$(IsWindowsTarget)' == 'true' and '$(SkipWindowsNativeHelpers)' != 'true' and Exists('ThirdParty/WAMR/$(RuntimeIdentifier)/libiwasm.lib')"
-          Inputs="Platforms/Windows/PluginWorker/PluginWorker.cpp;Platforms/Windows/PluginWorker/PluginWorker.manifest;ThirdParty/WAMR/$(RuntimeIdentifier)/libiwasm.lib;ThirdParty/WAMR/include/wasm_export.h;Tools/Distribution/build-plugin-worker.ps1;MacExplorer.csproj;Directory.Build.props"
+          Inputs="Platforms/Windows/PluginWorker/PluginWorker.cpp;Platforms/Windows/PluginWorker/invokeNative_arm64.asm;Platforms/Windows/PluginWorker/PluginWorker.manifest;ThirdParty/WAMR/$(RuntimeIdentifier)/libiwasm.lib;ThirdParty/WAMR/include/wasm_export.h;Tools/Distribution/build-plugin-worker.ps1;MacExplorer.csproj;Directory.Build.props"
           Outputs="obj/PluginWorker/$(RuntimeIdentifier)/MacExplorer.PluginWorker.exe">
     <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File Tools/Distribution/build-plugin-worker.ps1 -RuntimeIdentifier &quot;$(RuntimeIdentifier)&quot; -OutputPath &quot;obj/PluginWorker/$(RuntimeIdentifier)/MacExplorer.PluginWorker.exe&quot;" />
   </Target>

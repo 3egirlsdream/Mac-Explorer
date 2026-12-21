@@ -768,6 +768,12 @@ internal static class PluginCanvasRenderer
             var matched = SKTypeface.FromFamilyName(family, style);
             if (matched != null) return matched;
         }
+        if (OperatingSystem.IsWindows())
+        {
+            return SKTypeface.FromFamilyName("Microsoft YaHei UI", style)
+                ?? SKTypeface.FromFamilyName("Segoe UI", style)
+                ?? SKTypeface.Default;
+        }
         return SKTypeface.FromFamilyName("PingFang SC", style)
             ?? SKTypeface.FromFamilyName("Helvetica Neue", style)
             ?? SKTypeface.Default;

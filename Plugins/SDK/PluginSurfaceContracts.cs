@@ -212,7 +212,11 @@ public sealed record PluginDecorateDirectoryRequest(
     string DirectoryPath,
     string MarkerRoot,
     string[] EntryNames,
-    string Culture = "zh-CN");
+    string Culture = "zh-CN")
+{
+    public string? RelativeDirectory { get; init; }
+    public string? Platform { get; init; }
+}
 
 public sealed record PluginFileBadge(
     string Text,
@@ -237,7 +241,11 @@ public sealed record PluginDynamicMenuRequest(
     string DirectoryPath,
     string? MarkerRoot,
     PluginFile[] Files,
-    string Culture = "zh-CN");
+    string Culture = "zh-CN")
+{
+    public string? RelativeDirectory { get; init; }
+    public string? Platform { get; init; }
+}
 
 public sealed record PluginDynamicMenuItem
 {
@@ -266,7 +274,11 @@ public sealed record PluginMenuInvokeRequest(
     string? MarkerRoot,
     PluginFile[] Files,
     Dictionary<string, JsonElement>? Payload = null,
-    string Culture = "zh-CN");
+    string Culture = "zh-CN")
+{
+    public string? RelativeDirectory { get; init; }
+    public string? Platform { get; init; }
+}
 
 public sealed record PluginMenuInvokeResult
 {

@@ -317,14 +317,16 @@ public sealed class WasmPluginSystemTests : IDisposable
     [Trait("Kind", "Unit")]
     public void PluginMatchSupportsDirectoriesAndMixedSelections()
     {
+        var folderA = Path.Combine(_root, "folderA");
+        var fileA = Path.Combine(_root, "a.txt");
         var dirMatch = new PluginMatch { Target = "directories", MinSelection = 1, MaxSelection = 5 };
-        Assert.True(dirMatch.Matches([new PluginFile("/tmp/folderA", "local", IsDirectory: true)]));
-        Assert.False(dirMatch.Matches([new PluginFile("/tmp/a.txt", "local", IsDirectory: false)]));
+        Assert.True(dirMatch.Matches([new PluginFile(folderA, "local", IsDirectory: true)]));
+        Assert.False(dirMatch.Matches([new PluginFile(fileA, "local", IsDirectory: false)]));
 
         var anyMatch = new PluginMatch { Target = "any", MinSelection = 1, MaxSelection = 5 };
         Assert.True(anyMatch.Matches([
-            new PluginFile("/tmp/folderA", "local", IsDirectory: true),
-            new PluginFile("/tmp/a.txt", "local", IsDirectory: false)
+            new PluginFile(folderA, "local", IsDirectory: true),
+            new PluginFile(fileA, "local", IsDirectory: false)
         ]));
     }
 

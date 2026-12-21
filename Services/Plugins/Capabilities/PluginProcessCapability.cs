@@ -1,6 +1,8 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using MacExplorer.Platforms.Abstractions;
 using MacExplorer.PluginSdk;
 
 namespace MacExplorer.Services.Plugins.Capabilities;
@@ -51,11 +53,10 @@ internal sealed class PluginProcessCapability
     public async Task<JsonElement> ExecuteAsync(JsonElement payload, CancellationToken token)
     {
         var executable = ValidateExecutable(payload);
+        var workingDir = ResolveWorkingDirectory(payload);
         var resolvedBinary = ResolveExecutable(executable, payload, out var searchedPaths);
         if (resolvedBinary == null)
             return BuildNotFoundJson(executable, searchedPaths);
-
-        var workingDir = ResolveWorkingDirectory(payload);
         var args = ParseArgs(payload);
         string? stdin = payload.TryGetProperty("stdin", out var stdinEl) && stdinEl.ValueKind == JsonValueKind.String
             ? stdinEl.GetString() : null;
@@ -81,8 +82,8 @@ internal sealed class PluginProcessCapability
             }
             process.StandardInput.Close();
 
-            var stdoutTask = ReadBoundedAsync(process.StandardOutput, maxOutputBytes, timeoutCts.Token);
-            var stderrTask = ReadBoundedAsync(process.StandardError, Math.Min(maxOutputBytes, 1024 * 1024), timeoutCts.Token);
+            var stdoutTask = ReadBoundedOutputAsync(process.StandardOutput.BaseStream, maxOutputBytes, timeoutCts.Token);
+            var stderrTask = ReadBoundedOutputAsync(process.StandardError.BaseStream, Math.Min(maxOutputBytes, 1024 * 1024), timeoutCts.Token);
 
             await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
             var (stdout, stdoutTruncated) = await stdoutTask.ConfigureAwait(false);
@@ -130,11 +131,10 @@ internal sealed class PluginProcessCapability
     public async Task<JsonElement> SpawnAsync(JsonElement payload, CancellationToken token)
     {
         var executable = ValidateExecutable(payload);
+        var workingDir = ResolveWorkingDirectory(payload);
         var resolvedBinary = ResolveExecutable(executable, payload, out var searchedPaths);
         if (resolvedBinary == null)
             return BuildNotFoundJson(executable, searchedPaths);
-
-        var workingDir = ResolveWorkingDirectory(payload);
         var args = ParseArgs(payload);
         var label = payload.TryGetProperty("label", out var labelEl) && labelEl.ValueKind == JsonValueKind.String
             ? (labelEl.GetString()?.Trim() ?? "")
@@ -322,8 +322,11 @@ internal sealed class PluginProcessCapability
             startInfo.ArgumentList.Add(arg);
 
         // Sanitized deterministic environment; ensure sibling binaries (e.g. node for npm, rustc for cargo) are resolvable.
-        startInfo.Environment["LC_ALL"] = "en_US.UTF-8";
-        startInfo.Environment["LANG"] = "en_US.UTF-8";
+        if (!OperatingSystem.IsWindows())
+        {
+            startInfo.Environment["LC_ALL"] = "en_US.UTF-8";
+            startInfo.Environment["LANG"] = "en_US.UTF-8";
+        }
         startInfo.Environment["SVN_EDITOR"] = "true";
         startInfo.Environment["GIT_TERMINAL_PROMPT"] = "0";
 
@@ -332,7 +335,7 @@ internal sealed class PluginProcessCapability
         if (!string.IsNullOrEmpty(binDir)) pathParts.Add(binDir);
         foreach (var d in BuildDefaultSearchDirs())
         {
-            if (!pathParts.Contains(d, StringComparer.Ordinal))
+            if (!pathParts.Contains(d, PlatformPath.Comparer))
                 pathParts.Add(d);
         }
         var existingPath = Environment.GetEnvironmentVariable("PATH");
@@ -340,7 +343,7 @@ internal sealed class PluginProcessCapability
         {
             foreach (var d in existingPath.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
             {
-                if (!pathParts.Contains(d, StringComparer.Ordinal))
+                if (!pathParts.Contains(d, PlatformPath.Comparer))
                     pathParts.Add(d);
             }
         }
@@ -445,14 +448,14 @@ internal sealed class PluginProcessCapability
                 return Path.GetFullPath(expanded);
         }
 
-        // 3. Standard macOS / Homebrew / developer toolchain directories + PATH
+        // 3. Standard toolchain directories (Windows or macOS/Unix) + PATH
         var dirs = BuildDefaultSearchDirs();
         var envPath = Environment.GetEnvironmentVariable("PATH");
         if (!string.IsNullOrEmpty(envPath))
         {
             foreach (var dir in envPath.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
             {
-                if (!dirs.Contains(dir, StringComparer.Ordinal))
+                if (!dirs.Contains(dir, PlatformPath.Comparer))
                     dirs.Add(dir);
             }
         }
@@ -478,9 +481,9 @@ internal sealed class PluginProcessCapability
         return null;
     }
 
-    private static List<string> BuildDefaultSearchDirs()
+    internal static List<string> BuildDefaultSearchDirs()
     {
-        var dirs = new List<string>(16);
+        var dirs = new List<string>(24);
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         if (!string.IsNullOrEmpty(home))
         {
@@ -490,6 +493,50 @@ internal sealed class PluginProcessCapability
             dirs.Add(Path.Combine(home, ".volta", "bin"));
             dirs.Add(Path.Combine(home, ".docker", "bin"));
         }
+
+        if (OperatingSystem.IsWindows())
+        {
+            void AddIfValid(string? dir)
+            {
+                if (!string.IsNullOrWhiteSpace(dir) && !dirs.Contains(dir, PlatformPath.Comparer))
+                    dirs.Add(dir);
+            }
+
+            if (!string.IsNullOrEmpty(home))
+                AddIfValid(Path.Combine(home, "scoop", "shims"));
+
+            var pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            var pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+            var localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            var commonApp = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+
+            foreach (var root in new[] { pf, pf86 })
+            {
+                if (string.IsNullOrWhiteSpace(root)) continue;
+                AddIfValid(Path.Combine(root, "TortoiseSVN", "bin"));
+                AddIfValid(Path.Combine(root, "SlikSvn", "bin"));
+                AddIfValid(Path.Combine(root, "VisualSVN", "bin"));
+                AddIfValid(Path.Combine(root, "VisualSVN Server", "bin"));
+                AddIfValid(Path.Combine(root, "dotnet"));
+                AddIfValid(Path.Combine(root, "nodejs"));
+                AddIfValid(Path.Combine(root, "Go", "bin"));
+                AddIfValid(Path.Combine(root, "CMake", "bin"));
+                AddIfValid(Path.Combine(root, "Git", "bin"));
+                AddIfValid(Path.Combine(root, "Docker", "Docker", "resources", "bin"));
+            }
+            if (!string.IsNullOrWhiteSpace(localApp))
+            {
+                AddIfValid(Path.Combine(localApp, "Microsoft", "WindowsApps"));
+                AddIfValid(Path.Combine(localApp, "pnpm"));
+                AddIfValid(Path.Combine(localApp, "Volta", "bin"));
+                AddIfValid(Path.Combine(localApp, "Programs", "Python"));
+                AddIfValid(Path.Combine(localApp, "Programs", "Microsoft VS Code", "bin"));
+            }
+            if (!string.IsNullOrWhiteSpace(commonApp))
+                AddIfValid(Path.Combine(commonApp, "chocolatey", "bin"));
+            return dirs;
+        }
+
         dirs.Add("/opt/homebrew/bin");
         dirs.Add("/opt/homebrew/opt/openjdk/bin");
         dirs.Add("/opt/homebrew/opt/openjdk@21/bin");
@@ -503,13 +550,17 @@ internal sealed class PluginProcessCapability
         return dirs;
     }
 
-    private static string ExpandHomePrefix(string path)
+    internal static string ExpandHomePrefix(string path)
+        => ExpandHomePrefix(path, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+
+    internal static string ExpandHomePrefix(string path, string? home)
     {
-        if (path.StartsWith("~/", StringComparison.Ordinal))
+        if (string.IsNullOrEmpty(home)) return path;
+        if (path == "~") return home;
+        if (path.StartsWith("~/", StringComparison.Ordinal) || path.StartsWith("~\\", StringComparison.Ordinal))
         {
-            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            if (!string.IsNullOrEmpty(home))
-                return Path.Combine(home, path[2..]);
+            var rest = path[2..].Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar);
+            return Path.Combine(home, rest);
         }
         return path;
     }
@@ -538,38 +589,84 @@ internal sealed class PluginProcessCapability
         return false;
     }
 
-    private static async Task<(string Text, bool Truncated)> ReadBoundedAsync(StreamReader reader, int maxBytes, CancellationToken token)
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+    private static readonly UTF8Encoding LossyUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false);
+
+    private static async Task<(string Text, bool Truncated)> ReadBoundedOutputAsync(Stream stream, int maxBytes, CancellationToken token)
     {
-        var sb = new StringBuilder();
-        var buf = new char[4096];
-        int totalBytes = 0;
+        using var ms = new MemoryStream();
+        var buf = new byte[8192];
         bool truncated = false;
         while (true)
         {
-            int n = await reader.ReadAsync(buf.AsMemory(), token).ConfigureAwait(false);
+            int n = await stream.ReadAsync(buf.AsMemory(), token).ConfigureAwait(false);
             if (n <= 0) break;
             if (!truncated)
             {
-                int bytes = Encoding.UTF8.GetByteCount(buf, 0, n);
-                if (totalBytes + bytes > maxBytes)
+                int remaining = maxBytes - (int)ms.Length;
+                if (n > remaining)
                 {
-                    int remaining = Math.Max(0, maxBytes - totalBytes);
                     if (remaining > 0)
-                    {
-                        var slice = new string(buf, 0, Math.Min(n, remaining));
-                        sb.Append(slice);
-                    }
+                        ms.Write(buf, 0, remaining);
                     truncated = true;
                 }
                 else
                 {
-                    sb.Append(buf, 0, n);
-                    totalBytes += bytes;
+                    ms.Write(buf, 0, n);
                 }
             }
         }
-        return (sb.ToString(), truncated);
+        return (DecodeProcessBytes(ms.ToArray()), truncated);
     }
+
+    internal static string DecodeProcessBytes(byte[] bytes, Func<byte[], string?>? fallbackDecoder = null)
+    {
+        if (bytes.Length == 0) return string.Empty;
+        try
+        {
+            return StrictUtf8.GetString(bytes);
+        }
+        catch (DecoderFallbackException)
+        {
+            if (fallbackDecoder != null)
+            {
+                var custom = fallbackDecoder(bytes);
+                if (custom != null) return custom;
+            }
+            if (OperatingSystem.IsWindows())
+            {
+                var decoded = TryDecodeWindowsCodePage(bytes, GetOEMCP()) ?? TryDecodeWindowsCodePage(bytes, GetACP());
+                if (decoded != null) return decoded;
+            }
+            return LossyUtf8.GetString(bytes);
+        }
+    }
+
+    private static string? TryDecodeWindowsCodePage(byte[] bytes, uint codePage)
+    {
+        if (bytes.Length == 0 || codePage == 0 || codePage == 65001) return null;
+        try
+        {
+            int charCount = MultiByteToWideChar(codePage, 0, bytes, bytes.Length, null, 0);
+            if (charCount <= 0) return null;
+            var chars = new char[charCount];
+            int written = MultiByteToWideChar(codePage, 0, bytes, bytes.Length, chars, charCount);
+            return written > 0 ? new string(chars, 0, written) : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    [DllImport("kernel32.dll")]
+    private static extern uint GetOEMCP();
+
+    [DllImport("kernel32.dll")]
+    private static extern uint GetACP();
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern int MultiByteToWideChar(uint codePage, uint dwFlags, byte[] lpMultiByteStr, int cbMultiByte, char[]? lpWideCharStr, int cchWideChar);
 
     private static string GetRequiredString(JsonElement obj, string name)
     {

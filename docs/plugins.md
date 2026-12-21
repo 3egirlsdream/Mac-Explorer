@@ -2,7 +2,7 @@
 
 Mac Explorer 2.0+ 主程序采用 NativeAOT 编译，插件系统全面升级为 **API v3 · WAMR WebAssembly（WASI Preview 1）** 沙盒架构：
 
-- **一次编译，全架构通用**：插件编译为平台无关的 `wasm32-wasip1` 字节码（`.wasm`），同时兼容 Apple Silicon 与 Intel Mac，**无需 Apple 开发者证书签名公证**。
+- **一次编译，全架构通用**：插件编译为平台无关的 `wasm32-wasip1` 字节码（`.wasm`），同时兼容 Apple Silicon / Intel Mac 与 Windows `x64` / `arm64`（`MExplorer`），**无需 Apple 开发者证书签名公证**。
 - **双层安全隔离**：运行在内置自签名 Helper（`MacExplorer.PluginWorker`）与 WAMR 无 JIT 解释器沙盒内，官网版与 App Store 版共用完全一致的沙盒引擎。
 - **宿主声明式 UI**：插件无需自带任何 GUI 框架，只需返回 JSON 即可由主程序以原生紧凑 macOS 风格渲染表单、交互式双栏面板与结果摘要。
 - **原生工具箱（Host API）**：图片/EXIF、2D Skia 画布合成、ZIP、哈希、PDF、文档、音视频、剪贴板、HTTP、隔离 KV 存储与凭证存储由宿主原生提供，大文件零拷贝处理。
@@ -11,20 +11,20 @@ Mac Explorer 2.0+ 主程序采用 NativeAOT 编译，插件系统全面升级为
 
 ## 1. 准备环境
 
-- [下载完整 SDK](https://macexplorer.top/developers/sdk)（最新 `MacExplorer-PluginSDK-2.2.0.zip`），解压后保留整个目录。
+- [下载完整 SDK](https://macexplorer.top/developers/sdk)（最新 `MacExplorer-PluginSDK-2.3.0.zip`），解压后保留整个目录。
 - **官方示例仓库**：所有示例插件已统一维护在 [github.com/3egirlsdream/Mac-Explorer-Plugins](https://github.com/3egirlsdream/Mac-Explorer-Plugins)（不再打包进 SDK 压缩包）。
 - 安装 **Rust 工具链** 并添加 WASI 目标（也可使用 Go / TinyGo / C / C++ 等任意支持 `wasm32-wasip1` 的语言）：
   ```sh
   rustup target add wasm32-wasip1
   ```
 - **免安装 .NET**：SDK 已内置 macOS 全架构 NativeAOT 原生打包校验工具 `tools/mexplug-pack`（同时支持 Apple Silicon 与 Intel Mac），解压即用。
-- 使用 **Mac Explorer 2.0.35** 或更新版本安装与调试插件；使用 `process.spawn` 等托管后台进程能力需搭配最新宿主与 SDK v2.2.0+。
+- 使用 **Mac Explorer 2.0.35** 或更新版本安装与调试插件；使用 `process.spawn` 等托管后台进程能力需搭配 SDK v2.2.0+，使用跨平台 `path.*` API 与 `relativeDirectory` / `platform` 预计算字段需搭配最新宿主与 SDK v2.3.0+。
 
 SDK 目录结构：
 
 | 目录或文件 | 用途 |
 | :--- | :--- |
-| `sdk/rust/` | Rust Guest SDK Crate（`macexplorer_plugin_sdk` v3.5.0，含 `export_plugin!`、`host::*`、托管后台进程、`ui::*`、`SurfacePatch` 与 `mock_host`） |
+| `sdk/rust/` | Rust Guest SDK Crate（`macexplorer_plugin_sdk` v3.6.0，含 `export_plugin!`、`host::*`（含 `path.*`）、托管后台进程、`ui::*`、`SurfacePatch` 与 `mock_host`） |
 | `tools/mexplug-pack` | 免 .NET 依赖的 NativeAOT 原生打包校验工具（macOS Universal） |
 | `src/SDK/`、`src/PackTool/` | 宿主契约与打包工具源码（供宿主集成或跨平台自行编译） |
 | `API.md`、`README.md`、`CHANGELOG.md` | 完整协议说明与版本记录 |
@@ -217,6 +217,7 @@ fn handle(action: &str, req_bytes: &[u8]) -> Result<Vec<u8>, String> {
 | `storage.get` / `set` / `delete` / `listKeys` | `key`, `value`, `prefix` | `{ "value": "..." }` / `{ "keys": [...] }` |
 | `secrets.get` / `set` / `delete` | `key`, `value` | `{ "value": "..." }` |
 | `fs.stat` / `fs.list` | `path` | `{ "exists": true, "isDirectory": false, "size": 1024 }` / `{ "entries": [{ "name", "isDirectory", "size" }] }` |
+| `path.info` / `path.join` / `path.relative` / `path.equals` | `path` 或 `base`, `parts[]` 或 `root`, `path` 或 `left`, `right` | 无需额外权限的纯内存跨平台路径计算（底层复用宿主 `System.IO.Path` / `PlatformPath`，支持 Windows 盘符、UNC、大小写不敏感比较；`/work`、`/data`、`/in/...` 虚拟路径始终保持 POSIX `/`） |
 
 ### 5.1 2D 画布合成协议（`canvas.render` & `canvas.measureText`）
 
@@ -253,10 +254,10 @@ fn handle(action: &str, req_bytes: &[u8]) -> Result<Vec<u8>, String> {
 
 > 返回对象包含 `outputPath`（主输出虚拟路径）、`outputFiles[]`（多文件输出时包含 `{ path, suggestedName, subdirectory }`）与 `warnings[]`。
 
-### 5.3 Rust SDK（`macexplorer_plugin_sdk` 3.5.0）便捷封装
+### 5.3 Rust SDK（`macexplorer_plugin_sdk` 3.6.0）便捷封装
 
-- `host::*` 完整覆盖全部 Host API：`hash_file` / `hash_bytes` / `hash_bytes_base64`、`zip_list` / `zip_extract` / `zip_create`、`image_info` / `image_info_typed` / `image_convert`、`exif_read` / `exif_read_typed`、`canvas_render` / `canvas_measure_text`、`pdf_op` / `document_op` / `media_convert`、`clipboard_read_text` / `clipboard_write_text`、`http_request` / `http_download` / `http_upload_file`、`storage_get` / `storage_set` / `storage_delete` / `storage_list_keys` / `setting_get`、`secret_get` / `secret_set` / `secret_delete`、`fs_stat` / `fs_list`、`process_exec`、**托管后台进程四件套**（`process_spawn` / `process_stop` / `process_list` / `process_read_logs`，配套强类型结果 `ProcessSpawnResult` / `ProcessStopResult` / `ManagedProcessInfo` / `ProcessLogsResult`）、`pick_directory` / `list_authorized_directories` / `revoke_authorized_directory`、`open_folder` / `open_terminal`。
-- **工具路径自动解析与托管进程约束（SDK 2.2+）**：宿主自动扫描 `PATH`、Homebrew 及 macOS 常见开发工具目录（`~/.dotnet`、`/usr/local/share/dotnet`、`~/.cargo/bin`、`~/.local/bin`、`~/.volta/bin`、`~/.docker/bin`、`/usr/local/go/bin`、`/opt/homebrew/opt/openjdk*/bin`、`/Applications/Docker.app/Contents/Resources/bin` 等），并支持 `executableSettingKey`（自动展开 `~/` 并前置注入子进程 `PATH`）。托管后台进程按插件隔离，单插件最多并发运行 16 个、保留 32 条记录，停用/卸载/主程序退出时自动清理进程树。
+- `host::*` 完整覆盖全部 Host API：`hash_file` / `hash_bytes` / `hash_bytes_base64`、`zip_list` / `zip_extract` / `zip_create`、`image_info` / `image_info_typed` / `image_convert`、`exif_read` / `exif_read_typed`、`canvas_render` / `canvas_measure_text`、`pdf_op` / `document_op` / `media_convert`、`clipboard_read_text` / `clipboard_write_text`、`http_request` / `http_download` / `http_upload_file`、`storage_get` / `storage_set` / `storage_delete` / `storage_list_keys` / `setting_get`、`secret_get` / `secret_set` / `secret_delete`、`fs_stat` / `fs_list`、**跨平台路径四件套**（`path_info` / `path_join` / `path_relative` / `path_equals`，配套 `PathInfo` / `PathRelativeResult`，零额外权限，且扩展点请求 `decorate_directory` / `load_menu` / `invoke_menu` 附带可选 `relative_directory` 与 `platform`）、`process_exec`、**托管后台进程四件套**（`process_spawn` / `process_stop` / `process_list` / `process_read_logs`，配套强类型结果 `ProcessSpawnResult` / `ProcessStopResult` / `ManagedProcessInfo` / `ProcessLogsResult`）、`pick_directory` / `list_authorized_directories` / `revoke_authorized_directory`、`open_folder` / `open_terminal`。
+- **工具路径自动解析、Windows 兼容性与托管进程约束（SDK 2.2+ / 2.3+）**：macOS 下宿主自动扫描 `PATH`、Homebrew 及常见开发工具目录（`~/.dotnet`、`/usr/local/share/dotnet`、`~/.cargo/bin`、`~/.local/bin`、`~/.volta/bin`、`~/.docker/bin`、`/usr/local/go/bin`、`/opt/homebrew/opt/openjdk*/bin`、`/Applications/Docker.app/Contents/Resources/bin` 等）；Windows 下自动扫描 `TortoiseSVN` / `SlikSvn` / `VisualSVN`、`dotnet`、`nodejs`、`Go`、`CMake`、`Git`、`Docker`、`scoop`、`chocolatey`、`WindowsApps`、`pnpm`、`Volta`、`Python`、`VS Code` 等目录，支持 `~/` 与 `~\` 展开、严格 UTF-8 → CP936/ACP 回退解码及未授权 `cwd` 前置拦截。Windows 无原生转换助手时，`image.info` 与常见位图（PNG/JPG/WebP/ICO/ICNS + SVG）转码自动回退 SkiaSharp（HEIC/RAW/TIFF 明确报错），画布文字默认回退 `Microsoft YaHei UI` → `Segoe UI`；PDF 与音视频引擎暂仅 macOS 提供。托管后台进程按插件隔离，单插件最多并发运行 16 个、保留 32 条记录，停用/卸载/主程序退出时自动清理进程树。
 - `ui::*` 强类型 A2UI 组件构造器（`ui::row` / `column` / `grid` / `split_pane` / `overlay` / `card` / `image` / `zoom_viewport` / `compare_slider` / `diff_viewer` / `list` / `slider` / `segmented` / `toggle` / `text_input` / `banner` 等）与 `SurfacePatch` 增量更新构包器，配合 `PluginPreparation::with_surface(...)` 与 `PluginHostAction::open_plugin_settings()` 消除手写弱类型键名错误。
 - `mock_host::with_mock(|op, req| ..., || ...)`：在非 `wasm32` 目标上提供线程局部 Mock 拦截器，可直接用 `cargo test` 零依赖完成含 `process.exec` / `process.spawn` / `process.readLogs` / `image.info` / `storage.get` 的全链路事件流单测。
 

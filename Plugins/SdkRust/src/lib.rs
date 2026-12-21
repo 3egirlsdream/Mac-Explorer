@@ -662,6 +662,38 @@ pub struct ConversionResult {
     pub warnings: Vec<String>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PathInfo {
+    #[serde(default)]
+    pub normalized: String,
+    #[serde(default)]
+    pub file_name: String,
+    #[serde(default)]
+    pub directory: String,
+    #[serde(default)]
+    pub root: String,
+    #[serde(default)]
+    pub is_root: bool,
+    #[serde(default)]
+    pub is_absolute: bool,
+    #[serde(default)]
+    pub separator: String,
+    #[serde(default)]
+    pub case_insensitive: bool,
+    #[serde(default)]
+    pub platform: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PathRelativeResult {
+    #[serde(default)]
+    pub relative_path: String,
+    #[serde(default)]
+    pub is_within_root: bool,
+}
+
 pub mod host {
     use super::*;
 
@@ -939,6 +971,33 @@ pub mod host {
     pub fn open_terminal(path: &str) -> Result<(), String> {
         call_host("host.openTerminal", &json!({ "path": path }))?;
         Ok(())
+    }
+
+    /// Pure host-side path inspection backed by `PlatformPath` / `System.IO.Path` (no permission required).
+    pub fn path_info(path: &str) -> Result<PathInfo, String> {
+        let res = call_host("path.info", &json!({ "path": path }))?;
+        serde_json::from_value(res).map_err(|e| format!("Invalid path.info response: {e}"))
+    }
+
+    /// Pure host-side path join. Keeps `/work`, `/data`, `/in/...` sandbox paths strictly POSIX `/`.
+    pub fn path_join(base: &str, parts: &[&str]) -> Result<String, String> {
+        let res = call_host("path.join", &json!({ "base": base, "parts": parts }))?;
+        res.get("path")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .ok_or_else(|| "Missing path in path.join response".to_string())
+    }
+
+    /// Pure host-side relative path computation. Always normalizes returned relative separators to `/`.
+    pub fn path_relative(root: &str, path: &str) -> Result<PathRelativeResult, String> {
+        let res = call_host("path.relative", &json!({ "root": root, "path": path }))?;
+        serde_json::from_value(res).map_err(|e| format!("Invalid path.relative response: {e}"))
+    }
+
+    /// Pure host-side platform-aware path equality comparison (case-insensitive on Windows).
+    pub fn path_equals(left: &str, right: &str) -> Result<bool, String> {
+        let res = call_host("path.equals", &json!({ "left": left, "right": right }))?;
+        Ok(res.get("equal").and_then(|v| v.as_bool()).unwrap_or(false))
     }
 }
 

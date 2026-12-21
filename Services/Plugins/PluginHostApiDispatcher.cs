@@ -53,8 +53,8 @@ internal sealed class PluginHostApiDispatcher
     {
         _manifest = manifest;
         _permissions = new HashSet<string>(manifest.Permissions ?? [], StringComparer.Ordinal);
-        _workDirectory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(workDirectory));
-        _dataDirectory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(dataDirectory));
+        _workDirectory = PlatformPath.Normalize(workDirectory);
+        _dataDirectory = PlatformPath.Normalize(dataDirectory);
         _inputMounts = inputMounts;
         _storage = storage;
         _uiBridge = uiBridge ?? new PluginHostUiBridge();
@@ -74,7 +74,7 @@ internal sealed class PluginHostApiDispatcher
         _transientAuthorizedRoots = roots == null
             ? []
             : roots.Where(r => !string.IsNullOrWhiteSpace(r) && Path.IsPathFullyQualified(r))
-                .Select(r => Path.TrimEndingDirectorySeparator(Path.GetFullPath(r)))
+                .Select(PlatformPath.Normalize)
                 .Distinct(PlatformPath.Comparer)
                 .ToArray();
     }
@@ -195,6 +195,15 @@ internal sealed class PluginHostApiDispatcher
             case "fs.list":
                 RequirePermission(PluginPermissions.FilesRead);
                 return FsList(payload);
+
+            case "path.info":
+                return PluginPathOperations.DispatchInfo(payload);
+            case "path.join":
+                return PluginPathOperations.DispatchJoin(payload);
+            case "path.relative":
+                return PluginPathOperations.DispatchRelative(payload);
+            case "path.equals":
+                return PluginPathOperations.DispatchEquals(payload);
 
             case "process.exec":
                 RequirePermission(PluginPermissions.ProcessExec);
@@ -320,31 +329,28 @@ internal sealed class PluginHostApiDispatcher
             return Directory.Exists(resolved) ? resolved : Path.GetDirectoryName(resolved);
         }
         if (Path.IsPathFullyQualified(candidate) && IsHostPathAuthorized(candidate))
-            return Path.TrimEndingDirectorySeparator(Path.GetFullPath(candidate));
+            return PlatformPath.Normalize(candidate);
         return null;
     }
 
     private bool IsHostPathAuthorized(string hostPath)
     {
-        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(hostPath));
+        var full = PlatformPath.Normalize(hostPath);
         foreach (var mount in _inputMounts)
         {
             if (mount.IsDirectory)
             {
-                var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(mount.RealHostPath));
-                if (string.Equals(full, root, PlatformPath.Comparison) ||
-                    full.StartsWith(root + Path.DirectorySeparatorChar, PlatformPath.Comparison))
+                if (PlatformPath.IsSameOrChild(full, mount.RealHostPath))
                     return true;
             }
-            else if (string.Equals(full, Path.GetFullPath(mount.RealHostPath), PlatformPath.Comparison))
+            else if (PlatformPath.PathsEqual(full, PlatformPath.Normalize(mount.RealHostPath)))
             {
                 return true;
             }
         }
         foreach (var root in _transientAuthorizedRoots)
         {
-            if (string.Equals(full, root, PlatformPath.Comparison) ||
-                full.StartsWith(root + Path.DirectorySeparatorChar, PlatformPath.Comparison))
+            if (PlatformPath.IsSameOrChild(full, root))
                 return true;
         }
         return _storage.IsPathWithinAuthorizedDirectories(_manifest.Id, full);
@@ -353,7 +359,7 @@ internal sealed class PluginHostApiDispatcher
     public string ToWorkVirtualPath(string hostPath)
     {
         var full = Path.GetFullPath(hostPath);
-        var prefix = _workDirectory + Path.DirectorySeparatorChar;
+        var prefix = PlatformPath.EnsureTrailingSeparator(_workDirectory);
         if (!full.StartsWith(prefix, PlatformPath.Comparison))
             throw new UnauthorizedAccessException("输出路径超出工作目录。");
         return "/work/" + full[prefix.Length..].Replace(Path.DirectorySeparatorChar, '/');
@@ -361,10 +367,11 @@ internal sealed class PluginHostApiDispatcher
 
     private static string ContainUnder(string root, string relative)
     {
-        if (string.IsNullOrEmpty(relative)) return root;
-        var rootSlash = root.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        var normalizedRoot = PlatformPath.Normalize(root);
+        if (string.IsNullOrEmpty(relative)) return normalizedRoot;
+        var rootSlash = PlatformPath.EnsureTrailingSeparator(normalizedRoot);
         var combined = Path.GetFullPath(Path.Combine(rootSlash, relative));
-        if (!combined.StartsWith(rootSlash, PlatformPath.Comparison) && !string.Equals(combined, root, PlatformPath.Comparison))
+        if (!combined.StartsWith(rootSlash, PlatformPath.Comparison) && !PlatformPath.PathsEqual(combined, normalizedRoot))
             throw new UnauthorizedAccessException("路径超出允许的沙盒目录范围。");
         return combined;
     }
@@ -440,7 +447,7 @@ internal sealed class PluginHostApiDispatcher
         var destVirtual = RequireString(payload, "destination");
         var destDir = ResolveVirtualPath(destVirtual, true);
         Directory.CreateDirectory(destDir);
-        var destPrefix = destDir.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        var destPrefix = PlatformPath.EnsureTrailingSeparator(PlatformPath.Normalize(destDir));
         long totalExtracted = 0;
         var extracted = new List<string>();
 
@@ -875,7 +882,7 @@ internal sealed class PluginHostApiDispatcher
                 w.WriteEndObject();
             });
         }
-        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(selected));
+        var full = PlatformPath.Normalize(selected);
         DirectoryAccess.Current.EnsureAccess(full);
         _storage.AddAuthorizedDirectory(_manifest.Id, full);
         return MakeJson(w =>

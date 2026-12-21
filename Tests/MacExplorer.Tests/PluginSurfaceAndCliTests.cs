@@ -217,6 +217,9 @@ public sealed class PluginSurfaceAndCliTests : IDisposable
             cap.ExecuteAsync(JsonDocument.Parse(badCwdJson).RootElement, Token));
 
         // 5. Shell metacharacters are passed literally via ArgumentList (no shell injection!)
+        // Windows does not ship a standalone echo.exe (echo is a cmd.exe built-in).
+        if (OperatingSystem.IsWindows())
+            return;
         var markerFile = Path.Combine(authorizedDir, "pwned");
         var safePayload = JsonSerializer.Serialize(new Dictionary<string, JsonElement>
         {
@@ -341,6 +344,7 @@ public sealed class PluginSurfaceAndCliTests : IDisposable
     [Trait("Kind", "Integration")]
     public async Task SvnWorkspaceWasmPluginProvidesSidebarBadgesDecorationsMenusAndThreePaneWorkspace()
     {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Uses a bash mock svn shim with Unix execute mode.");
         var pkgPath = Path.Combine(RepoRoot, "Tests", "MacExplorer.Tests", "Fixtures", "Plugins", "com.macexplorer.svn-workspace.mexplug");
         Assert.SkipWhen(!File.Exists(pkgPath), $"SvnWorkspacePlugin package not found at {pkgPath}");
 
@@ -489,6 +493,7 @@ public sealed class PluginSurfaceAndCliTests : IDisposable
     [Fact]
     public async Task ManagedProcessSpawnListReadLogsAndStopSupportsMultipleConcurrentJobs()
     {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Uses Unix sleep binary.");
         var dbPath = Path.Combine(_root, "managed-proc.db");
         var storage = new PluginStorageService(dbPath);
         var projectA = Path.Combine(_root, "proj-a");

@@ -13,6 +13,7 @@ $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $wamrLib = Join-Path $repoRoot "ThirdParty\WAMR\$RuntimeIdentifier\libiwasm.lib"
 $wamrInclude = Join-Path $repoRoot "ThirdParty\WAMR\include"
 $sourceCpp = Join-Path $repoRoot "Platforms\Windows\PluginWorker\PluginWorker.cpp"
+$arm64Asm = Join-Path $repoRoot "Platforms\Windows\PluginWorker\invokeNative_arm64.asm"
 $manifestPath = Join-Path $repoRoot "Platforms\Windows\PluginWorker\PluginWorker.manifest"
 
 if (-not (Test-Path $wamrLib)) {
@@ -33,7 +34,10 @@ $stagedExe = Join-Path $objDir "MacExplorer.PluginWorker.exe"
 
 $vcvarsArch = switch ($RuntimeIdentifier) {
     "win-x64"   { "amd64" }
-    "win-arm64" { "amd64_arm64" }
+    "win-arm64" {
+        if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq [System.Runtime.InteropServices.Architecture]::Arm64) { "arm64" }
+        else { "amd64_arm64" }
+    }
     default     { throw "Unsupported Windows RuntimeIdentifier: $RuntimeIdentifier" }
 }
 
@@ -54,6 +58,12 @@ function Find-VsDevEnv {
     return $null
 }
 
+$extraObjs = @()
+$arm64Obj = Join-Path $objDir "invokeNative_arm64.obj"
+if ($RuntimeIdentifier -eq "win-arm64") {
+    $extraObjs += "`"$arm64Obj`""
+}
+
 $clArgs = @(
     "/nologo",
     "/std:c++17",
@@ -65,7 +75,8 @@ $clArgs = @(
     "/I`"$wamrInclude`"",
     "/Fo`"$objFile`"",
     "/Fe`"$stagedExe`"",
-    "`"$sourceCpp`"",
+    "`"$sourceCpp`""
+) + $extraObjs + @(
     "`"$wamrLib`"",
     "/link",
     "/SUBSYSTEM:CONSOLE",
@@ -79,15 +90,22 @@ $clArgs = @(
     "kernel32.lib"
 ) -join " "
 
+$buildSteps = @()
+if ($RuntimeIdentifier -eq "win-arm64") {
+    $buildSteps += "armasm64.exe -nologo -o `"$arm64Obj`" `"$arm64Asm`""
+}
+$buildSteps += "cl.exe $clArgs"
+$buildCmd = $buildSteps -join " && "
+
 $clInPath = Get-Command cl.exe -ErrorAction SilentlyContinue
-if ($clInPath) {
-    $cmdLine = "cl.exe $clArgs"
+if ($clInPath -and ($RuntimeIdentifier -ne "win-arm64" -or (Get-Command armasm64.exe -ErrorAction SilentlyContinue))) {
+    $cmdLine = $buildCmd
 } else {
     $vcvarsall = Find-VsDevEnv
     if (-not $vcvarsall) {
         throw "Visual Studio C++ build tools (cl.exe / vcvarsall.bat) not found."
     }
-    $cmdLine = "`"$vcvarsall`" $vcvarsArch >nul && cl.exe $clArgs"
+    $cmdLine = "`"$vcvarsall`" $vcvarsArch >nul && $buildCmd"
 }
 
 Write-Host "[Windows] Building MacExplorer.PluginWorker.exe ($RuntimeIdentifier)..."

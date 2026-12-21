@@ -5,7 +5,7 @@
 - 构建 Wasm 插件：Rust 工具链 + `wasm32-wasip1` 目标（`rustup target add wasm32-wasip1`），或任意支持 WASI Preview 1 的语言（Go / TinyGo / C / C++）。
 - 打包与校验 `.mexplug`：**免安装 .NET**，直接使用 SDK 内置的 macOS 全架构 NativeAOT 工具 `./tools/mexplug-pack`（Apple Silicon 与 Intel Mac 通用）。
 - 安装运行：Mac Explorer {{MINIMUM_HOST_VERSION}} 或更新版本（全架构通用，免 Apple 签名公证）。
-- 本 SDK 为 {{SDK_VERSION}}，对应插件协议 **API v3（`wasm-wasip1` / `wasm32`）**，配套 Rust Guest SDK `macexplorer_plugin_sdk` v3.5.0。
+- 本 SDK 为 {{SDK_VERSION}}，对应插件协议 **API v3（`wasm-wasip1` / `wasm32`）**，配套 Rust Guest SDK `macexplorer_plugin_sdk` v3.6.0，支持 macOS（Apple Silicon / Intel）与 Windows（`x64` / `arm64`）宿主。
 
 ## 官方示例仓库（独立维护）
 
@@ -32,7 +32,7 @@ cargo test --workspace
 
 ## 目录说明
 
-- `sdk/rust/`：Rust Guest SDK Crate（`macexplorer_plugin_sdk` v3.5.0，含 `export_plugin!`、全部 Host API 与托管后台进程封装、A2UI 强类型 `ui::*` 构建器、`SurfacePatch` 与本机单测 `mock_host`）。
+- `sdk/rust/`：Rust Guest SDK Crate（`macexplorer_plugin_sdk` v3.6.0，含 `export_plugin!`、全部 Host API 含 `path.*` 与托管后台进程封装、A2UI 强类型 `ui::*` 构建器、`SurfacePatch` 与本机单测 `mock_host`）。
 - `tools/mexplug-pack`：免 .NET 依赖的 NativeAOT 原生打包校验工具（macOS Universal，校验 `.wasm` 魔数、`allowedCommands` 白名单与禁 Shell 拦截、`contributions` 扩展点、自定义图标 `iconFile` 格式与 `< 50 KB` 限制，拒绝 Mach-O 与符号链接，输出 SHA-256）。
 - `packages/` & `src/`：宿主契约 `MacExplorer.PluginSdk` 与 `mexplug-pack` 源码（如需在 Linux/Windows 自行编译或宿主集成可使用）。
 - `API.md`：完整清单格式、权限、A2UI 声明式 UI、受控命令行、四大宿主扩展点与发布说明。

@@ -218,7 +218,7 @@ internal static class PluginPackage
     {
         if (string.IsNullOrWhiteSpace(relative) || Path.IsPathRooted(relative) || relative.Contains('\\'))
             throw new InvalidDataException("插件路径无效。");
-        var root = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        var root = PlatformPath.EnsureTrailingSeparator(PlatformPath.Normalize(directory));
         var path = Path.GetFullPath(Path.Combine(root, relative));
         if (!path.StartsWith(root, PlatformPath.Comparison)) throw new InvalidDataException("插件路径超出允许目录。");
         return path;
