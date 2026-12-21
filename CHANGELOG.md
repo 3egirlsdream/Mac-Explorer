@@ -1,5 +1,12 @@
 # 更新日志
 
+## [2.0.44] - 2026-12-21
+
+1. 升级插件系统至 **SDK 2.3.0 / Rust Guest SDK 3.6.0**：统一宿主路径校验与缓存比较到 `PlatformPath`，新增零权限跨平台路径计算 API（`path.info`、`path.join`、`path.relative`、`path.equals`），并在 `decorate_directory` / `load_menu` / `invoke_menu` 扩展请求中预计算可选字段 `relativeDirectory` 与 `platform`。
+2. 补强 Windows 插件运行时兼容能力：`PluginProcessCapability` 补充 TortoiseSVN / SlikSvn / VisualSVN / dotnet / nodejs / Go / CMake / Git / Docker / scoop / chocolatey 等常见工具目录探测，支持 `~/` 与 `~\` 分隔符规范化展开、严格 UTF-8 → CP936/ACP 输出回退解码，并前置拦截未授权 `cwd`。
+3. 新增 Windows 无原生转换助手时的 SkiaSharp 图片回退（支持 `image.info` 与常见位图/SVG 转换，HEIC/RAW/TIFF 明确提示不支持）以及 `Microsoft YaHei UI` → `Segoe UI` 画布字体回退。
+4. 补编纯静态 `/MT` 的 `ThirdParty/WAMR/win-arm64/libiwasm.lib`，并新增原生 AAPCS64 跳板 `Platforms/Windows/PluginWorker/invokeNative_arm64.asm`，修复 Windows ARM64 下 WAMR 宿主/WASI 调用指针截断崩溃，`win-arm64` 版 `MExplorer` 现已内置 `MacExplorer.PluginWorker.exe`。
+
 ## [2.0.43] - 2026-12-21
 
 1. 在「设置 › 侧边栏」新增「侧边栏布局」（列表／卡片）切换与实时预览；卡片模式将短名称常用位置、系统入口与 AI 入口排成紧凑双列／三列网格，并完整保留列表悬停、选中样式、窄窗及图标轨回退。
