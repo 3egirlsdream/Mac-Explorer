@@ -16,6 +16,7 @@
 
 <p align="center">
   <a href="https://macexplorer.top/">Website</a> ·
+  <a href="https://macexplorer.top/developers/">Plugins</a> ·
   <a href="https://github.com/3egirlsdream/Mac-Explorer/releases/latest">Download</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="https://macexplorer.top/privacy/">Privacy</a> ·
@@ -114,7 +115,7 @@ Measured across 8 everyday benchmarks comparing Mac Explorer 2.0.3 against macOS
 
 - **Themes & folder styles**: Enable **More themes** under **Settings → Appearance** to pick from nine tintable patterns or your own wallpaper with adjustable opacity, paired with light/dark frosted glass and Default, Frosted, Skeuomorphic, or photo-cover folders.
 - **Tabbed Settings & one-click diagnostics**: Settings opens directly as a reusable main-window tab. **About & Updates** includes a collapsible diagnostic report builder that redacts local paths and optionally attaches recent logs before opening a prefilled GitHub Issue.
-- **Localization, shortcuts & custom scripts**: Available in English, Simplified Chinese, Traditional Chinese, and French. Customize file and Git Workbench shortcuts with conflict checks and hold `⌘` for an on-screen cheat sheet. Both editions include built-in file conversion, and the website edition supports custom Workbench scripts (the external plugin system is being redesigned).
+- **Localization, shortcuts, plugins & custom scripts**: Available in English, Simplified Chinese, Traditional Chinese, and French. Customize file and Git Workbench shortcuts with conflict checks and hold `⌘` for an on-screen cheat sheet. Supports **API v3 Wasm plugins** (universal, no Apple notarization required); both editions include built-in file conversion and local `.mexplug` import, while the website edition also integrates the [Plugin Marketplace / Open Platform](https://macexplorer.top/developers/) ([Docs](https://macexplorer.top/developers/docs) · [SDK](https://macexplorer.top/developers/sdk) · [Console](https://macexplorer.top/developers/console)) and custom Workbench scripts.
 
 ## Installation & Editions
 
@@ -130,7 +131,7 @@ Requires **macOS 14 or later** on **Apple Silicon or Intel**. Downloads are nati
 | --- | --- | --- |
 | File access | Standard macOS file permissions | Authorize folders via the system picker; manage in Settings |
 | Updates | In-app update checks and downloads | Managed through the App Store |
-| Conversion & scripts | Built-in conversion, custom scripts, and terminal actions | Built-in file conversion |
+| Plugins, conversion & scripts | Plugin Marketplace (Wasm API v3), local `.mexplug` import, built-in conversion, custom scripts, and terminal actions | Built-in file conversion and local `.mexplug` import (shared Wasm sandbox) |
 | Git status & workbench | Uses your installed system Git | Available when Git and the repository are within authorized scope; some setups unsupported |
 
 ## Default Shortcuts

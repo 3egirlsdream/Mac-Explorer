@@ -16,6 +16,7 @@
 
 <p align="center">
   <a href="https://macexplorer.top/">官网</a> ·
+  <a href="https://macexplorer.top/developers/">插件市场</a> ·
   <a href="https://github.com/3egirlsdream/Mac-Explorer/releases/latest">下载</a> ·
   <a href="CHANGELOG.md">更新日志</a> ·
   <a href="https://macexplorer.top/privacy/">隐私政策</a> ·
@@ -114,7 +115,7 @@
 
 - **背景主题与文件夹样式**：在 **设置 → 外观** 开启 **更多主题**，挑选九款可独立配色的内置图案或导入自己的壁纸，自由调节透明度；文件夹支持默认、磨砂、拟物样式，还能直接用里面的照片当封面。
 - **页签化设置与一键诊断反馈**：设置直接作为主窗口页签打开并单实例复用；「关于与更新」内置可折叠诊断反馈，支持路径脱敏与附加最近日志后直接带正文跳转 GitHub Issue。
-- **多语言、快捷键与自定义脚本**：内置简体中文、繁体中文、英文和法语；所有常用操作与 Git 工作台快捷键均可自由改键并检查冲突，长按 `⌘` 随时浮出快捷键提示。双渠道均内置文件转换；官网版还支持在工作台配置自定义脚本命令（外部插件系统正在重新设计）。
+- **多语言、快捷键、插件与自定义脚本**：内置简体中文、繁体中文、英文和法语；所有常用操作与 Git 工作台快捷键均可自由改键并检查冲突，长按 `⌘` 随时浮出快捷键提示。支持 **API v3 Wasm 插件系统**（全架构通用、免签名公证），双渠道均内置文件转换并支持本地导入 `.mexplug`；官网版还接入 [插件市场 / 开放平台](https://macexplorer.top/developers/)（[开发文档](https://macexplorer.top/developers/docs) · [SDK](https://macexplorer.top/developers/sdk) · [开发者中心](https://macexplorer.top/developers/console)）与工作台自定义脚本命令。
 
 ## 安装与版本区别
 
@@ -130,7 +131,7 @@
 | --- | --- | --- |
 | 文件访问 | 使用 macOS 文件权限 | 通过系统选择器授权目录，可在设置中管理 |
 | 应用更新 | 应用内检查并下载更新 | 通过 App Store 自动更新 |
-| 文件转换与脚本 | 内置文件转换、自定义脚本与终端操作 | 内置文件转换 |
+| 插件、转换与脚本 | 插件市场（Wasm API v3）、本地导入 `.mexplug`、内置文件转换、自定义脚本与终端操作 | 内置文件转换与本地导入 `.mexplug`（共用 Wasm 沙盒） |
 | Git 状态与工作台 | 使用系统安装的 Git | 仅在 Git 与仓库处于授权范围内时可用，部分配置受限 |
 
 ## 常用快捷键

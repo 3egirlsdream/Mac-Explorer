@@ -104,9 +104,9 @@ public sealed class PluginMarketClient(HttpClient http, string? baseUrl = null)
 {
     public const string DefaultBaseUrl = "https://thankful.top/api/PluginMarket/";
     public const string OpenPlatformUrl = "https://macexplorer.top/developers/";
-    public const string OpenPlatformConsoleUrl = "https://macexplorer.top/developers/console.html";
-    public const string OpenPlatformDocsUrl = "https://macexplorer.top/developers/docs.html";
-    public const string OpenPlatformSdkUrl = "https://macexplorer.top/developers/sdk.html";
+    public const string OpenPlatformConsoleUrl = "https://macexplorer.top/developers/console";
+    public const string OpenPlatformDocsUrl = "https://macexplorer.top/developers/docs";
+    public const string OpenPlatformSdkUrl = "https://macexplorer.top/developers/sdk";
     public const string OfficialCommunityName = "MacExplorer社区";
 
     public string BaseUrl { get; } = baseUrl ?? Environment.GetEnvironmentVariable("MACEXPLORER_MARKET_URL") ?? DefaultBaseUrl;

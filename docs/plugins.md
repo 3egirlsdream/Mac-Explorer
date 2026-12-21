@@ -11,7 +11,7 @@ Mac Explorer 2.0+ 主程序采用 NativeAOT 编译，插件系统全面升级为
 
 ## 1. 准备环境
 
-- [下载完整 SDK](developers/sdk.html)（最新 `MacExplorer-PluginSDK-2.2.0.zip`），解压后保留整个目录。
+- [下载完整 SDK](https://macexplorer.top/developers/sdk)（最新 `MacExplorer-PluginSDK-2.2.0.zip`），解压后保留整个目录。
 - **官方示例仓库**：所有示例插件已统一维护在 [github.com/3egirlsdream/Mac-Explorer-Plugins](https://github.com/3egirlsdream/Mac-Explorer-Plugins)（不再打包进 SDK 压缩包）。
 - 安装 **Rust 工具链** 并添加 WASI 目标（也可使用 Go / TinyGo / C / C++ 等任意支持 `wasm32-wasip1` 的语言）：
   ```sh
@@ -309,9 +309,11 @@ fn handle(action: &str, req_bytes: &[u8]) -> Result<Vec<u8>, String> {
 - 打包成功后打印完整 SHA-256 校验值。
 
 发布流程：
-1. 打开 [MacExplorer开放平台 · 开发者中心](developers/console.html) 登录账号；
+1. 打开 [MacExplorer开放平台 · 开发者中心](https://macexplorer.top/developers/console) 登录账号；
 2. 拖入 `.mexplug`，核对清单预览（ID、版本、分类、运行时、权限与命令）；
-3. 上传并等待后端校验通过后自动上架，官网版用户可在客户端「设置 → 插件 → 发现」一键安装，所有用户也可在 [MacExplorer开放平台 · 插件市场](developers/index.html) 直接下载 `.mexplug` 到本地导入。
+3. 上传并等待后端校验通过后自动上架，官网版用户可在客户端「设置 → 插件 → 发现」一键安装，所有用户也可在 [MacExplorer开放平台 · 插件市场](https://macexplorer.top/developers/) 直接下载 `.mexplug` 到本地导入。
+
+> 开放平台站点（官网 `https://macexplorer.top/`、开发文档 `https://macexplorer.top/developers/docs`、SDK `https://macexplorer.top/developers/sdk`、开发者中心 `https://macexplorer.top/developers/console`）均使用无 `.html` 后缀的规范路径。若网页端暂不可用，也可直接调用插件市场后端接口 `https://thankful.top/api/PluginMarket/`（依次执行 `Login` → `UploadToken` → 直传七牛 `uploadUrl` → `Complete`）完成发布。
 
 ## 许可
 

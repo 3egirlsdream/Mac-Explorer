@@ -7,7 +7,7 @@
     <Authors>Mac Explorer contributors</Authors>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <RepositoryUrl>https://github.com/3egirlsdream/Mac-Explorer</RepositoryUrl>
-    <PackageProjectUrl>https://macexplorer.top/developers/sdk.html</PackageProjectUrl>
+    <PackageProjectUrl>https://macexplorer.top/developers/sdk</PackageProjectUrl>
     <Description>Mac Explorer API v3 Wasm (WASI Preview 1) plugin SDK</Description>
   </PropertyGroup>
 </Project>
