@@ -104,7 +104,7 @@
         </Setter>
     </Style>
     <Style Selector="views|ExplorerWorkspaceView Border.workspace-surface.split:not(.active) Border.workspace-inactive-overlay">
-        <Setter Property="Opacity" Value="0.3"/>
+        <Setter Property="Opacity" Value="0.15"/>
     </Style>
 
     <Style Selector="controls|AnimatedProgressRing">
