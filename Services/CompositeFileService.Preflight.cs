@@ -100,7 +100,7 @@ public sealed partial class CompositeFileService
                     if (path == failed) context.ReportItem(path, context.ResultFor(path)?.Destination, FileTaskItemState.Failed, itemError);
                     else if (context.ResultFor(path) == null) context.ReportItem(path, null, FileTaskItemState.NotAttempted);
                 }
-                if (permissionDenied && ex is IOException && ex.Message != FileOperationErrors.AdminPermissionMessage)
+                if (permissionDenied && ex is IOException && ex is not FileOperationPartialException && ex.Message != FileOperationErrors.AdminPermissionMessage)
                     throw FileOperationErrors.CreateAdminPermissionException(ex);
                 throw;
             }

@@ -376,7 +376,7 @@ public partial class SortFilterViewModel : ObservableObject
             return sortField switch
             {
                 SortField.Name => Ordered(Services.Impl.NaturalNameComparer.Compare(left.Name, right.Name)),
-                SortField.Modified => Ordered(left.LastModified.CompareTo(right.LastModified)),
+                SortField.Modified => Ordered(left.LastModified.ToUniversalTime().CompareTo(right.LastModified.ToUniversalTime())),
                 SortField.Size => Ordered(left.Size.CompareTo(right.Size)),
                 SortField.Type => TypeOrdered(left, right),
                 _ => Ordered(Services.Impl.NaturalNameComparer.Compare(left.Name, right.Name))

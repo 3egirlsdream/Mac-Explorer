@@ -411,7 +411,7 @@ static int MEUnlinkAtWithUnlock(int dirfd, const std::string &dir_path, const ch
     return err;
 }
 static int MERemoveTreeFastCore(const char *path, const int *cancel_flag,
-    std::atomic<int> *done_counter, int *done_out) {
+    std::atomic<int> *done_counter, int *done_out, bool allow_parallel = true) {
     if (!path || !path[0]) return EINVAL;
     if (MEIsCancelled(cancel_flag)) return ECANCELED;
 
@@ -447,7 +447,7 @@ static int MERemoveTreeFastCore(const char *path, const int *cancel_flag,
         std::mutex *next_mutex_ptr = &next_mutex;
         std::atomic<size_t> next_index(0);
         std::atomic<size_t> *next_index_ptr = &next_index;
-        size_t workers = std::min<size_t>(current.size(), 8);
+        size_t workers = allow_parallel ? std::min<size_t>(current.size(), 8) : 1;
 
         // Pass pointers into the ObjC++ block because blocks capture locals by const value.
         dispatch_apply(workers, queue, ^(size_t) {
@@ -520,7 +520,7 @@ static int MERemoveTreeFastCore(const char *path, const int *cancel_flag,
         if (MEIsCancelled(cancel_flag)) return ECANCELED;
         const std::vector<std::string> &batch = levels[i - 1];
         const std::vector<std::string> *batch_ptr = &batch;
-        size_t workers = batch.size() >= 8 ? 8 : 1;
+        size_t workers = allow_parallel && batch.size() >= 8 ? 8 : 1;
         std::atomic<size_t> next_index(0);
         std::atomic<size_t> *next_index_ptr = &next_index;
         dispatch_apply(workers, queue, ^(size_t) {
@@ -565,12 +565,25 @@ bool me_can_empty_trash_direct(const char *home_path) {
     }
     return errno != EACCES && errno != EPERM;
 }
+static int MEExtractTrashErrorCode(NSError *error) {
+    if (!error) return 0;
+    if ([error.domain isEqualToString:NSPOSIXErrorDomain])
+        return (int)error.code;
+    NSError *underlying = error.userInfo[NSUnderlyingErrorKey];
+    if ([underlying isKindOfClass:[NSError class]] && [underlying.domain isEqualToString:NSPOSIXErrorDomain])
+        return (int)underlying.code;
+    if ([error.domain isEqualToString:NSCocoaErrorDomain]
+        && (error.code == NSFileWriteNoPermissionError || error.code == NSFileReadNoPermissionError))
+        return EACCES;
+    return 0;
+}
 void me_trash_many_ex(const char **paths, int count, char **out_destinations, char **out_errors,
-    int *out_states, const int *cancel_flag, int *done_out) {
+    int *out_error_codes, int *out_states, const int *cancel_flag, int *done_out) {
     if (!paths || count <= 0) return;
     for (int i = 0; i < count; ++i) {
         out_destinations[i] = nullptr;
         out_errors[i] = nullptr;
+        if (out_error_codes) out_error_codes[i] = 0;
         if (out_states) out_states[i] = 0;
     }
     std::atomic<int> next_index(0);
@@ -589,16 +602,25 @@ void me_trash_many_ex(const char **paths, int count, char **out_destinations, ch
                 if (!src || !src[0]) {
                     if (out_states) out_states[i] = 1;
                 } else {
-                    NSFileManager *fm = [NSFileManager new];
-                    NSError *error = nil;
-                    NSURL *destination = nil;
-                    if ([fm trashItemAtURL:[NSURL fileURLWithPath:[NSString stringWithUTF8String:src]]
-                          resultingItemURL:&destination error:&error]) {
-                        out_destinations[i] = MEString(destination.path);
-                        out_errors[i] = nullptr;
-                    } else {
+                    NSString *pathStr = [NSString stringWithUTF8String:src];
+                    if (!pathStr) {
                         out_destinations[i] = nullptr;
-                        out_errors[i] = MEString(error.localizedDescription ?: @"无法移入废纸篓。");
+                        out_errors[i] = MEString(@"路径编码无效。");
+                        if (out_error_codes) out_error_codes[i] = EINVAL;
+                    } else {
+                        NSFileManager *fm = [NSFileManager new];
+                        NSError *error = nil;
+                        NSURL *destination = nil;
+                        if ([fm trashItemAtURL:[NSURL fileURLWithPath:pathStr]
+                              resultingItemURL:&destination error:&error]) {
+                            out_destinations[i] = MEString(destination.path);
+                            out_errors[i] = nullptr;
+                            if (out_error_codes) out_error_codes[i] = 0;
+                        } else {
+                            out_destinations[i] = nullptr;
+                            out_errors[i] = MEString(error.localizedDescription ?: @"无法移入废纸篓。");
+                            if (out_error_codes) out_error_codes[i] = MEExtractTrashErrorCode(error);
+                        }
                     }
                     if (out_states) out_states[i] = 1;
                 }
@@ -609,7 +631,7 @@ void me_trash_many_ex(const char **paths, int count, char **out_destinations, ch
     });
 }
 void me_trash_many(const char **paths, int count, char **out_destinations, char **out_errors) {
-    me_trash_many_ex(paths, count, out_destinations, out_errors, nullptr, nullptr, nullptr);
+    me_trash_many_ex(paths, count, out_destinations, out_errors, nullptr, nullptr, nullptr, nullptr);
 }
 int me_remove_recursive(const char *path) {
     if (!path || !path[0]) return EINVAL;
@@ -677,7 +699,11 @@ int me_empty_trash_direct(const char *home_path, const int *cancel_flag, int *do
     if (!opened_any && permission_err != 0)
         return permission_err;
     if (total_out) __atomic_store_n(total_out, (int)items.size(), __ATOMIC_RELEASE);
-    if (items.empty()) return 0;
+    if (items.empty()) {
+        if (permission_err != 0)
+            return permission_err;
+        return 0;
+    }
 
     const std::vector<std::string> *items_ptr = &items;
     std::atomic<size_t> next_index(0);
@@ -693,7 +719,7 @@ int me_empty_trash_direct(const char *home_path, const int *cancel_flag, int *do
             if (MEIsCancelled(cancel_flag)) return;
             size_t idx = next_index_ptr->fetch_add(1, std::memory_order_relaxed);
             if (idx >= items_ptr->size()) break;
-            int err = MERemoveTreeFastCore((*items_ptr)[idx].c_str(), cancel_flag, nullptr, nullptr);
+            int err = MERemoveTreeFastCore((*items_ptr)[idx].c_str(), cancel_flag, nullptr, nullptr, false);
             if (err != 0 && err != ECANCELED)
                 failed_items_ptr->fetch_add(1, std::memory_order_relaxed);
             int done = done_items_ptr->fetch_add(1, std::memory_order_relaxed) + 1;
@@ -702,7 +728,8 @@ int me_empty_trash_direct(const char *home_path, const int *cancel_flag, int *do
     });
 
     if (failed_out) __atomic_store_n(failed_out, failed_items.load(std::memory_order_relaxed), __ATOMIC_RELEASE);
-    return MEIsCancelled(cancel_flag) ? ECANCELED : 0;
+    if (MEIsCancelled(cancel_flag)) return ECANCELED;
+    return permission_err != 0 ? permission_err : 0;
 }
 typedef int (*me_bulk_dir_callback)(
     const char *name,
@@ -738,10 +765,20 @@ int me_enumerate_dir_bulk(const char *path, me_bulk_dir_callback callback, void 
             result = errno;
             break;
         }
+        const uint8_t *bufferEnd = buffer.data() + bufSize;
         const uint8_t *cursor = buffer.data();
         for (int i = 0; i < count; i++) {
+            if ((size_t)(bufferEnd - cursor) < sizeof(uint32_t) + sizeof(attribute_set_t)) {
+                result = EIO;
+                goto done;
+            }
             uint32_t entryLen = 0;
             memcpy(&entryLen, cursor, sizeof(uint32_t));
+            if (entryLen < sizeof(uint32_t) + sizeof(attribute_set_t)
+                || entryLen > (size_t)(bufferEnd - cursor)) {
+                result = EIO;
+                goto done;
+            }
             const uint8_t *field = cursor + sizeof(uint32_t);
             const uint8_t *entryEnd = cursor + entryLen;
             cursor = entryEnd;
@@ -753,9 +790,19 @@ int me_enumerate_dir_bulk(const char *path, me_bulk_dir_callback callback, void 
             const char *namePtr = nullptr;
             int nameLen = 0;
             if (returned.commonattr & ATTR_CMN_NAME) {
+                if ((size_t)(entryEnd - field) < sizeof(attrreference_t)) continue;
                 attrreference_t ref;
                 memcpy(&ref, field, sizeof(attrreference_t));
-                namePtr = (const char *)(field + ref.attr_dataoffset);
+                if (ref.attr_dataoffset < 0 || (size_t)ref.attr_dataoffset > (size_t)(entryEnd - field)) {
+                    field += sizeof(attrreference_t);
+                    continue;
+                }
+                const uint8_t *strStart = field + ref.attr_dataoffset;
+                if (ref.attr_length > (size_t)(entryEnd - strStart)) {
+                    field += sizeof(attrreference_t);
+                    continue;
+                }
+                namePtr = (const char *)strStart;
                 nameLen = (int)ref.attr_length;
                 if (nameLen > 0 && namePtr[nameLen - 1] == '\0') nameLen--;
                 field += sizeof(attrreference_t);
@@ -763,29 +810,34 @@ int me_enumerate_dir_bulk(const char *path, me_bulk_dir_callback callback, void 
 
             uint32_t objType = VNON;
             if (returned.commonattr & ATTR_CMN_OBJTYPE) {
+                if ((size_t)(entryEnd - field) < sizeof(uint32_t)) continue;
                 memcpy(&objType, field, sizeof(uint32_t));
                 field += sizeof(uint32_t);
             }
 
             struct timespec crtime = {0, 0};
             if (returned.commonattr & ATTR_CMN_CRTIME) {
+                if ((size_t)(entryEnd - field) < sizeof(struct timespec)) continue;
                 memcpy(&crtime, field, sizeof(struct timespec));
                 field += sizeof(struct timespec);
             }
 
             struct timespec modtime = {0, 0};
             if (returned.commonattr & ATTR_CMN_MODTIME) {
+                if ((size_t)(entryEnd - field) < sizeof(struct timespec)) continue;
                 memcpy(&modtime, field, sizeof(struct timespec));
                 field += sizeof(struct timespec);
             }
 
             uint32_t bsdFlags = 0;
             if (returned.commonattr & ATTR_CMN_FLAGS) {
+                if ((size_t)(entryEnd - field) < sizeof(uint32_t)) continue;
                 memcpy(&bsdFlags, field, sizeof(uint32_t));
                 field += sizeof(uint32_t);
             }
 
             if (returned.commonattr & ATTR_CMN_ERROR) {
+                if ((size_t)(entryEnd - field) < sizeof(uint32_t)) continue;
                 uint32_t errVal = 0;
                 memcpy(&errVal, field, sizeof(uint32_t));
                 field += sizeof(uint32_t);
@@ -794,6 +846,7 @@ int me_enumerate_dir_bulk(const char *path, me_bulk_dir_callback callback, void 
 
             int64_t dataLen = 0;
             if (returned.fileattr & ATTR_FILE_DATALENGTH) {
+                if ((size_t)(entryEnd - field) < sizeof(int64_t)) continue;
                 memcpy(&dataLen, field, sizeof(int64_t));
                 field += sizeof(int64_t);
             }

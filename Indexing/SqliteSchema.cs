@@ -58,7 +58,8 @@ public static class SqliteSchema
 
         // Run migrations based on current stored version
         var storedVersion = GetStoredVersion(connection, transaction);
-        if (storedVersion == 0)
+        var isTrulyEmpty = storedVersion == 0 && !HasTable(connection, "pinned_folders", transaction);
+        if (isTrulyEmpty)
         {
             CreateFreshSchema(connection, transaction);
         }
@@ -248,6 +249,15 @@ public static class SqliteSchema
         cmd.Transaction = transaction;
         cmd.CommandText = "SELECT COALESCE(MAX(version), 0) FROM schema_version";
         return Convert.ToInt32(cmd.ExecuteScalar());
+    }
+
+    private static bool HasTable(SqliteConnection connection, string tableName, SqliteTransaction transaction)
+    {
+        using var cmd = connection.CreateCommand();
+        cmd.Transaction = transaction;
+        cmd.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=$name";
+        cmd.Parameters.AddWithValue("$name", tableName);
+        return Convert.ToInt32(cmd.ExecuteScalar()) > 0;
     }
 
     private static void MigrateToV2(SqliteConnection connection, SqliteTransaction transaction)

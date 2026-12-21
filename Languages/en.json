@@ -2591,6 +2591,8 @@
     "settings.keep_running_background.description": "Keep the process alive after closing the last window for instant reopen from the tray icon. Does not enable launch at login.",
     "tray.open": "Open MExplorer",
     "tray.new_window": "New Window",
-    "tray.quit": "Quit"
+    "tray.quit": "Quit",
+    "shortcuts.reserved_by_windows": "This key combination is reserved by Windows",
+    "shortcuts.must_include_ctrl": "The shortcut must include Ctrl"
   }
 }

@@ -10,10 +10,19 @@
     <TestingPlatformDotnetTestSupport>true</TestingPlatformDotnetTestSupport>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Avalonia.Headless" Version="12.2.2" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.5.1" />
     <PackageReference Include="xunit.v3" Version="3.2.2" />
     <ProjectReference Include="../../MacExplorer.csproj" />
     <Compile Include="../MacExplorer.Tests/InMemorySettingsService.cs" Link="InMemorySettingsService.cs" />
     <Compile Include="../MacExplorer.Tests/TestCulture.cs" Link="TestCulture.cs" />
   </ItemGroup>
+  <Target Name="CopyHostNativeTestDependencies" AfterTargets="Build" Condition="$([MSBuild]::IsOSPlatform('osx'))">
+    <ItemGroup>
+      <_HostAssembly Include="@(ReferenceCopyLocalPaths)"
+                     Condition="'%(ReferenceCopyLocalPaths.Filename)%(ReferenceCopyLocalPaths.Extension)' == 'MacExplorer.dll'" />
+    </ItemGroup>
+    <PropertyGroup><_HostDirectory>@(_HostAssembly->'%(RootDir)%(Directory)')</_HostDirectory></PropertyGroup>
+    <Copy SourceFiles="$(_HostDirectory)libMacExplorerNativeDrag.dylib" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
+  </Target>
 </Project>

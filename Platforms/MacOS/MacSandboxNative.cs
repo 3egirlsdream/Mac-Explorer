@@ -279,9 +279,10 @@ internal static class MacSandboxNative
     }
     internal static bool IsWritable(string path) => me_is_writable(path);
     internal static bool CanEmptyTrashDirectly(string homeDirectory) => me_can_empty_trash_direct(homeDirectory);
-    internal static (string? Destination, string? Error)[] TrashMany(IReadOnlyList<string> paths)
+    internal readonly record struct NativeTrashResult(string? Destination, string? Error, int ErrorCode, bool Skipped);
+    internal static NativeTrashResult[] TrashMany(IReadOnlyList<string> paths)
         => TrashMany(paths, CancellationToken.None, null);
-    internal static unsafe (string? Destination, string? Error)[] TrashMany(
+    internal static unsafe NativeTrashResult[] TrashMany(
         IReadOnlyList<string> paths, CancellationToken ct, Action<int>? onProgress)
     {
         var count = paths.Count;
@@ -290,6 +291,7 @@ internal static class MacSandboxNative
         var srcPtrs = new IntPtr[count];
         var dstPtrs = new IntPtr[count];
         var errPtrs = new IntPtr[count];
+        var errCodes = new int[count];
         var states = new int[count];
         var control = (int*)NativeMemory.AllocZeroed(2 * sizeof(int)); // [0]=cancel, [1]=done
         Timer? timer = null;
@@ -302,18 +304,17 @@ internal static class MacSandboxNative
                 null, TimeSpan.FromMilliseconds(50), TimeSpan.FromMilliseconds(50));
             using (ct.Register(() => Volatile.Write(ref control[0], 1)))
             {
-                me_trash_many_ex(srcPtrs, count, dstPtrs, errPtrs, states, control, control + 1);
+                me_trash_many_ex(srcPtrs, count, dstPtrs, errPtrs, errCodes, states, control, control + 1);
             }
             StopTimer(timer);
             timer = null;
             onProgress?.Invoke(Volatile.Read(ref control[1]));
-            ct.ThrowIfCancellationRequested();
-            var results = new (string? Destination, string? Error)[count];
+            var results = new NativeTrashResult[count];
             for (var i = 0; i < count; i++)
             {
                 var dst = Take(dstPtrs[i]); dstPtrs[i] = IntPtr.Zero;
                 var err = Take(errPtrs[i]); errPtrs[i] = IntPtr.Zero;
-                results[i] = (dst, err);
+                results[i] = new NativeTrashResult(dst, err, errCodes[i], states[i] == 0);
             }
             return results;
         }
@@ -466,7 +467,7 @@ internal static class MacSandboxNative
     [DllImport(Library)] [return: MarshalAs(UnmanagedType.I1)] private static extern bool me_is_writable([MarshalAs(UnmanagedType.LPUTF8Str)] string path);
     [DllImport(Library)] [return: MarshalAs(UnmanagedType.I1)] private static extern bool me_can_empty_trash_direct([MarshalAs(UnmanagedType.LPUTF8Str)] string homePath);
     [DllImport(Library)] private static extern IntPtr me_trash_result([MarshalAs(UnmanagedType.LPUTF8Str)] string path, out IntPtr result);
-    [DllImport(Library)] private static extern unsafe void me_trash_many_ex(IntPtr[] paths, int count, [Out] IntPtr[] outDestinations, [Out] IntPtr[] outErrors, [Out] int[]? outStates, int* cancelFlag, int* doneOut);
+    [DllImport(Library)] private static extern unsafe void me_trash_many_ex(IntPtr[] paths, int count, [Out] IntPtr[] outDestinations, [Out] IntPtr[] outErrors, [Out] int[]? outErrorCodes, [Out] int[]? outStates, int* cancelFlag, int* doneOut);
     [DllImport(Library)] private static extern int me_remove_recursive([MarshalAs(UnmanagedType.LPUTF8Str)] string path);
     [DllImport(Library)] private static extern unsafe int me_remove_tree_fast([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int* cancelFlag, int* doneOut);
     [DllImport(Library)] private static extern unsafe int me_empty_trash_direct([MarshalAs(UnmanagedType.LPUTF8Str)] string homePath, int* cancelFlag, int* doneOut, int* totalOut, int* failedOut);

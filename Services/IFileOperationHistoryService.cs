@@ -67,7 +67,8 @@ public class FileOperationRecord
     public string? TaskId { get; set; }
     public string? UnavailableReason { get; set; }
     public bool IsUndone { get; set; }
-    public bool CanUndo => !IsUndone && UnavailableReason == null;
+    public bool CanUndo => !IsUndone && UnavailableReason == null
+        && (Kind != FileOperationKind.MoveToTrash || Snapshot != null);
     public bool HasUndoableItems => CanUndo || Children.Any(r => r.HasUndoableItems);
     public List<FileOperationRecord> Children { get; set; } = [];
     internal Dictionary<string, FileIdentitySnapshot?> RenameSnapshots { get; } = [];

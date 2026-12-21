@@ -612,6 +612,7 @@ public partial class SettingsView : UserControl, IDisposable
         _updatingSearchIndexSettings = true;
         try
         {
+            SearchIndexSettings.MigrateLegacyMacOSDefaultIfNeeded(_settingsService);
             var enabled = SearchIndexSettings.IsEnabled(_settingsService);
             StartupIndexToggle.IsChecked = enabled;
             StartupIndexScopeRow.IsVisible = enabled;

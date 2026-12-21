@@ -926,7 +926,7 @@ public partial class SettingsView
             rowGrid.Children.Add(countBadge);
 
             var groupIndex = i;
-            var upBtn = CreateMiniIconButton(Assets.Icons.ChevronUp, LocalizationText.Get("sidebar.settings.move_up"), groupIndex > 0, async () =>
+            var upBtn = CreateMiniAsyncIconButton(Assets.Icons.ChevronUp, LocalizationText.Get("sidebar.settings.move_up"), groupIndex > 0, async () =>
             {
                 if (ViewModel != null && groupIndex > 0)
                     await ViewModel.MoveCustomGroupAsync(group.Id, groups[groupIndex - 1].Id, afterAnchor: false);
@@ -934,7 +934,7 @@ public partial class SettingsView
             Grid.SetColumn(upBtn, 3);
             rowGrid.Children.Add(upBtn);
 
-            var downBtn = CreateMiniIconButton(Assets.Icons.ChevronDown, LocalizationText.Get("sidebar.settings.move_down"), groupIndex < groups.Length - 1, async () =>
+            var downBtn = CreateMiniAsyncIconButton(Assets.Icons.ChevronDown, LocalizationText.Get("sidebar.settings.move_down"), groupIndex < groups.Length - 1, async () =>
             {
                 if (ViewModel != null && groupIndex < groups.Length - 1)
                     await ViewModel.MoveCustomGroupAsync(group.Id, groups[groupIndex + 1].Id, afterAnchor: true);
@@ -993,7 +993,7 @@ public partial class SettingsView
         var label = CreateRowLabel(pin.DisplayName, pin.FolderPath, col: 1);
         grid.Children.Add(label);
 
-        var upBtn = CreateMiniIconButton(Assets.Icons.ChevronUp, LocalizationText.Get("sidebar.settings.move_up"), index > 0, async () =>
+        var upBtn = CreateMiniAsyncIconButton(Assets.Icons.ChevronUp, LocalizationText.Get("sidebar.settings.move_up"), index > 0, async () =>
         {
             if (ViewModel != null && index > 0)
                 await ViewModel.MovePinnedFolderAsync(pin, pin.GroupId, siblings[index - 1].Id, afterAnchor: false);
@@ -1001,7 +1001,7 @@ public partial class SettingsView
         Grid.SetColumn(upBtn, 2);
         grid.Children.Add(upBtn);
 
-        var downBtn = CreateMiniIconButton(Assets.Icons.ChevronDown, LocalizationText.Get("sidebar.settings.move_down"), index < siblings.Length - 1, async () =>
+        var downBtn = CreateMiniAsyncIconButton(Assets.Icons.ChevronDown, LocalizationText.Get("sidebar.settings.move_down"), index < siblings.Length - 1, async () =>
         {
             if (ViewModel != null && index < siblings.Length - 1)
                 await ViewModel.MovePinnedFolderAsync(pin, pin.GroupId, siblings[index + 1].Id, afterAnchor: true);
@@ -1009,7 +1009,7 @@ public partial class SettingsView
         Grid.SetColumn(downBtn, 3);
         grid.Children.Add(downBtn);
 
-        var unpinBtn = CreateMiniIconButton(Assets.Icons.PinOff, LocalizationText.Get("sidebar.settings.unpin"), true, async () =>
+        var unpinBtn = CreateMiniAsyncIconButton(Assets.Icons.PinOff, LocalizationText.Get("sidebar.settings.unpin"), true, async () =>
         {
             if (ViewModel != null)
                 await ViewModel.UnpinFolderAsync(pin.FolderPath, pin.GroupId);
@@ -1139,6 +1139,17 @@ public partial class SettingsView
         };
         Grid.SetColumn(badge, col);
         return badge;
+    }
+
+    private static AppButton CreateMiniAsyncIconButton(string iconData, string tip, bool enabled, Func<Task> onClick)
+    {
+        var btn = CreateMiniIconButton(iconData, tip, enabled, () => { });
+        btn.Click += async (_, _) =>
+        {
+            try { await onClick(); }
+            catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[SettingsView.Sidebar] Action failed: {ex.Message}"); }
+        };
+        return btn;
     }
 
     private static AppButton CreateMiniIconButton(string iconData, string tip, bool enabled, Action onClick)

@@ -37,6 +37,7 @@ public partial class App : Application
     internal static bool IsExplicitExitRequested { get; private set; }
     private static bool _searchIndexerInitialized;
     internal static bool IsSearchIndexerInitialized => _searchIndexerInitialized;
+    internal static bool HasTimedOutShutdownStep { get; private set; }
     private static WeakReference<MainWindow>? _lastActiveMainWindow;
     private readonly System.Threading.CancellationTokenSource _startupUpdateCancellation = new();
     private Task _startupServicesTask = Task.CompletedTask;
@@ -248,7 +249,7 @@ public partial class App : Application
                 Services.GetService<StartupSnapshotService>()?.Dispose();
                 DirectoryAccess.Current.Dispose();
                 System.Threading.Interlocked.Exchange(ref _memoryDiagnostics, null)?.Dispose();
-                _fileLoggerProvider?.FlushPendingSync();
+                _fileLoggerProvider?.FlushAndWait(TimeSpan.FromSeconds(2));
 #if WINDOWS
                 _windowsTray?.Dispose();
                 _windowsTray = null;
@@ -444,7 +445,10 @@ public partial class App : Application
             if (ReferenceEquals(completed, task))
                 await task.ConfigureAwait(false);
             else
+            {
+                HasTimedOutShutdownStep = true;
                 Services.GetService<ILogger<App>>()?.LogWarning("Shutdown step {Step} timed out after {TimeoutSeconds}s", step, ShutdownStepTimeout.TotalSeconds);
+            }
         }
         catch (Exception ex) { Services.GetService<ILogger<App>>()?.LogDebug(ex, "Shutdown step {Step} failed", step); }
     }
@@ -599,6 +603,7 @@ public partial class App : Application
         try
         {
             var settings = Services.GetService<ISettingsService>();
+            SearchIndexSettings.MigrateLegacyMacOSDefaultIfNeeded(settings);
             if (!SearchIndexSettings.IsEnabled(settings))
                 return;
 
@@ -1300,14 +1305,14 @@ public partial class App : Application
                 appCapabilitiesFactory: () => sp.GetRequiredService<Copilot.IAppCapabilityRegistry>(),
                 gitWorkspaceService: sp.GetService<IGitWorkspaceService>());
             viewModel.UseLazyColdServices(
-                remoteConnectionServiceFactory: () => sp.GetService<IRemoteConnectionService>(),
-                sftpFileServiceFactory: () => sp.GetService<IRemoteFileService>(),
-                remoteFileEditServiceFactory: () => sp.GetService<IRemoteFileEditService>(),
-                openWithAppServiceFactory: () => sp.GetService<IOpenWithAppService>(),
-                localSendServiceFactory: () => sp.GetService<ILocalSendService>());
+                remoteConnectionServiceFactory: () => Services.GetService<IRemoteConnectionService>(),
+                sftpFileServiceFactory: () => Services.GetService<IRemoteFileService>(),
+                remoteFileEditServiceFactory: () => Services.GetService<IRemoteFileEditService>(),
+                openWithAppServiceFactory: () => Services.GetService<IOpenWithAppService>(),
+                localSendServiceFactory: () => Services.GetService<ILocalSendService>());
             viewModel.UseColumnLayoutService(sp.GetRequiredService<FileListColumnLayoutService>());
             viewModel.UseDirectoryPreferences(sp.GetRequiredService<IDirectoryPreferencesService>());
-            viewModel.UseDocumentIndex(() => sp.GetService<DocumentIndexService>());
+            viewModel.UseDocumentIndex(() => Services.GetService<DocumentIndexService>());
             viewModel.UseStartupSnapshot(sp.GetService<StartupSnapshotService>());
             StartupProfiler.Mark("di_filelist_ctor_done", once: true);
             return viewModel;

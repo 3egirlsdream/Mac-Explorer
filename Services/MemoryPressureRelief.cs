@@ -122,6 +122,11 @@ internal sealed class MemoryPressureRelief : IDisposable
         get { lock (_gate) return _pendingReclaimedSlots; }
     }
 
+    internal int PendingLargeDirectories
+    {
+        get { lock (_gate) return _pendingLargeDirLeft; }
+    }
+
     internal void Start()
     {
         lock (_gate)
@@ -186,6 +191,8 @@ internal sealed class MemoryPressureRelief : IDisposable
         var reclaimedSlots = 0;
         var largeDirLeft = 0;
         var requeue = false;
+        var deferredLargeDir = 0;
+        var deferredDelay = _postCloseDebounce;
         try
         {
             lock (_gate)
@@ -208,22 +215,48 @@ internal sealed class MemoryPressureRelief : IDisposable
                 return false;
             }
 
-            await _trimCaches(readiness.AllWindowsOccluded).ConfigureAwait(false);
-            if (!CanRun()) return false;
-
             var now = _utcNow();
             if (largeDirLeft > 0)
             {
-                // Leaving a huge directory strands large arrays on Gen2/LOH; compact promptly once idle.
-                // Only invoke OS working-set trim when occluded/minimized to avoid evicting hot foreground UI pages.
-                var beforeLarge = _readMemory();
+                // Leaving a huge directory strands large arrays on Gen2/LOH; still honor cooldown/idle/fragmentation
+                // gates in foreground windows to avoid blocking UI stutter.
+                var gateMemory = _readMemory();
+                var sinceLargeCompaction = now - LastCompactionUtc;
+                var sinceLargeInput = now - new DateTime(Interlocked.Read(ref _lastUserActivityUtcTicks), DateTimeKind.Utc);
                 if (!CanRun()) return false;
-                ExecuteCompaction("large-dir-left", beforeLarge);
-                if (readiness.AllWindowsOccluded)
-                    MemoryDiagnostics.TrimPlatformWorkingSet(lowPriority: true);
-                return true;
+                if (readiness.AllWindowsOccluded
+                    || (gateMemory.FragmentedBytes >= _paneShrinkFragmentationThresholdBytes
+                        && sinceLargeCompaction >= _postCloseCooldown
+                        && sinceLargeInput >= _postCloseUserIdle))
+                {
+                    await _trimCaches(readiness.AllWindowsOccluded).ConfigureAwait(false);
+                    if (!CanRun()) return false;
+                    ExecuteCompaction("large-dir-left", _readMemory());
+                    if (readiness.AllWindowsOccluded)
+                        MemoryDiagnostics.TrimPlatformWorkingSet(lowPriority: true);
+                    return true;
+                }
+                if (!readiness.AllWindowsOccluded
+                    && gateMemory.FragmentedBytes >= _paneShrinkFragmentationThresholdBytes)
+                {
+                    var cooldownRemaining = _postCloseCooldown - sinceLargeCompaction;
+                    var idleRemaining = _postCloseUserIdle - sinceLargeInput;
+                    deferredDelay = TimeSpan.FromMilliseconds(250);
+                    if (cooldownRemaining > deferredDelay) deferredDelay = cooldownRemaining;
+                    if (idleRemaining > deferredDelay) deferredDelay = idleRemaining;
+                    deferredLargeDir = largeDirLeft;
+                }
+                if (closedTabs == 0 && reclaimedSlots == 0)
+                {
+                    if (deferredLargeDir == 0)
+                        await _trimCaches(readiness.AllWindowsOccluded).ConfigureAwait(false);
+                    return false;
+                }
             }
 
+            await _trimCaches(readiness.AllWindowsOccluded).ConfigureAwait(false);
+            if (!CanRun()) return false;
+            now = _utcNow();
             if (TryClaimNonBlockingGc(now))
             {
                 // First perform a non-blocking Gen2 pass to drop dead tab graphs without UI stutter.
@@ -257,6 +290,8 @@ internal sealed class MemoryPressureRelief : IDisposable
         {
             if (requeue)
                 RequeuePendingPostClose(closedTabs, reclaimedSlots, largeDirLeft);
+            else if (deferredLargeDir > 0)
+                RequeuePendingPostClose(0, 0, deferredLargeDir, deferredDelay);
             Volatile.Write(ref _running, 0);
         }
     }
@@ -318,7 +353,7 @@ internal sealed class MemoryPressureRelief : IDisposable
         }
     }
 
-    private void RequeuePendingPostClose(int closedTabs, int reclaimedSlots, int largeDirLeft = 0)
+    private void RequeuePendingPostClose(int closedTabs, int reclaimedSlots, int largeDirLeft = 0, TimeSpan? delay = null)
     {
         lock (_gate)
         {
@@ -326,7 +361,7 @@ internal sealed class MemoryPressureRelief : IDisposable
             _pendingClosedTabs += closedTabs;
             _pendingReclaimedSlots += reclaimedSlots;
             _pendingLargeDirLeft = Math.Max(_pendingLargeDirLeft, largeDirLeft);
-            SchedulePostCloseTimerLocked();
+            SchedulePostCloseTimerLocked(delay);
         }
     }
 
@@ -340,12 +375,14 @@ internal sealed class MemoryPressureRelief : IDisposable
         }
     }
 
-    private void SchedulePostCloseTimerLocked()
+    private void SchedulePostCloseTimerLocked(TimeSpan? delay = null)
     {
+        var due = delay ?? _postCloseDebounce;
+        if (due < TimeSpan.Zero) due = TimeSpan.Zero;
         if (_postCloseTimer == null)
-            _postCloseTimer = CreateSuppressedTimer(_ => _ = RunPostCloseReclamationAsync(), _postCloseDebounce, Timeout.InfiniteTimeSpan);
+            _postCloseTimer = CreateSuppressedTimer(_ => _ = RunPostCloseReclamationAsync(), due, Timeout.InfiniteTimeSpan);
         else
-            _postCloseTimer.Change(_postCloseDebounce, Timeout.InfiniteTimeSpan);
+            _postCloseTimer.Change(due, Timeout.InfiniteTimeSpan);
     }
 
     private void ExecuteCompaction(string trigger, MemoryPressureSnapshot before)

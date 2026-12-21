@@ -497,18 +497,29 @@ echo ""[$(date)] Update completed""
 
                 var updaterScript = Path.Combine(Path.GetTempPath(), $"mexplorer_update_{Environment.ProcessId}.ps1");
                 var scriptContent = $$"""
-                    $ErrorActionPreference = 'SilentlyContinue'
+                    $ErrorActionPreference = 'Stop'
                     $parentPid = {{Environment.ProcessId}}
+                    $targetDir = '{{PowerShellSingleQuote(targetDir)}}'
+                    $extractDir = '{{PowerShellSingleQuote(extractDir)}}'
+                    $launchExe = '{{PowerShellSingleQuote(launchExe)}}'
+                    $tempDir = '{{PowerShellSingleQuote(tempDir)}}'
+                    $expectedExe = Join-Path $extractDir '{{PowerShellSingleQuote(extractedExe)}}'
+                    if (-not (Test-Path -LiteralPath $expectedExe)) {
+                        exit 2
+                    }
                     for ($i = 0; $i -lt 60; $i++) {
                         if (-not (Get-Process -Id $parentPid -ErrorAction SilentlyContinue)) { break }
                         Start-Sleep -Milliseconds 500
                     }
                     Start-Sleep -Milliseconds 500
-                    New-Item -ItemType Directory -Force -Path "{{targetDir}}" | Out-Null
-                    Copy-Item -Path "{{extractDir}}\*" -Destination "{{targetDir}}" -Recurse -Force
-                    Start-Process -FilePath "{{launchExe}}"
-                    Remove-Item -Path "{{tempDir}}" -Recurse -Force -ErrorAction SilentlyContinue
-                    Remove-Item -Path $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
+                    New-Item -ItemType Directory -Force -Path $targetDir | Out-Null
+                    Copy-Item -Path (Join-Path $extractDir '*') -Destination $targetDir -Recurse -Force
+                    if (-not (Test-Path -LiteralPath $launchExe)) {
+                        exit 3
+                    }
+                    Start-Process -FilePath $launchExe
+                    Remove-Item -LiteralPath $tempDir -Recurse -Force -ErrorAction SilentlyContinue
+                    Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
                     """;
                 await File.WriteAllTextAsync(updaterScript, scriptContent, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true), ct).ConfigureAwait(false);
                 var psi = new ProcessStartInfo("powershell.exe")

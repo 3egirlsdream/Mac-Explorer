@@ -170,6 +170,29 @@ public sealed class NaturalNameComparerTests(ITestOutputHelper output)
         Assert.True(numericNaturalMs < 2000);
     }
 
+    [Fact]
+    public void PackKeyMatchesOrdinalIgnoreCaseForAsciiFoldingUnicodeChars()
+    {
+        var samples = new[] { "\u212A", "k", "K", "L", "\u017F", "s", "S", "t", "a\u212A1", "al1", "a\u017F2", "at2" };
+        foreach (var a in samples)
+        {
+            var ka = NaturalNameComparer.PackKey(a);
+            foreach (var b in samples)
+            {
+                var kb = NaturalNameComparer.PackKey(b);
+                var cmp = Math.Sign(NaturalNameComparer.Compare(a, b));
+                if (ka.Prefix != kb.Prefix)
+                    Assert.True((ka.Prefix < kb.Prefix ? -1 : 1) == cmp,
+                        $"a={Escape(a)} b={Escape(b)} ka={ka.Prefix:X16} kb={kb.Prefix:X16} cmp={cmp}");
+                else if (ka.FirstNumber != kb.FirstNumber)
+                    Assert.True((ka.FirstNumber < kb.FirstNumber ? -1 : 1) == cmp,
+                        $"a={Escape(a)} b={Escape(b)} n1={ka.FirstNumber} n2={kb.FirstNumber} cmp={cmp}");
+            }
+        }
+    }
+
+    private static string Escape(string s) => string.Concat(s.Select(c => c > 127 ? $"\\u{(int)c:X4}" : c.ToString()));
+
     private static ulong LegacyPackAsciiPrefix(string value)
     {
         ulong acc = 0;

@@ -52,8 +52,8 @@ public sealed class ReviewFileOperationCompletionTests
             ? Task.CompletedTask : Task.FromException(failure));
         var tags = Stub<IFileTagService>((method, args) =>
         {
-            Assert.Equal("DeletePathAsync", method.Name);
-            cleaned.Add((string)args[0]!);
+            Assert.Equal(nameof(IFileTagService.UpdateOrDeletePathsBatchAsync), method.Name);
+            cleaned.AddRange(((IReadOnlyList<(string Source, string? Destination)>)args[0]!).Select(item => item.Source));
             return Task.CompletedTask;
         });
         var ai = Stub<IAiTagService>((method, args) =>
@@ -105,9 +105,10 @@ public sealed class ReviewFileOperationCompletionTests
         var failure = new IOException("primary delete error");
         var files = Stub<IFileService>((_, _) => ++calls < 3 ? Task.CompletedTask : Task.FromException(failure));
         var cleaned = new List<string>();
-        var tags = Stub<IFileTagService>((_, args) =>
+        var tags = Stub<IFileTagService>((method, args) =>
         {
-            cleaned.Add((string)args[0]!);
+            Assert.Equal(nameof(IFileTagService.UpdateOrDeletePathsBatchAsync), method.Name);
+            cleaned.AddRange(((IReadOnlyList<(string Source, string? Destination)>)args[0]!).Select(item => item.Source));
             return Task.FromException(new IOException("secondary tag error"));
         });
         var changes = 0;

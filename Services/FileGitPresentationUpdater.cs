@@ -15,7 +15,7 @@ public static class FileGitPresentationUpdater
         foreach (var entry in current)
         {
             if (!byPath.TryGetValue(entry.FullPath, out var state)
-                || entry.LastModified != state.LastModified) continue;
+                || entry.LastModified.ToUniversalTime() != state.LastModified.ToUniversalTime()) continue;
             entry.GitRepoRoot = state.GitRepoRoot;
             if (entry.GitStatus == state.GitStatus && entry.HasGitChanges == state.HasGitChanges) continue;
             entry.GitStatus = state.GitStatus;

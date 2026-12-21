@@ -4,7 +4,7 @@ using System.Threading.Tasks;
 
 namespace MacExplorer.Services;
 
-public readonly record struct BatchTrashResult(string SourcePath, string? TrashPath, string? Error);
+public readonly record struct BatchTrashResult(string SourcePath, string? TrashPath, string? Error, int ErrorCode = 0, bool Skipped = false);
 
 /// <summary>Optional provider capability; providers without it cannot offer accurate Trash undo.</summary>
 public interface ITrashResultFileService

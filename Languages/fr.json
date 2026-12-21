@@ -2591,6 +2591,8 @@
     "settings.keep_running_background.description": "Conserver le processus en arrière-plan après la fermeture de la dernière fenêtre pour une réouverture instantanée. N’active pas le lancement au démarrage.",
     "tray.open": "Ouvrir MExplorer",
     "tray.new_window": "Nouvelle fenêtre",
-    "tray.quit": "Quitter complètement"
+    "tray.quit": "Quitter complètement",
+    "shortcuts.reserved_by_windows": "Cette combinaison de touches est réservée à Windows",
+    "shortcuts.must_include_ctrl": "Le raccourci doit inclure Ctrl"
   }
 }

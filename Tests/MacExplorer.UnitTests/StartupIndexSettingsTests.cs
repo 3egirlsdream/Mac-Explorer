@@ -20,6 +20,97 @@ public sealed class StartupIndexSettingsTests
     }
 
     [Fact]
+    public void LegacyMigrationMarksFreshProfileSoSecondLaunchStaysOff()
+    {
+        Assert.SkipWhen(!OperatingSystem.IsMacOS(), "Requires macOS.");
+        var tempRoot = Path.Combine(Path.GetTempPath(), "MExplorer_IdxMigrateFresh_" + Guid.NewGuid().ToString("N"));
+        var dbPath = Path.Combine(tempRoot, "settings.db");
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            var factory = new DatabaseConnectionFactory(dbPath);
+            SqliteSchema.EnsureInitialized(factory);
+            using (var first = new SettingsService(factory))
+            {
+                Assert.Equal(0, first.InitialKeyCount);
+                SearchIndexSettings.MigrateLegacyMacOSDefaultIfNeeded(first);
+                Assert.False(SearchIndexSettings.IsEnabled(first));
+                Assert.Equal("1", first.Get(SearchIndexSettings.MigrationKey));
+                first.Set("sidebar_show_trash", false);
+            }
+
+            using (var second = new SettingsService(new DatabaseConnectionFactory(dbPath)))
+            {
+                Assert.True(second.InitialKeyCount > 0);
+                SearchIndexSettings.MigrateLegacyMacOSDefaultIfNeeded(second);
+                Assert.False(SearchIndexSettings.IsEnabled(second));
+                Assert.Null(second.Get(SearchIndexSettings.EnabledKey));
+            }
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(tempRoot, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void LegacyMigrationEnablesExistingProfileOnceAndPreservesScope()
+    {
+        Assert.SkipWhen(!OperatingSystem.IsMacOS(), "Requires macOS.");
+        var tempRoot = Path.Combine(Path.GetTempPath(), "MExplorer_IdxMigrateLegacy_" + Guid.NewGuid().ToString("N"));
+        var dbPath = Path.Combine(tempRoot, "settings.db");
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            SeedSettings(dbPath,
+                ("sidebar_show_trash", "false"),
+                (SearchIndexSettings.ScopeKey, "custom"));
+            using var legacy = new SettingsService(new DatabaseConnectionFactory(dbPath));
+            Assert.Equal(2, legacy.InitialKeyCount);
+            SearchIndexSettings.MigrateLegacyMacOSDefaultIfNeeded(legacy);
+            Assert.True(SearchIndexSettings.IsEnabled(legacy));
+            Assert.Equal(StartupIndexScope.Custom, SearchIndexSettings.GetScope(legacy));
+            Assert.Equal("1", legacy.Get(SearchIndexSettings.MigrationKey));
+
+            legacy.Set(SearchIndexSettings.EnabledKey, false);
+            using var nextLaunch = new SettingsService(new DatabaseConnectionFactory(dbPath));
+            SearchIndexSettings.MigrateLegacyMacOSDefaultIfNeeded(nextLaunch);
+            Assert.False(SearchIndexSettings.IsEnabled(nextLaunch));
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(tempRoot, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void LegacyMigrationDoesNotOverrideExplicitDisabledSwitch()
+    {
+        Assert.SkipWhen(!OperatingSystem.IsMacOS(), "Requires macOS.");
+        var tempRoot = Path.Combine(Path.GetTempPath(), "MExplorer_IdxMigrateExplicit_" + Guid.NewGuid().ToString("N"));
+        var dbPath = Path.Combine(tempRoot, "settings.db");
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            SeedSettings(dbPath,
+                ("sidebar_show_trash", "false"),
+                (SearchIndexSettings.EnabledKey, "false"));
+            using var settings = new SettingsService(new DatabaseConnectionFactory(dbPath));
+            Assert.True(settings.InitialKeyCount > 0);
+            SearchIndexSettings.MigrateLegacyMacOSDefaultIfNeeded(settings);
+            Assert.False(SearchIndexSettings.IsEnabled(settings));
+            Assert.Equal("1", settings.Get(SearchIndexSettings.MigrationKey));
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(tempRoot, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
     public void ResolvesCustomAndDefaultScopesAccurately()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), "MExplorer_IdxScope_" + Guid.NewGuid().ToString("N"));
@@ -92,7 +183,9 @@ public sealed class StartupIndexSettingsTests
     public async Task ReenablingExistingIndexRunsIncrementalUpdateAndFormatsCurrentFileName()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), "MExplorer_IdxInc_" + Guid.NewGuid().ToString("N"));
+        var dbDir = Path.Combine(Path.GetTempPath(), "MExplorer_IdxIncDb_" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempRoot);
+        Directory.CreateDirectory(dbDir);
         try
         {
             var alpha = Path.Combine(tempRoot, "alpha.txt");
@@ -100,8 +193,7 @@ public sealed class StartupIndexSettingsTests
             await File.WriteAllTextAsync(alpha, "1");
             await File.WriteAllTextAsync(beta, "2");
 
-            var dbPath = Path.Combine(tempRoot, ".test-index", "index.db");
-            Directory.CreateDirectory(Path.GetDirectoryName(dbPath)!);
+            var dbPath = Path.Combine(dbDir, "index.db");
             var factory = new DatabaseConnectionFactory(dbPath);
             SqliteSchema.EnsureInitialized(factory);
             var config = new IndexConfiguration { DatabasePath = dbPath };
@@ -145,6 +237,8 @@ public sealed class StartupIndexSettingsTests
             Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             if (Directory.Exists(tempRoot))
                 Directory.Delete(tempRoot, recursive: true);
+            if (Directory.Exists(dbDir))
+                Directory.Delete(dbDir, recursive: true);
         }
     }
 
@@ -162,6 +256,21 @@ public sealed class StartupIndexSettingsTests
             await Task.WhenAny(changed, Task.Delay(remaining));
         }
         Assert.Equal(targetPhase, indexer.Observe(root).Status.Phase);
+    }
+
+    private static void SeedSettings(string dbPath, params (string Key, string Value)[] values)
+    {
+        var factory = new DatabaseConnectionFactory(dbPath);
+        SqliteSchema.EnsureInitialized(factory);
+        using var connection = factory.GetConnection();
+        foreach (var (key, value) in values)
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = "INSERT OR REPLACE INTO app_settings (key, value) VALUES ($key, $value)";
+            command.Parameters.AddWithValue("$key", key);
+            command.Parameters.AddWithValue("$value", value);
+            command.ExecuteNonQuery();
+        }
     }
 
     private sealed class FakeSettingsService : ISettingsService

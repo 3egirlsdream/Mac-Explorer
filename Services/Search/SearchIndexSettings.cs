@@ -10,9 +10,27 @@ public static class SearchIndexSettings
 {
     public const string EnabledKey = "search_startup_index_enabled";
     public const string ScopeKey = "search_startup_index_scope";
+    internal const string MigrationKey = "search_startup_index_migration_v1";
 
     public static bool IsEnabled(ISettingsService? settings)
         => settings?.Get(EnabledKey, false) ?? false;
+
+    internal static void MigrateLegacyMacOSDefaultIfNeeded(ISettingsService? settings)
+    {
+        if (!OperatingSystem.IsMacOS()
+            || settings is not Impl.SettingsService concreteSettings
+            || settings.Get(MigrationKey) != null)
+            return;
+
+        if (concreteSettings.InitialKeyCount > 0 && settings.Get(EnabledKey) == null)
+        {
+            // Preserve 2.0.38 automatic background startup indexing for upgrading macOS users.
+            SetEnabled(settings, true);
+            if (settings.Get(ScopeKey) == null)
+                SetScope(settings, StartupIndexScope.Default);
+        }
+        settings.Set(MigrationKey, "1");
+    }
 
     public static StartupIndexScope GetScope(ISettingsService? settings)
     {

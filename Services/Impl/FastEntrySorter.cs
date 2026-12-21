@@ -79,7 +79,7 @@ internal static class FastEntrySorter
                 SortNumericKeys(items, count, output, offset, static e => e.Size, ascending, ct);
                 break;
             case SortField.Modified:
-                SortNumericKeys(items, count, output, offset, static e => e.LastModified.Ticks, ascending, ct);
+                SortNumericKeys(items, count, output, offset, static e => e.LastModified.ToUniversalTime().Ticks, ascending, ct);
                 break;
             case SortField.Type:
                 SortTypeKeys(items, count, output, offset, ascending, ct);

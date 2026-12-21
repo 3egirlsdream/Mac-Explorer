@@ -9,13 +9,20 @@ namespace MacExplorer.Views;
 public partial class SettingsView
 {
     private bool _changingPhotoConsent;
-    private PhotoLocationConsent PhotoConsent => App.Services.GetRequiredService<PhotoLocationConsent>();
+
+    private static PhotoLocationConsent? TryGetPhotoConsent()
+    {
+        try { return App.Services?.GetService<PhotoLocationConsent>(); }
+        catch (ObjectDisposedException) { return null; }
+    }
 
     private void LoadPrivacySettings()
     {
+        var consent = TryGetPhotoConsent();
         var photoLocationSupported = !OperatingSystem.IsWindows();
         PrivacySection.IsVisible = photoLocationSupported;
-        PhotoLocationToggle.IsChecked = photoLocationSupported && PhotoConsent.Enabled;
+        PhotoLocationToggle.IsChecked = photoLocationSupported && consent?.Enabled == true;
+        PhotoLocationToggle.IsEnabled = photoLocationSupported && consent != null;
         if (!photoLocationSupported)
             PhotoLocationStatus.Text = string.Empty;
     }
@@ -34,17 +41,17 @@ public partial class SettingsView
 
     private async void OnPhotoLocationChanged(object? sender, RoutedEventArgs e)
     {
-        if (_initializing || _changingPhotoConsent) return;
+        if (_initializing || _changingPhotoConsent || TryGetPhotoConsent() is not { } consent) return;
         _changingPhotoConsent = true;
         try
         {
             var allowed = PhotoLocationToggle.IsChecked == true;
-            if (allowed == PhotoConsent.Enabled) return;
+            if (allowed == consent.Enabled) return;
             if (allowed)
             {
                 if (HostWindow is not { } owner)
                 {
-                    PhotoLocationToggle.IsChecked = PhotoConsent.Enabled;
+                    PhotoLocationToggle.IsChecked = consent.Enabled;
                     return;
                 }
                 var confirm = new ConfirmDialog(
@@ -54,13 +61,13 @@ public partial class SettingsView
                     LocalizationText.Get("取消"));
                 allowed = await confirm.ShowDialog<bool>(owner);
             }
-            PhotoConsent.SetAllowed(allowed);
+            consent.SetAllowed(allowed);
             PhotoLocationToggle.IsChecked = allowed;
             PhotoLocationStatus.Text = allowed
                 ? LocalizationText.Get("已允许；仅后续需要分析的照片可联网解析。")
                 : LocalizationText.Get("已关闭；后续请求使用本地坐标。已有结果保留。");
         }
-        catch (Exception ex) { PhotoLocationToggle.IsChecked = PhotoConsent.Enabled; PhotoLocationStatus.Text = ex.Message; }
+        catch (Exception ex) { PhotoLocationToggle.IsChecked = consent.Enabled; PhotoLocationStatus.Text = ex.Message; }
         finally { _changingPhotoConsent = false; }
     }
 

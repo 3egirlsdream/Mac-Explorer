@@ -94,8 +94,13 @@ public sealed class FileOperationHistoryService : IFileOperationHistoryService
             {
                 var token = FileTaskContext.Current?.CancellationToken ?? CancellationToken.None;
                 record.Snapshot ??= await Task.Run(() => FileIdentitySnapshot.Capture(current, kind is FileOperationKind.Copy or FileOperationKind.Create or FileOperationKind.Replace, token), token);
-                if (record.Snapshot == null && kind is FileOperationKind.Copy or FileOperationKind.Create)
-                    record.UnavailableReason = LocalizationText.Get("项目已不存在。");
+                if (record.Snapshot == null)
+                {
+                    if (kind is FileOperationKind.Copy or FileOperationKind.Create)
+                        record.UnavailableReason = LocalizationText.Get("项目已不存在。");
+                    else if (kind == FileOperationKind.MoveToTrash)
+                        record.UnavailableReason = LocalizationText.Get("无法准确定位废纸篓中的项目。");
+                }
             }
             catch (Exception ex) { record.UnavailableReason = ex.Message; }
         }
@@ -119,12 +124,32 @@ public sealed class FileOperationHistoryService : IFileOperationHistoryService
         Changed();
     }
 
-    public Task RecordTrashBatchAsync(IReadOnlyList<(string OriginalPath, string TrashPath)> items)
+    public async Task RecordTrashBatchAsync(IReadOnlyList<(string OriginalPath, string TrashPath)> items)
     {
-        if (items.Count == 0 || IsUndoing) return Task.CompletedTask;
+        if (items.Count == 0 || IsUndoing) return;
         var taskId = FileTaskContext.Current?.Task.Id;
         var noPathReason = LocalizationText.Get("无法准确定位废纸篓中的项目。");
         var remoteReason = LocalizationText.Get("远程修改不可撤销。");
+
+        var snapshots = new FileIdentitySnapshot?[items.Count];
+        var captureIndices = new List<int>();
+        for (var i = 0; i < items.Count; i++)
+        {
+            var (original, trashed) = items[i];
+            if (!VirtualPath.IsRemotePath(original) && !VirtualPath.IsRemotePath(trashed) && !string.IsNullOrWhiteSpace(trashed))
+                captureIndices.Add(i);
+        }
+        if (captureIndices.Count > 0)
+        {
+            await Task.Run(() => Parallel.ForEach(
+                captureIndices,
+                new ParallelOptions { MaxDegreeOfParallelism = Math.Min(Environment.ProcessorCount, 8), CancellationToken = CancellationToken.None },
+                idx =>
+                {
+                    try { snapshots[idx] = FileIdentitySnapshot.Capture(items[idx].TrashPath, false, CancellationToken.None); }
+                    catch { }
+                })).ConfigureAwait(false);
+        }
 
         lock (_lock)
         {
@@ -136,13 +161,16 @@ public sealed class FileOperationHistoryService : IFileOperationHistoryService
                         .Select(r => (r.OriginalPath, r.CurrentPath)))
                 : new HashSet<(string Orig, string Curr)>();
 
-            foreach (var (original, trashed) in items)
+            for (var i = 0; i < items.Count; i++)
             {
+                var (original, trashed) = items[i];
                 if (!existingKeys.Add((original, trashed))) continue;
                 string? reason = null;
                 if (VirtualPath.IsRemotePath(original) || VirtualPath.IsRemotePath(trashed))
                     reason = remoteReason;
                 else if (string.IsNullOrWhiteSpace(trashed))
+                    reason = noPathReason;
+                else if (snapshots[i] == null)
                     reason = noPathReason;
 
                 var record = new FileOperationRecord
@@ -150,6 +178,7 @@ public sealed class FileOperationHistoryService : IFileOperationHistoryService
                     Kind = FileOperationKind.MoveToTrash,
                     OriginalPath = original,
                     CurrentPath = trashed,
+                    Snapshot = reason == null ? snapshots[i] : null,
                     UnavailableReason = reason,
                     TaskId = taskId
                 };
@@ -169,7 +198,6 @@ public sealed class FileOperationHistoryService : IFileOperationHistoryService
         }
         TrimHistory();
         Changed();
-        return Task.CompletedTask;
     }
 
     public Task<Guid?> RecordBatchRenameAsync(IReadOnlyList<BatchRenamePreviewItem> items, Guid? batchId = null)

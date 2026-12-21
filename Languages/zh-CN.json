@@ -2590,7 +2590,9 @@
     "settings.keep_running_background.description": "关闭最后一个窗口后保留在后台，下次打开或点击托盘图标可瞬时唤醒；不会自动开启开机自启。",
     "tray.open": "打开 MExplorer",
     "tray.new_window": "新建窗口",
-    "tray.quit": "完全退出"
+    "tray.quit": "完全退出",
+    "shortcuts.reserved_by_windows": "此组合由 Windows 使用",
+    "shortcuts.must_include_ctrl": "组合必须包含 Ctrl"
   },
   "literalKeys": [
     "tasks.literal.000",
@@ -3996,6 +3998,8 @@
     "plugins.perm_host_navigation",
     "plugins.menu.no_actions",
     "plugins.page.title",
-    "info.xmp_only_tip"
+    "info.xmp_only_tip",
+    "shortcuts.reserved_by_windows",
+    "shortcuts.must_include_ctrl"
   ]
 }

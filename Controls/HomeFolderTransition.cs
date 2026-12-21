@@ -75,7 +75,7 @@ internal sealed class HomeFolderTransition : Grid, IDisposable
         _origin = point.HasValue ? new Rect(point.Value, _source.Bounds.Size) : new Rect(8, 8, 240, 180);
         if (_source.Bounds.Width > 0 && _source.Bounds.Height > 0)
         {
-            var scale = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
+            var scale = Math.Clamp(TopLevel.GetTopLevel(this)?.RenderScaling ?? 1, 1, 3);
             // Snapshot only the content. The same live glass supplies the material
             // throughout the animation; compositing another glass image changes alpha.
             var sourceGlass = _source.GetVisualDescendants().OfType<BackdropGlassSurface>()

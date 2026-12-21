@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Headless;
 using MacExplorer.Assets;
 using Xunit;
 using AppIcons = MacExplorer.Assets.Icons;
@@ -18,7 +19,7 @@ public sealed class MenuTwoToneIconsTests
         lock (AvaloniaLock)
         {
             if (Application.Current == null)
-                AppBuilder.Configure<Application>().UsePlatformDetect().UseSkia().SetupWithoutStarting();
+                AppBuilder.Configure<Application>().UseHeadless(new AvaloniaHeadlessPlatformOptions()).UseSkia().SetupWithoutStarting();
         }
     }
 

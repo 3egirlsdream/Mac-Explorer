@@ -2597,6 +2597,8 @@
     "settings.keep_running_background.description": "關閉最後一個視窗後保留在背景，下次開啟或點擊系統匣圖示即可瞬時喚醒；不會自動開啟開機啟動。",
     "tray.open": "開啟 MExplorer",
     "tray.new_window": "新增視窗",
-    "tray.quit": "完全結束"
+    "tray.quit": "完全結束",
+    "shortcuts.reserved_by_windows": "此組合由 Windows 使用",
+    "shortcuts.must_include_ctrl": "組合必須包含 Ctrl"
   }
 }

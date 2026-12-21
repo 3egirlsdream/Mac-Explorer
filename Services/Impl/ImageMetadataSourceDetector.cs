@@ -184,7 +184,7 @@ internal static class ImageMetadataSourceDetector
         {
             if (ReadFully(stream, chunk) < 8) break;
             uint size = BinaryPrimitives.ReadUInt32LittleEndian(chunk[4..8]);
-            long paddedSize = size + (size & 1);
+            long paddedSize = (long)size + (size & 1u);
             if (stream.Position + size > stream.Length) break;
 
             if (exifTiff == null && chunk[0] == 'E' && chunk[1] == 'X' && chunk[2] == 'I' && chunk[3] == 'F'
@@ -271,7 +271,7 @@ internal static class ImageMetadataSourceDetector
         if (!le && !(data[0] == 'M' && data[1] == 'M')) return null;
 
         uint ifd0 = ReadU32(data, 4, le);
-        if (ifd0 + 2 > data.Length) return null;
+        if ((ulong)ifd0 + 2 > (ulong)data.Length) return null;
         ushort count = ReadU16(data, (int)ifd0, le);
         int pos = (int)ifd0 + 2;
         for (int i = 0; i < count && pos + 12 <= data.Length; i++, pos += 12)
@@ -308,7 +308,7 @@ internal static class ImageMetadataSourceDetector
 
     private static (uint ExifSubIfd, uint GpsSubIfd) ParseStandardIfd(byte[] data, uint offset, bool le, HashSet<string> fields)
     {
-        if (offset + 2 > data.Length) return (0, 0);
+        if ((ulong)offset + 2 > (ulong)data.Length) return (0, 0);
         ushort count = ReadU16(data, (int)offset, le);
         uint exifSubIfd = 0;
         uint gpsSubIfd = 0;
@@ -400,7 +400,7 @@ internal static class ImageMetadataSourceDetector
 
     private static void ParseGpsIfd(byte[] data, uint offset, bool le, HashSet<string> fields)
     {
-        if (offset + 2 > data.Length) return;
+        if ((ulong)offset + 2 > (ulong)data.Length) return;
         ushort count = ReadU16(data, (int)offset, le);
         int pos = (int)offset + 2;
 
@@ -414,11 +414,11 @@ internal static class ImageMetadataSourceDetector
             switch (tag)
             {
                 case 0x0002: // GPSLatitude (3 rationals)
-                    if (type == 5 && num >= 3 && valOrOff + 24 <= data.Length)
+                    if (type == 5 && num >= 3 && (ulong)valOrOff + 24 <= (ulong)data.Length)
                         fields.Add(nameof(ImageMetadata.Latitude));
                     break;
                 case 0x0004: // GPSLongitude (3 rationals)
-                    if (type == 5 && num >= 3 && valOrOff + 24 <= data.Length)
+                    if (type == 5 && num >= 3 && (ulong)valOrOff + 24 <= (ulong)data.Length)
                         fields.Add(nameof(ImageMetadata.Longitude));
                     break;
                 case 0x0006: // GPSAltitude (rational)
@@ -569,13 +569,13 @@ internal static class ImageMetadataSourceDetector
         if (type == 3) // SHORT
         {
             ushort v = count == 1 ? ReadU16(data, inlineOffset, le)
-                : (offset + 2 <= data.Length ? ReadU16(data, (int)offset, le) : (ushort)0);
+                : ((ulong)offset + 2 <= (ulong)data.Length ? ReadU16(data, (int)offset, le) : (ushort)0);
             return v > 0;
         }
         if (type == 4) // LONG
         {
             uint v = count == 1 ? ReadU32(data, inlineOffset, le)
-                : (offset + 4 <= data.Length ? ReadU32(data, (int)offset, le) : 0u);
+                : ((ulong)offset + 4 <= (ulong)data.Length ? ReadU32(data, (int)offset, le) : 0u);
             return v > 0;
         }
         return false;
@@ -583,7 +583,7 @@ internal static class ImageMetadataSourceDetector
 
     private static bool HasPositiveRational(byte[] data, ushort type, uint offset, bool le)
     {
-        if (type != 5 || offset + 8 > data.Length) return false;
+        if (type != 5 || (ulong)offset + 8 > (ulong)data.Length) return false;
         uint num = ReadU32(data, (int)offset, le);
         uint den = ReadU32(data, (int)offset + 4, le);
         return num > 0 && den > 0;
@@ -591,13 +591,13 @@ internal static class ImageMetadataSourceDetector
 
     private static bool HasValidRational(byte[] data, ushort type, uint offset, bool le)
     {
-        if (type != 5 || offset + 8 > data.Length) return false;
+        if (type != 5 || (ulong)offset + 8 > (ulong)data.Length) return false;
         return ReadU32(data, (int)offset + 4, le) > 0;
     }
 
     private static bool HasValidSRational(byte[] data, ushort type, uint offset, bool le)
     {
-        if (type != 10 || offset + 8 > data.Length) return false;
+        if (type != 10 || (ulong)offset + 8 > (ulong)data.Length) return false;
         return unchecked((int)ReadU32(data, (int)offset + 4, le)) != 0;
     }
 

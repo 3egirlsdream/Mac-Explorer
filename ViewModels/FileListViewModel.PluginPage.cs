@@ -343,15 +343,15 @@ public partial class FileListViewModel
             work.Token.ThrowIfCancellationRequested();
             var directoryPath = _navigation.CurrentPath;
             if (!Path.IsPathFullyQualified(directoryPath) || Entries.Count == 0) return;
-            // Snapshot the read-only array reference instead of cloning 100k items on the UI thread.
-            IReadOnlyList<FileSystemEntry> snapshot = Entries;
+            // Copy references on the UI thread so background workers never enumerate a live ObservableCollection.
+            var snapshot = Entries.ToArray();
             var badges = await Task.Run(() => coordinator.DecorateDirectoryAsync(directoryPath, snapshot, work.Token), work.Token).ConfigureAwait(false);
             if (badges.Count == 0 || !IsCurrentDirectoryWork(work)) return;
 
             var matched = await Task.Run(() =>
             {
                 var updates = new List<(FileSystemEntry Entry, MacExplorer.PluginSdk.PluginFileBadge? Badge)>();
-                for (var i = 0; i < snapshot.Count; i++)
+                for (var i = 0; i < snapshot.Length; i++)
                 {
                     var entry = snapshot[i];
                     if (badges.TryGetValue(entry.Name, out var badge))

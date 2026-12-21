@@ -145,6 +145,7 @@ public sealed class SidebarOnboardingAndPinSlotTests : FileListViewModelTestBase
         foreach (var k in new[] { "sidebar_show_username", "sidebar_show_desktop", "sidebar_show_documents",
             "sidebar_show_downloads", "sidebar_show_pictures", "sidebar_show_music" })
             settings.Set(k, false);
+        vm.LoadSidebarVisibility();
         Assert.False(vm.ShowSidebarFavoritesSection);
 
         // Hide all location items (disk + network + apps + trash)
@@ -152,10 +153,12 @@ public sealed class SidebarOnboardingAndPinSlotTests : FileListViewModelTestBase
         settings.Set(FileListViewModel.SidebarShowNetworkSettingKey, false);
         settings.Set("sidebar_show_applications", false);
         settings.Set("sidebar_show_trash", false);
+        vm.LoadSidebarVisibility();
         Assert.False(vm.ShowSidebarLocationsSection);
 
         // Hide Git with no Wasm plugins -> Plugins section auto hides
         settings.Set("sidebar_show_git_workspace", false);
+        vm.LoadSidebarVisibility();
         Assert.False(vm.ShowSidebarPluginsSection);
 
         // Verify platform-specific LocationsSectionTitle

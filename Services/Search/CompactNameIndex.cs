@@ -510,8 +510,14 @@ public sealed class CompactNameIndex
     private static int FindDirectoryIndex(Snapshot snap, string targetPath)
     {
         var comparison = Platforms.Abstractions.PlatformPath.Comparison;
-        if (!targetPath.StartsWith(snap.RootPath, comparison)) return -1;
-        var rel = targetPath[snap.RootPath.Length..].TrimStart('/', '\\');
+        if (string.Equals(targetPath, snap.RootPath, comparison)) return 0;
+        var rootTrimmed = snap.RootPath.TrimEnd('/', '\\');
+        if (!targetPath.StartsWith(rootTrimmed, comparison)) return -1;
+        if (targetPath.Length == rootTrimmed.Length) return 0;
+        var nextChar = targetPath[rootTrimmed.Length];
+        if (rootTrimmed.Length > 0 && nextChar != '/' && !(Path.DirectorySeparatorChar == '\\' && nextChar == '\\'))
+            return -1;
+        var rel = targetPath[rootTrimmed.Length..].TrimStart('/', '\\');
         if (rel.Length == 0) return 0;
 
         var segments = rel.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries);
@@ -540,42 +546,50 @@ public sealed class CompactNameIndex
     {
         var dir = Path.GetDirectoryName(filePath);
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-        var tmp = filePath + ".tmp";
-        using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 256 * 1024))
-        using (var bw = new BinaryWriter(fs, Encoding.UTF8, leaveOpen: false))
+        var tmp = $"{filePath}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
+        try
         {
-            bw.Write(SnapshotMagic);
-            bw.Write(SnapshotVersion);
-            bw.Write(snap.RootPath);
-            bw.Write(snap.Checkpoint);
-            bw.Write(snap.Count);
-
-            bw.Write(snap.Extensions.Length);
-            foreach (var ext in snap.Extensions) bw.Write(ext);
-
-            bw.Write(snap.NameBlob.Length);
-            bw.Write(snap.NameBlob);
-            bw.Write(snap.FoldedBlob.Length);
-            bw.Write(snap.FoldedBlob);
-
-            WriteSpan(bw, snap.ParentIndices.AsSpan(0, snap.Count));
-            WriteSpan(bw, snap.NameOffsets.AsSpan(0, snap.Count));
-            WriteSpan(bw, snap.NameLengths.AsSpan(0, snap.Count));
-            WriteSpan(bw, snap.FoldedOffsets.AsSpan(0, snap.Count));
-            WriteSpan(bw, snap.FoldedLengths.AsSpan(0, snap.Count));
-            bw.Write(snap.Flags, 0, snap.Count);
-            WriteSpan(bw, snap.ExtIds.AsSpan(0, snap.Count));
-            WriteSpan(bw, snap.Sizes.AsSpan(0, snap.Count));
-            WriteSpan(bw, snap.MtimeTicks.AsSpan(0, snap.Count));
-
-            bw.Write(snap.PinyinInitials.Count);
-            foreach (var (idx, py) in snap.PinyinInitials)
+            using (var fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 256 * 1024))
+            using (var bw = new BinaryWriter(fs, Encoding.UTF8, leaveOpen: false))
             {
-                bw.Write(idx);
-                bw.Write(py);
+                bw.Write(SnapshotMagic);
+                bw.Write(SnapshotVersion);
+                bw.Write(snap.RootPath);
+                bw.Write(snap.Checkpoint);
+                bw.Write(snap.Count);
+
+                bw.Write(snap.Extensions.Length);
+                foreach (var ext in snap.Extensions) bw.Write(ext);
+
+                bw.Write(snap.NameBlob.Length);
+                bw.Write(snap.NameBlob);
+                bw.Write(snap.FoldedBlob.Length);
+                bw.Write(snap.FoldedBlob);
+
+                WriteSpan(bw, snap.ParentIndices.AsSpan(0, snap.Count));
+                WriteSpan(bw, snap.NameOffsets.AsSpan(0, snap.Count));
+                WriteSpan(bw, snap.NameLengths.AsSpan(0, snap.Count));
+                WriteSpan(bw, snap.FoldedOffsets.AsSpan(0, snap.Count));
+                WriteSpan(bw, snap.FoldedLengths.AsSpan(0, snap.Count));
+                bw.Write(snap.Flags, 0, snap.Count);
+                WriteSpan(bw, snap.ExtIds.AsSpan(0, snap.Count));
+                WriteSpan(bw, snap.Sizes.AsSpan(0, snap.Count));
+                WriteSpan(bw, snap.MtimeTicks.AsSpan(0, snap.Count));
+
+                bw.Write(snap.PinyinInitials.Count);
+                foreach (var (idx, py) in snap.PinyinInitials)
+                {
+                    bw.Write(idx);
+                    bw.Write(py);
+                }
             }
+            File.Move(tmp, filePath, overwrite: true);
         }
-        File.Move(tmp, filePath, overwrite: true);
+        catch
+        {
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+            throw;
+        }
     }
 
     public static Snapshot? TryLoadSnapshot(string filePath)
@@ -593,29 +607,52 @@ public sealed class CompactNameIndex
             var count = br.ReadInt32();
             if (count <= 0 || count > 50_000_000) return null;
 
+            const int MaxExtensions = 65_536;
+            const int MaxBlobBytes = 512 * 1024 * 1024;
+
             var extCount = br.ReadInt32();
+            if (extCount <= 0 || extCount > MaxExtensions) return null;
             var extensions = new string[extCount];
             for (var i = 0; i < extCount; i++) extensions[i] = br.ReadString();
 
             var nameBlobLen = br.ReadInt32();
-            var nameBlob = br.ReadBytes(nameBlobLen);
+            if (nameBlobLen < 0 || nameBlobLen > MaxBlobBytes || nameBlobLen > fs.Length - fs.Position) return null;
+            var nameBlob = ReadExactBytes(br, nameBlobLen);
             var foldedBlobLen = br.ReadInt32();
-            var foldedBlob = br.ReadBytes(foldedBlobLen);
+            if (foldedBlobLen < 0 || foldedBlobLen > MaxBlobBytes || foldedBlobLen > fs.Length - fs.Position) return null;
+            var foldedBlob = ReadExactBytes(br, foldedBlobLen);
+
+            var remaining = fs.Length - fs.Position;
+            const long BytesPerEntry = sizeof(uint) + sizeof(uint) + sizeof(ushort) + sizeof(uint) + sizeof(ushort) + 1 + sizeof(ushort) + sizeof(long) + sizeof(long);
+            if ((long)count * BytesPerEntry > remaining) return null;
 
             var parentIndices = ReadArray<uint>(br, count);
             var nameOffsets = ReadArray<uint>(br, count);
             var nameLengths = ReadArray<ushort>(br, count);
             var foldedOffsets = ReadArray<uint>(br, count);
             var foldedLengths = ReadArray<ushort>(br, count);
-            var flags = br.ReadBytes(count);
+            var flags = ReadExactBytes(br, count);
             var extIds = ReadArray<ushort>(br, count);
             var sizes = ReadArray<long>(br, count);
             var mtimes = ReadArray<long>(br, count);
 
+            for (var i = 0; i < count; i++)
+            {
+                if (i == 0 ? parentIndices[i] != RootParent : parentIndices[i] >= (uint)count) return null;
+                if ((ulong)nameOffsets[i] + nameLengths[i] > (ulong)nameBlob.Length) return null;
+                if ((ulong)foldedOffsets[i] + foldedLengths[i] > (ulong)foldedBlob.Length) return null;
+                if (extIds[i] >= extCount) return null;
+            }
+
             var pyCount = br.ReadInt32();
+            if (pyCount < 0 || pyCount > count || (long)pyCount * sizeof(int) > fs.Length - fs.Position) return null;
             var pinyin = new Dictionary<int, string>(pyCount);
             for (var i = 0; i < pyCount; i++)
-                pinyin[br.ReadInt32()] = br.ReadString();
+            {
+                var pyIdx = br.ReadInt32();
+                if (pyIdx < 0 || pyIdx >= count) return null;
+                pinyin[pyIdx] = br.ReadString();
+            }
 
             return new Snapshot
             {
@@ -642,6 +679,15 @@ public sealed class CompactNameIndex
 
     private static void WriteSpan<T>(BinaryWriter bw, ReadOnlySpan<T> span) where T : unmanaged
         => bw.Write(MemoryMarshal.AsBytes(span));
+
+    private static byte[] ReadExactBytes(BinaryReader br, int count)
+    {
+        if (count == 0) return [];
+        var arr = new byte[count];
+        var read = br.BaseStream.ReadAtLeast(arr, count, throwOnEndOfStream: true);
+        if (read != count) throw new EndOfStreamException();
+        return arr;
+    }
 
     private static T[] ReadArray<T>(BinaryReader br, int count) where T : unmanaged
     {

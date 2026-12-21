@@ -920,17 +920,8 @@ static void HandleInit(const JsonValue &reqId, const JsonValue &params) {
         return;
     }
 
-    // Call WASI reactor _initialize if exported.
-    wasm_function_inst_t initFn = wasm_runtime_lookup_function(gState.module_inst, "_initialize");
-    if (initFn) {
-        if (!wasm_runtime_call_wasm(gState.exec_env, initFn, 0, nullptr)) {
-            const char *exc = wasm_runtime_get_exception(gState.module_inst);
-            std::string msg = std::string("Plugin _initialize failed: ") + (exc ? exc : "unknown");
-            UnloadModuleLocked();
-            SendRpcError(reqId, -32006, msg);
-            return;
-        }
-    }
+    // WAMR 2.4.6 automatically invokes WASI reactor _initialize inside wasm_runtime_instantiate_ex2;
+    // calling _initialize a second time traps with `unreachable` under newer wasi-libc crt1-reactor guards.
 
     JsonValue res = JsonValue::MakeObject();
     res.obj_val["apiVersion"] = JsonValue::MakeInt(3);

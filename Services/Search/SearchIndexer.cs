@@ -35,6 +35,7 @@ public sealed partial class SearchIndexer : IAsyncDisposable
     private readonly string _userLibraryPath;
     private readonly object _gate = new();
     private readonly Dictionary<string, RootState> _roots = new(StringComparer.Ordinal);
+    private readonly List<CancellationTokenSource> _retiredStops = [];
     private readonly Channel<byte> _work = Channel.CreateBounded<byte>(new BoundedChannelOptions(1)
     { SingleReader = true, FullMode = BoundedChannelFullMode.DropWrite });
     private readonly Queue<RootState> _ready = new(), _urgentReady = new();
@@ -319,6 +320,7 @@ public sealed partial class SearchIndexer : IAsyncDisposable
     {
         var watchers = new List<IDisposable>();
         var stops = new List<CancellationTokenSource>();
+        var stopsToDispose = new List<CancellationTokenSource>();
         lock (_gate)
         {
             if (_roots.Count == 0) return;
@@ -336,6 +338,10 @@ public sealed partial class SearchIndexer : IAsyncDisposable
                 state.TrailingRestartWatcher = false;
                 state.Cooldown?.Cancel();
                 stops.Add(state.RunStop);
+                if (!state.Running && (state.PermissionRetryTask == null || state.PermissionRetryTask.IsCompleted))
+                    stopsToDispose.Add(state.RunStop);
+                else
+                    _retiredStops.Add(state.RunStop);
                 if (state.Watcher != null)
                 {
                     watchers.Add(state.Watcher);
@@ -357,6 +363,10 @@ public sealed partial class SearchIndexer : IAsyncDisposable
         foreach (var watcher in watchers)
         {
             try { watcher.Dispose(); } catch { }
+        }
+        foreach (var stop in stopsToDispose)
+        {
+            try { stop.Dispose(); } catch { }
         }
     }
 
@@ -548,7 +558,7 @@ public sealed partial class SearchIndexer : IAsyncDisposable
         lock (_gate)
         {
             _receivedEvents++;
-            if (_disposed || IsIndexArtifact(change.Path))
+            if (_disposed || state.Stopped || IsIndexArtifact(change.Path))
             { _filteredEvents++; return; }
             if (IsExcludedUserLibrary(state, change.Path) || !_configuration.ShouldIndexUnderRoot(state.Root, change.Path))
             {
@@ -725,7 +735,7 @@ public sealed partial class SearchIndexer : IAsyncDisposable
                 var retained = false;
                 lock (_gate)
                 {
-                    if (_access.CanAccess(state.Root) && !_disposed)
+                    if (_access.CanAccess(state.Root) && !_disposed && !state.Stopped)
                     {
                         state.Watcher = watcher;
                         state.WatcherError = null;
@@ -741,9 +751,9 @@ public sealed partial class SearchIndexer : IAsyncDisposable
                         else if (requiresFullScan)
                         {
                             state.Startup = state.Startup! with { Decision = persisted.HasEntries ? "IncrementalReconcile" : "StartupFallback" };
-                            if (!persisted.HasEntries)
-                                state.Checkpoint = state.RetiredObserved = 0;
-                            else
+                            // Reset checkpoint to the fresh watch baseline so wrapped/reset FSEvents IDs do not loop full scans forever.
+                            state.Checkpoint = state.RetiredObserved = baselineEventId;
+                            if (persisted.HasEntries)
                                 state.IsIncremental = true;
                             state.ObservedId = baselineEventId;
                             RecordRecoveryEventLocked(state, state.Root, 0x8u, baselineEventId,
@@ -913,15 +923,36 @@ public sealed partial class SearchIndexer : IAsyncDisposable
         {
             try
             {
+                ulong priorObserved;
+                lock (_gate) priorObserved = state.ObservedId;
                 var watcher = CreateWatch(state, state.Checkpoint, generation.FullScan);
-                ulong baselineEventId = watcher is ISearchWatchHandle handle ? handle.InitialEventId : 0;
+                var requiresFullScan = false;
+                var supportsDeferredReconciliation = false;
+                ulong baselineEventId = 0;
+                if (watcher is ISearchWatchHandle handle)
+                {
+                    requiresFullScan = handle.RequiresFullScan;
+                    supportsDeferredReconciliation = handle.SupportsDeferredReconciliation;
+                    baselineEventId = handle.InitialEventId;
+                }
                 var retained = false;
                 lock (_gate)
                 {
-                    if (_access.CanAccess(state.Root) && !_disposed)
+                    if (_access.CanAccess(state.Root) && !_disposed && !state.Stopped)
                     {
                         state.Watcher = watcher;
-                        if (generation.FullScan && baselineEventId > 0)
+                        if (generation.FullScan
+                            && ((requiresFullScan && !supportsDeferredReconciliation)
+                                || (baselineEventId > 0 && baselineEventId < state.Checkpoint)))
+                        {
+                            var liveObserved = state.ObservedId != priorObserved
+                                ? Math.Max(state.ObservedId, baselineEventId)
+                                : baselineEventId;
+                            state.Checkpoint = state.RetiredObserved = baselineEventId;
+                            state.ObservedId = liveObserved;
+                            generation.Observed = liveObserved;
+                        }
+                        else if (generation.FullScan && baselineEventId > 0)
                         {
                             state.ObservedId = Math.Max(state.ObservedId, baselineEventId);
                             generation.Observed = Math.Max(generation.Observed, baselineEventId);
@@ -1176,6 +1207,9 @@ public sealed partial class SearchIndexer : IAsyncDisposable
                         state.Watcher?.Dispose();
                         state.RunStop.Dispose();
                     }
+                    foreach (var stop in _retiredStops)
+                        stop.Dispose();
+                    _retiredStops.Clear();
                 }
                 finally { _diagnosticStop.Dispose(); _lifetime.Dispose(); }
             }

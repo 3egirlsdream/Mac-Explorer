@@ -260,6 +260,67 @@ public sealed class ImageMetadataSourceDetectorTests
         }
     }
 
+    [Fact]
+    public void CraftedOverflowingTiffAndGpsOffsets_DoNotWrapOrFalselySuppressXmp()
+    {
+        // Craft TIFF with overflowing IFD0 offset (0xFFFFFFFE).
+        var badIfd0 = new byte[12];
+        badIfd0[0] = (byte)'I';
+        badIfd0[1] = (byte)'I';
+        BinaryPrimitives.WriteUInt16LittleEndian(badIfd0.AsSpan(2), 42);
+        BinaryPrimitives.WriteUInt32LittleEndian(badIfd0.AsSpan(4), 0xFFFFFFFEu);
+
+        const string xmp = """
+            <x:xmpmeta xmlns:x="adobe:ns:meta/">
+              <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+                <rdf:Description rdf:about=""
+                  xmlns:tiff="http://ns.adobe.com/tiff/1.0/"
+                  tiff:Make="SONY"/>
+              </rdf:RDF>
+            </x:xmpmeta>
+            """;
+
+        using var badJpeg = BuildJpeg(badIfd0, xmp);
+        var badResult = ImageMetadataSourceDetector.DetectXmpOnlyFields(badJpeg);
+        Assert.Contains(nameof(ImageMetadata.CameraMake), badResult);
+
+        // Craft valid GPS IFD where Latitude rational offset is 0xFFFFFFE8 (would wrap +24 to 0 under uint32).
+        var gpsBuf = new MemoryStream();
+        WriteU16(gpsBuf, 1); // 1 entry
+        WriteU16(gpsBuf, 0x0002); // GPSLatitude
+        WriteU16(gpsBuf, 5); // RATIONAL
+        WriteU32(gpsBuf, 3); // 3 rationals
+        WriteU32(gpsBuf, 0xFFFFFFE8u); // overflowing offset
+        WriteU32(gpsBuf, 0); // next IFD
+
+        // Header(8) + IFD0(2 + 12 + 4 = 18) = 26 -> GPS IFD starts at offset 26
+        var tiff = new MemoryStream();
+        tiff.Write([(byte)'I', (byte)'I']);
+        WriteU16(tiff, 42);
+        WriteU32(tiff, 8);
+        WriteU16(tiff, 1); // IFD0 entry count
+        WriteU16(tiff, 0x8825); // GPSInfoIFDPointer
+        WriteU16(tiff, 4); // LONG
+        WriteU32(tiff, 1);
+        WriteU32(tiff, 26);
+        WriteU32(tiff, 0);
+        tiff.Write(gpsBuf.ToArray());
+
+        const string gpsXmp = """
+            <x:xmpmeta xmlns:x="adobe:ns:meta/">
+              <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+                <rdf:Description rdf:about=""
+                  xmlns:exif="http://ns.adobe.com/exif/1.0/"
+                  exif:GPSLatitude="31,13.8N"/>
+              </rdf:RDF>
+            </x:xmpmeta>
+            """;
+
+        using var gpsJpeg = BuildJpeg(tiff.ToArray(), gpsXmp);
+        var gpsResult = ImageMetadataSourceDetector.DetectXmpOnlyFields(gpsJpeg);
+        Assert.Contains(nameof(ImageMetadata.Latitude), gpsResult);
+    }
+
     private static void WriteU16(Stream ms, ushort v)
     {
         Span<byte> buf = stackalloc byte[2];

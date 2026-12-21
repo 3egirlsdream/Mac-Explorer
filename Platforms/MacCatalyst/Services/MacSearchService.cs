@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using MacExplorer.Services.Subscriptions;
 using System.Runtime.CompilerServices;
 using MacExplorer.Indexing;
@@ -16,8 +15,6 @@ public sealed class MacSearchService : ISearchService, IGlobalSearchService, ISe
     private readonly IFileService _files;
     private readonly IPinyinInitials _pinyin;
     private readonly ISettingsService? _settings;
-    private readonly ConcurrentDictionary<string, CompactNameIndex> _compactIndexes = new(Platforms.Abstractions.PlatformPath.Comparer);
-    private readonly IndexConfiguration _compactConfig = new();
 
     public MacSearchService(SearchCatalog catalog, SearchIndexer indexer, IFileService files,
         IPinyinInitials pinyin, ISettingsService? settings = null)
@@ -35,75 +32,10 @@ public sealed class MacSearchService : ISearchService, IGlobalSearchService, ISe
         _settings?.Get("HideDotFolders", true) ?? true,
         _settings?.Get("SearchPinyinEnabled", true) ?? true);
 
-    private CompactNameIndex? TryFindCoveringCompactIndex(string scopeRoot)
-    {
-        var normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(scopeRoot));
-        var cmp = Platforms.Abstractions.PlatformPath.Comparison;
-        foreach (var (root, idx) in _compactIndexes)
-        {
-            if (idx.Current == null) continue;
-            if (string.Equals(normalized, root, cmp)
-                || normalized.StartsWith(root.TrimEnd('/', '\\') + Path.DirectorySeparatorChar, cmp))
-                return idx;
-        }
-        return null;
-    }
-
-    private void TriggerCompactIndexRefresh(string root)
-    {
-        var normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
-        if (_compactIndexes.ContainsKey(normalized)) return;
-        var index = _compactIndexes.GetOrAdd(normalized, static _ => new CompactNameIndex());
-        _ = Task.Run(() =>
-        {
-            try
-            {
-                var snapPath = GetCompactSnapshotPath(normalized);
-                var loaded = CompactNameIndex.TryLoadSnapshot(snapPath);
-                if (loaded != null)
-                    index.SetSnapshot(loaded);
-
-                var fresh = CompactNameIndex.Build(normalized, _compactConfig, _pinyin, CancellationToken.None);
-                index.SetSnapshot(fresh);
-                CompactNameIndex.SaveSnapshot(snapPath, fresh);
-            }
-            catch { }
-        });
-    }
-
-    private static string GetCompactSnapshotPath(string normalizedRoot)
-    {
-        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(normalizedRoot)))[..16];
-        return Path.Combine(RuntimePaths.CacheDirectory, "SearchIndex", $"names-{hash}.mxi");
-    }
-
-    private async Task<IReadOnlyList<SearchEntry>> QueryWithCompactFallbackAsync(
+    private Task<IReadOnlyList<SearchEntry>> QueryWithCompactFallbackAsync(
         string root, SearchQuery query, SearchOptions options, int limit, bool includeAiTags, CancellationToken ct)
-    {
-        var compact = TryFindCoveringCompactIndex(root);
-        if (compact != null)
-        {
-            var fastHits = await Task.Run(() => compact.Search(root, query, options, limit, ct), ct).ConfigureAwait(false);
-            if (!includeAiTags || fastHits.Count >= limit)
-                return fastHits;
-
-            var catalogHits = await _catalog.SearchAsync(root, query, options, limit, includeAiTags: true, ct).ConfigureAwait(false);
-            if (catalogHits.Count == 0) return fastHits;
-            var merged = new List<SearchEntry>(Math.Min(limit, fastHits.Count + catalogHits.Count));
-            var seen = new HashSet<string>(Platforms.Abstractions.PlatformPath.Comparer);
-            foreach (var h in fastHits)
-                if (seen.Add(h.Path)) merged.Add(h);
-            foreach (var h in catalogHits)
-            {
-                if (merged.Count >= limit) break;
-                if (seen.Add(h.Path)) merged.Add(h);
-            }
-            return merged;
-        }
-
-        TriggerCompactIndexRefresh(root);
-        return await _catalog.SearchAsync(root, query, options, limit, includeAiTags, ct).ConfigureAwait(false);
-    }
+        // CompactNameIndex is disabled on macOS until ~/Library, bundle, TCC, and FSEvents invalidation parity are implemented.
+        => _catalog.SearchAsync(root, query, options, limit, includeAiTags, ct);
 
     private static IReadOnlyList<string>? GetAuthorizedSearchRoots(string directory) =>
         DistributionChannel.IsAppStore && directory == "/" ? DirectoryAccess.Current.AuthorizedRoots : null;

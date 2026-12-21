@@ -170,40 +170,72 @@ public sealed class FileOperationService(
             const int chunkSize = 2000;
             if (files is IBatchTrashFileService batchFiles)
             {
-                for (var offset = 0; offset < paths.Length; offset += chunkSize)
+                try
                 {
-                    var count = Math.Min(chunkSize, paths.Length - offset);
-                    var chunk = offset == 0 && count == paths.Length
-                        ? paths
-                        : paths[offset..(offset + count)];
-                    var ct = FileTaskContext.Current?.CancellationToken ?? CancellationToken.None;
-                    var results = await batchFiles.TrashManyAsync(chunk, ct).ConfigureAwait(false);
-                    string? firstError = null;
-                    foreach (var r in results)
+                    for (var offset = 0; offset < paths.Length; offset += chunkSize)
                     {
-                        if (!string.IsNullOrEmpty(r.Error))
+                        var count = Math.Min(chunkSize, paths.Length - offset);
+                        var chunk = offset == 0 && count == paths.Length
+                            ? paths
+                            : paths[offset..(offset + count)];
+                        var ct = FileTaskContext.Current?.CancellationToken ?? CancellationToken.None;
+                        var results = await batchFiles.TrashManyAsync(chunk, ct).ConfigureAwait(false);
+                        string? firstError = null;
+                        int firstErrorCode = 0;
+                        string? firstErrorPath = null;
+                        var hasSkipped = false;
+                        foreach (var r in results)
                         {
-                            firstError ??= r.Error;
-                            continue;
+                            if (r.Skipped)
+                            {
+                                hasSkipped = true;
+                                continue;
+                            }
+                            if (!string.IsNullOrEmpty(r.Error))
+                            {
+                                if (firstError == null)
+                                {
+                                    firstError = r.Error;
+                                    firstErrorCode = r.ErrorCode;
+                                    firstErrorPath = r.SourcePath;
+                                }
+                                if (!handledByCompositeBatch)
+                                {
+                                    var itemErr = r.ErrorCode is 13 or 1 && OperatingSystem.IsMacOS()
+                                        ? MacExplorer.Services.Impl.FileOperationErrors.AdminPermissionMessage : r.Error;
+                                    FileTaskContext.Current?.ReportItem(r.SourcePath, null, FileTaskItemState.Failed, itemErr);
+                                }
+                                continue;
+                            }
+                            if (!handledByCompositeBatch)
+                                FileTaskContext.Current?.ReportItem(r.SourcePath, r.TrashPath, FileTaskItemState.Completed);
+                            deletedPaths.Add(r.SourcePath);
+                            tagUpdates.Add((r.SourcePath, r.TrashPath));
+                            if (!handledByCompositeBatch)
+                                historyBatch.Add((r.SourcePath, r.TrashPath ?? ""));
                         }
-                        if (!handledByCompositeBatch)
-                            FileTaskContext.Current?.ReportItem(r.SourcePath, r.TrashPath, FileTaskItemState.Completed);
-                        deletedPaths.Add(r.SourcePath);
-                        tagUpdates.Add((r.SourcePath, r.TrashPath));
-                        if (!handledByCompositeBatch)
-                            historyBatch.Add((r.SourcePath, r.TrashPath ?? ""));
+                        if (firstError != null)
+                        {
+                            if (firstErrorPath != null && FileTaskContext.Current != null)
+                                FileTaskContext.Current.Task.CurrentFile = firstErrorPath;
+                            if (firstErrorCode is 13 or 1 && OperatingSystem.IsMacOS())
+                                throw MacExplorer.Services.Impl.FileOperationErrors.CreateAdminPermissionException(firstErrorCode);
+                            throw new IOException(firstError);
+                        }
+                        if (hasSkipped)
+                            ct.ThrowIfCancellationRequested();
                     }
-                    if (firstError != null)
-                        throw new IOException(firstError);
                 }
-
-                if (!handledByCompositeBatch && history != null && historyBatch.Count > 0)
+                finally
                 {
-                    try { await history.RecordTrashBatchAsync(historyBatch); }
-                    catch (Exception ex)
+                    if (!handledByCompositeBatch && history != null && historyBatch.Count > 0)
                     {
-                        metadataFailures++;
-                        logger?.LogError(ex, "Failed to record trash history batch for {Count} items", historyBatch.Count);
+                        try { await history.RecordTrashBatchAsync(historyBatch); }
+                        catch (Exception ex)
+                        {
+                            metadataFailures++;
+                            logger?.LogError(ex, "Failed to record trash history batch for {Count} items", historyBatch.Count);
+                        }
                     }
                 }
             }
@@ -231,6 +263,8 @@ public sealed class FileOperationService(
         }
         catch (Exception ex)
         {
+            if (handledByCompositeBatch)
+                CollectCompletedCompositeResults(paths, deletedPaths, tagUpdates);
             setStatus?.Invoke($"删除未全部完成（已删除 {deletedPaths.Count}/{paths.Length} 项）: {ex.Message}");
             throw;
         }
@@ -261,6 +295,25 @@ public sealed class FileOperationService(
         }
         if (metadataFailures > 0)
             setStatus?.Invoke($"已删除 {deletedPaths.Count} 项，但有 {metadataFailures} 项历史或标签更新失败。");
+    }
+
+    private static void CollectCompletedCompositeResults(
+        IReadOnlyList<string> paths,
+        List<string> deletedPaths,
+        List<(string Source, string? Destination)> tagUpdates)
+    {
+        if (FileTaskContext.Current is not { } context || context.Results.Count == 0) return;
+        var pathSet = new HashSet<string>(paths, StringComparer.Ordinal);
+        var seen = new HashSet<string>(deletedPaths, StringComparer.Ordinal);
+        foreach (var result in context.Results.ToArray())
+        {
+            if (result.State != FileTaskItemState.Completed
+                || !pathSet.Contains(result.Source)
+                || !seen.Add(result.Source))
+                continue;
+            deletedPaths.Add(result.Source);
+            tagUpdates.Add((result.Source, result.Destination));
+        }
     }
 
     public Task MoveAsync(FileSystemEntry source, FileSystemEntry targetFolder,

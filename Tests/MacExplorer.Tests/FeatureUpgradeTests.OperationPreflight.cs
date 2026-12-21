@@ -187,8 +187,8 @@ public sealed partial class FeatureUpgradeTests
         Task IFileService.EmptyTrashAsync()
         {
             var task = FileTaskContext.Current!.Task;
-            Assert.False(task.CanCancel);
-            Assert.True(task.Request!.Operation!.FinderRunning);
+            Assert.True(task.CanCancel);
+            Assert.False(task.Request!.Operation!.FinderRunning);
             Assert.Equal(2, task.Request.Operation.TotalItems);
             Assert.StartsWith(root, item, StringComparison.Ordinal);
             EmptyCalls++;
@@ -212,8 +212,8 @@ public sealed partial class FeatureUpgradeTests
         Assert.False(File.Exists(sibling));
         Assert.True(File.Exists(Path.Combine(outside, "keep")));
         var display = Assert.Single(tasks.Tasks).Request!.Operation!;
-        Assert.Equal(4, display.TotalItems);
-        Assert.Equal(4, display.DoneItems);
+        Assert.Equal(2, display.TotalItems);
+        Assert.Equal(2, display.DoneItems);
         await files.EmptyTrashAsync();
         Assert.Equal(1, local.EmptyCalls);
         Assert.Equal(2, tasks.Tasks.Count);

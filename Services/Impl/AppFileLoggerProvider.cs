@@ -26,6 +26,7 @@ internal sealed partial class AppFileLoggerProvider : ILoggerProvider
     private readonly string _logDirectory;
     private readonly LogLevel _minimumLevel;
     private readonly object _gate = new();
+    private readonly object _writeGate = new();
     private readonly ConcurrentQueue<string> _pendingLines = new();
     private int _flushScheduled;
     private Task _flushTask = Task.CompletedTask;
@@ -70,7 +71,7 @@ internal sealed partial class AppFileLoggerProvider : ILoggerProvider
         }
         if (listener != null)
             Trace.Listeners.Remove(listener);
-        FlushPendingSync();
+        FlushAndWait(TimeSpan.FromSeconds(2));
     }
 
     internal bool IsEnabled(LogLevel level) => !_disposed && level != LogLevel.None && level >= _minimumLevel;
@@ -110,7 +111,43 @@ internal sealed partial class AppFileLoggerProvider : ILoggerProvider
         }
     }
 
+    internal void FlushAndWait(TimeSpan timeout)
+    {
+        if (timeout < TimeSpan.Zero) timeout = TimeSpan.Zero;
+        if (_pendingLines.IsEmpty && _flushTask.IsCompleted) return;
+
+        var started = Stopwatch.GetTimestamp();
+        var drain = Task.Run(() =>
+        {
+            var remaining = timeout - Stopwatch.GetElapsedTime(started);
+            if (remaining < TimeSpan.Zero) remaining = TimeSpan.Zero;
+            TryFlushPending(remaining);
+        });
+        try { drain.Wait(timeout); } catch { }
+    }
+
     internal void FlushPendingSync()
+    {
+        lock (_writeGate)
+            FlushPendingCore();
+    }
+
+    private bool TryFlushPending(TimeSpan timeout)
+    {
+        if (!Monitor.TryEnter(_writeGate, timeout))
+            return false;
+        try
+        {
+            FlushPendingCore();
+            return true;
+        }
+        finally
+        {
+            Monitor.Exit(_writeGate);
+        }
+    }
+
+    private void FlushPendingCore()
     {
         if (_pendingLines.IsEmpty) return;
         var batch = new StringBuilder(512);
@@ -118,19 +155,16 @@ internal sealed partial class AppFileLoggerProvider : ILoggerProvider
             batch.Append(line);
         if (batch.Length == 0) return;
 
-        lock (_gate)
+        try
         {
-            try
-            {
-                Directory.CreateDirectory(_logDirectory);
-                var path = MainLogPath;
-                RotateIfNeeded(path);
-                File.AppendAllText(path, batch.ToString(), Encoding.UTF8);
-            }
-            catch
-            {
-                // Logging must never crash or block application workflows.
-            }
+            Directory.CreateDirectory(_logDirectory);
+            var path = MainLogPath;
+            RotateIfNeeded(path);
+            File.AppendAllText(path, batch.ToString(), Encoding.UTF8);
+        }
+        catch
+        {
+            // Logging must never crash or block application workflows.
         }
     }
 

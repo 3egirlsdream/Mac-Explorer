@@ -1200,7 +1200,21 @@ public sealed class SearchIndexWriteTests : IDisposable
         Assert.Equal(1, changes.WatchStarts);
 
         var reportPath = Path.Combine(_folder, "Logs", "search-index-status.json");
-        await Eventually(() => Task.FromResult(File.Exists(reportPath)));
+        await Eventually(() =>
+        {
+            try
+            {
+                if (!File.Exists(reportPath)) return Task.FromResult(false);
+                using var doc = JsonDocument.Parse(File.ReadAllText(reportPath));
+                var startup = doc.RootElement.GetProperty("Roots")[0].GetProperty("Startup");
+                return Task.FromResult(startup.ValueKind == JsonValueKind.Object
+                    && startup.GetProperty("Decision").GetString() == "DeferredReconcile");
+            }
+            catch (Exception ex) when (ex is IOException or JsonException)
+            {
+                return Task.FromResult(false);
+            }
+        });
         using (var doc = JsonDocument.Parse(File.ReadAllText(reportPath)))
         {
             Assert.Equal("DeferredReconcile", doc.RootElement.GetProperty("Roots")[0].GetProperty("Startup").GetProperty("Decision").GetString());
@@ -1330,6 +1344,93 @@ public sealed class SearchIndexWriteTests : IDisposable
             Assert.Equal(123456L, Convert.ToInt64(cmd.ExecuteScalar()));
             cmd.CommandText = "SELECT last_full_scan_ticks FROM search_roots WHERE path='/building'";
             Assert.Equal(0L, Convert.ToInt64(cmd.ExecuteScalar()));
+        }
+    }
+
+    [Fact]
+    [Trait("Kind", "Unit")]
+    public async Task WrappedCheckpointResetsToFreshBaselineInsteadOfLoopingFullScan()
+    {
+        File.WriteAllText(Path.Combine(Root, "seed.txt"), "seed");
+        var catalog = Catalog();
+        await catalog.ApplyEntriesAsync([Entry(Path.Combine(Root, "seed.txt"))], _cancellation);
+        await catalog.SaveRootStateAsync(Root, 5_000_000, SearchIndexPhase.Ready, [], _cancellation);
+
+        var changes = new Changes
+        {
+            NextInitialEventId = 1_000,
+            NextRequiresFullScan = true,
+            NextSupportsDeferredReconciliation = false
+        };
+        await using var indexer = new SearchIndexer(catalog, new() { DatabasePath = Database, EventMergeDelay = TimeSpan.Zero }, new Pinyin(), changes);
+        indexer.EnsureRoot(Root);
+        await Ready(indexer, Root);
+
+        var persisted = await catalog.GetRootStateAsync(Root, _cancellation);
+        Assert.Equal(1_000UL, persisted.Checkpoint);
+    }
+
+    [Fact]
+    [Trait("Kind", "Unit")]
+    public async Task WrappedCheckpointResetsDuringNonResumableFullScanWhenWatchFollowsFullScan()
+    {
+        File.WriteAllText(Path.Combine(Root, "seed.txt"), "seed");
+        var catalog = Catalog();
+        await catalog.ApplyEntriesAsync([Entry(Path.Combine(Root, "seed.txt"))], _cancellation);
+        // Building phase forces canResume == false -> StartGenerationAsync(fullScanFollows: true),
+        // where MacSearchChangeSource.ResolveStartEventId returns RequiresFullScan = false.
+        await catalog.SaveRootStateAsync(Root, 5_000_000, SearchIndexPhase.Building, [], _cancellation);
+
+        var changes = new Changes
+        {
+            NextInitialEventId = 1_000,
+            NextRequiresFullScan = false,
+            NextSupportsDeferredReconciliation = false
+        };
+        await using var indexer = new SearchIndexer(catalog, new() { DatabasePath = Database, EventMergeDelay = TimeSpan.Zero }, new Pinyin(), changes);
+        indexer.EnsureRoot(Root);
+        await Ready(indexer, Root);
+
+        Assert.True(changes.LastFullScanFollows);
+        var persisted = await catalog.GetRootStateAsync(Root, _cancellation);
+        Assert.Equal(1_000UL, persisted.Checkpoint);
+    }
+
+    [Fact]
+    [Trait("Kind", "Unit")]
+    public async Task StopAllRootsDisposesWatcherCreatedConcurrently()
+    {
+        var enteredWatch = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseWatch = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var watcher = new TrackingWatcher();
+        var catalog = Catalog();
+        await using var indexer = new SearchIndexer(catalog, new() { DatabasePath = Database, EventMergeDelay = TimeSpan.Zero },
+            new Pinyin(), new BlockingChanges(enteredWatch, releaseWatch, watcher));
+
+        indexer.EnsureRoot(Root);
+        await enteredWatch.Task.WaitAsync(TimeSpan.FromSeconds(5), _cancellation);
+        indexer.StopAllRoots();
+        releaseWatch.SetResult();
+
+        await Eventually(() => Task.FromResult(watcher.Disposed));
+        Assert.True(watcher.Disposed);
+    }
+
+    private sealed class TrackingWatcher : ISearchWatchHandle
+    {
+        public ulong InitialEventId => 10;
+        public bool RequiresFullScan => false;
+        public bool Disposed { get; private set; }
+        public void Dispose() => Disposed = true;
+    }
+
+    private sealed class BlockingChanges(TaskCompletionSource entered, TaskCompletionSource release, IDisposable watcher) : ISearchChangeSource
+    {
+        public IDisposable Watch(string root, ulong sinceEventId, Action<SearchChange> onChange, bool fullScanFollows)
+        {
+            entered.TrySetResult();
+            release.Task.Wait(TimeSpan.FromSeconds(5));
+            return watcher;
         }
     }
 }

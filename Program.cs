@@ -70,7 +70,7 @@ sealed class Program
         builder.StartWithClassicDesktopLifetime(args);
         // The UI, task workers and search indexer have stopped. Keep exit strictly
         // bounded: never run a full-database VACUUM synchronously on shutdown.
-        if (RuntimePaths.TestRoot == null)
+        if (RuntimePaths.TestRoot == null && !App.HasTimedOutShutdownStep)
         {
             App.CloseDatabaseConnections();
             Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();

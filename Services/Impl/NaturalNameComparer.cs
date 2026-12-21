@@ -111,9 +111,17 @@ internal static class NaturalNameComparer
             var c = value[i];
             if (c >= 128)
             {
-                var shift = (8 - i) * 8;
-                var prefix = shift == 64 ? ulong.MaxValue : (acc << shift) | ((1UL << shift) - 1UL);
-                return (prefix, 0);
+                var folded = char.ToUpperInvariant(c);
+                if (folded < 128 && new ReadOnlySpan<char>(in c).Equals(new ReadOnlySpan<char>(in folded), StringComparison.OrdinalIgnoreCase))
+                {
+                    c = folded;
+                }
+                else
+                {
+                    var shift = (8 - i) * 8;
+                    var prefix = shift == 64 ? ulong.MaxValue : (acc << shift) | ((1UL << shift) - 1UL);
+                    return (prefix, 0);
+                }
             }
             if (IsAsciiDigit(c))
             {

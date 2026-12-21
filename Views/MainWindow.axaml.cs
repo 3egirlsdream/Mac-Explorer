@@ -1274,7 +1274,7 @@ public partial class MainWindow : AppWindow
             App.SaveLastWindowFolderTabs(this);
             StopRestoringFolderTabs();
             var closeCleanup = Task.WhenAll(CloseCopilotAsync(), ShutdownWorkspaceStateAsync());
-            await Task.WhenAny(closeCleanup, Task.Delay(TimeSpan.FromSeconds(3)));
+            await AwaitCloseCleanupAsync(closeCleanup, TimeSpan.FromSeconds(3));
         }
         catch (Exception ex)
         {
@@ -1285,6 +1285,36 @@ public partial class MainWindow : AppWindow
             _shutdownCompleted = true;
             Close();
         }
+    }
+
+    internal static async Task AwaitCloseCleanupAsync(
+        Task cleanup,
+        TimeSpan timeout,
+        Action<Exception>? observeLateFailure = null)
+    {
+        using var delayCancellation = new CancellationTokenSource();
+        var delay = Task.Delay(timeout, delayCancellation.Token);
+        var completed = await Task.WhenAny(cleanup, delay).ConfigureAwait(false);
+        if (ReferenceEquals(completed, cleanup))
+        {
+            delayCancellation.Cancel();
+            await cleanup.ConfigureAwait(false);
+            return;
+        }
+
+        _ = cleanup.ContinueWith(
+            t =>
+            {
+                var error = t.Exception?.GetBaseException()
+                    ?? new InvalidOperationException("Workspace cleanup failed.");
+                if (observeLateFailure != null)
+                    observeLateFailure(error);
+                else
+                    Debug.WriteLine($"Late workspace shutdown error: {error.Message}");
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
     }
 
     private async Task ShutdownWorkspaceStateAsync()

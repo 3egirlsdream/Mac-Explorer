@@ -13,11 +13,15 @@ public class MacFileService : IFileService, IBatchTrashFileService
 {
     private readonly string _iconCacheDir;
     private readonly Func<string[], MacOS.MacSandboxNative.PackageInfo[]> _packageProbe;
+    private readonly Func<IReadOnlyList<string>, CancellationToken, Action<int>?, MacOS.MacSandboxNative.NativeTrashResult[]> _trashMany;
     public MacFileService() : this(MacOS.MacSandboxNative.DirectoryPackages) { }
 
-    internal MacFileService(Func<string[], MacOS.MacSandboxNative.PackageInfo[]> packageProbe)
+    internal MacFileService(
+        Func<string[], MacOS.MacSandboxNative.PackageInfo[]> packageProbe,
+        Func<IReadOnlyList<string>, CancellationToken, Action<int>?, MacOS.MacSandboxNative.NativeTrashResult[]>? trashMany = null)
     {
         _packageProbe = packageProbe;
+        _trashMany = trashMany ?? MacOS.MacSandboxNative.TrashMany;
         _iconCacheDir = Path.Combine(
             RuntimePaths.CacheDirectory, "icon-cache");
         if (!Directory.Exists(_iconCacheDir))
@@ -53,12 +57,18 @@ public class MacFileService : IFileService, IBatchTrashFileService
                     ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
                     : null;
 
+                var bulkStartCount = entries.Count;
                 if (!TryEnumerateBulk(path, packages, entry =>
                 {
                     entries.Add(entry);
                     knownNames?.Add(entry.Name);
                 }, cancellationToken))
                 {
+                    if (entries.Count > bulkStartCount)
+                        entries.RemoveRange(bulkStartCount, entries.Count - bulkStartCount);
+                    knownNames?.Clear();
+                    foreach (var existing in entries)
+                        knownNames?.Add(existing.Name);
                     foreach (var info in new DirectoryInfo(path).EnumerateFileSystemInfos())
                     {
                         cancellationToken.ThrowIfCancellationRequested();
@@ -180,6 +190,8 @@ public class MacFileService : IFileService, IBatchTrashFileService
             ? "/System" + path : null;
         var knownNames = systemPath != null && DirectoryAccess.Current.CanAccess(systemPath) && Directory.Exists(systemPath)
             ? new HashSet<string>(StringComparer.OrdinalIgnoreCase) : null;
+        var emittedAny = false;
+        HashSet<string>? emittedNames = null;
         if (!TryEnumerateBulk(path, packages, entry =>
         {
             if (cancellationToken.IsCancellationRequested) return;
@@ -192,12 +204,23 @@ public class MacFileService : IFileService, IBatchTrashFileService
                 batch.Clear();
                 if (cancellationToken.IsCancellationRequested) return;
                 writer.WriteAsync(arr, cancellationToken).AsTask().GetAwaiter().GetResult();
+                emittedAny = true;
+                emittedNames ??= new HashSet<string>(StringComparer.Ordinal);
+                foreach (var emitted in arr) emittedNames.Add(emitted.Name);
             }
         }, cancellationToken))
         {
+            if (!emittedAny)
+                batch.Clear();
+            else
+            {
+                emittedNames ??= new HashSet<string>(StringComparer.Ordinal);
+                foreach (var pending in batch) emittedNames.Add(pending.Name);
+            }
             foreach (var info in new DirectoryInfo(path).EnumerateFileSystemInfos())
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (emittedNames != null && emittedNames.Contains(info.Name)) continue;
                 var entry = CreateEntryForEnumeration(info, packages);
 
                 if (entry != null)
@@ -409,10 +432,13 @@ end tell");
             Action<int>? onProgress = display == null ? null : done => display.DoneItems = doneBase + done;
             try
             {
-                var nativeResults = MacExplorer.Platforms.MacOS.MacSandboxNative.TrashMany(paths, cancellationToken, onProgress);
+                var nativeResults = _trashMany(paths, cancellationToken, onProgress);
                 var list = new List<BatchTrashResult>(paths.Count);
                 for (var i = 0; i < paths.Count; i++)
-                    list.Add(new BatchTrashResult(paths[i], nativeResults[i].Destination, nativeResults[i].Error));
+                {
+                    var r = nativeResults[i];
+                    list.Add(new BatchTrashResult(paths[i], r.Destination, r.Error, r.ErrorCode, r.Skipped));
+                }
                 return list;
             }
             finally
@@ -828,6 +854,7 @@ end tell");
         public readonly MacDirectoryPackages.Batch Packages = packages;
         public readonly Action<FileSystemEntry> OnEntry = onEntry;
         public readonly CancellationToken Token = ct;
+        public Exception? Error;
     }
 
     private const uint VDIR = 2;
@@ -835,6 +862,19 @@ end tell");
     private const uint UF_HIDDEN = 0x00008000;
     private const uint UF_IMMUTABLE = 0x00000002;
     private const long UnixEpochTicks = 621355968000000000L;
+
+    internal static DateTime FromUnixTimespecSafe(long seconds, long nanoseconds)
+    {
+        var totalTicks = (Int128)UnixEpochTicks
+            + (Int128)seconds * TimeSpan.TicksPerSecond
+            + (Int128)nanoseconds / 100;
+        long clamped = totalTicks < DateTime.MinValue.Ticks
+            ? DateTime.MinValue.Ticks
+            : totalTicks > DateTime.MaxValue.Ticks
+                ? DateTime.MaxValue.Ticks
+                : (long)totalTicks;
+        return new DateTime(clamped, DateTimeKind.Utc).ToLocalTime();
+    }
 
     [System.Runtime.InteropServices.UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
     private static unsafe int OnBulkDirEntry(
@@ -849,47 +889,63 @@ end tell");
         long ctimeNsec,
         IntPtr context)
     {
-        var state = (BulkEnumState)System.Runtime.InteropServices.GCHandle.FromIntPtr(context).Target!;
-        if (state.Token.IsCancellationRequested) return 0;
-
-        var name = System.Text.Encoding.UTF8.GetString((byte*)namePtr, nameLen);
-        var isDir = objType == VDIR;
-        var isSymlink = objType == VLNK;
-        var isHidden = (bsdFlags & UF_HIDDEN) != 0 || (name.Length > 0 && name[0] == '.');
-        var extMeta = ExtensionInternCache.ResolveFromName(name.AsSpan(), isDir);
-
-        var mtime = new DateTime(UnixEpochTicks + mtimeSec * TimeSpan.TicksPerSecond + mtimeNsec / 100, DateTimeKind.Utc);
-        var ctime = new DateTime(UnixEpochTicks + ctimeSec * TimeSpan.TicksPerSecond + ctimeNsec / 100, DateTimeKind.Utc);
-
-        var entry = new FileSystemEntry
-        {
-            ParentDirectory = state.ParentDir,
-            Name = name,
-            IsDirectory = isDir,
-            Size = isDir ? 0L : size,
-            LastModified = mtime,
-            Created = ctime,
-            Extension = extMeta.Extension,
-            IsHidden = isHidden,
-            IsSymbolicLink = isSymlink,
-            IsReadable = true,
-            IsWritable = (bsdFlags & UF_IMMUTABLE) == 0,
-            Package = isDir ? DirectoryPackage.Folder : null,
-            IconKey = isDir ? "folder" : extMeta.FileIconKey
-        };
-
-        if (isDir)
-            MacDirectoryPackages.Confirm(entry, state.Packages);
-
+        BulkEnumState? state = null;
         try
         {
+            state = (BulkEnumState)System.Runtime.InteropServices.GCHandle.FromIntPtr(context).Target!;
+            if (state.Token.IsCancellationRequested) return 0;
+            if (namePtr == IntPtr.Zero || nameLen <= 0) return 1;
+
+            var name = System.Text.Encoding.UTF8.GetString((byte*)namePtr, nameLen);
+            var isSymlink = objType == VLNK;
+            var isDir = objType == VDIR;
+            if (isSymlink)
+            {
+                var fullPath = state.ParentDir == "/" ? "/" + name : state.ParentDir + "/" + name;
+                isDir = Directory.Exists(fullPath);
+            }
+            var isHidden = (bsdFlags & UF_HIDDEN) != 0 || (name.Length > 0 && name[0] == '.');
+            var extMeta = ExtensionInternCache.ResolveFromName(name.AsSpan(), isDir);
+            var extension = isDir && extMeta.Extension.Length == 0 && name.Length > 1 && name[0] == '.'
+                ? Path.GetExtension(name)
+                : extMeta.Extension;
+
+            var mtime = FromUnixTimespecSafe(mtimeSec, mtimeNsec);
+            var ctime = FromUnixTimespecSafe(ctimeSec, ctimeNsec);
+
+            var entry = new FileSystemEntry
+            {
+                ParentDirectory = state.ParentDir,
+                Name = name,
+                IsDirectory = isDir,
+                Size = isDir ? 0L : size,
+                LastModified = mtime,
+                Created = ctime,
+                Extension = extension,
+                IsHidden = isHidden,
+                IsSymbolicLink = isSymlink,
+                IsReadable = true,
+                IsWritable = (bsdFlags & UF_IMMUTABLE) == 0,
+                Package = isDir ? DirectoryPackage.Folder : null,
+                IconKey = isDir ? FileIconResolver.ResolveBundleIconKey(extension) : extMeta.FileIconKey
+            };
+
+            if (isDir)
+                MacDirectoryPackages.Confirm(entry, state.Packages);
+
             state.OnEntry(entry);
+            return state.Token.IsCancellationRequested ? 0 : 1;
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException oce)
         {
+            if (state != null) state.Error = oce;
             return 0;
         }
-        return state.Token.IsCancellationRequested ? 0 : 1;
+        catch (Exception ex)
+        {
+            if (state != null) state.Error = ex;
+            return 0;
+        }
     }
 
     private static unsafe bool TryEnumerateBulk(
@@ -905,6 +961,10 @@ end tell");
         try
         {
             var err = MacExplorer.Platforms.MacOS.MacSandboxNative.EnumerateDirBulk(normalized, &OnBulkDirEntry, System.Runtime.InteropServices.GCHandle.ToIntPtr(handle));
+            if (state.Error is OperationCanceledException)
+                ct.ThrowIfCancellationRequested();
+            if (state.Error != null)
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(state.Error).Throw();
             if (err == 89 /* ECANCELED */) ct.ThrowIfCancellationRequested();
             return err == 0;
         }
@@ -926,8 +986,8 @@ end tell");
             Name = file.Name,
             IsDirectory = false,
             Size = file.Length,
-            LastModified = file.LastWriteTimeUtc,
-            Created = file.CreationTimeUtc,
+            LastModified = file.LastWriteTime,
+            Created = file.CreationTime,
             Extension = extMeta.Extension,
             IsHidden = file.Name.StartsWith('.'),
             IsSymbolicLink = (attrs & FileAttributes.ReparsePoint) != 0,

@@ -79,41 +79,52 @@ public sealed partial class CompositeFileService : IFileService, IBatchTrashFile
             if (localPending.Count > 1)
             {
                 var results = new System.Collections.Concurrent.ConcurrentDictionary<string, Exception?>(StringComparer.Ordinal);
-                await Parallel.ForEachAsync(localPending,
-                    new ParallelOptions
-                    {
-                        MaxDegreeOfParallelism = Math.Min(Environment.ProcessorCount, 8),
-                        CancellationToken = context.CancellationToken
-                    },
-                    async (path, _) =>
-                    {
-                        await context.CheckpointAsync();
-                        try
-                        {
-                            await _localService.DeletePermanentlyAsync(path).ConfigureAwait(false);
-                            results[path] = null;
-                        }
-                        catch (OperationCanceledException) { throw; }
-                        catch (Exception ex) { results[path] = ex; }
-                    });
                 Exception? firstError = null;
-                foreach (var path in localPending)
+                try
                 {
-                    if (!results.TryGetValue(path, out var error)) continue;
-                    if (error != null)
-                    {
-                        if (firstError == null)
+                    await Parallel.ForEachAsync(localPending,
+                        new ParallelOptions
                         {
-                            firstError = error;
-                            context.Task.CurrentFile = path;
+                            MaxDegreeOfParallelism = Math.Min(Environment.ProcessorCount, 8),
+                            CancellationToken = context.CancellationToken
+                        },
+                        async (path, _) =>
+                        {
+                            await context.CheckpointAsync();
+                            try
+                            {
+                                await _localService.DeletePermanentlyAsync(path).ConfigureAwait(false);
+                                results[path] = null;
+                            }
+                            catch (OperationCanceledException) { throw; }
+                            catch (Exception ex) { results[path] = ex; }
+                        });
+                }
+                finally
+                {
+                    foreach (var path in localPending)
+                    {
+                        if (!results.TryGetValue(path, out var error)) continue;
+                        if (error != null)
+                        {
+                            if (firstError == null)
+                            {
+                                firstError = error;
+                                context.Task.CurrentFile = path;
+                            }
+                            var itemError = FileOperationErrors.IsPermissionDenied(error)
+                                ? FileOperationErrors.AdminPermissionMessage : error.Message;
+                            context.ReportItem(path, null, FileTaskItemState.Failed, itemError);
+                            continue;
                         }
-                        continue;
+                        context.MarkDone("delete:" + path);
+                        deletedLocal.Add(path);
+                        await RecordAsync(h => h.RecordIrreversibleAsync(path, LocalizationText.Get("永久删除不可撤销。")));
+                        context.Batch?.Finish(path);
+                        context.ReportItem(path, null, FileTaskItemState.Completed);
                     }
-                    context.MarkDone("delete:" + path);
-                    deletedLocal.Add(path);
-                    await RecordAsync(h => h.RecordIrreversibleAsync(path, LocalizationText.Get("永久删除不可撤销。")));
-                    context.Batch?.Finish(path);
-                    context.ReportItem(path, null, FileTaskItemState.Completed);
+                    if (deletedLocal.Count > 0 && _homeWorkspace != null && !FileOperationHistoryService.IsUndoing)
+                        await _homeWorkspace.RecordPathsDeletedAsync(deletedLocal).ConfigureAwait(false);
                 }
                 if (firstError != null)
                     System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(firstError).Throw();
@@ -134,7 +145,7 @@ public sealed partial class CompositeFileService : IFileService, IBatchTrashFile
                 context.ReportItem(path, null, FileTaskItemState.Completed);
             }
 
-            if (deletedLocal.Count > 0 && _homeWorkspace != null && !FileOperationHistoryService.IsUndoing)
+            if (localPending.Count == 1 && deletedLocal.Count > 0 && _homeWorkspace != null && !FileOperationHistoryService.IsUndoing)
                 await _homeWorkspace.RecordPathsDeletedAsync(deletedLocal).ConfigureAwait(false);
             return true;
         });
@@ -265,58 +276,83 @@ public sealed partial class CompositeFileService : IFileService, IBatchTrashFile
             var allResults = new List<BatchTrashResult>(paths.Count);
             var deletedSources = new List<string>(paths.Count);
             var historyItems = new List<(string OriginalPath, string TrashPath)>(paths.Count);
-
-            if (localPaths.Count > 0)
+            string? firstLocalFailedPath = null;
+            var hasSkipped = false;
+            try
             {
-                var localResults = await FileTrash.MoveManyAsync(_localService, localPaths, context.CancellationToken).ConfigureAwait(false);
-                foreach (var r in localResults)
+                if (localPaths.Count > 0)
                 {
-                    allResults.Add(r);
-                    if (string.IsNullOrEmpty(r.Error))
+                    var localResults = await FileTrash.MoveManyAsync(_localService, localPaths, context.CancellationToken).ConfigureAwait(false);
+                    foreach (var r in localResults)
                     {
-                        deletedSources.Add(r.SourcePath);
-                        historyItems.Add((r.SourcePath, r.TrashPath ?? ""));
-                        if (_ratings != null && !string.IsNullOrEmpty(r.TrashPath))
-                            await SyncMetadataAsync(() => _ratings.TransferPathAsync(r.SourcePath, r.TrashPath, true));
-                        context.Batch?.Finish(r.SourcePath);
-                        context.ReportItem(r.SourcePath, r.TrashPath, FileTaskItemState.Completed);
+                        allResults.Add(r);
+                        if (r.Skipped)
+                        {
+                            hasSkipped = true;
+                            continue;
+                        }
+                        if (string.IsNullOrEmpty(r.Error))
+                        {
+                            deletedSources.Add(r.SourcePath);
+                            historyItems.Add((r.SourcePath, r.TrashPath ?? ""));
+                            if (_ratings != null && !string.IsNullOrEmpty(r.TrashPath))
+                                await SyncMetadataAsync(() => _ratings.TransferPathAsync(r.SourcePath, r.TrashPath, true));
+                            context.Batch?.Finish(r.SourcePath);
+                            context.ReportItem(r.SourcePath, r.TrashPath, FileTaskItemState.Completed);
+                        }
+                        else
+                        {
+                            firstLocalFailedPath ??= r.SourcePath;
+                            var itemError = r.ErrorCode is 13 or 1 && OperatingSystem.IsMacOS()
+                                ? FileOperationErrors.AdminPermissionMessage : r.Error;
+                            context.ReportItem(r.SourcePath, null, FileTaskItemState.Failed, itemError);
+                            context.Warnings.Add(itemError);
+                        }
                     }
-                    else
+                    if (firstLocalFailedPath != null)
+                        context.Task.CurrentFile = firstLocalFailedPath;
+                }
+
+                if (hasSkipped)
+                    context.CancellationToken.ThrowIfCancellationRequested();
+
+                foreach (var remotePath in remotePaths)
+                {
+                    await context.CheckpointAsync();
+                    context.Task.CurrentFile = remotePath;
+                    try
                     {
-                        context.Warnings.Add(r.Error);
+                        if (_remoteService is SftpFileService && context.Batch?.Sources.GetValueOrDefault(remotePath) is { } root)
+                            await DeleteInventoryAsync(root, context);
+                        else
+                            await FileTrash.MoveAsync(_remoteService, remotePath);
+                        allResults.Add(new BatchTrashResult(remotePath, null, null));
+                        deletedSources.Add(remotePath);
+                        historyItems.Add((remotePath, ""));
+                        context.Batch?.Finish(remotePath);
+                        context.ReportItem(remotePath, null, FileTaskItemState.Completed);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        context.ReportItem(remotePath, null, FileTaskItemState.Failed, ex.Message);
+                        allResults.Add(new BatchTrashResult(remotePath, null, ex.Message));
                     }
                 }
-            }
 
-            foreach (var remotePath in remotePaths)
+                return (IReadOnlyList<BatchTrashResult>)allResults;
+            }
+            finally
             {
-                await context.CheckpointAsync();
-                context.Task.CurrentFile = remotePath;
-                try
-                {
-                    if (_remoteService is SftpFileService && context.Batch?.Sources.GetValueOrDefault(remotePath) is { } root)
-                        await DeleteInventoryAsync(root, context);
-                    else
-                        await FileTrash.MoveAsync(_remoteService, remotePath);
-                    allResults.Add(new BatchTrashResult(remotePath, null, null));
-                    deletedSources.Add(remotePath);
-                    historyItems.Add((remotePath, ""));
-                    context.Batch?.Finish(remotePath);
-                    context.ReportItem(remotePath, null, FileTaskItemState.Completed);
-                }
-                catch (Exception ex)
-                {
-                    allResults.Add(new BatchTrashResult(remotePath, null, ex.Message));
-                }
+                if (historyItems.Count > 0)
+                    await RecordAsync(h => h.RecordTrashBatchAsync(historyItems));
+                if (deletedSources.Count > 0 && _homeWorkspace != null && !FileOperationHistoryService.IsUndoing)
+                    await _homeWorkspace.RecordPathsDeletedAsync(deletedSources).ConfigureAwait(false);
             }
-
-            if (historyItems.Count > 0)
-                await RecordAsync(h => h.RecordTrashBatchAsync(historyItems));
-            if (deletedSources.Count > 0 && _homeWorkspace != null && !FileOperationHistoryService.IsUndoing)
-                await _homeWorkspace.RecordPathsDeletedAsync(deletedSources).ConfigureAwait(false);
-
-            return (IReadOnlyList<BatchTrashResult>)allResults;
-        });
+        }, cancellationToken);
 
     public Task<string?> TrashWithResultAsync(string path)
         => RunFileOperation(FileOperationPresentation.Trash, BackgroundTaskKind.Delete, "移到废纸篓", [path], null, async context =>

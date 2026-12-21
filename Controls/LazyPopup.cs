@@ -62,14 +62,25 @@ internal static class MutableOverlayNameScope
             var replacement = new NameScope();
             if (current != null)
             {
-                foreach (var named in owner.GetSelfAndLogicalDescendants().OfType<INamed>())
+                void CopyNames(Control? root)
                 {
-                    if (!string.IsNullOrEmpty(named.Name)
-                        && ReferenceEquals(current.Find(named.Name), named)
-                        && replacement.Find(named.Name) == null)
+                    if (root == null) return;
+                    foreach (var named in root.GetSelfAndLogicalDescendants().OfType<INamed>())
                     {
-                        replacement.Register(named.Name, named);
+                        if (!string.IsNullOrEmpty(named.Name)
+                            && ReferenceEquals(current.Find(named.Name), named)
+                            && replacement.Find(named.Name) == null)
+                        {
+                            replacement.Register(named.Name, named);
+                        }
                     }
+                }
+                CopyNames(owner);
+                if (owner is AppWindow appWindow)
+                {
+                    CopyNames(appWindow.TitleBarContent);
+                    CopyNames(appWindow.TitleBarBackgroundContent);
+                    CopyNames(appWindow.BackgroundContent);
                 }
             }
             NameScope.SetNameScope(owner, replacement);

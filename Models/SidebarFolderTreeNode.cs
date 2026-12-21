@@ -154,7 +154,9 @@ public sealed class SidebarFolderTreeNode : ObservableObject
             {
                 var name = Path.GetFileName(dirPath);
                 if (!IsVisibleTreeDirectory(name, hideDotFolders)) continue;
-                var hasChildren = HasAnySubdirectory(dirPath, hideDotFolders);
+                var hasChildren = string.Equals(dirPath, "/Volumes", StringComparison.Ordinal)
+                    ? true
+                    : HasAnySubdirectory(dirPath, hideDotFolders);
                 result.Add(new SubdirectoryInfo(dirPath, name, hasChildren));
             }
         }

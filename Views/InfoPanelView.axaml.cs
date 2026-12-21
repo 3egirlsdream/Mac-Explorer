@@ -336,8 +336,8 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
         ToolTip.SetTip(InfoPath, InfoPath.Text);
         InfoSize.Text = entry.FormattedSize;
         InfoType.Text = entry.KindText;
-        InfoModified.Text = entry.LastModified.ToString("g", LocalizationService.Current?.Culture ?? System.Globalization.CultureInfo.CurrentCulture);
-        InfoCreated.Text = entry.Created.ToString("g", LocalizationService.Current?.Culture ?? System.Globalization.CultureInfo.CurrentCulture);
+        InfoModified.Text = ToDisplayLocal(entry.LastModified).ToString("g", LocalizationService.Current?.Culture ?? System.Globalization.CultureInfo.CurrentCulture);
+        InfoCreated.Text = ToDisplayLocal(entry.Created).ToString("g", LocalizationService.Current?.Culture ?? System.Globalization.CultureInfo.CurrentCulture);
         InfoAccessed.Text = "—";
         ResetHash();
         UpdateExifSection(null);
@@ -611,14 +611,17 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
             RefreshDirectorySizeText(entry);
             InfoType.Text = entry.KindText;
             var culture = LocalizationService.Current?.Culture ?? System.Globalization.CultureInfo.CurrentCulture;
-            InfoModified.Text = entry.LastModified.ToString("g", culture);
-            InfoCreated.Text = entry.Created.ToString("g", culture);
+            InfoModified.Text = ToDisplayLocal(entry.LastModified).ToString("g", culture);
+            InfoCreated.Text = ToDisplayLocal(entry.Created).ToString("g", culture);
             if (ViewModel.CurrentMetadata is { } metadata && metadata.FullPath == entry.FullPath)
-                InfoAccessed.Text = metadata.LastAccessed.ToString("g", culture);
+                InfoAccessed.Text = ToDisplayLocal(metadata.LastAccessed).ToString("g", culture);
         }
         UpdateExifSection(_displayedImageMetadata);
         UpdateSystemTagNames();
     }
+
+    private static DateTime ToDisplayLocal(DateTime value)
+        => value.Kind == DateTimeKind.Utc ? value.ToLocalTime() : value;
 
     private void UpdateSystemTagNames(IReadOnlyList<FileTag>? definitions = null)
     {

@@ -137,12 +137,12 @@ public sealed class BackgroundTaskManager : IBackgroundTaskManager, IIdleMemoryC
         }
 
         var comparison = Platforms.Abstractions.PlatformPath.Comparison;
-        var leftTrim = left.TrimEnd('/', '\\');
-        var rightTrim = right.TrimEnd('/', '\\');
+        var sep = Path.DirectorySeparatorChar;
+        var leftTrim = sep == '\\' ? left.TrimEnd('/', '\\') : left.TrimEnd('/');
+        var rightTrim = sep == '\\' ? right.TrimEnd('/', '\\') : right.TrimEnd('/');
         if (string.Equals(leftTrim, rightTrim, comparison))
             return true;
 
-        var sep = Path.DirectorySeparatorChar;
         return left.StartsWith(rightTrim + sep, comparison)
             || right.StartsWith(leftTrim + sep, comparison)
             || (sep == '\\' && (left.StartsWith(rightTrim + '/', comparison) || right.StartsWith(leftTrim + '/', comparison)));
@@ -233,6 +233,7 @@ public sealed class BackgroundTaskManager : IBackgroundTaskManager, IIdleMemoryC
     private async Task PauseAtCheckpointAsync(Entry entry)
     {
         Task? wait = null;
+        var notify = false;
         lock (_lock)
         {
             if (entry.Info.State == BackgroundTaskState.Pausing)
@@ -240,10 +241,17 @@ public sealed class BackgroundTaskManager : IBackgroundTaskManager, IIdleMemoryC
                 entry.Info.State = BackgroundTaskState.Paused;
                 entry.Slot = false;
                 entry.Resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
-                wait = entry.Resume.Task; Schedule();
+                wait = entry.Resume.Task;
+                notify = true;
+                Schedule();
+            }
+            else if (entry.Info.State == BackgroundTaskState.Paused && entry.Resume != null)
+            {
+                wait = entry.Resume.Task;
             }
         }
-        if (wait != null) { RaiseTasksChanged(); await wait.WaitAsync(entry.Info.Cts.Token); }
+        if (notify) RaiseTasksChanged();
+        if (wait != null) await wait.WaitAsync(entry.Info.Cts.Token);
     }
 
     public void PauseTask(string taskId)

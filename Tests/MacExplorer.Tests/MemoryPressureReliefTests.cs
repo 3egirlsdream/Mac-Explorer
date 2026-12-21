@@ -444,4 +444,115 @@ public sealed class MemoryPressureReliefTests
         Assert.Equal(0, images.CachedBytes);
         images.Clear();
     }
+
+    [Fact]
+    public async Task LargeDirLeftHonorsForegroundIdleAndFragmentationGates()
+    {
+        var now = new DateTime(2026, 12, 21, 10, 0, 0, DateTimeKind.Utc);
+        var occluded = false;
+        var compactCount = 0;
+
+        using var relief = new MemoryPressureRelief(
+            utcNow: () => now,
+            readMemory: () => new MemoryPressureSnapshot(900L * 1024 * 1024, 500L * 1024 * 1024, 1L * 1024 * 1024),
+            readWindows: () => Task.FromResult(new WindowCompactionReadiness(occluded, AnyWindowBusy: false)),
+            trimCachesWithMode: _ => Task.CompletedTask,
+            releaseOccludedGraphics: () => Task.CompletedTask,
+            collectGc: compacting => { if (compacting) compactCount++; },
+            postCloseDebounce: TimeSpan.FromHours(1));
+
+        relief.NotifyUserActivity();
+        relief.NotifyLargeDirectoryLeft(12_000);
+        await relief.RunPostCloseReclamationAsync();
+        Assert.Equal(0, compactCount);
+
+        occluded = true;
+        relief.NotifyLargeDirectoryLeft(12_000);
+        await relief.RunPostCloseReclamationAsync();
+        Assert.Equal(1, compactCount);
+    }
+
+    [Fact]
+    public async Task LargeDirLeftRetainsSignalUntilForegroundGatesAllowRetry()
+    {
+        var now = new DateTime(2026, 12, 21, 10, 0, 0, DateTimeKind.Utc);
+        var compactCount = 0;
+        using var relief = new MemoryPressureRelief(
+            utcNow: () => now,
+            readMemory: () => new MemoryPressureSnapshot(900L * 1024 * 1024, 500L * 1024 * 1024, 40L * 1024 * 1024),
+            readWindows: () => Task.FromResult(new WindowCompactionReadiness(false, AnyWindowBusy: false)),
+            trimCachesWithMode: _ => Task.CompletedTask,
+            releaseOccludedGraphics: () => Task.CompletedTask,
+            collectGc: compacting => { if (compacting) compactCount++; },
+            postCloseCooldown: TimeSpan.FromSeconds(1),
+            postCloseUserIdle: TimeSpan.FromSeconds(2),
+            postCloseDebounce: TimeSpan.FromHours(1));
+
+        relief.NotifyUserActivity();
+        relief.NotifyLargeDirectoryLeft(12_000);
+        Assert.False(await relief.RunPostCloseReclamationAsync());
+        Assert.Equal(0, compactCount);
+        Assert.Equal(12_000, relief.PendingLargeDirectories);
+
+        now = now.AddSeconds(3);
+        Assert.True(await relief.RunPostCloseReclamationAsync());
+        Assert.Equal(1, compactCount);
+        Assert.Equal(0, relief.PendingLargeDirectories);
+    }
+
+    [Fact]
+    public async Task LargeDirLeftRetriesAutomaticallyAfterForegroundIdle()
+    {
+        var now = new DateTime(2026, 12, 21, 10, 0, 0, DateTimeKind.Utc);
+        var firstRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var compacted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var relief = new MemoryPressureRelief(
+            utcNow: () => now,
+            readMemory: () =>
+            {
+                firstRead.TrySetResult();
+                return new MemoryPressureSnapshot(900L * 1024 * 1024, 500L * 1024 * 1024, 40L * 1024 * 1024);
+            },
+            readWindows: () => Task.FromResult(new WindowCompactionReadiness(false, AnyWindowBusy: false)),
+            trimCachesWithMode: _ => Task.CompletedTask,
+            releaseOccludedGraphics: () => Task.CompletedTask,
+            collectGc: compacting => { if (compacting) compacted.TrySetResult(); },
+            postCloseCooldown: TimeSpan.Zero,
+            postCloseUserIdle: TimeSpan.FromMilliseconds(150),
+            postCloseDebounce: TimeSpan.FromMilliseconds(40));
+
+        relief.NotifyUserActivity();
+        relief.NotifyLargeDirectoryLeft(12_000);
+        await firstRead.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.False(compacted.Task.IsCompleted);
+
+        now = now.AddSeconds(1);
+        await compacted.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.Equal(0, relief.PendingLargeDirectories);
+    }
+
+    [Fact]
+    public async Task LargeDirLeftBelowThresholdStillProcessesPendingTabClose()
+    {
+        var now = new DateTime(2026, 12, 21, 10, 0, 0, DateTimeKind.Utc);
+        var trims = 0;
+        var gcCalls = new List<bool>();
+        using var relief = new MemoryPressureRelief(
+            utcNow: () => now,
+            readMemory: () => new MemoryPressureSnapshot(900L * 1024 * 1024, 500L * 1024 * 1024, 1L * 1024 * 1024),
+            readWindows: () => Task.FromResult(new WindowCompactionReadiness(false, AnyWindowBusy: false)),
+            trimCachesWithMode: _ => { trims++; return Task.CompletedTask; },
+            releaseOccludedGraphics: () => Task.CompletedTask,
+            collectGc: compacting => gcCalls.Add(compacting),
+            postCloseDebounce: TimeSpan.FromHours(1));
+
+        relief.NotifyUserActivity();
+        relief.NotifyTabClosed(1);
+        relief.NotifyLargeDirectoryLeft(12_000);
+        Assert.False(await relief.RunPostCloseReclamationAsync());
+        Assert.Equal(1, trims);
+        Assert.Equal([false], gcCalls);
+        Assert.Equal(0, relief.PendingLargeDirectories);
+        Assert.Equal(0, relief.PendingClosedTabs);
+    }
 }
