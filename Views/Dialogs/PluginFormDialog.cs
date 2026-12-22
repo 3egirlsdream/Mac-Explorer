@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Media;
 using MacExplorer.Controls;
 using MacExplorer.Controls.PluginUi;
@@ -77,6 +78,22 @@ public sealed class PluginFormDialog : DialogWindow
         {
             Padding = new Thickness(16, 12, 16, 16),
             Child = _surfaceView
+        };
+
+        KeyDown += async (_, e) =>
+        {
+            if (e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                Close(null);
+            }
+            else if (e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.None)
+            {
+                if (FocusManager?.GetFocusedElement() is TextBox { AcceptsReturn: true })
+                    return;
+                e.Handled = true;
+                await HandleFormEventAsync(PluginFormSurfaceAdapter.SubmitActionId, "__form_btn_submit", "key", null);
+            }
         };
 
         Closed += (_, _) => _surfaceView.Dispose();

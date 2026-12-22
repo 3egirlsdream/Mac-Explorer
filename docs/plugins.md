@@ -11,7 +11,7 @@ Mac Explorer 2.0+ 主程序采用 NativeAOT 编译，插件系统基于 **WAMR W
 
 ## 1. 准备环境
 
-- [下载完整 SDK](https://macexplorer.top/developers/sdk)（最新 `MacExplorer-PluginSDK-3.2.0.zip`），解压后保留整个目录。
+- [下载完整 SDK](https://macexplorer.top/developers/sdk)（最新 `MacExplorer-PluginSDK-3.2.1.zip`），解压后保留整个目录。
 - **官方示例仓库**：所有示例插件已统一维护在 [github.com/3egirlsdream/Mac-Explorer-Plugins](https://github.com/3egirlsdream/Mac-Explorer-Plugins)（不再打包进 SDK 压缩包）。
 - 安装 **Rust 工具链** 并添加 WASI 目标（也可使用 Go / TinyGo / C / C++ 等任意支持 `wasm32-wasip1` 的语言）：
   ```sh
@@ -20,13 +20,13 @@ Mac Explorer 2.0+ 主程序采用 NativeAOT 编译，插件系统基于 **WAMR W
 - **免安装 .NET**：SDK 已内置 macOS 全架构 NativeAOT 原生打包校验工具 `tools/mexplug-pack`（同时支持 Apple Silicon 与 Intel Mac），解压即用。
 - **最低宿主版本**：
   - `apiVersion: 3` 插件需要 **Mac Explorer 2.0.35+**（托管后台进程 `process.spawn` 需 SDK 2.2+，跨平台 `path.*` 需 SDK 2.3+）。
-  - `apiVersion: 4` / A2UI v2 插件需要 **Mac Explorer 2.0.46+**（配合本 SDK `3.2.0` 与 `macexplorer_plugin_sdk` `4.2.0`）。
+  - `apiVersion: 4` / A2UI v2 插件需要 **Mac Explorer 2.0.46+**（配合本 SDK `3.2.1` 与 `macexplorer_plugin_sdk` `4.2.1`）。
 
 SDK 目录结构：
 
 | 目录或文件 | 用途 |
 | :--- | :--- |
-| `sdk/rust/` | Rust Guest SDK Crate（`macexplorer_plugin_sdk` **v4.2.0**，含 `export_plugin!`、`host::*`（含 `image.palette` / `path.*`）、`ui_v2::*` 47 项构造器、`validate_surface_v2`、`PluginSurfaceV2Schema` / `SurfaceV2Patch` 链式构建器与可嵌套 `mock_host`） |
+| `sdk/rust/` | Rust Guest SDK Crate（`macexplorer_plugin_sdk` **v4.2.1**，含 `export_plugin!`、`host::*`（含 `image.palette` / `path.*`）、`ui_v2::*` 47 项构造器、`validate_surface_v2`、`PluginSurfaceV2Schema` / `SurfaceV2Patch` 链式构建器与可嵌套 `mock_host`） |
 | `tools/mexplug-pack` | 免 .NET 依赖的 NativeAOT 原生打包校验工具（macOS Universal，支持 `--help` / `--version` / `--check`） |
 | `src/SDK/`、`src/PackTool/` | 宿主契约与打包工具源码（供宿主集成或跨平台自行编译） |
 | `API.md`、`README.md`、`CHANGELOG.md` | 完整协议说明与版本记录 |
@@ -150,7 +150,7 @@ cargo test --workspace
 | `workspace:pick` | 调起宿主文件夹选择器 RPC（`host.pickDirectory`）并持久化授权目录访问权 |
 | `host:navigation` | 请求主程序打开已授权目录（新页签）或在终端中打开 |
 
-> 注：`drop_zone` 拖入文件/文件夹时宿主会自动将对应路径加入临时授权根；`file_picker` UI 控件直接调起宿主文件选择器，不要求预先声明 `workspace:pick`（但若随后调用 `host.pickDirectory` RPC 则仍需声明）。
+> 注：`drop_zone` 拖入文件/文件夹时宿主会自动将对应路径加入临时授权根；`file_picker` UI 控件直接调起宿主文件选择器，不要求预先声明 `workspace:pick`（但若随后调用 `host.pickDirectory` RPC 则仍需声明）。在非保存、非目录模式下选择文件时，宿主会同步授予临时读取权限，并向绑定值写入 WASI 虚拟路径（例如 `/in/0/<文件名>`），插件可直接通过 `std::fs::read(path)` 读取。
 
 ---
 
@@ -170,18 +170,17 @@ use serde_json::json;
 export_plugin!(handle);
 
 fn build_surface() -> PluginSurfaceV2Schema {
-    let root = ui_v2::column("root", vec![
-        ui_v2::text_bind("greeting", PluginUiV2Binding::template("你好，{name}！")),
-        ui_v2::text_input("name_input", "name").placeholder("输入名字…"),
+    let root = ui_v2::column(10.0, vec![
+        ui_v2::text_bind(PluginUiV2Binding::template("你好，{name}！")),
+        ui_v2::text_input("输入名字…", "name").id("name_input"),
         ui_v2::local_button(
-            "reset_btn",
             "重置",
+            "secondary",
             vec![PluginLocalAction::set("name", json!("世界"))],
         ),
-        ui_v2::button("run_btn", "提交", "submit").variant("primary"),
+        ui_v2::button("提交", "primary", "submit"),
     ])
-    .padding("16")
-    .spacing(10.0);
+    .padding("16");
 
     PluginSurfaceV2Schema::new("main", "示例插件")
         .presentation("dialog")
@@ -202,11 +201,11 @@ fn handle(action: &str, req_bytes: &[u8]) -> Result<Vec<u8>, String> {
             let req: PluginSurfaceV2EventRequest =
                 serde_json::from_slice(req_bytes).map_err(|e| e.to_string())?;
             let patch = if req.action_id == "submit" {
-                SurfaceV2Patch::empty()
-                    .toast("info", format!("已收到：{}", req.data_str("name").unwrap_or("")))
-                    .completed(PluginResult::default())
+                SurfaceV2Patch::new()
+                    .toast(format!("已收到：{}", req.data_str("name").unwrap_or("")), "info")
+                    .result(PluginResult::default(), true)
             } else {
-                SurfaceV2Patch::empty()
+                SurfaceV2Patch::new()
             };
             serde_json::to_vec(&patch.build()).map_err(|e| e.to_string())
         }
@@ -328,11 +327,11 @@ fn handle(action: &str, req_bytes: &[u8]) -> Result<Vec<u8>, String> {
 - 七种图层类型字段：
   1. **`rect`**：`x`, `y`, `width`, `height`, `cornerRadius`, `opacity`（0–1）, `color`, `strokeColor`, `strokeWidth`, `shadow`。
   2. **`gradient`**：`x`, `y`, `width`, `height`, `startColor`, `endColor`, `direction`（`"vertical"` 默认 | `"horizontal"`）, `cornerRadius`。
-  3. **`image`**：`path`（虚拟路径，自动校正 EXIF 旋转）, `x`, `y`, `width`, `height`, `fit`（`"contain"` 默认 | `"cover"` | `"fill"`）, `srcRect`（可选裁剪 `{ "x", "y", "width", "height", "normalized": true }`；传 `srcRect` 时宿主按原始分辨率解码以保持清晰度）, `flipX`, `flipY`, `cornerRadius`, `blurRadius`, `blurMask`（可选渐进模糊蒙版 `{ "type": "linear" | "radial", "angle": 90, "startOffset": 0, "endOffset": 1, "invert": false }`）, `tone`（可选非破坏色调 `{ "grayscale": false, "warmth": -1..1, "contrast": -1..1, "vignette": 0..1 }`）, `opacity`, `whiteToTransparent`, `shadow`。
+  3. **`image`**：`path`（虚拟路径，自动校正 EXIF 旋转）, `x`, `y`, `width`, `height`, `fit`（`"contain"` 默认 | `"cover"` | `"fill"`）, `srcRect`（可选裁剪 `{ "x", "y", "width", "height", "normalized": true }`；传 `srcRect` 时宿主按原始分辨率解码以保持清晰度）, `flipX`, `flipY`, `cornerRadius`, `blurRadius`, `blurMask`（可选渐进模糊蒙版 `{ "type": "linear" | "radial", "angle": 90, "startOffset": 0, "endOffset": 1, "invert": false }`；`startOffset`/`endOffset` 为归一化 `0..1` 区间，`radial` 默认以图层几何中心为圆心、半径为 `max(width, height) * 0.7`）, `tone`（可选非破坏色调 `{ "grayscale": false, "warmth": -1..1, "contrast": -1..1, "vignette": 0..1 }`）, `opacity`, `whiteToTransparent`, `shadow`。
   4. **`svg`**：`path` 或 `svgText`, `x`, `y`, `width`, `height`, `tintColor`。
-  5. **`text`**：`text`（或 `spans[]` + `wrapWidth`）, `x`, `y`, `align`（`"left"` | `"center"` | `"right"`）, `fontSize`（默认 `24`）, `fontFamily`, `fontPath`, `fontWeight`（`"regular"` | `"light"` | `"medium"` | `"semibold"` | `"bold"`）, `italic`, `color`, `opacity`, `letterSpacing`, `maxWidth`（超宽自动缩字号）, `baseline`（默认 `false`）, `shadow`。
+  5. **`text`**：`text`（或 `spans[]` + `wrapWidth`；普通 `text` 在 Mac Explorer `2.0.46` 中会忽略 `\n`，需兼容 `2.0.46` 时请拆成多个 `text` 图层或使用 `spans[]`；新版宿主起已原生支持 `\n` / `\r\n` 多行绘制）, `x`, `y`, `align`（`"left"` | `"center"` | `"right"`）, `fontSize`（默认 `24`）, `fontFamily`, `fontPath`, `fontWeight`（`"regular"` | `"light"` | `"medium"` | `"semibold"` | `"bold"`）, `italic`, `color`, `opacity`, `letterSpacing`, `maxWidth`（超宽自动缩字号）, `baseline`（默认 `false`）, `shadow`。
   6. **`line`**：`x1`, `y1`, `x2`, `y2`, `strokeWidth`, `color`。
-  7. **`qr`**：`data`（或 `text`，纯 C# ISO/IEC 18004 Byte 模式 ECC M，版本 1–4，跨平台可用）, `x`, `y`, `width`, `height`, `color`（默认 `#000000`）, `backgroundColor`（可选）, `quietZone`（`0–6`，默认 `2`）, `opacity`。
+  7. **`qr`**：`data`（或 `text`，纯 C# ISO/IEC 18004 Byte 模式 ECC M，版本 1–4，跨平台可用；**最大容量 62 UTF-8 字节**，超长时宿主静默跳过绘制）, `x`, `y`, `width`, `height`, `color`（默认 `#000000`）, `backgroundColor`（可选）, `quietZone`（`0–6`，默认 `2`）, `opacity`。
 - **`canvas.measureText`**：传入与 `text` 图层一致的字体/字号/`text`（或 `spans` + `wrapWidth`），返回 `{ "width": 120.5, "height": 28.0 }`。
 
 ### 5.2 文件转换与媒体参数（`image.convert` / `pdf.*` / `document.convert` / `media.convert`）
@@ -346,11 +345,11 @@ fn handle(action: &str, req_bytes: &[u8]) -> Result<Vec<u8>, String> {
 
 > 返回对象包含 `outputPath`、`outputFiles[]`（`{ path, suggestedName, subdirectory }`）与 `warnings[]`。
 
-### 5.3 Rust SDK（`macexplorer_plugin_sdk` v4.2.0）核心封装
+### 5.3 Rust SDK（`macexplorer_plugin_sdk` v4.2.1）核心封装
 
 - **强类型 Host API**：在基础 `host::*` 上新增 `image_palette(virtual_path, count)`、`canvas_render_typed`、`canvas_measure_text_typed`、`image_convert_typed`、`pdf_op_typed`、`document_op_typed`、`media_convert_typed`、`http_download_with_timeout`、`process_spawn_with_options`（支持 `max_log_bytes`）。
 - **A2UI v2 全量构建器**：`ui_v2::*` 完整覆盖 47 项组件（包含 `zoom_viewport`、`compare_slider`、`diff_viewer`、`commit_input`），另提供 `canvas_tile`、`table_column`、`local_button`、`text_bind`、`image_path`、`image_url`、`chip_bound`、`expander_bound` 与全套 `PluginUiStyle`/属性链式修饰方法。
-- **静态校验器与协议常量**：`validate_surface_v2(&schema) -> Vec<String>` 在单元测试里直接检查组件目录名、重复节点 ID、`localOn`/快捷键操作名、`expr` 长度/括号/引号/14 函数白名单以及 `canvas` 图层 `tile` 必须为对象；配套常量 `A2UI_V2_COMPONENTS`、`A2UI_V2_BINDING_OPS`、`A2UI_V2_LOCAL_ACTION_OPS`、`A2UI_V2_PATCH_OPS`、`A2UI_V2_CANVAS_FEATURES`、`EXPR_ALLOWED_FUNCTIONS`。
+- **静态校验器与协议常量**：`validate_surface_v2(&schema) -> Vec<String>` 在单元测试里直接检查组件目录名、重复节点 ID、`localOn`/快捷键操作名、`expr` 长度/括号/引号/14 函数白名单，以及 `canvas` 图层约束（`tile` 必须为对象、禁止 `gradient.angle`、`qr.data` ≤ 62 UTF-8 字节、`image.tone` 数值范围）；配套常量 `A2UI_V2_COMPONENTS`、`A2UI_V2_BINDING_OPS`、`A2UI_V2_LOCAL_ACTION_OPS`、`A2UI_V2_PATCH_OPS`、`A2UI_V2_CANVAS_FEATURES`、`EXPR_ALLOWED_FUNCTIONS`。
 - **可嵌套 Mock 测试框架**：`mock_host::with_mock` 自动保存/恢复外层拦截器，支持安全嵌套；新增 `mock_host::with_recording_mock` 记录全部宿主调用序列及 `mock_host::default_capabilities_json()`。
 - **跨平台工具解析**：macOS 自动扫描 Homebrew、`~/.dotnet`、`~/.cargo/bin`、`~/.local/bin`、`~/.volta/bin`、`~/.docker/bin`、`/usr/local/go/bin` 等；Windows 自动扫描 `TortoiseSVN`/`SlikSvn`/`VisualSVN`、`dotnet`、`nodejs`、`Go`、`CMake`、`Git`、`Docker`、`scoop`、`chocolatey`、`pnpm`、`Volta`、`Python`、`VS Code` 等。Windows 无原生转换助手时常见位图自动回退 SkiaSharp（PDF/音视频暂仅 macOS 提供）。
 
@@ -364,7 +363,7 @@ fn handle(action: &str, req_bytes: &[u8]) -> Result<Vec<u8>, String> {
 | :--- | :--- | :--- |
 | 布局（14） | `flex`, `row`, `column`, `wrap`, `grid`, `responsive_grid`, `dock`, `split_pane`, `overlay`, `box`, `card`, `pane`, `pane_header`, `pane_footer` | `padding` / `margin` 采用 Avalonia 顺序：`"all"`、`"h,v"` 或 `"left,top,right,bottom"`；`responsive_grid` 支持 `minItemWidth`、`minColumns`、`maxColumns`、`columns`、`itemAspectRatio` |
 | 容器与交互区（7） | `tabs`, `expander`, `scroll`, `divider`, `spacer`, `empty_state`, `drop_zone` | `tabs` 子节点用 `tabId`/`tabTitle`/`tabIcon`（绑定 `value` 或 `activeTab`）；`drop_zone` 支持 `acceptExtensions`、`allowMultiple`（默认 `true`）、`allowDirectories`（默认 `true`），`on.drop` payload 为 `{ "files": [{ "path", "name", "isDirectory", "size" }], "value": [...] }` |
-| 数据与模板（3） | `repeat`, `list`, `table` | `repeat` 支持 `layout`（`column`/`row`/`flex`/`wrap`/`responsive_grid`）、`keyField`、`emptyText`、`scrollable`；`table` 的 `columns[]` 为 `{ "key", "title", "width" (默认 "*"), "sortable", "align", "template" }`，`clientSort`（默认 `true`），`on.sort` 为 `{ sortColumn, sortDirection }`，`on.select` 为 `{ itemId, value }` |
+| 数据与模板（3） | `repeat`, `list`, `table` | `repeat` 支持 `layout`（`column`/`row`/`flex`/`wrap`/`responsive_grid`）、`keyField`、`emptyText`、`scrollable`；`list` 预设行项支持 `{ "id", "title", "subtitle?", "detail?", "badge?", "badgeTone?", "badgeColor?", "rightText?", "icon?", "tooltip?", "checked?" }`，开启 `checkable: true` 时勾选触发 `on.check`（payload：`{ "itemId", "checked" }`）；`table` 的 `columns[]` 为 `{ "key", "title", "width" (默认 "*"), "sortable", "align", "template" }`，`clientSort`（默认 `true`），`on.sort` 为 `{ sortColumn, sortDirection }`，`on.select` 为 `{ itemId, value }` |
 | 展示（6） | `text`, `icon`, `badge`, `chip`, `banner`, `progress` | `progress` 的 `value`（或 `progress`）自动钳制在 `0..100` |
 | 输入与动作（10） | `button`, `segmented`, `slider`, `toggle`, `checkbox`, `text_input`, `number_input`, `select`, `color_picker`, `file_picker` | `number_input` 自动最小宽度 `96`（`max >= 100` 或 `step < 1` 时为 `116`）；`color_picker` 输出 `#RRGGBB`（`A=255`）或 `#AARRGGBB`；`file_picker` `mode` 为 `"file"`/`"directory"`/`"save"`，支持 `allowMultiple`、`extensions`、`title`、`suggestedName`、`buttonLabel` |
 | 视觉与预览（5） | `image`, `canvas`, `zoom_viewport`, `compare_slider`, `diff_viewer` | `image` 支持 `path`、`imageUrl`（需 `network`）、`fallbackPath`、`adaptiveThumbnail`、`fit`、`checkerboard`、`cornerRadius`、`opacity`、`percent`、`clipLeft`/`clipRight`、`blendDifferencePath`、`flicker`/`flickerMs` |
@@ -373,7 +372,7 @@ fn handle(action: &str, req_bytes: &[u8]) -> Result<Vec<u8>, String> {
 ### 6.2 绑定、作用域与安全表达式（`expr`）
 
 - **作用域变量（`repeat` / 模板列内）**：`$item`、`$index`、`$count`、`$itemId`、`$parent.<field>`，支持数组下标 `items[0].title`。
-- **绑定操作符（16 个）**：`path`、`format`、`template`、`expr`、`equalsValue`、`notEqualsValue`、`gt`、`gte`、`lt`、`lte`、`notEmpty`、`negate`、`all`、`any`、`map`、`fallback`。
+- **绑定操作符（16 个）**：`path`、`format`、`template`、`expr`、`equalsValue`、`notEqualsValue`、`gt`、`gte`、`lt`、`lte`、`notEmpty`、`negate`、`all`、`any`、`map`、`fallback`（注意：`fallback` / `path_or` 仅在解析结果为 `null` 或键缺失时生效，空字符串 `""` 不会触发回退；如需把 `""` 也当作缺省，请在插件侧预处理或使用 `expr` 判断）。
 - **安全表达式引擎（非 JS AST）**：
   - 限制：`MaxLength = 512`、`MaxDepth = 16`、`MaxSteps = 128`；除以零/取模零返回 `null`。
   - 字面量：数字、`'...'`/`"..."`（支持 `\n`、`\t`、`\r` 及转义字符）、`true`、`false`、`null`。

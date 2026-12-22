@@ -1,5 +1,20 @@
 # 版本记录
 
+## 3.2.1
+
+- **Rust Guest SDK v4.2.1（`macexplorer_plugin_sdk`）**：
+  - 增强 `validate_surface_v2` 的 `canvas` 图层静态校验：拦截旧版 `gradient.angle`（提示改用 `direction: "vertical" | "horizontal"`）、校验字面量 `qr.data`/`qr.text` 不超过 **62 UTF-8 字节**，以及校验 `image.tone` 数值范围（`warmth`/`contrast` 为 `-1..=1`，`vignette` 为 `0..=1`）。
+  - 新增 `API.md` 快速开始示例同款编译与静态校验单测，防止文档与代码签名再次漂移。
+- **文档完善（`API.md` / 开放平台 `/developers/docs`）**：
+  - 修正 `API.md` 4 节 Rust SDK 快速开始示例代码为 `macexplorer_plugin_sdk` v4.2.1 真实导出签名。
+  - 补齐 `file_picker` 读取授权返回虚拟路径说明（`/in/...`，可直接 `std::fs::read`）。
+  - 补齐 `qr` 图层 Byte 模式容量上限（**≤ 62 UTF-8 字节**）及超长静默跳过说明。
+  - 补齐 `list` `checkable: true` 数据项字段与 `on("check")` 回调载荷（`itemId`/`checked`）速查说明。
+  - 补齐 `image.blurMask` 单位（`0..1` 归一化）、`radial` 圆心与半径规则、`canvas` `text` 换行兼容说明及 `path_or` 空字符串行为说明。
+- **宿主修复（随下一版 Mac Explorer 发布生效）**：
+  - `PluginCanvasRenderer` 的普通 `text` 图层新增 `\n` / `\r\n` 多行居中/右对齐/自动缩字号绘制支持。
+  - `PluginFormDialog`（含插件安装权限确认弹窗）补齐回车默认确认（多行输入框内不拦截）与 `Escape` 取消。
+
 ## 3.2.0
 
 - **2D 画布合成协议扩展（`canvas.render` & 实时 `canvas`）**：

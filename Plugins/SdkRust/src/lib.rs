@@ -1474,14 +1474,55 @@ mod tests {
         assert!(validate_surface_v2(&schema).is_empty());
 
         let bad_schema = PluginSurfaceV2Schema::new("bad", "Bad").root(
-            ui_v2::canvas(100, 100, "#FFFFFFFF", vec![json!({ "type": "text", "tile": true })])
+            ui_v2::canvas(100, 100, "#FFFFFFFF", vec![
+                json!({ "type": "text", "tile": true }),
+                json!({ "type": "gradient", "angle": 135, "startColor": "#000000", "endColor": "#FFFFFF" }),
+                json!({ "type": "qr", "data": "x".repeat(63) }),
+                json!({ "type": "image", "path": "/in/0/a.png", "tone": { "warmth": 2.0, "vignette": -0.1 } }),
+            ])
                 .bind("x", PluginUiV2Binding::expr("eval('1')"))
                 .local_on("click", vec![PluginLocalAction { op: "bogus".into(), key: "k".into(), value: None, value_from: None }]),
         );
         let issues = validate_surface_v2(&bad_schema);
         assert!(issues.iter().any(|m| m.contains("tile must be an object")));
+        assert!(issues.iter().any(|m| m.contains("does not support 'angle'")));
+        assert!(issues.iter().any(|m| m.contains("exceeds 62 UTF-8 bytes")));
+        assert!(issues.iter().any(|m| m.contains("tone.warmth")));
+        assert!(issues.iter().any(|m| m.contains("tone.vignette")));
         assert!(issues.iter().any(|m| m.contains("disallowed expr function")));
         assert!(issues.iter().any(|m| m.contains("unknown op 'bogus'")));
+    }
+
+    #[test]
+    fn docs_quickstart_example_validates() {
+        let root = ui_v2::column(10.0, vec![
+            ui_v2::text_bind(PluginUiV2Binding::template("你好，{name}！")),
+            ui_v2::text_input("输入名字…", "name").id("name_input"),
+            ui_v2::local_button(
+                "重置",
+                "secondary",
+                vec![PluginLocalAction::set("name", json!("世界"))],
+            ),
+            ui_v2::button("提交", "primary", "submit"),
+        ])
+        .padding("16");
+
+        let schema = PluginSurfaceV2Schema::new("main", "示例插件")
+            .presentation("dialog")
+            .size(460, 260)
+            .size_to_content("height")
+            .data("name", json!("Mac Explorer"))
+            .shortcut(PluginSurfaceShortcut::action("Enter", "submit").with_modifiers(&["Meta"]))
+            .root(root);
+
+        let issues = validate_surface_v2(&schema);
+        assert!(issues.is_empty(), "quickstart issues: {issues:?}");
+
+        let patch = SurfaceV2Patch::new()
+            .toast("已收到：Mac Explorer", "info")
+            .result(PluginResult::default(), true)
+            .build();
+        assert!(patch.completed);
     }
 
     #[test]

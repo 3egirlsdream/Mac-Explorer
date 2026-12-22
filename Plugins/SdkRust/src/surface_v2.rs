@@ -1006,6 +1006,44 @@ fn validate_canvas_value(loc: &str, v: &Value, issues: &mut Vec<String>) {
                     ));
                 }
             }
+            if let Some(Value::String(layer_type)) = map.get("type") {
+                match layer_type.as_str() {
+                    "gradient" => {
+                        if map.contains_key("angle") {
+                            issues.push(format!(
+                                "{loc}: gradient layer does not support 'angle'; use 'direction': 'vertical' | 'horizontal'"
+                            ));
+                        }
+                    }
+                    "qr" => {
+                        if let Some(Value::String(data)) = map.get("data").or_else(|| map.get("text")) {
+                            if data.len() > 62 {
+                                issues.push(format!(
+                                    "{loc}: qr data exceeds 62 UTF-8 bytes ({} bytes; ISO/IEC 18004 ECC M versions 1-4)",
+                                    data.len()
+                                ));
+                            }
+                        }
+                    }
+                    "image" => {
+                        if let Some(Value::Object(tone)) = map.get("tone") {
+                            for key in ["warmth", "contrast"] {
+                                if let Some(val) = tone.get(key).and_then(|x| x.as_f64()) {
+                                    if !(-1.0..=1.0).contains(&val) {
+                                        issues.push(format!("{loc}.tone.{key} must be in [-1, 1], got {val}"));
+                                    }
+                                }
+                            }
+                            if let Some(val) = tone.get("vignette").and_then(|x| x.as_f64()) {
+                                if !(0.0..=1.0).contains(&val) {
+                                    issues.push(format!("{loc}.tone.vignette must be in [0, 1], got {val}"));
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
             for (k, child) in map {
                 validate_canvas_value(&format!("{loc}.{k}"), child, issues);
             }

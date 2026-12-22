@@ -589,40 +589,52 @@ internal static class PluginCanvasRenderer
         using var shadowFilter = CreateShadowFilter(layer);
         using var paint = new SKPaint { IsAntialias = true, Color = color, ImageFilter = shadowFilter };
 
-        // Auto-shrink slightly if maxWidth specified and text exceeds maxWidth.
-        float measured = MeasureWithLetterSpacing(font, text, letterSpacing);
-        if (maxWidth > 0 && measured > maxWidth && measured > 0)
+        var lines = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+
+        // Auto-shrink slightly if maxWidth specified and widest line exceeds maxWidth.
+        float widest = 0f;
+        foreach (var line in lines)
+            widest = Math.Max(widest, MeasureWithLetterSpacing(font, line, letterSpacing));
+        if (maxWidth > 0 && widest > maxWidth && widest > 0)
         {
-            font.Size = Math.Max(8f, fontSize * (maxWidth / measured));
-            measured = MeasureWithLetterSpacing(font, text, letterSpacing);
+            font.Size = Math.Max(8f, fontSize * (maxWidth / widest));
         }
 
-        float simpleDrawX = align switch
-        {
-            "center" => x - measured / 2f,
-            "right" => x - measured,
-            _ => x
-        };
         var metrics = font.Metrics;
+        float lineStep = font.Spacing;
         // y is treated as top of text box unless baseline=true.
         float baselineY = GetBool(layer, "baseline", false) ? y : y - metrics.Ascent;
-        if (Math.Abs(letterSpacing) < 0.001f)
+        foreach (var line in lines)
         {
-            canvas.DrawText(text, simpleDrawX, baselineY, SKTextAlign.Left, font, paint);
-        }
-        else
-        {
-            float cx = simpleDrawX;
-            var enumerator = StringInfo.GetTextElementEnumerator(text);
-            bool hasPrev = false;
-            while (enumerator.MoveNext())
+            if (line.Length > 0)
             {
-                var elem = enumerator.GetTextElement();
-                if (hasPrev) cx += letterSpacing;
-                canvas.DrawText(elem, cx, baselineY, SKTextAlign.Left, font, paint);
-                cx += font.MeasureText(elem);
-                hasPrev = true;
+                float measured = MeasureWithLetterSpacing(font, line, letterSpacing);
+                float simpleDrawX = align switch
+                {
+                    "center" => x - measured / 2f,
+                    "right" => x - measured,
+                    _ => x
+                };
+                if (Math.Abs(letterSpacing) < 0.001f)
+                {
+                    canvas.DrawText(line, simpleDrawX, baselineY, SKTextAlign.Left, font, paint);
+                }
+                else
+                {
+                    float cx = simpleDrawX;
+                    var enumerator = StringInfo.GetTextElementEnumerator(line);
+                    bool hasPrev = false;
+                    while (enumerator.MoveNext())
+                    {
+                        var elem = enumerator.GetTextElement();
+                        if (hasPrev) cx += letterSpacing;
+                        canvas.DrawText(elem, cx, baselineY, SKTextAlign.Left, font, paint);
+                        cx += font.MeasureText(elem);
+                        hasPrev = true;
+                    }
+                }
             }
+            baselineY += lineStep;
         }
     }
 

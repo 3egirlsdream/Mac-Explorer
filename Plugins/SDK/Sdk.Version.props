@@ -1,8 +1,8 @@
 <Project>
   <PropertyGroup>
-    <PluginSdkVersion>3.2.0</PluginSdkVersion>
+    <PluginSdkVersion>3.2.1</PluginSdkVersion>
     <Version>$(PluginSdkVersion)</Version>
-    <AssemblyVersion>3.2.0.0</AssemblyVersion>
+    <AssemblyVersion>3.2.1.0</AssemblyVersion>
     <MinimumHostVersion>2.0.35</MinimumHostVersion>
     <MinimumHostVersionApiV4>2.0.46</MinimumHostVersionApiV4>
     <Authors>Mac Explorer contributors</Authors>
