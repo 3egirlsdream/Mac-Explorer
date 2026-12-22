@@ -36,7 +36,7 @@ def minimum_host_version():
 
 
 def minimum_host_version_api_v4():
-    return ET.parse(ROOT / 'Plugins/SDK/Sdk.Version.props').findtext('.//MinimumHostVersionApiV4') or '2.0.45'
+    return ET.parse(ROOT / 'Plugins/SDK/Sdk.Version.props').findtext('.//MinimumHostVersionApiV4') or '2.0.46'
 
 
 def build(output):

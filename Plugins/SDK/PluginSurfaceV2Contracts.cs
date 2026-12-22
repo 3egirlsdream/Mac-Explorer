@@ -268,5 +268,5 @@ public sealed record PluginUiV2Capabilities(
         ],
         LocalActionOps: ["set", "toggle", "clear", "append", "remove", "increment", "reset"],
         PatchOps: ["replace", "update", "remove", "appendChild", "insertChild", "clearChildren"],
-        CanvasFeatures: ["rect", "gradient", "image", "svg", "text", "line", "rotation", "anchor", "blendMode", "tile", "livePointer"]);
+        CanvasFeatures: ["rect", "gradient", "image", "svg", "text", "line", "qr", "rotation", "anchor", "blendMode", "tile", "livePointer", "srcRect", "flipX", "flipY", "tone", "blurMask"]);
 }

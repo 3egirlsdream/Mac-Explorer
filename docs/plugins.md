@@ -11,7 +11,7 @@ Mac Explorer 2.0+ 主程序采用 NativeAOT 编译，插件系统基于 **WAMR W
 
 ## 1. 准备环境
 
-- [下载完整 SDK](https://macexplorer.top/developers/sdk)（最新 `MacExplorer-PluginSDK-3.1.0.zip`），解压后保留整个目录。
+- [下载完整 SDK](https://macexplorer.top/developers/sdk)（最新 `MacExplorer-PluginSDK-3.2.0.zip`），解压后保留整个目录。
 - **官方示例仓库**：所有示例插件已统一维护在 [github.com/3egirlsdream/Mac-Explorer-Plugins](https://github.com/3egirlsdream/Mac-Explorer-Plugins)（不再打包进 SDK 压缩包）。
 - 安装 **Rust 工具链** 并添加 WASI 目标（也可使用 Go / TinyGo / C / C++ 等任意支持 `wasm32-wasip1` 的语言）：
   ```sh
@@ -20,17 +20,17 @@ Mac Explorer 2.0+ 主程序采用 NativeAOT 编译，插件系统基于 **WAMR W
 - **免安装 .NET**：SDK 已内置 macOS 全架构 NativeAOT 原生打包校验工具 `tools/mexplug-pack`（同时支持 Apple Silicon 与 Intel Mac），解压即用。
 - **最低宿主版本**：
   - `apiVersion: 3` 插件需要 **Mac Explorer 2.0.35+**（托管后台进程 `process.spawn` 需 SDK 2.2+，跨平台 `path.*` 需 SDK 2.3+）。
-  - `apiVersion: 4` / A2UI v2 插件需要 **Mac Explorer 2.0.45+**（配合本 SDK `3.1.0` 与 `macexplorer_plugin_sdk` `4.1.0`）。
+  - `apiVersion: 4` / A2UI v2 插件需要 **Mac Explorer 2.0.46+**（配合本 SDK `3.2.0` 与 `macexplorer_plugin_sdk` `4.2.0`）。
 
 SDK 目录结构：
 
 | 目录或文件 | 用途 |
 | :--- | :--- |
-| `sdk/rust/` | Rust Guest SDK Crate（`macexplorer_plugin_sdk` **v4.1.0**，含 `export_plugin!`、`host::*`、`ui_v2::*` 47 项构造器、`validate_surface_v2`、`PluginSurfaceV2Schema` / `SurfaceV2Patch` 链式构建器与可嵌套 `mock_host`） |
+| `sdk/rust/` | Rust Guest SDK Crate（`macexplorer_plugin_sdk` **v4.2.0**，含 `export_plugin!`、`host::*`（含 `image.palette` / `path.*`）、`ui_v2::*` 47 项构造器、`validate_surface_v2`、`PluginSurfaceV2Schema` / `SurfaceV2Patch` 链式构建器与可嵌套 `mock_host`） |
 | `tools/mexplug-pack` | 免 .NET 依赖的 NativeAOT 原生打包校验工具（macOS Universal，支持 `--help` / `--version` / `--check`） |
 | `src/SDK/`、`src/PackTool/` | 宿主契约与打包工具源码（供宿主集成或跨平台自行编译） |
 | `API.md`、`README.md`、`CHANGELOG.md` | 完整协议说明与版本记录 |
-| `sdk.json` | SDK 版本元信息（`apiVersion: 4`、`minWasmApiVersion: 3`、`a2UiVersion: 2`、`minimumHostVersionApiV4: "2.0.45"`）与示例仓库链接 |
+| `sdk.json` | SDK 版本元信息（`apiVersion: 4`、`minWasmApiVersion: 3`、`a2UiVersion: 2`、`minimumHostVersionApiV4: "2.0.46"`）与示例仓库链接 |
 
 ---
 
@@ -247,6 +247,7 @@ fn handle(action: &str, req_bytes: &[u8]) -> Result<Vec<u8>, String> {
 | `hash.file` / `hash.bytes` | `algorithm` (`md5`/`sha1`/`sha256`/`sha512`), `path` 或 `text` / `base64` | `{ "algorithm": "sha256", "hex": "..." }` |
 | `zip.list` / `zip.extract` / `zip.create` | `archive` / `destination` / `sources[]`, `output` | `{ "entries": [{ "name", "length", "compressedLength" }] }` / `{ "count": 5, "files": [...] }` / `{ "entries": 5, "bytes": 12345 }` |
 | `image.info` / `image.convert` | `path` 或 `input`, `format`, `width`, `height`, `options` | `{ "width": 1920, "height": 1080 }` / `{ "outputPath": "/work/...", "outputFiles": [...], "warnings": [] }` |
+| `image.palette` | `path`, `count`（可选 `1–8`，默认 `5`） | `{ "colors": ["#264653", "#2A9D8F", ...] }`（需 `tools:image`；过滤极白／极黑中性色，纯黑白图自动回退） |
 | `exif.read` | `path` | `{ "width", "height", "orientation", "make", "model", "lensMake", "lensModel", "focalLength", "focalLength35mm", "fNumber", "exposureTime", "shutterSpeedValue", "exposureBiasValue", "iso", "dateTimeOriginal", "dateTime", "software", "artist", "copyright", "imageDescription" }` |
 | `canvas.render` / `canvas.measureText` | `width`, `height`, `backgroundColor`, `format`, `quality`, `output`, `crop`, `layers[]` | `{ "width", "height", "bytes" }` / `{ "width", "height" }` |
 | `pdf.fromImages` / `pdf.merge` / `pdf.toImages` / `pdf.toText` / `pdf.compress` | `inputs[]` 或 `input`, `format`, `options` | `{ "outputPath", "outputSubdirectory", "outputFiles", "warnings" }` |
@@ -290,8 +291,9 @@ fn handle(action: &str, req_bytes: &[u8]) -> Result<Vec<u8>, String> {
   "localActionOps": ["set", "toggle", "clear", "append", "remove", "increment", "reset"],
   "patchOps": ["replace", "update", "remove", "appendChild", "insertChild", "clearChildren"],
   "canvasFeatures": [
-    "rect", "gradient", "image", "svg", "text", "line",
-    "rotation", "anchor", "blendMode", "tile", "livePointer"
+    "rect", "gradient", "image", "svg", "text", "line", "qr",
+    "rotation", "anchor", "blendMode", "tile", "livePointer",
+    "srcRect", "flipX", "flipY", "tone", "blurMask"
   ]
 }
 ```
@@ -323,13 +325,14 @@ fn handle(action: &str, req_bytes: &[u8]) -> Result<Vec<u8>, String> {
 - **实时画布动态绑定与指针交互**：
   - `layers[]` 内任意深度的属性（包括 `tile.spacingX`、`color`、`text`、`opacity`）均可使用 `{ "$bind": "key" }` 或 `{ "$expr": "..." }` 绑定 `DataModel`！
   - `canvas` 节点支持 `bindX` / `bindY`（或 `bindings.pointerX` / `bindings.pointerY`），拖拽/点击时先将归一化坐标（`0..1`，保留 4 位小数）写入 `DataModel`，再触发 `on.pointerDown` / `on.pointerDrag`，事件 `payload` 为 `{ "x": 0.4215, "y": 0.6180 }`。
-- 六种图层类型字段：
+- 七种图层类型字段：
   1. **`rect`**：`x`, `y`, `width`, `height`, `cornerRadius`, `opacity`（0–1）, `color`, `strokeColor`, `strokeWidth`, `shadow`。
   2. **`gradient`**：`x`, `y`, `width`, `height`, `startColor`, `endColor`, `direction`（`"vertical"` 默认 | `"horizontal"`）, `cornerRadius`。
-  3. **`image`**：`path`（虚拟路径，自动校正 EXIF 旋转）, `x`, `y`, `width`, `height`, `fit`（`"contain"` 默认 | `"cover"` | `"fill"`）, `cornerRadius`, `blurRadius`, `opacity`, `whiteToTransparent`, `shadow`。
+  3. **`image`**：`path`（虚拟路径，自动校正 EXIF 旋转）, `x`, `y`, `width`, `height`, `fit`（`"contain"` 默认 | `"cover"` | `"fill"`）, `srcRect`（可选裁剪 `{ "x", "y", "width", "height", "normalized": true }`；传 `srcRect` 时宿主按原始分辨率解码以保持清晰度）, `flipX`, `flipY`, `cornerRadius`, `blurRadius`, `blurMask`（可选渐进模糊蒙版 `{ "type": "linear" | "radial", "angle": 90, "startOffset": 0, "endOffset": 1, "invert": false }`）, `tone`（可选非破坏色调 `{ "grayscale": false, "warmth": -1..1, "contrast": -1..1, "vignette": 0..1 }`）, `opacity`, `whiteToTransparent`, `shadow`。
   4. **`svg`**：`path` 或 `svgText`, `x`, `y`, `width`, `height`, `tintColor`。
   5. **`text`**：`text`（或 `spans[]` + `wrapWidth`）, `x`, `y`, `align`（`"left"` | `"center"` | `"right"`）, `fontSize`（默认 `24`）, `fontFamily`, `fontPath`, `fontWeight`（`"regular"` | `"light"` | `"medium"` | `"semibold"` | `"bold"`）, `italic`, `color`, `opacity`, `letterSpacing`, `maxWidth`（超宽自动缩字号）, `baseline`（默认 `false`）, `shadow`。
   6. **`line`**：`x1`, `y1`, `x2`, `y2`, `strokeWidth`, `color`。
+  7. **`qr`**：`data`（或 `text`，纯 C# ISO/IEC 18004 Byte 模式 ECC M，版本 1–4，跨平台可用）, `x`, `y`, `width`, `height`, `color`（默认 `#000000`）, `backgroundColor`（可选）, `quietZone`（`0–6`，默认 `2`）, `opacity`。
 - **`canvas.measureText`**：传入与 `text` 图层一致的字体/字号/`text`（或 `spans` + `wrapWidth`），返回 `{ "width": 120.5, "height": 28.0 }`。
 
 ### 5.2 文件转换与媒体参数（`image.convert` / `pdf.*` / `document.convert` / `media.convert`）
@@ -343,9 +346,9 @@ fn handle(action: &str, req_bytes: &[u8]) -> Result<Vec<u8>, String> {
 
 > 返回对象包含 `outputPath`、`outputFiles[]`（`{ path, suggestedName, subdirectory }`）与 `warnings[]`。
 
-### 5.3 Rust SDK（`macexplorer_plugin_sdk` v4.1.0）核心封装
+### 5.3 Rust SDK（`macexplorer_plugin_sdk` v4.2.0）核心封装
 
-- **强类型 Host API**：在基础 `host::*` 上新增 `canvas_render_typed`、`canvas_measure_text_typed`、`image_convert_typed`、`pdf_op_typed`、`document_op_typed`、`media_convert_typed`、`http_download_with_timeout`、`process_spawn_with_options`（支持 `max_log_bytes`）。
+- **强类型 Host API**：在基础 `host::*` 上新增 `image_palette(virtual_path, count)`、`canvas_render_typed`、`canvas_measure_text_typed`、`image_convert_typed`、`pdf_op_typed`、`document_op_typed`、`media_convert_typed`、`http_download_with_timeout`、`process_spawn_with_options`（支持 `max_log_bytes`）。
 - **A2UI v2 全量构建器**：`ui_v2::*` 完整覆盖 47 项组件（包含 `zoom_viewport`、`compare_slider`、`diff_viewer`、`commit_input`），另提供 `canvas_tile`、`table_column`、`local_button`、`text_bind`、`image_path`、`image_url`、`chip_bound`、`expander_bound` 与全套 `PluginUiStyle`/属性链式修饰方法。
 - **静态校验器与协议常量**：`validate_surface_v2(&schema) -> Vec<String>` 在单元测试里直接检查组件目录名、重复节点 ID、`localOn`/快捷键操作名、`expr` 长度/括号/引号/14 函数白名单以及 `canvas` 图层 `tile` 必须为对象；配套常量 `A2UI_V2_COMPONENTS`、`A2UI_V2_BINDING_OPS`、`A2UI_V2_LOCAL_ACTION_OPS`、`A2UI_V2_PATCH_OPS`、`A2UI_V2_CANVAS_FEATURES`、`EXPR_ALLOWED_FUNCTIONS`。
 - **可嵌套 Mock 测试框架**：`mock_host::with_mock` 自动保存/恢复外层拦截器，支持安全嵌套；新增 `mock_host::with_recording_mock` 记录全部宿主调用序列及 `mock_host::default_capabilities_json()`。

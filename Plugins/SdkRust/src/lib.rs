@@ -906,6 +906,17 @@ pub mod host {
         serde_json::from_value(res).map_err(|e| format!("Invalid exif.read response: {e}"))
     }
 
+    /// Extracts dominant hex colors (`#RRGGBB`) from an image using Skia quantization (`tools:image`).
+    pub fn image_palette(virtual_path: &str, count: Option<i32>) -> Result<Vec<String>, String> {
+        let mut payload = json!({ "path": virtual_path });
+        if let Some(c) = count {
+            payload["count"] = json!(c.clamp(1, 8));
+        }
+        let res = call_host("image.palette", &payload)?;
+        let colors = res.get("colors").cloned().unwrap_or(Value::Array(Vec::new()));
+        serde_json::from_value(colors).map_err(|e| format!("Invalid image.palette response: {e}"))
+    }
+
     pub fn canvas_render(payload: &Value) -> Result<Value, String> {
         call_host("canvas.render", payload)
     }
@@ -1479,6 +1490,7 @@ mod tests {
             |op, req| match op {
                 "host.capabilities" => Ok(mock_host::default_capabilities_json()),
                 "canvas.render" => Ok(json!({ "width": req["width"], "height": req["height"], "bytes": 42 })),
+                "image.palette" => Ok(json!({ "colors": ["#264653", "#E76F51"] })),
                 "storage.get" => Ok(json!({ "value": "outer" })),
                 _ => Err(format!("unexpected {op}")),
             },
@@ -1494,14 +1506,19 @@ mod tests {
                 let caps = host::capabilities().unwrap();
                 assert!(caps.supports_component("compare_slider"));
                 assert!(caps.supports_canvas_feature("tile"));
+                assert!(caps.supports_canvas_feature("qr"));
+                assert!(caps.supports_canvas_feature("tone"));
+                let palette = host::image_palette("/in/photo.jpg", Some(2)).unwrap();
+                assert_eq!(palette, vec!["#264653", "#E76F51"]);
                 let rendered = host::canvas_render_typed(&json!({ "width": 320, "height": 240 })).unwrap();
                 assert_eq!(rendered.bytes, 42);
                 host::storage_get("k").unwrap()
             },
         );
         assert_eq!(outer.as_deref(), Some("outer"));
-        assert_eq!(log.len(), 3);
+        assert_eq!(log.len(), 4);
         assert_eq!(log[0].0, "host.capabilities");
+        assert_eq!(log[1].0, "image.palette");
 
         let menu_res = PluginMenuInvokeResult {
             open_surface_v2: Some(PluginSurfaceV2Schema::new("diff", "Diff")),

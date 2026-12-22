@@ -1,5 +1,12 @@
 # 更新日志
 
+## [2.0.46] - 2026-12-22
+
+1. 升级插件系统至 **SDK 3.2.0 / Rust Guest SDK 4.2.0**：扩展 `canvas.render` 与实时 `canvas` 图层协议，新增跨平台纯 C# ISO/IEC 18004 二维码图层（`qr`，Byte 模式 ECC Level M，版本 1–4）。
+2. 扩展 `image` 图层渲染能力：新增 `srcRect`（归一化/像素裁剪并按原始分辨率解码保持清晰度）、`flipX` / `flipY`（水平与垂直翻转）、`tone`（黑白/色温/对比度/暗角）与 `blurMask`（线性/径向渐进模糊蒙版）。
+3. 新增 `image.palette` 宿主能力（复用 `tools:image` 权限）与 Rust `host::image_palette(virtual_path, count)`：通过 Skia 量化提取照片高辨识主色（自动过滤极白／极黑中性色，纯黑白图片自动回退），同步更新 `PluginUiV2Capabilities.Current.CanvasFeatures`。
+4. 修复插件 `file_picker` 选择文件后未走临时授权导致无法读取图片预览的问题。
+
 ## [2.0.45] - 2026-12-22
 
 1. 升级插件系统至 **SDK 3.1.0 / Rust Guest SDK 4.1.0**：新增 API v4 / A2UI v2 声明式界面引擎，内置 47 项原生组件、作用域模板循环、14 个纯函数安全表达式、`localOn` 本地动作、`patchNodes` 增量补丁、实时 Skia 画布交互与动态主题；完善 `PluginMenuInvokeResult.openSurfaceV2`、`mexplug-pack` 的 `--help`/`--version`/`--check` 及字段级中文校验提示。

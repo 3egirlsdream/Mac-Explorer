@@ -141,6 +141,9 @@ internal sealed class PluginHostApiDispatcher
             case "exif.read":
                 RequirePermission(PluginPermissions.ToolsImage);
                 return ReadExif(payload);
+            case "image.palette":
+                RequirePermission(PluginPermissions.ToolsImage);
+                return ExtractImagePalette(payload);
 
             case "canvas.render":
                 RequirePermission(PluginPermissions.ToolsCanvas);
@@ -572,6 +575,23 @@ internal sealed class PluginHostApiDispatcher
             WriteNullable(w, "artist", info.Artist);
             WriteNullable(w, "copyright", info.Copyright);
             WriteNullable(w, "imageDescription", info.ImageDescription);
+            w.WriteEndObject();
+        });
+    }
+
+    private JsonElement ExtractImagePalette(JsonElement payload)
+    {
+        var path = ResolveVirtualPath(RequireString(payload, "path"), false);
+        int count = payload.TryGetProperty("count", out var cEl) && cEl.ValueKind == JsonValueKind.Number && cEl.TryGetInt32(out var c)
+            ? c
+            : 5;
+        var colors = PluginCanvasRenderer.ExtractPalette(path, count);
+        return MakeJson(w =>
+        {
+            w.WriteStartObject();
+            w.WriteStartArray("colors");
+            foreach (var col in colors) w.WriteStringValue(col);
+            w.WriteEndArray();
             w.WriteEndObject();
         });
     }

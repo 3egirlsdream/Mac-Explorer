@@ -1076,6 +1076,7 @@ public sealed partial class PluginSurfaceRenderer
 
                 if (allowMultiple && many is { Length: > 0 })
                 {
+                    if (mode != "save" && mode != "directory") _onDropPaths?.Invoke(many);
                     var el = JsonSerializer.SerializeToElement(many, PluginJsonContext.Default.StringArray);
                     pathTb.Text = string.Join(", ", many.Select(Path.GetFileName));
                     if (boundKey != null) _model.TrySet(boundKey, el);
@@ -1083,6 +1084,7 @@ public sealed partial class PluginSurfaceRenderer
                 }
                 else if (!string.IsNullOrWhiteSpace(single))
                 {
+                    if (mode != "save" && mode != "directory") _onDropPaths?.Invoke([single]);
                     var el = JsonSerializer.SerializeToElement(single, PluginJsonContext.Default.String);
                     pathTb.Text = single;
                     if (boundKey != null) _model.TrySetString(boundKey, single);

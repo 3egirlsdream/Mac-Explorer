@@ -40,8 +40,9 @@ pub const A2UI_V2_PATCH_OPS: &[&str] = &[
 
 /// Supported `canvas` layer types and feature identifiers.
 pub const A2UI_V2_CANVAS_FEATURES: &[&str] = &[
-    "rect", "gradient", "image", "svg", "text", "line",
+    "rect", "gradient", "image", "svg", "text", "line", "qr",
     "rotation", "anchor", "blendMode", "tile", "livePointer",
+    "srcRect", "flipX", "flipY", "tone", "blurMask",
 ];
 
 /// Strict whitelist of pure functions allowed inside `PluginUiV2Binding.expr` and `{ "$expr": ... }`.

@@ -1,5 +1,14 @@
 # 版本记录
 
+## 3.2.0
+
+- **2D 画布合成协议扩展（`canvas.render` & 实时 `canvas`）**：
+  - 新增纯 C# 跨平台 **`qr` 二维码图层**（ISO/IEC 18004 Byte 模式、ECC Level M、版本 1–4，支持 `data`、`color`、`backgroundColor`、`quietZone`、`opacity`）。
+  - `image` 图层新增 **`srcRect`**（归一化/像素裁剪，带 `srcRect` 时宿主按原分辨率解码）、**`flipX` / `flipY`**（水平/垂直翻转）、**`tone`**（`grayscale`、`warmth`、`contrast`、`vignette`）与 **`blurMask`**（线性/径向渐进模糊蒙版）。
+- **新增 `image.palette` 宿主接口（`tools:image`）**：使用 Skia 量化提取照片高辨识主色（过滤极白／极黑中性色并在纯黑白图片时自动回退），返回 `{ "colors": ["#RRGGBB", ...] }`。
+- **Rust Guest SDK v4.2.0（`macexplorer_plugin_sdk`）**：新增 `host::image_palette(virtual_path, count)`，并在 `A2UI_V2_CANVAS_FEATURES` 与宿主 `PluginUiV2Capabilities.Current.CanvasFeatures` 中同步补齐 `"qr"`、`"srcRect"`、`"flipX"`、`"flipY"`、`"tone"`、`"blurMask"`。
+- **宿主修复**：`file_picker` 非保存/非目录选择现已同步授予临时读取权限。
+
 ## 3.1.0
 
 - **API v4 / A2UI v2 契约补全**：

@@ -328,6 +328,9 @@ internal static class PluginCanvasRenderer
             case "line":
                 DrawLineLayer(canvas, layer);
                 break;
+            case "qr":
+                DrawQrLayer(canvas, layer);
+                break;
         }
     }
 
@@ -390,12 +393,13 @@ internal static class PluginCanvasRenderer
         var path = resolveVirtualPath(vpath, false);
         if (!File.Exists(path)) return;
 
+        bool hasSrcRect = layer.TryGetProperty("srcRect", out var srcRectEl) && srcRectEl.ValueKind == JsonValueKind.Object;
         float requestedWidth = GetFloat(layer, "width", 0);
         float requestedHeight = GetFloat(layer, "height", 0);
-        int maxDecodeWidth = requestedWidth > 0 && requestedHeight > 0
+        int maxDecodeWidth = !hasSrcRect && requestedWidth > 0 && requestedHeight > 0
             ? (int)Math.Min(MaxDimension, Math.Ceiling(Math.Max(1d, requestedWidth)))
             : 0;
-        int maxDecodeHeight = requestedWidth > 0 && requestedHeight > 0
+        int maxDecodeHeight = !hasSrcRect && requestedWidth > 0 && requestedHeight > 0
             ? (int)Math.Min(MaxDimension, Math.Ceiling(Math.Max(1d, requestedHeight)))
             : 0;
         var fit = (GetString(layer, "fit") ?? "contain").ToLowerInvariant();
@@ -413,8 +417,12 @@ internal static class PluginCanvasRenderer
         float radius = GetFloat(layer, "cornerRadius", 0);
         float blur = GetFloat(layer, "blurRadius", 0);
         float opacity = Math.Clamp(GetFloat(layer, "opacity", 1f), 0f, 1f);
+        bool flipX = GetBool(layer, "flipX", false);
+        bool flipY = GetBool(layer, "flipY", false);
 
-        var (srcRect, drawRect) = ComputeFitRects(bitmap.Width, bitmap.Height, dest, fit);
+        var (srcRect, drawRect) = hasSrcRect
+            ? ComputeCustomSrcFitRects(bitmap.Width, bitmap.Height, srcRectEl, dest, fit)
+            : ComputeFitRects(bitmap.Width, bitmap.Height, dest, fit);
 
         // Draw shadow underneath rounded image before clipping.
         if (layer.TryGetProperty("shadow", out var shadowEl) && shadowEl.ValueKind == JsonValueKind.Object)
@@ -442,22 +450,55 @@ internal static class PluginCanvasRenderer
             clipPath.AddRoundRect(drawRect, radius, radius);
             canvas.ClipPath(clipPath, antialias: true);
         }
-        else if (fit == "cover")
+        else if (fit == "cover" || hasSrcRect)
         {
             canvas.ClipRect(dest);
+        }
+
+        bool hasBlurMask = blur > 0 && layer.TryGetProperty("blurMask", out var blurMaskEl) && blurMaskEl.ValueKind == JsonValueKind.Object;
+        if (hasBlurMask)
+        {
+            canvas.SaveLayer(null);
+        }
+
+        if (flipX || flipY)
+        {
+            canvas.Scale(flipX ? -1f : 1f, flipY ? -1f : 1f, drawRect.MidX, drawRect.MidY);
         }
 
         using var blurFilter = blur > 0
             ? SKImageFilter.CreateBlur(blur, blur, SKShaderTileMode.Clamp)
             : null;
+        using var toneFilter = CreateToneColorFilter(layer, out float vignette);
         using var paint = new SKPaint
         {
             IsAntialias = true,
             Color = new SKColor(255, 255, 255, (byte)(opacity * 255))
         };
         if (blurFilter != null) paint.ImageFilter = blurFilter;
+        if (toneFilter != null) paint.ColorFilter = toneFilter;
         using var img = SKImage.FromBitmap(bitmap);
         canvas.DrawImage(img, srcRect, drawRect, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear), paint);
+
+        if (vignette > 0.001f)
+        {
+            float vr = Math.Max(drawRect.Width, drawRect.Height) * 0.72f;
+            byte va = (byte)Math.Clamp(Math.Round(vignette * 185f), 0, 220);
+            using var vigShader = SKShader.CreateRadialGradient(
+                new SKPoint(drawRect.MidX, drawRect.MidY),
+                Math.Max(1f, vr),
+                [new SKColor(0, 0, 0, 0), new SKColor(0, 0, 0, va)],
+                [0.45f, 1.0f],
+                SKShaderTileMode.Clamp);
+            using var vigPaint = new SKPaint { IsAntialias = true, Shader = vigShader };
+            canvas.DrawRect(drawRect, vigPaint);
+        }
+
+        if (hasBlurMask && layer.TryGetProperty("blurMask", out var bmEl))
+        {
+            ApplyBlurAlphaMask(canvas, drawRect, bmEl);
+            canvas.Restore();
+        }
         canvas.Restore();
     }
 
@@ -734,6 +775,217 @@ internal static class PluginCanvasRenderer
         canvas.DrawLine(
             GetFloat(layer, "x1", 0), GetFloat(layer, "y1", 0),
             GetFloat(layer, "x2", 0), GetFloat(layer, "y2", 0), paint);
+    }
+
+    private static void DrawQrLayer(SKCanvas canvas, JsonElement layer)
+    {
+        var data = GetString(layer, "data") ?? GetString(layer, "text");
+        if (string.IsNullOrEmpty(data)) return;
+        var matrix = PluginQrEncoder.Encode(data);
+        if (matrix == null) return;
+
+        int n = matrix.GetLength(0);
+        int quiet = Math.Clamp(GetInt(layer, "quietZone", 2), 0, 6);
+        int total = n + quiet * 2;
+        float x = GetFloat(layer, "x", 0);
+        float y = GetFloat(layer, "y", 0);
+        float w = GetFloat(layer, "width", 160);
+        float h = GetFloat(layer, "height", w);
+        float side = Math.Min(w, h);
+        if (side <= 2) return;
+        float ox = x + (w - side) / 2f;
+        float oy = y + (h - side) / 2f;
+        float cell = side / total;
+        float opacity = Math.Clamp(GetFloat(layer, "opacity", 1f), 0f, 1f);
+
+        var bgStr = GetString(layer, "backgroundColor");
+        if (!string.IsNullOrWhiteSpace(bgStr))
+        {
+            using var bgPaint = new SKPaint { IsAntialias = false, Color = WithOpacity(ParseColor(bgStr, SKColors.White), opacity) };
+            canvas.DrawRect(SKRect.Create(ox, oy, side, side), bgPaint);
+        }
+        using var fgPaint = new SKPaint { IsAntialias = false, Color = WithOpacity(ParseColor(GetString(layer, "color"), SKColors.Black), opacity) };
+        for (int r = 0; r < n; r++)
+        {
+            for (int c = 0; c < n; c++)
+            {
+                if (!matrix[r, c]) continue;
+                canvas.DrawRect(SKRect.Create(ox + (c + quiet) * cell, oy + (r + quiet) * cell, cell + 0.05f, cell + 0.05f), fgPaint);
+            }
+        }
+    }
+
+    private static (SKRect Src, SKRect Dst) ComputeCustomSrcFitRects(
+        int imgW, int imgH, JsonElement srcEl, SKRect dest, string fit)
+    {
+        float sx = GetFloat(srcEl, "x", 0);
+        float sy = GetFloat(srcEl, "y", 0);
+        float sw = GetFloat(srcEl, "width", 1);
+        float sh = GetFloat(srcEl, "height", 1);
+        bool normalized = GetBool(srcEl, "normalized", sx <= 1.01f && sy <= 1.01f && sw <= 1.01f && sh <= 1.01f);
+        if (normalized)
+        {
+            sx *= imgW; sy *= imgH; sw *= imgW; sh *= imgH;
+        }
+        sx = Math.Clamp(sx, 0, Math.Max(0, imgW - 1));
+        sy = Math.Clamp(sy, 0, Math.Max(0, imgH - 1));
+        sw = Math.Clamp(sw, 1, imgW - sx);
+        sh = Math.Clamp(sh, 1, imgH - sy);
+        var baseSrc = SKRect.Create(sx, sy, sw, sh);
+        if (fit == "fill") return (baseSrc, dest);
+        float srcRatio = sw / sh;
+        float dstRatio = dest.Width / dest.Height;
+        if (fit == "cover")
+        {
+            if (srcRatio > dstRatio)
+            {
+                float cw = sh * dstRatio;
+                return (SKRect.Create(sx + (sw - cw) / 2f, sy, cw, sh), dest);
+            }
+            float ch = sw / dstRatio;
+            return (SKRect.Create(sx, sy + (sh - ch) / 2f, sw, ch), dest);
+        }
+        float scale = Math.Min(dest.Width / sw, dest.Height / sh);
+        float dw = sw * scale;
+        float dh = sh * scale;
+        return (baseSrc, SKRect.Create(dest.Left + (dest.Width - dw) / 2f, dest.Top + (dest.Height - dh) / 2f, dw, dh));
+    }
+
+    private static SKColorFilter? CreateToneColorFilter(JsonElement layer, out float vignette)
+    {
+        vignette = 0f;
+        if (!layer.TryGetProperty("tone", out var t) || t.ValueKind != JsonValueKind.Object) return null;
+        bool grayscale = GetBool(t, "grayscale", false);
+        float warmth = Math.Clamp(GetFloat(t, "warmth", 0f), -1f, 1f);
+        float contrast = Math.Clamp(GetFloat(t, "contrast", 0f), -1f, 1f);
+        vignette = Math.Clamp(GetFloat(t, "vignette", 0f), 0f, 1f);
+        if (!grayscale && Math.Abs(warmth) < 0.001f && Math.Abs(contrast) < 0.001f) return null;
+
+        float[] m =
+        [
+            1, 0, 0, 0, 0,
+            0, 1, 0, 0, 0,
+            0, 0, 1, 0, 0,
+            0, 0, 0, 1, 0
+        ];
+        if (grayscale)
+        {
+            m =
+            [
+                0.299f, 0.587f, 0.114f, 0, 0,
+                0.299f, 0.587f, 0.114f, 0, 0,
+                0.299f, 0.587f, 0.114f, 0, 0,
+                0, 0, 0, 1, 0
+            ];
+        }
+        if (Math.Abs(warmth) > 0.001f)
+        {
+            float wr = 1f + warmth * 0.16f;
+            float wb = 1f - warmth * 0.16f;
+            m[0] *= wr; m[1] *= wr; m[2] *= wr;
+            m[10] *= wb; m[11] *= wb; m[12] *= wb;
+        }
+        if (Math.Abs(contrast) > 0.001f)
+        {
+            float c = Math.Max(0.2f, 1f + contrast * 0.75f);
+            float off = 0.5f * (1f - c);
+            for (int r = 0; r < 3; r++)
+            {
+                m[r * 5] *= c; m[r * 5 + 1] *= c; m[r * 5 + 2] *= c;
+                m[r * 5 + 4] = m[r * 5 + 4] * c + off;
+            }
+        }
+        return SKColorFilter.CreateColorMatrix(m);
+    }
+
+    private static void ApplyBlurAlphaMask(SKCanvas canvas, SKRect rect, JsonElement bm)
+    {
+        var type = (GetString(bm, "type") ?? "linear").ToLowerInvariant();
+        float start = Math.Clamp(GetFloat(bm, "startOffset", 0f), 0f, 1f);
+        float end = Math.Clamp(GetFloat(bm, "endOffset", 1f), start + 0.001f, 1f);
+        bool invert = GetBool(bm, "invert", false);
+        var c0 = new SKColor(255, 255, 255, invert ? (byte)255 : (byte)0);
+        var c1 = new SKColor(255, 255, 255, invert ? (byte)0 : (byte)255);
+        SKShader shader;
+        if (type == "radial")
+        {
+            shader = SKShader.CreateRadialGradient(
+                new SKPoint(rect.MidX, rect.MidY),
+                Math.Max(1f, Math.Max(rect.Width, rect.Height) * 0.7f),
+                [c0, c1], [start, end], SKShaderTileMode.Clamp);
+        }
+        else
+        {
+            double rad = GetFloat(bm, "angle", 90f) * Math.PI / 180.0;
+            float dx = (float)Math.Cos(rad) * rect.Width * 0.5f;
+            float dy = (float)Math.Sin(rad) * rect.Height * 0.5f;
+            shader = SKShader.CreateLinearGradient(
+                new SKPoint(rect.MidX - dx, rect.MidY - dy),
+                new SKPoint(rect.MidX + dx, rect.MidY + dy),
+                [c0, c1], [start, end], SKShaderTileMode.Clamp);
+        }
+        using var owned = shader;
+        using var maskPaint = new SKPaint { Shader = owned, BlendMode = SKBlendMode.DstIn };
+        canvas.DrawRect(rect, maskPaint);
+    }
+
+    public static string[] ExtractPalette(string path, int count = 5)
+    {
+        count = Math.Clamp(count, 1, 8);
+        using var bmp = DecodeOrientedBitmap(path, 96, 96, "contain");
+        if (bmp == null || bmp.Width <= 0 || bmp.Height <= 0) return [];
+        var buckets = new Dictionary<int, (long Count, long R, long G, long B)>();
+        var pixels = bmp.Pixels;
+        foreach (var px in pixels)
+        {
+            if (px.Alpha < 128) continue;
+            int key = ((px.Red >> 4) << 8) | ((px.Green >> 4) << 4) | (px.Blue >> 4);
+            buckets.TryGetValue(key, out var cur);
+            buckets[key] = (cur.Count + 1, cur.R + px.Red, cur.G + px.Green, cur.B + px.Blue);
+        }
+        var ranked = buckets.Values
+            .Select(v =>
+            {
+                int r = (int)(v.R / v.Count);
+                int g = (int)(v.G / v.Count);
+                int b = (int)(v.B / v.Count);
+                int mx = Math.Max(r, Math.Max(g, b));
+                int mn = Math.Min(r, Math.Min(g, b));
+                double sat = mx == 0 ? 0 : (mx - mn) / (double)mx;
+                double lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0;
+                bool isExtremeNeutral = (lum > 0.91 && sat < 0.18) || (lum < 0.08 && sat < 0.25);
+                double toneWeight = 1.0 - Math.Abs(lum - 0.52) * 0.55;
+                double score = v.Count * (0.25 + sat * 2.2) * toneWeight;
+                return (R: r, G: g, B: b, IsExtremeNeutral: isExtremeNeutral, Score: score);
+            })
+            .OrderByDescending(x => x.Score)
+            .ToList();
+
+        var preferred = ranked.Where(x => !x.IsExtremeNeutral).ToList();
+        var picked = new List<(int R, int G, int B)>();
+        void CollectDistinct(List<(int R, int G, int B, bool IsExtremeNeutral, double Score)> source, int minDistSq)
+        {
+            foreach (var cand in source)
+            {
+                if (picked.Count >= count) return;
+                bool farEnough = picked.All(p =>
+                {
+                    int dr = p.R - cand.R, dg = p.G - cand.G, db = p.B - cand.B;
+                    return dr * dr + dg * dg + db * db >= minDistSq;
+                });
+                if (farEnough) picked.Add((cand.R, cand.G, cand.B));
+            }
+        }
+        CollectDistinct(preferred, 46 * 46);
+        CollectDistinct(ranked, 46 * 46);
+        CollectDistinct(preferred, 24 * 24);
+        foreach (var cand in ranked)
+        {
+            if (picked.Count >= count) break;
+            if (!picked.Contains((cand.R, cand.G, cand.B)))
+                picked.Add((cand.R, cand.G, cand.B));
+        }
+        return picked.Select(p => $"#{p.R:X2}{p.G:X2}{p.B:X2}").ToArray();
     }
 
     private static SKBitmap? DecodeOrientedBitmap(
