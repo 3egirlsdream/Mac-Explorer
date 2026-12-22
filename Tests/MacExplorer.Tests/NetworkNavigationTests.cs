@@ -77,7 +77,8 @@ public sealed class NetworkNavigationTests : FileListViewModelTestBase, IDisposa
             }
             else
             {
-                var point = list.TranslatePoint(new Point(60, 15), window)!.Value;
+                var rowCenterY = list.RowBounds(0).Center.Y;
+                var point = list.TranslatePoint(new Point(60, rowCenterY), window)!.Value;
                 window.MouseDown(point, MouseButton.Left); window.MouseUp(point, MouseButton.Left);
                 window.MouseDown(point, MouseButton.Left); window.MouseUp(point, MouseButton.Left);
             }

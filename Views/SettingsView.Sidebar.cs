@@ -431,10 +431,12 @@ public partial class SettingsView
                 var diskVisible = disks.Length > 0 ? disks.Count(d => d.IsVisibleInSidebar) : (GetSidebarBool("sidebar_show_macintosh_hd") ? 1 : 0);
                 var appsTotal = isWin ? 0 : 1;
                 var appsVisible = (!isWin && GetSidebarBool("sidebar_show_applications")) ? 1 : 0;
+                var icloudTotal = isWin ? 0 : 1;
+                var icloudVisible = (!isWin && GetSidebarBool(FileListViewModel.SidebarShowICloudSettingKey)) ? 1 : 0;
                 var netVisible = GetSidebarBool(FileListViewModel.SidebarShowNetworkSettingKey) ? 1 : 0;
                 var trashVisible = GetSidebarBool("sidebar_show_trash") ? 1 : 0;
-                var total = diskTotal + 1 + appsTotal + 1;
-                var visible = diskVisible + netVisible + appsVisible + trashVisible;
+                var total = diskTotal + icloudTotal + 1 + appsTotal + 1;
+                var visible = diskVisible + icloudVisible + netVisible + appsVisible + trashVisible;
                 return (
                     title,
                     visible == 0 ? LocalizationText.Get("sidebar.settings.hidden_badge") : $"{visible}/{total}",
@@ -672,7 +674,7 @@ public partial class SettingsView
     {
         var isWin = OperatingSystem.IsWindows();
         var rawOrder = ViewModel?.SidebarLocationsItemOrder ?? FileListViewModel.DefaultSidebarLocationsItemOrder;
-        var order = rawOrder.Where(k => !(isWin && k == "applications")).ToArray();
+        var order = rawOrder.Where(k => !(isWin && k is "applications" or "icloud")).ToArray();
 
         for (var i = 0; i < order.Length; i++)
         {
@@ -723,6 +725,7 @@ public partial class SettingsView
 
             var (label, icon, settingKey, colorHex) = key switch
             {
+                "icloud" => (LocalizationText.Get("sidebar.settings.show_icloud"), Assets.Icons.Cloud, FileListViewModel.SidebarShowICloudSettingKey, "#0EA5E9"),
                 "network" => (LocalizationText.Get("sidebar.settings.show_network"), Assets.Icons.Network, FileListViewModel.SidebarShowNetworkSettingKey, "#0EA5E9"),
                 "applications" => (LocalizationText.Get("ui.172"), Assets.Icons.Apps, "sidebar_show_applications", "#8B5CF6"),
                 "trash" => (isWin ? "回收站" : LocalizationText.Get("ui.173"), Assets.Icons.Trash, "sidebar_show_trash", "#94A3B8"),

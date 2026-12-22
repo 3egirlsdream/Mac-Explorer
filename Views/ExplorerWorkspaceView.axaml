@@ -17,8 +17,11 @@
         <Style Selector="SplitView#SidebarSplitView.resizing:left /template/ Panel#PART_PaneRoot">
             <Setter Property="Transitions" Value="{x:Null}"/>
         </Style>
-        <Style Selector="SplitView#InfoDrawer.resizing /template/ Panel#PART_PaneRoot, SplitView#InfoDrawer.reduced-motion /template/ Panel#PART_PaneRoot">
+        <Style Selector="SplitView#InfoDrawer.resizing /template/ Panel#PART_PaneRoot, SplitView#InfoDrawer.reduced-motion /template/ Panel#PART_PaneRoot, SplitView#InfoDrawer.tab-switching /template/ Panel#PART_PaneRoot">
             <Setter Property="Transitions" Value="{x:Null}"/>
+        </Style>
+        <Style Selector="SplitView#InfoDrawer:right /template/ Panel#PART_PaneRoot, SplitView#InfoDrawer /template/ Panel#PART_PaneRoot">
+            <Setter Property="ClipToBounds" Value="False"/>
         </Style>
         <Style Selector="Grid#SidebarMaterialHost">
             <Setter Property="Margin" Value="4,4,8,4"/>
@@ -153,22 +156,27 @@
         </ControlTemplate>
 
         <ControlTemplate x:Key="InfoPanelPaneTemplate">
-            <Grid x:Name="InfoPanelPane" ClipToBounds="True"
-                  Background="{DynamicResource WorkspaceInfoBrush}">
+            <Grid x:Name="InfoPanelPane" ClipToBounds="False"
+                  Background="Transparent">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="6"/>
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
-                <controls:BackgroundThemeSurface x:Name="InfoPanelMaterial" Frosted="True" Grid.Column="1"/>
+                <Border Grid.Column="1" Margin="0,4,4,0"
+                        CornerRadius="{StaticResource RadiusLg}" ClipToBounds="True" IsHitTestVisible="False">
+                    <controls:BackgroundThemeSurface x:Name="InfoPanelMaterial" Frosted="True"/>
+                </Border>
                 <Border Grid.Column="0" x:Name="InfoPanelResizeHandle"
                         Background="Transparent" Cursor="SizeWestEast"
                         PointerPressed="OnInfoPanelResizePressed"
                         PointerMoved="OnInfoPanelResizeMoved"
                         PointerReleased="OnInfoPanelResizeReleased"/>
                 <ContentControl Grid.Column="1" x:Name="InfoPanelHost" DataContext="{Binding FileList}"
+                                ClipToBounds="False"
                                 HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
                 <Border Grid.Column="1" x:Name="InactivePreviewPlaceholder"
                         Classes="inactive-preview-placeholder"
+                        Margin="0,4,4,0" CornerRadius="{StaticResource RadiusLg}"
                         IsVisible="True"
                         Focusable="True"
                         AutomationProperties.Name="{loc:Loc ui.550}"
@@ -230,13 +238,10 @@
                         <ContentControl x:Name="ToolbarChromeHost"
                                         HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
                     </Border>
-                    <Border Height="1" VerticalAlignment="Bottom" IsHitTestVisible="False"
-                            Background="{DynamicResource WorkspaceDividerBrush}"
-                            IsVisible="{Binding FileList.IsCustomWorkspacePage, Converter={StaticResource BoolNotConverter}}"/>
 
                     <Border Grid.Row="1" x:Name="PageContentSurface">
                             <Grid RowDefinitions="Auto,*,Auto">
-                                <Border Grid.Row="0" IsVisible="{Binding FileList.IsSearchMode}" Padding="12,8" BorderBrush="{DynamicResource WorkspaceDividerBrush}" BorderThickness="0,0,0,1">
+                                <Border Grid.Row="0" IsVisible="{Binding FileList.IsSearchMode}" Padding="12,8" BorderThickness="0">
                                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                         <StackPanel Spacing="3">
                                             <TextBlock Text="{loc:LocFormat Argument={Binding FileList.SearchQuery}, Text='搜索：{0}'}" FontSize="{DynamicResource FontSizeBody}" TextTrimming="CharacterEllipsis"/>
@@ -249,21 +254,25 @@
                                            Grid.Row="1"
                                            DisplayMode="Inline"
                                            PanePlacement="Right"
-                                           PaneBackground="{DynamicResource WorkspaceInfoBrush}"
+                                           PaneBackground="Transparent"
+                                           ClipToBounds="False"
                                            OpenPaneLength="{Binding InfoPanelWidth, Mode=OneWay}"
                                            CompactPaneLength="0"
                                            IsPaneOpen="False">
                                     <SplitView.Pane>
                                         <ContentControl x:Name="InfoPanelPaneHost"
+                                                        ClipToBounds="False"
                                                         HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
                                     </SplitView.Pane>
                                     <SplitView.Content>
-                                        <Grid x:Name="WorkspaceContentRoot">
+                                        <Grid x:Name="WorkspaceContentRoot" ClipToBounds="False">
                                             <ContentControl x:Name="FileListHost" DataContext="{Binding FileList}" IsVisible="False"
+                                                            ClipToBounds="False"
                                                             HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
                                             <ContentControl x:Name="HomeViewHost" DataContext="{Binding FileList}" IsVisible="False"
                                                             HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
                                             <ContentControl x:Name="NetworkViewHost" DataContext="{Binding FileList}" IsVisible="False"
+                                                            ClipToBounds="False"
                                                             HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
                                             <ContentControl x:Name="DiskManagementViewHost" IsVisible="False"
                                                             HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
@@ -276,7 +285,7 @@
                                     </SplitView.Content>
                                 </SplitView>
 
-                                <Border Grid.Row="2" x:Name="StatusBar" MinHeight="28" Padding="0,2" BorderBrush="{DynamicResource WorkspaceDividerBrush}" BorderThickness="0,1,0,0">
+                                <Border Grid.Row="2" x:Name="StatusBar" MinHeight="28" Padding="0" BorderThickness="0">
                                     <Grid ColumnDefinitions="Auto,Auto,*,Auto" Margin="12,0,8,0" VerticalAlignment="Center">
                                         <TextBlock Grid.Column="0" x:Name="StatusSummaryTextBlock" Classes="workspace-status-text"
                                                    Text="{Binding FileList.StatusSummaryText}"/>

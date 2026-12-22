@@ -92,7 +92,7 @@ internal sealed class FastFileListImages : IIdleMemoryCache, IMemoryDiagnosticSo
     public Bitmap? Get(FileSystemEntry entry, bool folderCoversEnabled, out bool isThumbnail)
     {
         isThumbnail = false;
-        if (TypeIconsOnly || !ShowArchiveThumbnails && entry.ArchiveThumbnailVersion != null)
+        if (TypeIconsOnly || entry.IsCloudOnly || !ShowArchiveThumbnails && entry.ArchiveThumbnailVersion != null)
             return _types.GetValueOrDefault(TypeKey.For(entry, _typePixelSize, _folderStyle));
         var key = ImageKey.ForView(entry, _pixelSize, folderCoversEnabled && FolderCoverProvider != null);
         var node = FindThumbnail(key, allowSmaller: true);
@@ -140,7 +140,8 @@ internal sealed class FastFileListImages : IIdleMemoryCache, IMemoryDiagnosticSo
             var type = TypeKey.For(entry, typePixelSize, _folderStyle);
             if (!_types.ContainsKey(type) && _pendingTypes.Add(type))
                 _ = LoadTypeAsync(type, _lifetime);
-            if (TypeIconsOnly || !ShowArchiveThumbnails && entry.ArchiveThumbnailVersion != null) continue;
+            if (TypeIconsOnly || entry.IsCloudOnly || entry.IsCloudDownloading
+                || !ShowArchiveThumbnails && entry.ArchiveThumbnailVersion != null) continue;
             var key = ImageKey.ForView(entry, pixelSize, loadCovers);
             if (key.IsFolderCover)
             {
@@ -270,7 +271,7 @@ internal sealed class FastFileListImages : IIdleMemoryCache, IMemoryDiagnosticSo
                     var result = await FolderCoverProvider(entry, key.Pixels, token).ConfigureAwait(false);
                     bytes = result?.Bytes;
                 }
-                else if (CanRequestThumbnail(entry) && provider != null)
+                else if (!entry.IsCloudOnly && !entry.IsCloudDownloading && CanRequestThumbnail(entry) && provider != null)
                 {
                     var result = await provider(entry, key.Pixels, token).ConfigureAwait(false);
                     bytes = result?.Bytes;

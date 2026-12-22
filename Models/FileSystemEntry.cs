@@ -28,6 +28,8 @@ public class FileSystemEntry : INotifyPropertyChanged
     private EntryExtras? _extras;
     private bool _isCut;
     private bool _isSelected;
+    private bool _isCloudOnly;
+    private bool _isCloudDownloading;
     private GitFileStatus _gitStatus;
     private bool _hasGitChanges;
 
@@ -127,6 +129,18 @@ public class FileSystemEntry : INotifyPropertyChanged
     {
         get => _isSelected;
         set => SetField(ref _isSelected, value);
+    }
+
+    public bool IsCloudOnly
+    {
+        get => _isCloudOnly;
+        set => SetField(ref _isCloudOnly, value);
+    }
+
+    public bool IsCloudDownloading
+    {
+        get => _isCloudDownloading;
+        set => SetField(ref _isCloudDownloading, value);
     }
 
     // Virtual folder properties for AI view entries

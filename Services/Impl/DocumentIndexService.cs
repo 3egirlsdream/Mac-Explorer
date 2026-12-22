@@ -16,12 +16,13 @@ public sealed class DocumentIndexService(DatabaseConnectionFactory database, Doc
     public async Task IndexDirectoryAsync(IReadOnlyList<FileSystemEntry> entries, CancellationToken token)
     {
         if (!FeatureAccess.CanUse(PremiumFeature.ContentSearch)) return;
-        foreach (var entry in entries.Where(e => !e.IsDirectory && !e.IsVirtual && !e.IsSymbolicLink && Path.IsPathFullyQualified(e.FullPath) && DocumentContentExtractor.Supports(e.FullPath)))
+        foreach (var entry in entries.Where(e => !e.IsDirectory && !e.IsVirtual && !e.IsSymbolicLink && !e.IsCloudOnly && !e.IsCloudDownloading && Path.IsPathFullyQualified(e.FullPath) && DocumentContentExtractor.Supports(e.FullPath)))
         { token.ThrowIfCancellationRequested(); await IndexFileAsync(entry.FullPath, token); }
     }
     public async Task IndexFileAsync(string path, CancellationToken token = default, bool retryFailed = false)
     {
         if (!DocumentContentExtractor.Supports(path)) return;
+        if (App.Services?.GetService(typeof(ICloudDriveService)) is ICloudDriveService cloud && cloud.IsCloudOnly(path)) return;
         FeatureAccess.Require(PremiumFeature.ContentSearch);
         await _gate.WaitAsync(token);
         BackgroundTaskInfo? task = null;

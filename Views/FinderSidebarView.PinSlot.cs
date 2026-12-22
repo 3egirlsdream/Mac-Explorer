@@ -324,15 +324,7 @@ public partial class FinderSidebarView
     {
         if (LocationsItemsHost == null) return;
         var order = ViewModel?.SidebarLocationsItemOrder ?? FileListViewModel.DefaultSidebarLocationsItemOrder;
-        if (_locationsInCardGrid && LocationsQuickTilesHost != null)
-        {
-            ReorderChildrenByTag(LocationsQuickTilesHost, order);
-            ApplyLocationsGridLayout(useCards: true, narrow: _isNarrowCards);
-        }
-        else
-        {
-            ReorderChildrenByTag(LocationsItemsHost, order);
-        }
+        ReorderChildrenByTag(LocationsItemsHost, order);
     }
 
     private void ApplyAiItemOrder()

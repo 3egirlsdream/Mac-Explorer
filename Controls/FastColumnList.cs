@@ -77,6 +77,9 @@ public sealed class FastColumnList : Control, ILogicalScrollable
     private readonly Geometry _chevronRight = Icons.ChevronRightGeometry;
 
     private FastFileListImages? _images;
+    private DispatcherTimer? _cloudWaveTimer;
+    private double _cloudWavePhase;
+    private bool _hasCloudDownloadingRows;
     private PortfolioHoverController? _portfolioHover;
     private bool _deferPortfolioIcon;
     private (FileSystemEntry Entry, Rect Bounds)? _deferredPortfolioIcon;
@@ -86,6 +89,7 @@ public sealed class FastColumnList : Control, ILogicalScrollable
     private readonly Dictionary<(string Name, double Width), TextLayout> _nameCache = [];
     private readonly Dictionary<string, TextLayout> _badgeCache = new(StringComparer.Ordinal);
     private double _offset;
+    private double _trailingOverlap;
     private double _lastRenderedWidth;
     private Point? _pointerPosition;
     private readonly DynamicToolTipController _toolTip = new();
@@ -99,6 +103,18 @@ public sealed class FastColumnList : Control, ILogicalScrollable
     public int ColumnIndex { get; internal set; }
     public Func<FileSystemEntry, bool>? CanExpandEntry { get; set; }
     public IReadOnlyList<FileSystemEntry> Rows => _rows;
+    internal double TrailingOverlap
+    {
+        get => _trailingOverlap;
+        set
+        {
+            var next = double.IsFinite(value) ? Math.Max(0, value) : 0;
+            if (Math.Abs(_trailingOverlap - next) < 0.01) return;
+            _trailingOverlap = next;
+            ClearTextCache();
+            InvalidateVisual();
+        }
+    }
     public event EventHandler? ScrollInvalidated;
     public event Action? ViewportChanged;
     internal event Action? VisibleEntriesChanged;
@@ -228,6 +244,7 @@ public sealed class FastColumnList : Control, ILogicalScrollable
 
     public void SetRows(IReadOnlyList<FileSystemEntry> rows)
     {
+        if (ReferenceEquals(_rows, rows)) return;
         _rows = rows;
         _indices.Clear();
         for (var i = 0; i < rows.Count; i++)
@@ -269,7 +286,7 @@ public sealed class FastColumnList : Control, ILogicalScrollable
     {
         var row = RowBounds(index);
         var x = OuterInsetX + InnerInsetX + IconSize + 6;
-        var right = Bounds.Width - OuterInsetX - ChevronSlotWidth - 4;
+        var right = Bounds.Width - OuterInsetX - _trailingOverlap - ChevronSlotWidth - 4;
         return new Rect(x, row.Y + 2, Math.Max(40, right - x), RowHeight - 4);
     }
 
@@ -311,7 +328,7 @@ public sealed class FastColumnList : Control, ILogicalScrollable
             if (layout.WidthIncludingTrailingWhitespace > maxName)
                 maxName = layout.WidthIncludingTrailingWhitespace;
         }
-        var chrome = OuterInsetX * 2 + InnerInsetX * 2 + IconSize + 8 + ChevronSlotWidth + 12;
+        var chrome = OuterInsetX * 2 + InnerInsetX * 2 + IconSize + 8 + ChevronSlotWidth + 12 + _trailingOverlap;
         return Math.Clamp(Math.Ceiling(maxName + chrome), minWidth, maxWidth);
     }
 
@@ -378,9 +395,46 @@ public sealed class FastColumnList : Control, ILogicalScrollable
         ScheduleVisibleUpdate();
     }
 
+    private DispatcherTimer CreateCloudWaveTimer()
+    {
+        var timer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(33) };
+        timer.Tick += (_, _) =>
+        {
+            if (!_attached || !_hasCloudDownloadingRows)
+            {
+                timer.Stop();
+                return;
+            }
+            _cloudWavePhase += 0.033;
+            InvalidateVisual();
+        };
+        return timer;
+    }
+
+    private void SyncCloudDownloadingPresence()
+    {
+        var hasDownloading = false;
+        foreach (var entry in _observed)
+        {
+            if (entry.IsCloudDownloading) { hasDownloading = true; break; }
+        }
+        _hasCloudDownloadingRows = hasDownloading;
+        if (_attached && _hasCloudDownloadingRows)
+        {
+            _cloudWaveTimer ??= CreateCloudWaveTimer();
+            if (!_cloudWaveTimer.IsEnabled) _cloudWaveTimer.Start();
+        }
+        else
+        {
+            _cloudWaveTimer?.Stop();
+        }
+    }
+
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         _attached = false;
+        _cloudWaveTimer?.Stop();
+        _hasCloudDownloadingRows = false;
         FileNameText.ModeChanged -= OnFileNameTruncationModeChanged;
         _toolTip.Clear(this);
         _portfolioHover?.Reset(this);
@@ -509,6 +563,7 @@ public sealed class FastColumnList : Control, ILogicalScrollable
             if (_observed.Add(entry))
                 entry.PropertyChanged += OnEntryChanged;
         }
+        SyncCloudDownloadingPresence();
     }
 
     private void ClearObserved()
@@ -520,8 +575,11 @@ public sealed class FastColumnList : Control, ILogicalScrollable
 
     private void OnEntryChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName is nameof(FileSystemEntry.IsCloudDownloading))
+            SyncCloudDownloadingPresence();
         InvalidateVisual();
-        if (e.PropertyName is nameof(FileSystemEntry.IconUrl) or nameof(FileSystemEntry.ThumbnailUrl))
+        if (e.PropertyName is nameof(FileSystemEntry.IconUrl) or nameof(FileSystemEntry.ThumbnailUrl)
+            or nameof(FileSystemEntry.IsCloudOnly))
             ScheduleVisibleUpdate();
     }
 
@@ -590,8 +648,9 @@ public sealed class FastColumnList : Control, ILogicalScrollable
             DrawIcon(context, entry, iconRect);
 
             var showChevron = CanExpandEntry?.Invoke(entry) ?? entry.IsFolder;
+            var contentRight = row.Right - _trailingOverlap;
             var nameX = iconRect.Right + 6;
-            var rightEdge = row.Right - InnerInsetX - (showChevron ? ChevronSlotWidth : 2);
+            var rightEdge = contentRight - InnerInsetX - (showChevron ? ChevronSlotWidth : 2);
             var maxNameWidth = Math.Max(1, rightEdge - nameX);
 
             if (!string.Equals(entry.FullPath, _editingPath, StringComparison.Ordinal))
@@ -603,7 +662,7 @@ public sealed class FastColumnList : Control, ILogicalScrollable
 
             if (showChevron)
             {
-                var chevronX = row.Right - InnerInsetX - 11;
+                var chevronX = contentRight - InnerInsetX - 11;
                 var chevronY = row.Y + (RowHeight - 11) / 2;
                 using var transform = context.PushTransform(
                     Matrix.CreateScale(11d / 24d, 11d / 24d) * Matrix.CreateTranslation(chevronX, chevronY));
@@ -663,6 +722,21 @@ public sealed class FastColumnList : Control, ILogicalScrollable
             context.DrawGeometry(Secondary, null, entry.DetailsIconSource.IsDirectory ? _folderFallback : _fileFallback);
         }
 
+        if (entry.IsCloudDownloading)
+        {
+            CloudIconOverlay.DrawWaveOverlay(
+                context, bounds, _cloudWavePhase,
+                CloudIconOverlay.ResolveAccentColor(this),
+                isCompact: true);
+        }
+        else if (entry.IsCloudOnly)
+        {
+            CloudIconOverlay.DrawCloudBadge(
+                context, bounds,
+                isLarge: false,
+                isDark: ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark,
+                avoidBottomRight: entry.HasStatusBadge);
+        }
         if (!entry.HasStatusBadge) return;
         const double badgeSize = 10;
         const double outset = 2;

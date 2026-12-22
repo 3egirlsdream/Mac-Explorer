@@ -332,9 +332,16 @@ internal static class BackgroundThemeSmoke
             AssertOriginalAt(status.TranslatePoint(new Point(status.Bounds.Width * 0.65, status.Bounds.Height / 2), owner)!.Value, "Status bar");
             var infoView = workspace.GetVisualDescendants().OfType<InfoPanelView>().Single(v => v.IsEffectivelyVisible);
             var fileView = workspace.GetVisualDescendants().OfType<FileListView>().Single(v => v.IsEffectivelyVisible);
-            AssertDivider(status.BorderBrush, "Status bar");
-            AssertDivider(infoView.FindControl<Border>("InfoPanelRoot")!.BorderBrush, "Information pane");
-            AssertDivider(fileView.FindControl<Border>("ListHeaderPanel")!.BorderBrush, "File list header");
+            if (status.BorderThickness != default)
+                throw new InvalidOperationException("Status bar should not render an outer divider border.");
+            if (infoView.FindControl<Border>("InfoPanelRoot")!.BorderThickness != default)
+                throw new InvalidOperationException("Information pane card should not render an outer divider border.");
+            var listHeader = fileView.FindControl<Border>("ListHeaderPanel")!;
+            if (listHeader.BorderThickness != default)
+                throw new InvalidOperationException("File list header should not render a bottom divider border.");
+            var headerGlass = listHeader.GetVisualDescendants().OfType<BackdropGlassSurface>().SingleOrDefault();
+            if (headerGlass?.BackdropLayer?.BackdropEffect is not BlurEffect { Radius: > 0 })
+                throw new InvalidOperationException("File list header frosted glass surface does not have an active GPU BackdropEffect.");
             foreach (var separator in toolbar.GetVisualDescendants().OfType<Separator>().Where(v => v.Classes.Contains("toolbar-separator")))
                 AssertDivider(separator.Background, "Toolbar");
 

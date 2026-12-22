@@ -220,14 +220,17 @@ public sealed record SidebarPreviewSnapshot(
                     foreach (var disk in vm.VisibleLocalDiskTreeItems.Take(4))
                         items.Add(new(disk.DisplayName, Assets.Icons.ExternalDrive, "SidebarIconVolumeBrush", CanExpandTree: true));
                     break;
+                case "icloud" when vm.ShowSidebarICloudItem:
+                    items.Add(new(LocalizationText.Get("sidebar.locations.icloud"), Assets.Icons.Cloud, "", "#0EA5E9"));
+                    break;
                 case "network" when vm.ShowSidebarNetwork:
-                    items.Add(new(LocalizationText.Get("network.title"), Assets.Icons.Network, "", "#0EA5E9", IsCardTile: true));
+                    items.Add(new(LocalizationText.Get("network.title"), Assets.Icons.Network, "", "#0EA5E9"));
                     break;
                 case "applications" when vm.ShowSidebarApplications:
-                    items.Add(new(vm.ApplicationsName, Assets.Icons.Apps, "", "#8B5CF6", IsCardTile: true));
+                    items.Add(new(vm.ApplicationsName, Assets.Icons.Apps, "", "#8B5CF6"));
                     break;
                 case "trash" when vm.ShowSidebarTrash:
-                    items.Add(new(vm.TrashName, Assets.Icons.Trash, "", "#94A3B8", IsCardTile: true));
+                    items.Add(new(vm.TrashName, Assets.Icons.Trash, "", "#94A3B8"));
                     break;
             }
         }

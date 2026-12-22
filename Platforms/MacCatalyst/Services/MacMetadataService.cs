@@ -30,6 +30,8 @@ public class MacMetadataService : IMetadataService
             string kind = "";
             List<string> extendedAttrs = [];
             List<string> tags = [];
+            bool isDataless = MacOS.MacSandboxNative.IsDataless(path);
+            using var _datalessGuard = MacOS.MacSandboxNative.BeginDisableDatalessMaterialization();
 
             try
             {
@@ -55,7 +57,7 @@ public class MacMetadataService : IMetadataService
             }
 
             ImageMetadata? imageInfo = null;
-            if (IsImageContentType(contentType))
+            if (!isDataless && IsImageContentType(contentType))
             {
                 try { imageInfo = GetImageMetadata(path); }
                 catch { }

@@ -143,10 +143,9 @@ public partial class FileListView
     private void UpdateGalleryStageMargins()
     {
         if (_gallery == null) return;
-        // InfoPanelPane already reserves a 6px resize handle on its left; tighten the
-        // stage's right margin by 6px when open so left and right breathing room match.
-        var infoOpen = ViewModel?.IsInfoPanelVisible == true;
-        _gallery.GalleryStage.Margin = new Thickness(10, 8, infoOpen ? 4 : 10, 0);
+        // Align gallery stage horizontally with FileListCardHost and InfoPanelCardHost (12px symmetry).
+        var infoOpen = _infoPanelOpen || ViewModel?.IsInfoPanelVisible == true;
+        _gallery.GalleryStage.Margin = new Thickness(_sidebarOpen ? 4 : 8, 4, infoOpen ? 6 : 4, 0);
     }
 
     private void RestoreGalleryStripHeight()
@@ -189,6 +188,12 @@ public partial class FileListView
 
             var frameGrid = new Grid();
             frameGrid.Children.Add(image);
+            var cloudOverlay = new CloudOverlayControl(entry);
+            cloudOverlay.Bind(Layoutable.WidthProperty, new CompiledBinding(GalleryStripMetrics.ImageSizePath) { Source = _galleryStripMetrics });
+            cloudOverlay.Bind(Layoutable.HeightProperty, new CompiledBinding(GalleryStripMetrics.ImageSizePath) { Source = _galleryStripMetrics });
+            cloudOverlay.HorizontalAlignment = HorizontalAlignment.Center;
+            cloudOverlay.VerticalAlignment = VerticalAlignment.Center;
+            frameGrid.Children.Add(cloudOverlay);
             if (CreateGalleryMediaBadge(entry) is { } badge)
                 frameGrid.Children.Add(badge);
 
@@ -926,13 +931,16 @@ public partial class FileListView
         gallery.GalleryPlaceholderKind.Text = string.IsNullOrWhiteSpace(entry.FormattedSize) || entry.IsDirectory
             ? entry.KindText
             : $"{entry.KindText} · {entry.FormattedSize}";
-        gallery.GalleryPlaceholderImage.Content = CreateGalleryImage(entry, 96);
+        var placeholderGrid = new Grid();
+        placeholderGrid.Children.Add(CreateGalleryImage(entry, 96));
+        placeholderGrid.Children.Add(new CloudOverlayControl(entry) { Width = 96, Height = 96 });
+        gallery.GalleryPlaceholderImage.Content = placeholderGrid;
         gallery.GalleryPlaceholder.IsVisible = true;
         if (step != 0)
             ViewMotion.AnimateEnter(gallery.GalleryPlaceholder, fromX: step * 14, fromOpacity: 0.25, durationMs: ViewMotion.FastDurationMs);
 
         var request = _galleryRequest = new CancellationTokenSource();
-        if (entry.IsDirectory || !entry.IsReadable || entry.IsVirtual || !Path.IsPathFullyQualified(entry.FullPath))
+        if (entry.IsDirectory || !entry.IsReadable || entry.IsVirtual || entry.IsCloudOnly || entry.IsCloudDownloading || !Path.IsPathFullyQualified(entry.FullPath))
             return false;
 
         var token = request.Token;

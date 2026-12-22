@@ -330,4 +330,33 @@ public sealed class FastFileListLayoutTests
         finally { window.Close(); }
     }
 
+    [AvaloniaFact]
+    [Trait("Kind", "UI")]
+    public void TopInsetOffsetsRowsWithoutOcclusionAndScrollToEntryClearsHeader()
+    {
+        using var theme = new FastListTestTheme();
+        var list = new FastFileList { TopInset = 44 };
+        var rows = Enumerable.Range(0, 40).Select(FastFileListTests.Entry).ToArray();
+        list.SetRows(rows);
+        var host = new ScrollViewer { Content = list };
+        var window = new Window { Width = 640, Height = 300, Content = host };
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(44, list.RowBounds(0).Top);
+            Assert.Null(list.EntryAt(new Point(20, 20)));
+            Assert.Same(rows[0], list.EntryAt(new Point(20, 50)));
+            Assert.Equal(44 + rows.Length * FastFileList.RowHeight, host.Extent.Height);
+
+            list.ScrollToEntry(rows[20]);
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(list.Offset.Y > 0);
+            list.ScrollToEntry(rows[5]);
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(list.RowBounds(5).Top >= 44);
+        }
+        finally { window.Close(); }
+    }
+
 }

@@ -32,6 +32,7 @@ public sealed class MacPdfTextExtractionService : IPdfTextExtractionService
         IProgress<PdfAnalysisProgress>? progress, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
+        if (MacOS.MacSandboxNative.IsDataless(filePath)) return [];
         var start = new ProcessStartInfo(_helperPath)
         {
             RedirectStandardOutput = true, RedirectStandardError = true,

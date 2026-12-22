@@ -254,7 +254,8 @@ public sealed class FileListViewModelCreateTests : FileListViewModelTestBase
             window.Show();
             Dispatcher.UIThread.RunJobs();
 
-            var blankPoint = fastList.TranslatePoint(new Point(fastList.ListRowRight - 4, 14), window)!.Value;
+            var blankPoint = fastList.TranslatePoint(
+                new Point(fastList.ListRowRight - 4, fastList.RowBounds(0).Center.Y), window)!.Value;
             window.MouseDown(blankPoint, MouseButton.Left, RawInputModifiers.LeftMouseButton);
             window.MouseUp(blankPoint, MouseButton.Left, RawInputModifiers.None);
             window.MouseDown(blankPoint, MouseButton.Left, RawInputModifiers.LeftMouseButton);

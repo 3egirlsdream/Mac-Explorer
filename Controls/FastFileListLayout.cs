@@ -108,7 +108,7 @@ internal sealed class FastFileListLayout
 
     public void Build(int count, IReadOnlyList<FastFileListGroup> groups, bool grid, double width, bool hasVirtualRows,
         Func<int, double>? gridHeight = null, double headerHeight = HeaderHeight,
-        double cellWidth = DefaultCellWidth, double? uniformGridHeight = null)
+        double cellWidth = DefaultCellWidth, double? uniformGridHeight = null, double topInset = 0)
     {
         Count = count;
         Width = width;
@@ -125,11 +125,11 @@ internal sealed class FastFileListLayout
         _uniformRowHeight = grid ? uniformGridHeight ?? ItemHeight : ItemHeight;
         var sections = new List<Section>(Math.Max(1, groups.Count));
         var first = 0;
-        double top = 0;
+        double top = Math.Max(0, topInset);
         if (groups.Count == 0) Add(null, count);
         else foreach (var group in groups) Add(group.Name, group.Count);
         _sections = sections.ToArray();
-        Height = top;
+        Height = count == 0 ? 0 : top;
 
         void Add(string? name, int size)
         {

@@ -91,6 +91,11 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
     {
         if (IsEmbeddedInColumnView) return;
         IsEmbeddedInColumnView = true;
+        InfoPanelCardHost.Margin = default;
+        InfoPanelShadow.IsVisible = false;
+        InfoPanelRoot.Classes.Add("embedded");
+        InfoPanelRoot.Classes.Remove("expanded");
+        InfoPanelShadow.Classes.Remove("expanded");
         InfoPanelRoot.BorderThickness = new Thickness(0);
         InfoPanelHeader.IsVisible = false;
         PreviewImageArea.Margin = new Thickness(16, 14, 16, 0);
@@ -1403,9 +1408,14 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
 
     public void SetExpandedChrome(bool expanded)
     {
-        InfoPanelRoot.CornerRadius = expanded
-            ? new CornerRadius(14, 0, 0, 0)
-            : new CornerRadius(0);
+        if (IsEmbeddedInColumnView)
+        {
+            InfoPanelRoot.Classes.Add("embedded");
+            InfoPanelRoot.Classes.Remove("expanded");
+            return;
+        }
+        InfoPanelRoot.Classes.Set("expanded", expanded);
+        InfoPanelShadow.Classes.Set("expanded", expanded);
     }
 
     // ── Close ──

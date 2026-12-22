@@ -1,11 +1,12 @@
 <UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:loc="using:MacExplorer.Controls" xmlns:controls="using:MacExplorer.Controls"
-             xmlns:icons="using:MacExplorer.Assets" x:Class="MacExplorer.Views.NetworkView">
+             xmlns:icons="using:MacExplorer.Assets" x:Class="MacExplorer.Views.NetworkView"
+             ClipToBounds="False">
     <UserControl.Styles>
         <StyleInclude Source="avares://MacExplorer/Assets/FileListHeaderStyles.axaml"/>
     </UserControl.Styles>
-    <Grid RowDefinitions="Auto,*,Auto" Background="{DynamicResource WorkspaceContentBrush}">
-        <Border Grid.Row="0" Height="40" Padding="14,0" BorderBrush="{DynamicResource WorkspaceDividerBrush}" BorderThickness="0,0,0,1">
+    <Grid RowDefinitions="Auto,*,Auto" Background="Transparent">
+        <Border Grid.Row="0" Height="40" Padding="14,0" BorderThickness="0">
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" VerticalAlignment="Center">
                 <TextBlock Text="{loc:Loc network.title}"
                            FontSize="{DynamicResource FontSizeBody}"
@@ -31,28 +32,37 @@
                 </StackPanel>
             </Grid>
         </Border>
-        <ScrollViewer x:Name="TableScroll" Grid.Row="1" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
-            <Grid MinWidth="780" RowDefinitions="Auto,*" x:Name="TableSurface">
-                <Border Classes="file-list-header" Background="{DynamicResource WorkspaceContentBrush}" BorderBrush="{DynamicResource WorkspaceDividerBrush}"
-                        BorderThickness="0,0,0,1" Margin="0,0,0,6" Height="38" Padding="13,0">
-                    <Grid x:Name="ColumnHeaders"/>
-                </Border>
-                <Grid Grid.Row="1">
-                    <ScrollViewer x:Name="RowsHost" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-                        <loc:FastFileList x:Name="ServersList"
-                            Background="{DynamicResource WorkspaceContentBrush}" Foreground="{DynamicResource TextPrimaryBrush}" Secondary="{DynamicResource TextMutedBrush}"
-                            AlternateRow="{DynamicResource WorkspaceStripeBrush}" Hover="{DynamicResource InteractionHoverBrush}"
-                            Selected="{DynamicResource InteractionSelectedBrush}" SelectedHover="{DynamicResource InteractionSelectedHoverBrush}"
-                            FontFamily="{DynamicResource FontFamilyUi}" FontSize="{DynamicResource FontSizeBody}" FontWeight="{StaticResource FontWeightRegular}"
-                            DetailFontSize="{DynamicResource FontSizeLabel}" RowCornerRadius="{DynamicResource InteractionCornerRadius}"
-                            Muted="{DynamicResource TextMutedBrush}" Divider="{DynamicResource WorkspaceDividerBrush}" FocusRing="{DynamicResource FocusRingBrush}"
-                            SelectionOutline="{DynamicResource SelectionOutlineShadow}" FocusOutline="{DynamicResource FocusOutlineShadow}"
-                            AutomationProperties.Name="{loc:Loc network.title}"/>
-                    </ScrollViewer>
-                    <Canvas x:Name="RowActions" ClipToBounds="True"/>
-                </Grid>
-            </Grid>
-        </ScrollViewer>
+        <Grid Grid.Row="1" Margin="8,6,8,0" ClipToBounds="False">
+            <Border Classes="workspace-panel-card-shadow" CornerRadius="{DynamicResource RadiusLg}"/>
+            <Border Classes="workspace-panel-card" CornerRadius="{DynamicResource RadiusLg}" ClipToBounds="True">
+                <ScrollViewer x:Name="TableScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                    <Grid MinWidth="780" x:Name="TableSurface">
+                        <ScrollViewer x:Name="RowsHost" Classes="under-frosted-header"
+                                      HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                            <loc:FastFileList x:Name="ServersList" TopInset="44"
+                                Background="{DynamicResource WorkspaceContentBrush}" Foreground="{DynamicResource TextPrimaryBrush}" Secondary="{DynamicResource TextMutedBrush}"
+                                AlternateRow="{DynamicResource WorkspaceStripeBrush}" Hover="{DynamicResource InteractionHoverBrush}"
+                                Selected="{DynamicResource InteractionSelectedBrush}" SelectedHover="{DynamicResource InteractionSelectedHoverBrush}"
+                                FontFamily="{DynamicResource FontFamilyUi}" FontSize="{DynamicResource FontSizeBody}" FontWeight="{StaticResource FontWeightRegular}"
+                                DetailFontSize="{DynamicResource FontSizeLabel}" RowCornerRadius="{DynamicResource InteractionCornerRadius}"
+                                Muted="{DynamicResource TextMutedBrush}" Divider="{DynamicResource WorkspaceDividerBrush}" FocusRing="{DynamicResource FocusRingBrush}"
+                                SelectionOutline="{DynamicResource SelectionOutlineShadow}" FocusOutline="{DynamicResource FocusOutlineShadow}"
+                                AutomationProperties.Name="{loc:Loc network.title}"/>
+                        </ScrollViewer>
+                        <Grid Margin="0,38,0,0" ClipToBounds="True">
+                            <Canvas x:Name="RowActions" ClipToBounds="True"/>
+                        </Grid>
+                        <Border Classes="file-list-header frosted" ZIndex="95" VerticalAlignment="Top"
+                                Height="38" Background="Transparent" BorderThickness="0" Padding="0" Margin="0">
+                            <Grid>
+                                <controls:BackdropGlassSurface Classes="file-list-header-glass" IsHitTestVisible="False"/>
+                                <Grid x:Name="ColumnHeaders" Margin="13,0"/>
+                            </Grid>
+                        </Border>
+                    </Grid>
+                </ScrollViewer>
+            </Border>
+        </Grid>
         <TextBlock Grid.Row="2" x:Name="DiscoveryStatus" Margin="12,6" Text="{loc:Loc network.searching}" Foreground="{DynamicResource TextMutedBrush}" FontSize="{DynamicResource FontSizeLabel}" TextWrapping="Wrap"/>
     </Grid>
 </UserControl>

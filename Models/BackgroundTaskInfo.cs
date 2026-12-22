@@ -14,7 +14,8 @@ public enum BackgroundTaskKind
     RemoteDownload,
     BatchRename,
     Rename,
-    Create
+    Create,
+    CloudDownload
 }
 
 public class BackgroundTaskInfo

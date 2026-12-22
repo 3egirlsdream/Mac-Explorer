@@ -70,6 +70,7 @@ public partial class FileListView
         view.EntryPointerReleased += OnColumnEntryPointerReleased;
         view.ColumnRetryRequested += OnColumnRetryRequested;
         view.SpringLoadRequested += OnColumnSpringLoadRequested;
+        view.FoldedColumnClicked += OnFoldedColumnClicked;
         view.ColumnViewportChanged += PositionColumnRenameEditor;
 
         view.AddHandler(KeyDownEvent, (_, e) =>
@@ -128,8 +129,12 @@ public partial class FileListView
             ViewModel.EnsureRootColumnInitialized();
             _columnsView.CanExpandEntry = entry => ViewModel.CanExpandColumnEntry(entry);
             _columnsView.FolderIconStyle = ViewModel.PhotoCoverStyle;
-            _columnsView.SyncColumns(ViewModel.MillerColumns, ViewModel.ActiveColumnIndex);
-            _columnsView.SyncInlineDetail(ViewModel, ViewModel.IsColumnInlinePreviewVisible);
+            _columnsView.SyncColumnsAndDetail(
+                ViewModel.MillerColumns,
+                ViewModel.ActiveColumnIndex,
+                ViewModel.PeekingColumnIndex,
+                ViewModel,
+                ViewModel.IsColumnInlinePreviewVisible);
             PositionColumnRenameEditor();
         }
         finally
@@ -339,6 +344,15 @@ public partial class FileListView
     {
         if (ViewModel?.ViewMode == ViewMode.Column && ViewModel.CanExpandColumnEntry(folder))
             _ = ViewModel.OpenColumnForFolderAsync(columnIndex, folder);
+    }
+
+    private void OnFoldedColumnClicked(int columnIndex)
+    {
+        if (ViewModel == null) return;
+        CancelSlowRename();
+        CancelActiveRename();
+        DismissContextMenu();
+        ViewModel.FocusAndRevealColumn(columnIndex);
     }
 
     private void OnColumnTextInput(object? sender, TextInputEventArgs e)

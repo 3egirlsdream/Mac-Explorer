@@ -148,8 +148,9 @@ public sealed class SidebarOnboardingAndPinSlotTests : FileListViewModelTestBase
         vm.LoadSidebarVisibility();
         Assert.False(vm.ShowSidebarFavoritesSection);
 
-        // Hide all location items (disk + network + apps + trash)
+        // Hide all location items (disk + icloud + network + apps + trash)
         settings.Set("sidebar_show_macintosh_hd", false);
+        settings.Set(FileListViewModel.SidebarShowICloudSettingKey, false);
         settings.Set(FileListViewModel.SidebarShowNetworkSettingKey, false);
         settings.Set("sidebar_show_applications", false);
         settings.Set("sidebar_show_trash", false);

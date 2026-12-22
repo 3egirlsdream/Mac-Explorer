@@ -82,6 +82,17 @@ public class MacFileService : IFileService, IBatchTrashFileService
                     }
                 }
 
+                // Merge visible sibling iCloud app container Documents folders when browsing iCloud Drive root.
+                if (IsICloudDriveRoot(path))
+                {
+                    var existingNames = new HashSet<string>(entries.Select(e => e.Name), StringComparer.OrdinalIgnoreCase);
+                    foreach (var container in EnumerateICloudContainerEntries())
+                    {
+                        if (existingNames.Add(container.Name))
+                            entries.Add(container);
+                    }
+                }
+
                 // Merge /System/Applications counterpart when browsing under /Applications
                 if (knownNames != null)
                 {
@@ -259,11 +270,61 @@ public class MacFileService : IFileService, IBatchTrashFileService
             }
         }
 
+        if (IsICloudDriveRoot(path))
+        {
+            foreach (var container in EnumerateICloudContainerEntries())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (emittedNames != null && emittedNames.Contains(container.Name)) continue;
+                batch.Add(container);
+                if (batch.Count < batchSize) continue;
+                packages.Flush();
+                await writer.WriteAsync(batch.ToArray(), cancellationToken);
+                batch.Clear();
+            }
+        }
+
         if (batch.Count > 0)
         {
             packages.Flush();
             await writer.WriteAsync(batch.ToArray(), cancellationToken);
         }
+    }
+
+    internal static bool IsICloudDriveRoot(string path)
+    {
+        if (!OperatingSystem.IsMacOS() || string.IsNullOrWhiteSpace(path)) return false;
+        var root = MacOS.MacSandboxNative.ICloudDrivePath();
+        if (string.IsNullOrWhiteSpace(root)) return false;
+        return string.Equals(
+            Path.TrimEndingDirectorySeparator(path),
+            Path.TrimEndingDirectorySeparator(root),
+            StringComparison.Ordinal);
+    }
+
+    private static List<FileSystemEntry> EnumerateICloudContainerEntries()
+    {
+        var containers = MacOS.MacSandboxNative.EnumerateICloudContainers();
+        if (containers.Length == 0) return [];
+        var list = new List<FileSystemEntry>(containers.Length);
+        foreach (var c in containers)
+        {
+            list.Add(new FileSystemEntry
+            {
+                FullPath = c.DocumentsPath,
+                Name = c.DisplayName,
+                IsDirectory = true,
+                Size = 0L,
+                LastModified = FromUnixTimespecSafe(c.MtimeSec, 0),
+                Created = FromUnixTimespecSafe(c.CtimeSec, 0),
+                IsReadable = true,
+                IsWritable = true,
+                IsCloudOnly = c.IsCloudOnly,
+                Package = DirectoryPackage.Folder,
+                IconKey = "folder"
+            });
+        }
+        return list;
     }
 
     private List<FileSystemEntry> EnumerateTrashViaFinder(CancellationToken ct)
@@ -861,6 +922,7 @@ end tell");
     private const uint VLNK = 5;
     private const uint UF_HIDDEN = 0x00008000;
     private const uint UF_IMMUTABLE = 0x00000002;
+    private const uint SF_DATALESS = 0x40000000;
     private const long UnixEpochTicks = 621355968000000000L;
 
     internal static DateTime FromUnixTimespecSafe(long seconds, long nanoseconds)
@@ -926,6 +988,7 @@ end tell");
                 IsSymbolicLink = isSymlink,
                 IsReadable = true,
                 IsWritable = (bsdFlags & UF_IMMUTABLE) == 0,
+                IsCloudOnly = !isDir && (bsdFlags & SF_DATALESS) != 0,
                 Package = isDir ? DirectoryPackage.Folder : null,
                 IconKey = isDir ? FileIconResolver.ResolveBundleIconKey(extension) : extMeta.FileIconKey
             };
@@ -993,8 +1056,19 @@ end tell");
             IsSymbolicLink = (attrs & FileAttributes.ReparsePoint) != 0,
             IsReadable = true,
             IsWritable = (attrs & FileAttributes.ReadOnly) == 0,
+            IsCloudOnly = IsLikelyCloudPath(file.FullName) && MacOS.MacSandboxNative.IsDataless(file.FullName),
             IconKey = extMeta.FileIconKey
         };
+    }
+
+    private static bool IsLikelyCloudPath(string path)
+    {
+        if (!OperatingSystem.IsMacOS() || string.IsNullOrEmpty(path)) return false;
+        var home = RuntimePaths.HomeDirectory;
+        if (string.IsNullOrEmpty(home)) return false;
+        return path.StartsWith(Path.Combine(home, "Library", "Mobile Documents"), StringComparison.Ordinal)
+            || path.StartsWith(Path.Combine(home, "Desktop"), StringComparison.Ordinal)
+            || path.StartsWith(Path.Combine(home, "Documents"), StringComparison.Ordinal);
     }
 
     private static FileSystemEntry CreateInaccessibleEntry(string fullPath, string name, bool isDirectory)

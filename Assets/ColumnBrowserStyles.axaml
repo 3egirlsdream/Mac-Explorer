@@ -2,9 +2,49 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="using:MacExplorer.Controls">
     <Style Selector="Border.miller-column-pane">
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="ClipToBounds" Value="False"/>
+    </Style>
+
+    <Style Selector="Border.miller-column-stack-shadow">
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="CornerRadius" Value="{DynamicResource ColumnStackCornerRadius}"/>
+        <Setter Property="BoxShadow" Value="{DynamicResource ColumnStackShadow}"/>
+        <Setter Property="ClipToBounds" Value="False"/>
+        <Setter Property="IsHitTestVisible" Value="False"/>
+    </Style>
+
+    <Style Selector="Border.miller-column-content">
         <Setter Property="Background" Value="{DynamicResource WorkspaceContentBrush}"/>
-        <Setter Property="BorderBrush" Value="{DynamicResource WorkspaceDividerBrush}"/>
-        <Setter Property="BorderThickness" Value="0,0,1,0"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="CornerRadius" Value="0"/>
+        <Setter Property="ClipToBounds" Value="True"/>
+    </Style>
+
+    <Style Selector="Border.miller-column-content.stacked">
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="CornerRadius" Value="{DynamicResource ColumnStackCornerRadius}"/>
+    </Style>
+
+    <Style Selector="controls|BackdropGlassSurface.miller-column-glass">
+        <Setter Property="SurfaceColor" Value="{DynamicResource ColumnStackGlassColor}"/>
+        <Setter Property="BlurRadius" Value="{DynamicResource ColumnStackGlassBlur}"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="IsHitTestVisible" Value="False"/>
+    </Style>
+
+    <Style Selector="Border.miller-column-fold-dim">
+        <Setter Property="Background" Value="#000000"/>
+        <Setter Property="Opacity" Value="0"/>
+        <Setter Property="IsHitTestVisible" Value="False"/>
+    </Style>
+
+    <Style Selector="ScrollViewer.miller-column-scroll.has-trailing-overlap /template/ ScrollBar#PART_VerticalScrollBar">
+        <Setter Property="Margin" Value="0,0,8,0"/>
     </Style>
 
     <Style Selector="Border.miller-column-resize-handle">
@@ -12,6 +52,10 @@
         <Setter Property="HorizontalAlignment" Value="Right"/>
         <Setter Property="Background" Value="Transparent"/>
         <Setter Property="Cursor" Value="SizeWestEast"/>
+    </Style>
+
+    <Style Selector="Border.miller-column-resize-handle.left-seam">
+        <Setter Property="HorizontalAlignment" Value="Left"/>
     </Style>
 
     <Style Selector="Border.miller-column-resize-handle:pointerover">
@@ -28,7 +72,7 @@
     </Style>
 
     <Style Selector="controls|FastColumnList">
-        <Setter Property="Background" Value="{DynamicResource WorkspaceContentBrush}"/>
+        <Setter Property="Background" Value="Transparent"/>
         <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
         <Setter Property="Secondary" Value="{DynamicResource TextMutedBrush}"/>
         <Setter Property="Hover" Value="{DynamicResource InteractionHoverBrush}"/>

@@ -471,7 +471,7 @@ public sealed class FastFileListViewModelTests : FileListViewModelTestBase
             vm.Entries = new ObservableCollection<FileSystemEntry>(vm.Entries.Reverse());
             Assert.Equal(99, list.Rows[0].Size);
             vm.Entries.RemoveAt(0);
-            Assert.Equal(98, list.EntryAt(new Point(20, 15))!.Size);
+            Assert.Equal(98, list.EntryAt(new Point(20, list.RowBounds(0).Center.Y))!.Size);
             Assert.Equal(0, list.IndexOf(list.Rows[0]));
             vm.SetViewMode(ViewMode.Grid);
             Assert.True(list.IsEffectivelyVisible);
@@ -528,7 +528,7 @@ public sealed class FastFileListViewModelTests : FileListViewModelTestBase
             Assert.Empty(overlay.Children);
             Assert.Null(list.EditingPath);
             list.ScrollToOffset(0);
-            var whitespace = origin + new Vector(list.ListRowRight - 25, 5 * 30 + 15);
+            var whitespace = origin + new Vector(list.ListRowRight - 25, list.RowBounds(5).Center.Y);
             window.MouseDown(whitespace, MouseButton.Left);
             window.MouseUp(whitespace, MouseButton.Left);
             window.KeyPress(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown, null);

@@ -40,6 +40,8 @@ public sealed class DocumentContentExtractor(IPdfTextExtractionService pdf)
     {
         DirectoryAccess.Current.EnsureAccess(path);
         if (!File.Exists(path)) throw new FileNotFoundException(path);
+        if (App.Services?.GetService(typeof(ICloudDriveService)) is ICloudDriveService cloud && cloud.IsCloudOnly(path))
+            throw new IOException(LocalizationText.Get("icloud.download_required"));
         if (ExceedsSizeLimit(path, new FileInfo(path).Length))
             throw CreateSizeLimitException(IsOffice(path) ? "content.office-too-large" : "content.too-large");
         if (Path.GetExtension(path).Equals(".pdf", StringComparison.OrdinalIgnoreCase))

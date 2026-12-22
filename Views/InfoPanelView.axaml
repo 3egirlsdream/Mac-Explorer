@@ -6,10 +6,24 @@
              xmlns:models="using:MacExplorer.Models"
              xmlns:icons="using:MacExplorer.Assets"
              x:Class="MacExplorer.Views.InfoPanelView"
-             x:DataType="vm:FileListViewModel">
+             x:DataType="vm:FileListViewModel"
+             ClipToBounds="False">
 
-    <Border x:Name="InfoPanelRoot" Classes="info-panel" ClipToBounds="True"
-            BorderBrush="{DynamicResource WorkspaceDividerBrush}" BorderThickness="1,0,0,0">
+    <UserControl.Styles>
+        <Style Selector="Border.info-panel.embedded">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="CornerRadius" Value="0"/>
+        </Style>
+        <Style Selector="Border.info-panel.expanded, Border.workspace-panel-card-shadow.expanded">
+            <Setter Property="CornerRadius" Value="{DynamicResource RadiusXl}"/>
+        </Style>
+    </UserControl.Styles>
+
+    <Grid x:Name="InfoPanelCardHost" Margin="0,4,4,0" ClipToBounds="False">
+        <Border x:Name="InfoPanelShadow" Classes="workspace-panel-card-shadow"/>
+        <Border x:Name="InfoPanelRoot" Classes="info-panel workspace-panel-card" ClipToBounds="True"
+                Background="{DynamicResource WorkspaceInfoBrush}"
+                BorderThickness="0">
         <Grid RowDefinitions="Auto,*">
                 <!-- Header with preview controls -->
                 <DockPanel x:Name="InfoPanelHeader" Grid.Row="0" Margin="16,0" MinHeight="40" LastChildFill="True">
@@ -225,5 +239,6 @@
             </StackPanel>
             </ScrollViewer>
         </Grid>
-    </Border>
+        </Border>
+    </Grid>
 </UserControl>

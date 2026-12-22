@@ -15,6 +15,7 @@ public partial class FileListViewModel
     internal const string SidebarShowRecentFilesSettingKey = "sidebar_show_recent_files";
     internal const string SidebarRecentFilesCollapsedSettingKey = "sidebar_recent_files_collapsed";
     internal const string SidebarShowNetworkSettingKey = "sidebar_show_network";
+    internal const string SidebarShowICloudSettingKey = "sidebar_show_icloud";
     internal const string SidebarShowMountsSectionSettingKey = "sidebar_show_mounts_section";
     internal const string SidebarHiddenVolumesSettingKey = "sidebar_hidden_volumes";
     internal const string SidebarHiddenPluginItemsSettingKey = "sidebar_hidden_plugin_items";
@@ -35,7 +36,7 @@ public partial class FileListViewModel
         ["username", "desktop", "documents", "downloads", "pictures", "music"];
 
     public static readonly string[] DefaultSidebarLocationsItemOrder =
-        ["disks", "network", "applications", "trash"];
+        ["disks", "icloud", "network", "applications", "trash"];
 
     public static readonly string[] DefaultSidebarAiItemOrder =
         ["people", "categories", "locations", "dates", "textsearch"];
@@ -50,6 +51,8 @@ public partial class FileListViewModel
     private HomeWorkspaceService? _homeWorkspaceHistory;
 
     public bool ShowSidebarRecentFiles { get; set; }
+    public bool ShowSidebarICloud { get; set; } = !OperatingSystem.IsWindows();
+    public bool ShowSidebarICloudItem => !OperatingSystem.IsWindows() && ShowSidebarICloud;
     public bool ShowSidebarNetwork { get; set; } = true;
     public bool ShowSidebarMountsSectionEnabled { get; set; } = true;
 
@@ -114,7 +117,8 @@ public partial class FileListViewModel
         if (!_sidebarFavoritesItemOrder.SequenceEqual(favorites, StringComparer.Ordinal))
             SidebarFavoritesItemOrder = favorites;
 
-        var locations = NormalizeOrder(_settingsService?.Get(SidebarLocationsItemOrderSettingKey), DefaultSidebarLocationsItemOrder);
+        var rawLocations = _settingsService?.Get(SidebarLocationsItemOrderSettingKey);
+        var locations = NormalizeLocationsOrder(rawLocations);
         if (!_sidebarLocationsItemOrder.SequenceEqual(locations, StringComparer.Ordinal))
             SidebarLocationsItemOrder = locations;
 
@@ -127,6 +131,28 @@ public partial class FileListViewModel
 
         RefreshLocalDiskTreeItems();
         SyncPluginSidebarItems();
+    }
+
+    internal static string[] NormalizeLocationsOrder(string? raw)
+    {
+        var hasExplicitICloud = !string.IsNullOrWhiteSpace(raw)
+            && raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Contains("icloud", StringComparer.Ordinal);
+        var normalized = NormalizeOrder(raw, DefaultSidebarLocationsItemOrder);
+        if (hasExplicitICloud || string.IsNullOrWhiteSpace(raw))
+            return normalized;
+
+        // Upgrade legacy saved orders by inserting "icloud" directly above "network".
+        var list = normalized.ToList();
+        list.Remove("icloud");
+        var networkIndex = list.IndexOf("network");
+        if (networkIndex >= 0) list.Insert(networkIndex, "icloud");
+        else
+        {
+            var disksIndex = list.IndexOf("disks");
+            list.Insert(disksIndex >= 0 ? disksIndex + 1 : 0, "icloud");
+        }
+        return list.ToArray();
     }
 
     internal static string[] NormalizeOrder(string? raw, string[] defaults)
@@ -390,6 +416,7 @@ public partial class FileListViewModel
         _settingsService.Set("sidebar_show_music", true);
         _settingsService.Set(SidebarShowRecentFilesSettingKey, false);
         _settingsService.Set("sidebar_show_macintosh_hd", true);
+        _settingsService.Set(SidebarShowICloudSettingKey, !OperatingSystem.IsWindows());
         _settingsService.Set(SidebarShowNetworkSettingKey, true);
         _settingsService.Set("sidebar_show_applications", true);
         _settingsService.Set("sidebar_show_trash", true);
@@ -496,6 +523,8 @@ public partial class FileListViewModel
         OnPropertyChanged(nameof(VisibleSidebarAiCount));
         OnPropertyChanged(nameof(ShowSidebarAiSection));
         OnPropertyChanged(nameof(ShowSidebarMountsSectionEnabled));
+        OnPropertyChanged(nameof(ShowSidebarICloud));
+        OnPropertyChanged(nameof(ShowSidebarICloudItem));
         OnPropertyChanged(nameof(ShowSidebarNetwork));
     }
 }

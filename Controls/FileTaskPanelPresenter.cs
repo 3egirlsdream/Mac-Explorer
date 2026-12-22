@@ -106,7 +106,8 @@ internal sealed class FileTaskPanelPresenter
         var kind = DisplayKind(task);
         Control icon;
         if (kind is BackgroundTaskKind.Copy or BackgroundTaskKind.Move or BackgroundTaskKind.Compress
-            or BackgroundTaskKind.RemoteDownload or BackgroundTaskKind.RemoteUpload)
+            or BackgroundTaskKind.RemoteDownload or BackgroundTaskKind.RemoteUpload
+            or BackgroundTaskKind.CloudDownload)
         {
             var outline = FileTaskIcons.Create(TaskIcon(kind), _compact ? 18 : 28);
             var path = (Avalonia.Controls.Shapes.Path)outline.Child!;
@@ -259,6 +260,7 @@ internal sealed class FileTaskPanelPresenter
         BackgroundTaskKind.Copy => FileTaskIcons.Copy, BackgroundTaskKind.Move => FileTaskIcons.Move,
         BackgroundTaskKind.Delete => Icons.Delete, BackgroundTaskKind.Compress => FileTaskIcons.Archive,
         BackgroundTaskKind.Extract => Icons.Extract, BackgroundTaskKind.RemoteDownload => FileTaskIcons.Download,
+        BackgroundTaskKind.CloudDownload => FileTaskIcons.Download,
         BackgroundTaskKind.RemoteUpload => FileTaskIcons.Upload, BackgroundTaskKind.Rename or BackgroundTaskKind.BatchRename => Icons.Rename,
         BackgroundTaskKind.Create => Icons.NewFile, _ => Icons.TaskListSquareLtr
     };
@@ -273,6 +275,7 @@ internal sealed class FileTaskPanelPresenter
         var operation = DisplayKind(task) switch {
             BackgroundTaskKind.Copy => "复制", BackgroundTaskKind.Move => "移动", BackgroundTaskKind.Delete => "删除",
             BackgroundTaskKind.Compress => "压缩", BackgroundTaskKind.Extract => "解压", BackgroundTaskKind.RemoteDownload => "tasks.action.download",
+            BackgroundTaskKind.CloudDownload => "tasks.action.icloud_download",
             BackgroundTaskKind.RemoteUpload => "上传", BackgroundTaskKind.Rename or BackgroundTaskKind.BatchRename => "重命名",
             BackgroundTaskKind.Create => "新建", _ => "" };
         return operation.Length == 0 ? LocalizationText.Get(task.Label) : LocalizationText.Get(operation) + " " + name;

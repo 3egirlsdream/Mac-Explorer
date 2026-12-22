@@ -206,6 +206,38 @@ public partial class FileListView : UserControl
     private FileListViewModel? ViewModel => DataContext as FileListViewModel;
     private bool _workspaceVisible = true;
 
+    private bool _sidebarOpen = true;
+    private bool _infoPanelOpen;
+
+    internal void SetCardMargins(bool sidebarOpen, bool infoPanelOpen)
+    {
+        if (_sidebarOpen == sidebarOpen && _infoPanelOpen == infoPanelOpen) return;
+        _sidebarOpen = sidebarOpen;
+        _infoPanelOpen = infoPanelOpen;
+        SyncCardChrome();
+        UpdateGalleryStageMargins();
+    }
+
+    private void SyncCardChrome()
+    {
+        var isGallery = ViewModel is { IsHomePage: false, IsGalleryMode: true };
+        if (isGallery)
+        {
+            FileListCardShadow.IsVisible = false;
+            FileListCardHost.Margin = default;
+            FileListCardContent.CornerRadius = new CornerRadius(0);
+            FileListCardContent.Background = Brushes.Transparent;
+            return;
+        }
+        FileListCardShadow.IsVisible = true;
+        FileListCardHost.Margin = new Thickness(_sidebarOpen ? 4 : 8, 4, _infoPanelOpen ? 6 : 4, 0);
+        var radius = this.TryFindResource("RadiusLg", ActualThemeVariant, out var value) && value is CornerRadius corner
+            ? corner
+            : new CornerRadius(10);
+        FileListCardContent.CornerRadius = radius;
+        FileListCardContent.ClearValue(Border.BackgroundProperty);
+    }
+
     internal void SetWorkspaceVisible(bool visible)
     {
         _workspaceVisible = visible;
@@ -239,9 +271,26 @@ public partial class FileListView : UserControl
         GalleryHost.IsVisible = false;
         GalleryHost.Content = null;
         _galleryEntry = null;
-        ReleaseColumnsViewContent();
-        ColumnHost.IsVisible = false;
-        ColumnHost.Content = null;
+        var nextViewModel = DataContext as FileListViewModel;
+        var nextIsColumns = nextViewModel is { IsHomePage: false, ViewMode: ViewMode.Column };
+        if (nextViewModel == null)
+        {
+            ReleaseColumnsViewContent();
+            ColumnHost.IsVisible = false;
+            ColumnHost.Content = null;
+        }
+        else if (nextIsColumns)
+        {
+            _columnTypeAhead.Reset();
+            _columnsView?.BeginTabSwitchSnap();
+        }
+        else
+        {
+            _columnTypeAhead.Reset();
+            _columnsView?.SuspendForTabSwitch();
+            ColumnHost.IsVisible = false;
+            ColumnHost.Content = null;
+        }
         CancelActiveRename();
         ResetDragState();
         CloseHeaderPopups();
@@ -268,9 +317,10 @@ public partial class FileListView : UserControl
         FastList.PortfolioCardsProvider = _subscribedViewModel == null ? null : _subscribedViewModel.GetPortfolioCardsAsync;
         if (_columnsView != null)
         {
-            _columnsView.Images.ThumbnailProvider = _subscribedViewModel == null ? null : _subscribedViewModel.GetColumnThumbnailAsync;
-            _columnsView.FolderCoverProvider = _subscribedViewModel == null ? null : _subscribedViewModel.GetFolderPhotoCoverAsync;
-            _columnsView.PortfolioCardsProvider = _subscribedViewModel == null ? null : _subscribedViewModel.GetPortfolioCardsAsync;
+            _columnsView.SetImageProviders(
+                _subscribedViewModel == null ? null : _subscribedViewModel.GetColumnThumbnailAsync,
+                _subscribedViewModel == null ? null : _subscribedViewModel.GetFolderPhotoCoverAsync,
+                _subscribedViewModel == null ? null : _subscribedViewModel.GetPortfolioCardsAsync);
         }
         if (_subscribedViewModel != null)
         {
@@ -2773,15 +2823,9 @@ public partial class FileListView : UserControl
         FastList.IsVisible = showFastList;
         var nextIsGrid = ViewModel?.ViewMode == ViewMode.Grid;
         if (showFastList && !nextIsGrid) ApplyListColumnWidths();
-        var headerWasVisible = ListHeaderPanel.IsVisible;
         var headerWillBeVisible = showFastList && !nextIsGrid;
-        if (headerWasVisible != headerWillBeVisible && FastList.IsGrid != nextIsGrid)
-        {
-            var headerHeight = (ListHeaderPanel.Bounds.Height > 0 ? ListHeaderPanel.Bounds.Height : ListHeaderPanel.Height)
-                + ListHeaderPanel.Margin.Top + ListHeaderPanel.Margin.Bottom;
-            if (double.IsFinite(headerHeight) && headerHeight > 0)
-                FastList.PendingMorphStartOffsetY = headerWasVisible ? headerHeight : -headerHeight;
-        }
+        FastList.TopInset = headerWillBeVisible ? 44 : 0;
+        FastListHost.Classes.Set("under-frosted-header", headerWillBeVisible);
         FastList.IsGrid = nextIsGrid;
         FastList.PendingMorphStartOffsetY = 0;
         FastList.FolderIconStyle = ViewModel?.PhotoCoverStyle ?? Models.FolderPhotoCoverStyle.Default;
@@ -2793,6 +2837,7 @@ public partial class FileListView : UserControl
         UpdateColumnsViewPresentation();
         ApplyThumbnailZoom();
         ListHeaderPanel.IsVisible = headerWillBeVisible;
+        SyncCardChrome();
         UpdateSortHeaders();
         UpdateEmptyState();
     }

@@ -1,24 +1,46 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="using:MacExplorer.Controls"
              x:Class="MacExplorer.Views.MillerColumnsView"
              Focusable="True">
     <UserControl.Styles>
         <StyleInclude Source="avares://MacExplorer/Assets/ColumnBrowserStyles.axaml"/>
     </UserControl.Styles>
 
-    <ScrollViewer x:Name="ColumnsScrollViewer"
-                  Background="{DynamicResource WorkspaceContentBrush}"
-                  HorizontalScrollBarVisibility="Auto"
-                  VerticalScrollBarVisibility="Disabled">
-        <StackPanel x:Name="ColumnsPanel"
-                    Orientation="Horizontal"
-                    VerticalAlignment="Stretch"
-                    HorizontalAlignment="Left">
-            <Border x:Name="InlineDetailHost"
-                    IsVisible="False"
-                    VerticalAlignment="Stretch"
-                    Background="{DynamicResource WorkspaceContentBrush}"
-                    ClipToBounds="True"/>
-        </StackPanel>
-    </ScrollViewer>
+    <Grid x:Name="ColumnsViewport"
+          Background="{DynamicResource WorkspaceContentBrush}"
+          ClipToBounds="True">
+        <Canvas x:Name="ColumnsCanvas" ClipToBounds="True">
+            <Grid x:Name="InlineDetailContainer"
+                  IsVisible="False"
+                  ClipToBounds="False">
+                <Border Classes="miller-column-stack-shadow"/>
+                <Border Classes="miller-column-content stacked"
+                        VerticalAlignment="Stretch"
+                        ClipToBounds="True">
+                    <Grid>
+                        <controls:BackdropGlassSurface x:Name="InlineDetailStackGlass"
+                                                       Classes="miller-column-glass"
+                                                       CornerRadius="{DynamicResource ColumnStackCornerRadius}"
+                                                       IsHitTestVisible="False"/>
+                        <Border x:Name="InlineDetailHost"
+                                Background="Transparent"
+                                VerticalAlignment="Stretch"
+                                ClipToBounds="True"/>
+                        <Border x:Name="InlineDetailFoldDim"
+                                Classes="miller-column-fold-dim"
+                                ZIndex="94"/>
+                        <Border x:Name="InlineDetailFoldClick"
+                                Background="Transparent"
+                                Cursor="Hand"
+                                ZIndex="98"
+                                IsVisible="False"/>
+                    </Grid>
+                </Border>
+                <Border x:Name="InlineDetailResizeHandle"
+                        Classes="miller-column-resize-handle left-seam"
+                        ZIndex="99"/>
+            </Grid>
+        </Canvas>
+    </Grid>
 </UserControl>

@@ -7,6 +7,7 @@
 #include <sys/xattr.h>
 #include <sys/attr.h>
 #include <sys/stat.h>
+#include <sys/resource.h>
 #include <sys/mount.h>
 #include <sys/clonefile.h>
 #include <copyfile.h>
@@ -1039,6 +1040,166 @@ bool me_eject_volume(const char *path, char **failure) {
         NSData *json = [NSJSONSerialization dataWithJSONObject:details options:0 error:nil];
         *failure = MEString([[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding]);
         return false;
+    }
+}
+bool me_is_dataless(const char *path) {
+    if (!path || !path[0]) return false;
+    struct stat st;
+    if (lstat(path, &st) != 0) return false;
+    return S_ISREG(st.st_mode) && (st.st_flags & SF_DATALESS) != 0;
+}
+int me_get_dataless_materialization_policy() {
+    return getiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD);
+}
+int me_set_dataless_materialization_policy(int policy) {
+    return setiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD, policy);
+}
+char *me_icloud_drive_path() {
+    struct passwd *pw = getpwuid(getuid());
+    if (!pw || !pw->pw_dir || !pw->pw_dir[0]) return nullptr;
+    @autoreleasepool {
+        NSString *home = [NSString stringWithUTF8String:pw->pw_dir];
+        NSString *drive = [home stringByAppendingPathComponent:@"Library/Mobile Documents/com~apple~CloudDocs"];
+        return MEString(drive);
+    }
+}
+char *me_cloud_start_download(const char *path) {
+    if (!path || !path[0]) return MEString(@"文件路径无效。");
+    @autoreleasepool {
+        NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path]];
+        NSError *error = nil;
+        if ([[NSFileManager defaultManager] startDownloadingUbiquitousItemAtURL:url error:&error])
+            return nullptr;
+        return MEString(error.localizedDescription ?: @"无法启动 iCloud 下载。");
+    }
+}
+char *me_cloud_evict(const char *path) {
+    if (!path || !path[0]) return MEString(@"文件路径无效。");
+    @autoreleasepool {
+        NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path]];
+        NSError *error = nil;
+        if ([[NSFileManager defaultManager] evictUbiquitousItemAtURL:url error:&error])
+            return nullptr;
+        return MEString(error.localizedDescription ?: @"无法移除本地下载。");
+    }
+}
+// Returns: 0 = Local, 1 = CloudOnly, 2 = Downloading, 3 = Error, -1 = Unavailable.
+int me_cloud_download_state(const char *path, char **out_error) {
+    if (out_error) *out_error = nullptr;
+    if (!path || !path[0]) return -1;
+    struct stat st;
+    if (lstat(path, &st) != 0) return -1;
+    if (!S_ISREG(st.st_mode)) return 0;
+    bool dataless = (st.st_flags & SF_DATALESS) != 0;
+    if (!dataless) return 0;
+    @autoreleasepool {
+        NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path]];
+        NSNumber *isDownloading = nil;
+        NSError *downloadError = nil;
+        NSString *status = nil;
+        [url getResourceValue:&status forKey:NSURLUbiquitousItemDownloadingStatusKey error:nil];
+        [url getResourceValue:&isDownloading forKey:NSURLUbiquitousItemIsDownloadingKey error:nil];
+        [url getResourceValue:&downloadError forKey:NSURLUbiquitousItemDownloadingErrorKey error:nil];
+        if (downloadError) {
+            if (out_error) *out_error = MEString(downloadError.localizedDescription ?: @"iCloud 下载失败。");
+            return 3;
+        }
+        if (status && [status isEqualToString:NSURLUbiquitousItemDownloadingStatusCurrent])
+            return 0;
+        if (isDownloading && isDownloading.boolValue)
+            return 2;
+        return 1;
+    }
+}
+static bool MEFolderContainsDatalessEntry(const char *dirPath) {
+    int fd = open(dirPath, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return false;
+    DIR *dir = fdopendir(fd);
+    if (!dir) { close(fd); return false; }
+    bool found = false;
+    int scanned = 0;
+    struct dirent *entry;
+    while ((entry = readdir(dir)) != nullptr && scanned < 256) {
+        const char *name = entry->d_name;
+        if (name[0] == '.' && (name[1] == '\0' || (name[1] == '.' && name[2] == '\0')))
+            continue;
+        scanned++;
+        struct stat st;
+        if (fstatat(dirfd(dir), name, &st, AT_SYMLINK_NOFOLLOW) == 0
+            && (st.st_flags & SF_DATALESS) != 0) {
+            found = true;
+            break;
+        }
+    }
+    closedir(dir);
+    return found;
+}
+static NSString *MEResolveICloudContainerDisplayName(NSURL *containerURL, NSURL *docsURL) {
+    NSString *name = nil;
+    [docsURL getResourceValue:&name forKey:NSURLUbiquitousItemContainerDisplayNameKey error:nil];
+    if (name.length > 0) return name;
+    [containerURL getResourceValue:&name forKey:NSURLUbiquitousItemContainerDisplayNameKey error:nil];
+    if (name.length > 0) return name;
+    [docsURL getResourceValue:&name forKey:NSURLLocalizedNameKey error:nil];
+    if (name.length > 0 && ![name isEqualToString:@"Documents"]) return name;
+    [containerURL getResourceValue:&name forKey:NSURLLocalizedNameKey error:nil];
+    if (name.length > 0) return name;
+    NSString *fallback = [NSFileManager.defaultManager displayNameAtPath:docsURL.path];
+    if (fallback.length > 0 && ![fallback isEqualToString:@"Documents"]) return fallback;
+    return containerURL.lastPathComponent;
+}
+char *me_icloud_container_display_name(const char *path) {
+    if (!path || !path[0]) return nullptr;
+    @autoreleasepool {
+        NSURL *docsURL = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path] isDirectory:YES];
+        NSURL *containerURL = docsURL.URLByDeletingLastPathComponent;
+        return MEString(MEResolveICloudContainerDisplayName(containerURL, docsURL));
+    }
+}
+char *me_enumerate_icloud_containers() {
+    struct passwd *pw = getpwuid(getuid());
+    if (!pw || !pw->pw_dir || !pw->pw_dir[0]) return MEString(@"[]");
+    @autoreleasepool {
+        NSString *home = [NSString stringWithUTF8String:pw->pw_dir];
+        NSString *mobileDocs = [home stringByAppendingPathComponent:@"Library/Mobile Documents"];
+        NSURL *baseURL = [NSURL fileURLWithPath:mobileDocs isDirectory:YES];
+        NSFileManager *fm = NSFileManager.defaultManager;
+        NSArray<NSURL *> *children = [fm contentsOfDirectoryAtURL:baseURL
+            includingPropertiesForKeys:@[NSURLIsDirectoryKey, NSURLIsHiddenKey]
+            options:NSDirectoryEnumerationSkipsHiddenFiles error:nil];
+        if (!children) return MEString(@"[]");
+
+        NSMutableArray<NSDictionary *> *results = [NSMutableArray array];
+        for (NSURL *containerURL in children) {
+            NSString *folderName = containerURL.lastPathComponent;
+            if (!folderName.length || [folderName hasPrefix:@"."]
+                || [folderName isEqualToString:@"com~apple~CloudDocs"])
+                continue;
+            NSNumber *isDir = nil, *isHidden = nil;
+            [containerURL getResourceValue:&isDir forKey:NSURLIsDirectoryKey error:nil];
+            [containerURL getResourceValue:&isHidden forKey:NSURLIsHiddenKey error:nil];
+            if (!isDir.boolValue || isHidden.boolValue) continue;
+
+            NSURL *docsURL = [containerURL URLByAppendingPathComponent:@"Documents" isDirectory:YES];
+            struct stat docsSt;
+            if (lstat(docsURL.fileSystemRepresentation, &docsSt) != 0) continue;
+            if (!S_ISDIR(docsSt.st_mode) || (docsSt.st_flags & UF_HIDDEN) != 0) continue;
+
+            NSString *displayName = MEResolveICloudContainerDisplayName(containerURL, docsURL);
+            bool isCloudOnly = (docsSt.st_flags & SF_DATALESS) != 0
+                || MEFolderContainsDatalessEntry(docsURL.fileSystemRepresentation);
+
+            [results addObject:@{
+                @"path": docsURL.path ?: @"",
+                @"name": displayName ?: folderName,
+                @"mtimeSec": @((int64_t)docsSt.st_mtimespec.tv_sec),
+                @"ctimeSec": @((int64_t)docsSt.st_birthtimespec.tv_sec),
+                @"isCloudOnly": @(isCloudOnly)
+            }];
+        }
+        NSData *json = [NSJSONSerialization dataWithJSONObject:results options:0 error:nil];
+        if (!json) return MEString(@"[]");
+        return MEString([[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding]);
     }
 }
 void me_string_free(void *string) { free(string); }

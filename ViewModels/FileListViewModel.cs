@@ -285,6 +285,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
                     : item.Path == "/" ? "/" : item.Path.TrimEnd('/', '\\'),
                 path, cmp));
         if (!string.IsNullOrWhiteSpace(item?.IconData)) return item.IconData;
+        if (!OperatingSystem.IsWindows() && CloudDrive.IsSupported && CloudDrive.IsInICloudDrive(location)) return AppIcons.Cloud;
         if (!OperatingSystem.IsWindows() && path == "/Applications") return AppIcons.Apps;
         if (string.Equals(path, _fileService.TrashDirectory.TrimEnd('/', '\\'), cmp) || location == VirtualPath.SystemTrash) return AppIcons.Trash;
         if (LocalVolumes.FirstOrDefault(volume => Platforms.Abstractions.PlatformPath.PathsEqual(
@@ -396,6 +397,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     public bool ShowAdditionalLocalVolumes => VisibleLocalDiskTreeItems.Any(d => !d.IsSystemDisk);
     public int VisibleSidebarLocationsCount =>
         VisibleLocalDiskCount
+        + (ShowSidebarICloudItem ? 1 : 0)
         + (ShowSidebarNetwork ? 1 : 0)
         + (ShowSidebarApplications ? 1 : 0)
         + (ShowSidebarTrash ? 1 : 0);
@@ -737,6 +739,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         LoadSidebarSectionOrder();
         LoadSidebarItemOrdersAndFilters();
         SubscribeRecentFilesHistory();
+        SubscribeCloudDrive();
 
         // Populate system root immediately without blocking the UI thread on DeviceIoControl or WNet.
         RefreshLocalDiskTreeItems();
@@ -1352,6 +1355,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
 
     private void OnFileOpsRenameRequested(FileSystemEntry entry)
     {
+        if (ShouldBlockCloudAction(entry, CloudFileAction.Rename)) return;
         RenameRequested?.Invoke(entry);
     }
 
@@ -2074,6 +2078,9 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             return;
         }
 
+        if (!entry.IsDirectory && TryInterceptCloudOpen(entry))
+            return;
+
         // Normal view: double-click archive file -> enter archive browsing
         if (!entry.IsDirectory && _archiveService?.IsArchiveFile(entry.FullPath) == true)
         {
@@ -2165,7 +2172,8 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             }
             else if (!string.IsNullOrWhiteSpace(entry.FullPath))
             {
-                localFilesToLaunch.Add(entry.FullPath);
+                if (!TryInterceptCloudOpen(entry))
+                    localFilesToLaunch.Add(entry.FullPath);
             }
         }
 
@@ -2931,6 +2939,8 @@ public partial class FileListViewModel : ObservableObject, IDisposable
                 : await _contextMenuService.GetOpenWithActionsAsync(entry.FullPath, contextPaths);
             if (!isRemote && _launcherService != null)
                 openWith = [.. openWith, .. BuildDisabledBuiltInOpenWithActions(entry, builtInStates, contextPaths)];
+            if (!isRemote)
+                openWith = WrapCloudOpenWithActions(entry, openWith);
             if (openWith.Count > 0)
             {
                 actions.Add(new ContextMenuAction
@@ -2961,14 +2971,28 @@ public partial class FileListViewModel : ObservableObject, IDisposable
 
         actions.Add(ContextMenuAction.Separator);
 
+        var cloudDownloadingSelection = contextEntries.Any(IsEntryDownloadingFromCloud);
+        var cloudBlockedCopy = ShouldBlockAnyCloudAction(contextEntries, CloudFileAction.Copy);
+        var cloudBlockedCompress = ShouldBlockAnyCloudAction(contextEntries, CloudFileAction.Compress);
+        var cloudBlockedRename = ShouldBlockAnyCloudAction(contextEntries, CloudFileAction.Rename);
+        var cloudBlockedDelete = ShouldBlockAnyCloudAction(contextEntries, CloudFileAction.Delete);
+        var cloudBlockedCut = ShouldBlockAnyCloudAction(contextEntries, CloudFileAction.CutMark);
+
+        var cloudActions = BuildCloudContextMenuActions(entry);
+        if (cloudActions.Count > 0)
+        {
+            actions.AddRange(cloudActions);
+            actions.Add(ContextMenuAction.Separator);
+        }
+
         // File operations
-        actions.Add(new ContextMenuAction { Label = MacExplorer.Services.Impl.LocalizationText.Get("拷贝"), IconSvg = Icons.Copy, ShortcutId = ShortcutIds.Copy, IsQuickAction = true, Execute = () => { CopySelected(); return Task.CompletedTask; } });
-        actions.Add(new ContextMenuAction { Label = MacExplorer.Services.Impl.LocalizationText.Get("剪切"), IconSvg = Icons.Cut, ShortcutId = ShortcutIds.Cut, IsQuickAction = true, Execute = () => { CutSelected(); return Task.CompletedTask; } });
+        actions.Add(new ContextMenuAction { Label = MacExplorer.Services.Impl.LocalizationText.Get("拷贝"), IconSvg = Icons.Copy, ShortcutId = ShortcutIds.Copy, IsQuickAction = true, IsEnabled = !cloudBlockedCopy, Execute = () => { CopySelected(); return Task.CompletedTask; } });
+        actions.Add(new ContextMenuAction { Label = MacExplorer.Services.Impl.LocalizationText.Get("剪切"), IconSvg = Icons.Cut, ShortcutId = ShortcutIds.Cut, IsQuickAction = true, IsEnabled = !cloudBlockedCut, Execute = () => { CutSelected(); return Task.CompletedTask; } });
 
         var batchSelection = SelectedEntries.Count > 1 && _selectedEntriesSet.Contains(entry);
         actions.Add(new ContextMenuAction { Label = batchSelection ? MacExplorer.Services.Impl.LocalizationText.Get("重命名 {0} 项…", SelectedEntries.Count) : MacExplorer.Services.Impl.LocalizationText.Get("重命名"),
             IconSvg = Icons.Rename, ShortcutText = "↩",
-            IsEnabled = !batchSelection || CanBatchRename,
+            IsEnabled = !cloudBlockedRename && (!batchSelection || CanBatchRename),
             Execute = () => { if (batchSelection) RaiseRequestBatchRename(); else _fileOps.RaiseRequestRename(entry); return Task.CompletedTask; } });
 
         var operationEntries = NormalizeTreeOperationEntries(contextEntries);
@@ -2977,7 +3001,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             && !IsArchiveView
             && operationEntries.All(IsUsableLocalEntry);
 
-        actions.Add(BuildMoveToContextMenuAction(entry, canUseLocalFileTools));
+        actions.Add(BuildMoveToContextMenuAction(entry, canUseLocalFileTools && !cloudDownloadingSelection));
         if (canUseLocalFileTools && !IsTrashActive && !IsBrowseOnly
             && operationEntries.All(item => Path.IsPathFullyQualified(item.FullPath)))
         {
@@ -3024,6 +3048,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             IconSvg = Icons.Delete,
             ShortcutId = ShortcutIds.Trash,
             IsQuickAction = true,
+            IsEnabled = !cloudBlockedDelete,
             Execute = () =>
         {
             if (!_selectedEntriesSet.Contains(entry)) { ClearSelection(); SelectedEntries.Add(entry); }
@@ -3041,7 +3066,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             if (_archiveService?.IsArchiveFile(entry.FullPath) == true)
                 actions.Add(BuildExtractContextMenuAction(entry));
             else
-                actions.Add(new ContextMenuAction { Label = MacExplorer.Services.Impl.LocalizationText.Get("压缩"), IconSvg = AppIcons.Compress, Execute = () => { ShowCompressDialog(); return Task.CompletedTask; } });
+                actions.Add(new ContextMenuAction { Label = MacExplorer.Services.Impl.LocalizationText.Get("压缩"), IconSvg = AppIcons.Compress, IsEnabled = !cloudBlockedCompress && !cloudDownloadingSelection, Execute = () => { ShowCompressDialog(); return Task.CompletedTask; } });
         }
 
         actions.Add(ContextMenuAction.Separator);
@@ -4002,6 +4027,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             return;
         }
         var entries = NormalizeTreeOperationEntries(SelectedEntries);
+        if (ShouldBlockAnyCloudAction(entries, CloudFileAction.Copy)) return;
         _fileOps.CopySelectedCommand.Execute(entries);
         StatusText = MacExplorer.Services.Impl.LocalizationText.Get("已拷贝 {0} 项", entries.Count);
     }
@@ -4027,6 +4053,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         if (IsBrowseOnly) return;
         if (SelectedEntries.Count == 0) return;
         var entries = NormalizeTreeOperationEntries(SelectedEntries);
+        if (ShouldBlockAnyCloudAction(entries, CloudFileAction.CutMark)) return;
         _fileOps.CutSelectedFromTag(entries, CurrentTag);
         StatusText = MacExplorer.Services.Impl.LocalizationText.Get("已剪切 {0} 项", entries.Count);
     }
@@ -4080,6 +4107,17 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             return;
         }
         if (!_clipboardService.HasClipboardFiles) return;
+        if (CloudDrive.IsSupported && _clipboardService.GetClipboardEntry() is { IsEmpty: false } pendingCloudClip)
+        {
+            if (pendingCloudClip.Operation == ClipboardOperation.Cut)
+            {
+                if (ShouldBlockCloudPathsMove(pendingCloudClip.SourcePaths, destination)) return;
+            }
+            else if (pendingCloudClip.SourcePaths.Any(p => !Directory.Exists(p) && (CloudDrive.IsDownloading(p) || CloudDrive.IsCloudOnly(p))))
+            {
+                return;
+            }
+        }
 
         FileOperationResult? result = null;
         string status;
@@ -4227,6 +4265,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         if (IsBrowseOnly || _deleteInProgress || IsDeleteConfirmDialogVisible || (IsArchiveView && !CanModifyArchive)) return;
         var entries = NormalizeTreeOperationEntries(selection.Where(entry => !entry.IsVirtual)).ToArray();
         if (entries.Length == 0) return;
+        if (ShouldBlockAnyCloudAction(entries, CloudFileAction.Delete)) return;
         IsContextMenuVisible = false;
         if (CurrentTag is { } tag)
         {
@@ -4376,6 +4415,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     {
         if (IsBrowseOnly) return;
         entries = NormalizeTreeOperationEntries(entries);
+        if (ShouldBlockCloudMove(entries, targetFolder.FullPath)) return;
         try
         {
             await _fileOps.MoveEntriesAsync(
@@ -4547,6 +4587,10 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     public void ShowCompressDialog()
     {
         if (IsBrowseOnly) return;
+        var entries = NormalizeTreeOperationEntries(SelectedEntries).ToList();
+        if (entries.Count == 0 && ContextMenuEntry != null)
+            entries.Add(ContextMenuEntry);
+        if (ShouldBlockAnyCloudAction(entries, CloudFileAction.Compress)) return;
         _archive.ShowCompressDialog(
             NormalizeTreeOperationEntries(SelectedEntries).ToList(),
             ContextMenuEntry,
@@ -4993,6 +5037,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         if (ShowSidebarRecentFiles && (!wasRecentShown || RecentOpenedFiles.Count == 0))
             _ = RefreshRecentOpenedFilesAsync();
         ShowSidebarMacintoshHd = _settingsService.Get("sidebar_show_macintosh_hd", true);
+        ShowSidebarICloud = !OperatingSystem.IsWindows() && _settingsService.Get(SidebarShowICloudSettingKey, true);
         ShowSidebarNetwork = _settingsService.Get(SidebarShowNetworkSettingKey, true);
         ShowSidebarGitWorkspace = _settingsService.Get("sidebar_show_git_workspace", true);
         ShowSidebarMountsSectionEnabled = _settingsService.Get(SidebarShowMountsSectionSettingKey, true);
@@ -5014,6 +5059,8 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ShowSidebarPictures));
         OnPropertyChanged(nameof(ShowSidebarMusic));
         OnPropertyChanged(nameof(ShowSidebarMacintoshHd));
+        OnPropertyChanged(nameof(ShowSidebarICloud));
+        OnPropertyChanged(nameof(ShowSidebarICloudItem));
         OnPropertyChanged(nameof(ShowSidebarNetwork));
         OnPropertyChanged(nameof(ShowSidebarMountsSectionEnabled));
         OnPropertyChanged(nameof(ShowAdditionalLocalVolumes));
@@ -5134,11 +5181,29 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         if (_quickLookService == null || SelectedEntries.Count != 1)
             return Task.CompletedTask;
 
-        return _quickLookService.PreviewFileAsync(SelectedEntries[0].FullPath);
+        var entry = SelectedEntries[0];
+        if (TryInterceptCloudQuickLook(entry))
+            return Task.CompletedTask;
+
+        return _quickLookService.PreviewFileAsync(entry.FullPath);
     }
 
     public Task QuickLookPathAsync(string path)
-        => _quickLookService?.PreviewFileAsync(path) ?? Task.CompletedTask;
+    {
+        if (CloudDrive.IsSupported && (CloudDrive.IsCloudOnly(path) || CloudDrive.IsDownloading(path)))
+        {
+            if (!CloudDrive.IsDownloading(path))
+            {
+                _ = CloudDrive.EnsureDownloadedAsync(path, onReady: async () =>
+                {
+                    if (_disposed || _quickLookService == null) return;
+                    await _quickLookService.PreviewFileAsync(path);
+                });
+            }
+            return Task.CompletedTask;
+        }
+        return _quickLookService?.PreviewFileAsync(path) ?? Task.CompletedTask;
+    }
 
     /// <summary>
     /// Lets in-window preview surfaces reuse the same archive password prompt
@@ -5634,6 +5699,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         if (_gitWorkspaceService != null) _gitWorkspaceService.Changed -= OnGitWorkspaceChanged;
         UnsubscribePluginContributions();
         UnsubscribeRecentFilesHistory();
+        UnsubscribeCloudDrive();
         _memoryLifetime?.SetState(DiagnosticObjectState.Disposed);
         _navigation.ReleaseDiagnosticLifetime();
         if (_localizationService != null) _localizationService.LanguageChanged -= OnInterfaceLanguageChanged;

@@ -31,6 +31,7 @@ public partial class FileListViewModel
 
     public IReadOnlyList<MillerColumnState> MillerColumns { get; private set; } = [];
     public int ActiveColumnIndex { get; private set; }
+    public int PeekingColumnIndex { get; private set; } = -1;
     public bool IsColumnView => ViewMode == ViewMode.Column && !IsHomePage && !IsCustomWorkspacePage;
     public bool IsColumnInlinePreviewVisible => _isColumnInlinePreviewVisible && IsColumnView;
 
@@ -106,6 +107,7 @@ public partial class FileListViewModel
         CancelPendingColumnExpand();
         columnIndex = Math.Clamp(columnIndex, 0, _columnBranches.Count - 1);
         ActiveColumnIndex = columnIndex;
+        PeekingColumnIndex = -1;
 
         if (trimRight)
         {
@@ -124,6 +126,74 @@ public partial class FileListViewModel
         MillerColumnFocusRequested?.Invoke(ActiveColumnIndex);
     }
 
+    internal void FocusAndRevealColumn(int columnIndex)
+    {
+        if (ViewMode != ViewMode.Column || _columnBranches.Count == 0) return;
+        CancelPendingColumnExpand();
+        if (columnIndex >= _columnBranches.Count)
+        {
+            PeekingColumnIndex = -1;
+            ActiveColumnIndex = _columnBranches.Count - 1;
+            OnPropertyChanged(nameof(ActiveColumnIndex));
+            OnPropertyChanged(nameof(ActiveOperationDirectory));
+            PublishMillerColumns();
+            SyncColumnBreadcrumbs();
+            return;
+        }
+        columnIndex = Math.Clamp(columnIndex, 0, _columnBranches.Count - 1);
+        var state = _columnBranches[columnIndex].State;
+        var ancestorPath = state.ExpandedChildPath;
+        var ancestor = ancestorPath != null
+            ? state.Entries.FirstOrDefault(e => PathsEqual(e.FullPath, ancestorPath))
+            : null;
+
+        // Keep deeper columns intact so they slide smoothly rightward as the clicked column unfolds.
+        ActiveColumnIndex = columnIndex;
+        PeekingColumnIndex = !IsColumnInlinePreviewVisible && columnIndex >= _columnBranches.Count - 1
+            ? -1
+            : columnIndex;
+        OnPropertyChanged(nameof(ActiveColumnIndex));
+        OnPropertyChanged(nameof(ActiveOperationDirectory));
+
+        if (ancestor != null)
+            ReplaceSelection([ancestor], ancestor);
+        else
+            ClearSelection();
+
+        PublishMillerColumns();
+        SyncColumnBreadcrumbs();
+        MillerColumnFocusRequested?.Invoke(columnIndex);
+    }
+
+    internal void RollBackToColumn(int columnIndex)
+    {
+        if (ViewMode != ViewMode.Column || _columnBranches.Count == 0) return;
+        CancelPendingColumnExpand();
+        columnIndex = Math.Clamp(columnIndex, 0, _columnBranches.Count - 1);
+        var state = _columnBranches[columnIndex].State;
+        var ancestorPath = state.ExpandedChildPath;
+        var ancestor = ancestorPath != null
+            ? state.Entries.FirstOrDefault(e => PathsEqual(e.FullPath, ancestorPath))
+            : null;
+
+        TrimColumnsAfter(columnIndex);
+        state.ExpandedChildPath = null;
+        ActiveColumnIndex = columnIndex;
+        PeekingColumnIndex = -1;
+        OnPropertyChanged(nameof(ActiveColumnIndex));
+        OnPropertyChanged(nameof(ActiveOperationDirectory));
+        CollapseAutoOpenedInfoPanelIfNeeded();
+
+        if (ancestor != null)
+            ReplaceSelection([ancestor], ancestor);
+        else
+            ClearSelection();
+
+        PublishMillerColumns();
+        SyncColumnBreadcrumbs();
+        MillerColumnFocusRequested?.Invoke(columnIndex);
+    }
+
     public void SelectColumnEntries(
         int columnIndex,
         IReadOnlyList<FileSystemEntry> selection,
@@ -135,6 +205,7 @@ public partial class FileListViewModel
 
         CancelPendingColumnExpand();
         ActiveColumnIndex = columnIndex;
+        PeekingColumnIndex = -1;
         OnPropertyChanged(nameof(ActiveColumnIndex));
         OnPropertyChanged(nameof(ActiveOperationDirectory));
 
@@ -201,6 +272,7 @@ public partial class FileListViewModel
 
         var parentBranch = _columnBranches[parentColumnIndex];
         parentBranch.State.ExpandedChildPath = folder.FullPath;
+        PeekingColumnIndex = -1;
 
         if (parentColumnIndex + 1 < _columnBranches.Count
             && PathsEqual(_columnBranches[parentColumnIndex + 1].State.DirectoryPath, folder.FullPath))
@@ -226,7 +298,7 @@ public partial class FileListViewModel
         PublishMillerColumns();
         SyncColumnBreadcrumbs();
 
-        await LoadColumnBranchAsync(childBranch, folder.IsReadable);
+        await LoadColumnBranchAsync(childBranch, folder.IsReadable, publishInitialState: false);
     }
 
     public Task RetryColumnDirectoryAsync(int columnIndex)
@@ -244,6 +316,7 @@ public partial class FileListViewModel
     {
         if (ViewMode != ViewMode.Column || _columnBranches.Count == 0) return false;
         CancelPendingColumnExpand();
+        PeekingColumnIndex = -1;
 
         // If an expandable folder is selected in the active column and its child column hasn't opened yet (debounced), open it now.
         if (ActiveColumnIndex < _columnBranches.Count
@@ -295,6 +368,7 @@ public partial class FileListViewModel
             return false;
 
         CancelPendingColumnExpand();
+        PeekingColumnIndex = -1;
         var parentIndex = ActiveColumnIndex - 1;
         var parentColumn = _columnBranches[parentIndex].State;
         var ancestorPath = parentColumn.ExpandedChildPath ?? _columnBranches[ActiveColumnIndex].State.DirectoryPath;
@@ -394,7 +468,7 @@ public partial class FileListViewModel
         try { cts.Cancel(); } catch { }
     }
 
-    private async Task LoadColumnBranchAsync(MillerColumnBranch branch, bool wasReadable)
+    private async Task LoadColumnBranchAsync(MillerColumnBranch branch, bool wasReadable, bool publishInitialState = true)
     {
         branch.Icons?.Cancel();
         branch.Icons = null;
@@ -409,7 +483,8 @@ public partial class FileListViewModel
         var root = CurrentPath;
         var path = branch.State.DirectoryPath;
         var query = _sortFilter.CaptureQuery() with { GroupField = GroupField.None };
-        PublishMillerColumns();
+        if (publishInitialState)
+            PublishMillerColumns();
 
         try
         {
@@ -555,6 +630,7 @@ public partial class FileListViewModel
         _columnInlinePreviewPinnedByUser = false;
         ClearAllColumnBranches();
         ActiveColumnIndex = 0;
+        PeekingColumnIndex = -1;
 
         if (ViewMode == ViewMode.Column)
         {
@@ -590,6 +666,7 @@ public partial class FileListViewModel
             SetColumnInlinePreviewVisible(false);
             ClearAllColumnBranches();
             ActiveColumnIndex = 0;
+            PeekingColumnIndex = -1;
             PublishMillerColumns();
 
             if (shouldAlignDirectory)
@@ -794,6 +871,8 @@ public partial class FileListViewModel
         }
         if (ActiveColumnIndex >= _columnBranches.Count)
             ActiveColumnIndex = Math.Max(0, _columnBranches.Count - 1);
+        if (PeekingColumnIndex >= _columnBranches.Count)
+            PeekingColumnIndex = -1;
     }
 
     private void ClearAllColumnBranches()
@@ -844,6 +923,7 @@ public partial class FileListViewModel
         ClearAllColumnBranches();
         _columnRootPath = "";
         ActiveColumnIndex = 0;
+        PeekingColumnIndex = -1;
         MillerColumns = [];
     }
 

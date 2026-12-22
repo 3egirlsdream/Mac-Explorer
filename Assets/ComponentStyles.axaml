@@ -106,6 +106,24 @@
     <Style Selector="views|ExplorerWorkspaceView Border.workspace-surface.split:not(.active) Border.workspace-inactive-overlay">
         <Setter Property="Opacity" Value="0.15"/>
     </Style>
+    <Style Selector="Border.workspace-panel-card-shadow">
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="CornerRadius" Value="{DynamicResource RadiusLg}"/>
+        <Setter Property="BoxShadow" Value="{DynamicResource WorkspacePanelCardShadow}"/>
+        <Setter Property="ClipToBounds" Value="False"/>
+        <Setter Property="IsHitTestVisible" Value="False"/>
+    </Style>
+    <Style Selector="Border.workspace-panel-card">
+        <Setter Property="Background" Value="{DynamicResource WorkspaceContentBrush}"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="CornerRadius" Value="{DynamicResource RadiusLg}"/>
+        <Setter Property="ClipToBounds" Value="True"/>
+    </Style>
+    <Style Selector=":is(controls|AppWindow).background-themed Border.workspace-panel-card">
+        <Setter Property="Background" Value="Transparent"/>
+    </Style>
 
     <Style Selector="controls|AnimatedProgressRing">
         <Setter Property="Width" Value="16"/>
@@ -1054,7 +1072,7 @@
     <Style Selector="views|ExplorerWorkspaceView Border.workspace-toolbar-material">
         <Setter Property="CornerRadius" Value="{StaticResource RadiusLg}"/>
         <Setter Property="ClipToBounds" Value="True"/>
-        <Setter Property="Margin" Value="0,4,4,4"/>
+        <Setter Property="Margin" Value="0,4,4,0"/>
     </Style>
     <Style Selector="Border.workspace-preview-surface">
         <Setter Property="Background" Value="{DynamicResource SurfaceMutedBrush}"/>

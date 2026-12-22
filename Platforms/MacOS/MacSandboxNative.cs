@@ -475,6 +475,117 @@ internal static class MacSandboxNative
         [MarshalAs(UnmanagedType.LPUTF8Str)] string path,
         delegate* unmanaged[Cdecl]<IntPtr, int, uint, uint, long, long, long, long, long, IntPtr, int> callback,
         IntPtr context);
+    internal static bool IsDataless(string path)
+    {
+        if (!OperatingSystem.IsMacOS() || string.IsNullOrEmpty(path)) return false;
+        try { return me_is_dataless(path); }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException) { return false; }
+    }
+    internal static IDisposable BeginDisableDatalessMaterialization()
+    {
+        if (!OperatingSystem.IsMacOS()) return DatalessPolicyScope.NoOp;
+        try
+        {
+            var previous = me_get_dataless_materialization_policy();
+            if (previous < 0) previous = 0; // IOPOL_MATERIALIZE_DATALESS_FILES_DEFAULT
+            if (previous == 1) return DatalessPolicyScope.NoOp; // Already OFF
+            return me_set_dataless_materialization_policy(1) == 0
+                ? new DatalessPolicyScope(previous)
+                : DatalessPolicyScope.NoOp;
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+        {
+            return DatalessPolicyScope.NoOp;
+        }
+    }
+    private sealed class DatalessPolicyScope(int previous) : IDisposable
+    {
+        internal static readonly IDisposable NoOp = new NoOpDisposable();
+        private bool _disposed;
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            try { me_set_dataless_materialization_policy(previous); }
+            catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException) { }
+        }
+        private sealed class NoOpDisposable : IDisposable { public void Dispose() { } }
+    }
+    internal static string? ICloudDrivePath()
+    {
+        if (!OperatingSystem.IsMacOS()) return null;
+        try { return Take(me_icloud_drive_path()); }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException) { return null; }
+    }
+    internal static string? StartCloudDownload(string path)
+    {
+        if (!OperatingSystem.IsMacOS()) return "仅支持 macOS。";
+        try { return Take(me_cloud_start_download(path)); }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException) { return ex.Message; }
+    }
+    internal static string? EvictCloudItem(string path)
+    {
+        if (!OperatingSystem.IsMacOS()) return "仅支持 macOS。";
+        try { return Take(me_cloud_evict(path)); }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException) { return ex.Message; }
+    }
+    internal static (int State, string? Error) GetCloudDownloadState(string path)
+    {
+        if (!OperatingSystem.IsMacOS() || string.IsNullOrEmpty(path)) return (-1, null);
+        try
+        {
+            var state = me_cloud_download_state(path, out var errorPtr);
+            return (state, Take(errorPtr));
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+        {
+            return (-1, null);
+        }
+    }
     [DllImport(Library)] private static extern IntPtr me_trash([MarshalAs(UnmanagedType.LPUTF8Str)] string path);
+    [DllImport(Library)] [return: MarshalAs(UnmanagedType.I1)] private static extern bool me_is_dataless([MarshalAs(UnmanagedType.LPUTF8Str)] string path);
+    [DllImport(Library)] private static extern int me_get_dataless_materialization_policy();
+    [DllImport(Library)] private static extern int me_set_dataless_materialization_policy(int policy);
+    [DllImport(Library)] private static extern IntPtr me_icloud_drive_path();
+    [DllImport(Library)] private static extern IntPtr me_cloud_start_download([MarshalAs(UnmanagedType.LPUTF8Str)] string path);
+    [DllImport(Library)] private static extern IntPtr me_cloud_evict([MarshalAs(UnmanagedType.LPUTF8Str)] string path);
+    internal readonly record struct ICloudContainerInfo(string DocumentsPath, string DisplayName, long MtimeSec, long CtimeSec, bool IsCloudOnly);
+
+    internal static ICloudContainerInfo[] EnumerateICloudContainers()
+    {
+        if (!OperatingSystem.IsMacOS()) return [];
+        try
+        {
+            var raw = Take(me_enumerate_icloud_containers());
+            if (string.IsNullOrWhiteSpace(raw)) return [];
+            using var doc = JsonDocument.Parse(raw);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array) return [];
+            var list = new List<ICloudContainerInfo>(doc.RootElement.GetArrayLength());
+            foreach (var item in doc.RootElement.EnumerateArray())
+            {
+                var path = item.GetProperty("path").GetString();
+                var name = item.GetProperty("name").GetString();
+                if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(name)) continue;
+                var mtimeSec = item.TryGetProperty("mtimeSec", out var m) ? m.GetInt64() : 0;
+                var ctimeSec = item.TryGetProperty("ctimeSec", out var c) ? c.GetInt64() : 0;
+                var isCloudOnly = item.TryGetProperty("isCloudOnly", out var cloud) && cloud.GetBoolean();
+                list.Add(new(path, name, mtimeSec, ctimeSec, isCloudOnly));
+            }
+            return list.ToArray();
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or JsonException)
+        {
+            return [];
+        }
+    }
+    internal static string? ICloudContainerDisplayName(string path)
+    {
+        if (!OperatingSystem.IsMacOS() || string.IsNullOrEmpty(path)) return null;
+        try { return Take(me_icloud_container_display_name(path)); }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException) { return null; }
+    }
+    [DllImport(Library)] private static extern int me_cloud_download_state([MarshalAs(UnmanagedType.LPUTF8Str)] string path, out IntPtr outError);
+    [DllImport(Library)] private static extern IntPtr me_enumerate_icloud_containers();
+    [DllImport(Library)] private static extern IntPtr me_icloud_container_display_name([MarshalAs(UnmanagedType.LPUTF8Str)] string path);
     [DllImport(Library)] private static extern void me_string_free(IntPtr pointer);
 }

@@ -28,6 +28,9 @@ public sealed class MacPlatformModule : IPlatformServicesModule
         services.AddSingleton<INativeContextMenuService, MacNativeContextMenuService>();
         services.AddSingleton<IQuickLookService, MacQuickLookService>();
         services.AddSingleton<IThumbnailService, MacThumbnailService>();
+        services.AddSingleton<ICloudDriveService>(sp => new MacCloudDriveService(
+            sp.GetService<IBackgroundTaskManager>(),
+            sp.GetService<IThumbnailService>()));
         services.AddSingleton<IClipboardService, MacClipboardService>();
         services.AddSingleton<IDragDropService, MacDragDropBridge>();
         services.AddSingleton<IPinyinInitials, MacPinyinInitials>();

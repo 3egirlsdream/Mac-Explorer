@@ -41,7 +41,7 @@ public sealed class FastFileListStyleViewModelTests : FileListViewModelTestBase
             window.Show();
             if (selected) vm.SelectEntry(vm.Entries[1]);
             Dispatcher.UIThread.RunJobs();
-            var point = new Point(fast.ListRowRight - 30, 45);
+            var point = new Point(fast.ListRowRight - 30, fast.RowBounds(1).Center.Y);
             var whitespace = fast.TranslatePoint(point, window)!.Value;
             window.MouseMove(whitespace);
             Dispatcher.UIThread.RunJobs();

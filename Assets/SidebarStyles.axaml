@@ -224,6 +224,9 @@
     <Style Selector="PathIcon.sidebar-icon-volume">
         <Setter Property="Foreground" Value="{DynamicResource SidebarIconVolumeBrush}"/>
     </Style>
+    <Style Selector="PathIcon.sidebar-icon-icloud">
+        <Setter Property="Foreground" Value="#0EA5E9"/>
+    </Style>
     <Style Selector="PathIcon.sidebar-icon-network">
         <Setter Property="Foreground" Value="#0EA5E9"/>
     </Style>

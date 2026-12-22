@@ -211,19 +211,19 @@ public sealed class FileGalleryTests : FileListViewModelTestBase
         Assert.True(bar.IsVisible);
         Assert.Equal("1 / 8", bar.CounterText.Text);
         Assert.Equal(fixture.Rows[0].DisplayName, bar.NameText.Text);
-        Assert.Equal(10, gallery.GalleryStage.Margin.Right);
+        Assert.Equal(4, gallery.GalleryStage.Margin.Right);
         Assert.False(gallery.GalleryPreviousSlot.IsVisible);
         Assert.True(gallery.GalleryNextSlot.IsVisible);
 
-        // Opening the inspector tightens the right stage margin to balance the 6px resize gutter
-        // and compacts duplicate identity text in the floating action bar.
+        // Opening the inspector aligns the right stage margin with the 6px resize gutter
+        // (12px total gap) and compacts duplicate identity text in the floating action bar.
         fixture.Vm.IsInfoPanelVisible = true;
         Dispatcher.UIThread.RunJobs();
-        Assert.Equal(4, gallery.GalleryStage.Margin.Right);
+        Assert.Equal(6, gallery.GalleryStage.Margin.Right);
         Assert.False(bar.NameText.IsVisible);
         fixture.Vm.IsInfoPanelVisible = false;
         Dispatcher.UIThread.RunJobs();
-        Assert.Equal(10, gallery.GalleryStage.Margin.Right);
+        Assert.Equal(4, gallery.GalleryStage.Margin.Right);
 
         gallery.GalleryNextButton.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         Dispatcher.UIThread.RunJobs();

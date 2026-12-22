@@ -9,30 +9,22 @@ namespace MacExplorer.Views;
 
 public partial class FinderSidebarView
 {
-    private const double NarrowLocationsTileThreshold = 212;
     private const double SingleColumnFallbackThreshold = 185;
     private bool _isCardLayoutApplied;
-    private bool _isNarrowCards;
-    private bool _locationsInCardGrid;
 
     private void UpdateSidebarLayoutMode(bool force = false)
     {
         var rawWantCards = !_isRailMode && (ViewModel?.UseSidebarCardLayout ?? false);
         var width = Bounds.Width;
         var wantCards = rawWantCards && (width <= 0 || width >= SingleColumnFallbackThreshold);
-        var wantNarrow = wantCards && width > 0 && width < NarrowLocationsTileThreshold;
 
-        var changed = force
-            || _isCardLayoutApplied != wantCards
-            || _isNarrowCards != wantNarrow;
+        var changed = force || _isCardLayoutApplied != wantCards;
         _isCardLayoutApplied = wantCards;
-        _isNarrowCards = wantNarrow;
 
         Classes.Set("card-mode", wantCards);
-        Classes.Set("narrow-cards", wantNarrow);
 
         if (changed)
-            ApplyCardLayoutHosts(wantCards, wantNarrow);
+            ApplyCardLayoutHosts(wantCards);
     }
 
     private void OnSidebarSizeChanged(object? sender, SizeChangedEventArgs e)
@@ -41,11 +33,11 @@ public partial class FinderSidebarView
         UpdateSidebarLayoutMode();
     }
 
-    private void ApplyCardLayoutHosts(bool useCards, bool narrow)
+    private void ApplyCardLayoutHosts(bool useCards)
     {
         ApplyFavoritesGridLayout(useCards);
-        ApplyLocationsGridLayout(useCards, narrow);
         ApplyAiGridLayout(useCards);
+        ApplyLocationsItemOrder();
     }
 
     private void ApplyFavoritesGridLayout(bool useCards)
@@ -60,75 +52,6 @@ public partial class FinderSidebarView
         var visible = GetOrderedVisibleChildren(FavoritesSystemItemsHost);
         var cols = visible.Count <= 1 ? 1 : 2;
         ApplyMultiColumnGridLayout(FavoritesSystemItemsHost, visible, cols, colSpacing: 4, rowSpacing: 2, new Thickness(4, 0, 4, 0));
-    }
-
-    private void ApplyLocationsGridLayout(bool useCards, bool narrow)
-    {
-        if (LocationsItemsHost == null || LocationsQuickTilesHost == null) return;
-
-        var shortItems = new[] { NetworkItem, ApplicationsItem, TrashItem }
-            .Where(item => item != null)
-            .Cast<Border>()
-            .ToArray();
-
-        if (!useCards)
-        {
-            if (_locationsInCardGrid)
-            {
-                foreach (var item in shortItems)
-                {
-                    LocationsQuickTilesHost.Children.Remove(item);
-                    if (!LocationsItemsHost.Children.Contains(item))
-                        LocationsItemsHost.Children.Add(item);
-                }
-                _locationsInCardGrid = false;
-            }
-            LocationsQuickTilesHost.IsVisible = false;
-            LocationsQuickTilesHost.RowDefinitions.Clear();
-            LocationsQuickTilesHost.ColumnDefinitions.Clear();
-            ApplyLocationsItemOrder();
-            return;
-        }
-
-        var order = ViewModel?.SidebarLocationsItemOrder ?? FileListViewModel.DefaultSidebarLocationsItemOrder;
-        var orderedShort = new List<Border>(shortItems.Length);
-        foreach (var key in order)
-        {
-            var match = shortItems.FirstOrDefault(item =>
-                string.Equals(ReferenceEquals(item, NetworkItem) ? "network" : item.Tag as string, key, StringComparison.Ordinal));
-            if (match != null) orderedShort.Add(match);
-        }
-        foreach (var item in shortItems)
-        {
-            if (!orderedShort.Contains(item)) orderedShort.Add(item);
-        }
-
-        if (!_locationsInCardGrid)
-        {
-            foreach (var item in orderedShort)
-            {
-                LocationsItemsHost.Children.Remove(item);
-                if (!LocationsQuickTilesHost.Children.Contains(item))
-                    LocationsQuickTilesHost.Children.Add(item);
-            }
-            _locationsInCardGrid = true;
-        }
-        else
-        {
-            ReorderChildrenByTag(LocationsQuickTilesHost, order);
-        }
-
-        var visible = orderedShort.Where(c => c.IsVisible).Cast<Control>().ToList();
-        LocationsQuickTilesHost.IsVisible = visible.Count > 0;
-        if (visible.Count == 0)
-        {
-            LocationsQuickTilesHost.RowDefinitions.Clear();
-            LocationsQuickTilesHost.ColumnDefinitions.Clear();
-            return;
-        }
-
-        var cols = visible.Count <= 1 ? 1 : (visible.Count == 2 || narrow ? 2 : 3);
-        ApplyMultiColumnGridLayout(LocationsQuickTilesHost, visible, cols, colSpacing: 4, rowSpacing: 2, new Thickness(4, 2, 4, 0));
     }
 
     private void ApplyAiGridLayout(bool useCards)

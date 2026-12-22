@@ -661,6 +661,7 @@ public partial class NavigationViewModel : ObservableObject, IMemoryDiagnosticSo
     {
         if (_displayNameService == null) return;
         var pending = breadcrumbs.Where(segment => Path.IsPathRooted(segment.FullPath)
+            && !IsFixedICloudBreadcrumb(segment.FullPath)
             && !_localizedNames.ContainsKey(segment.FullPath)).ToArray();
         if (pending.Length == 0) return;
         var names = await Task.Run(() => pending.Select(segment =>
@@ -677,7 +678,9 @@ public partial class NavigationViewModel : ObservableObject, IMemoryDiagnosticSo
             Breadcrumbs = new ObservableCollection<BreadcrumbSegment>(breadcrumbs.Select(segment => new BreadcrumbSegment
             {
                 Name = segment.Name,
-                DisplayName = Localize(segment.FullPath, segment.DisplayName),
+                DisplayName = IsFixedICloudBreadcrumb(segment.FullPath)
+                    ? segment.DisplayName
+                    : Localize(segment.FullPath, segment.DisplayName),
                 FullPath = segment.FullPath,
                 HasDropdown = segment.HasDropdown,
                 Siblings = segment.Siblings
@@ -797,9 +800,82 @@ public partial class NavigationViewModel : ObservableObject, IMemoryDiagnosticSo
             _fsEventsWatcher?.WatchDirectory(_watchedDirectory);
     }
 
+    private static bool IsFixedICloudBreadcrumb(string fullPath)
+    {
+        if (!OperatingSystem.IsMacOS() || string.IsNullOrWhiteSpace(fullPath)) return false;
+        var cloudDocs = Platforms.MacOS.MacSandboxNative.ICloudDrivePath();
+        if (string.IsNullOrWhiteSpace(cloudDocs)) return false;
+        var norm = Path.TrimEndingDirectorySeparator(fullPath);
+        var normCloudDocs = Path.TrimEndingDirectorySeparator(cloudDocs);
+        if (string.Equals(norm, normCloudDocs, StringComparison.Ordinal)) return true;
+        var mobileDocs = Path.GetDirectoryName(normCloudDocs);
+        if (string.IsNullOrWhiteSpace(mobileDocs)) return false;
+        var rel = Path.GetRelativePath(mobileDocs, norm);
+        var parts = rel.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length == 2 && string.Equals(parts[1], "Documents", StringComparison.Ordinal);
+    }
+
+    private static bool TryAppendICloudBreadcrumbs(List<BreadcrumbSegment> segments, string localPath)
+    {
+        if (!OperatingSystem.IsMacOS()) return false;
+        var cloudDocs = Platforms.MacOS.MacSandboxNative.ICloudDrivePath();
+        if (string.IsNullOrWhiteSpace(cloudDocs)) return false;
+        var normPath = Path.TrimEndingDirectorySeparator(localPath);
+        var normCloudDocs = Path.TrimEndingDirectorySeparator(cloudDocs);
+        var mobileDocs = Path.GetDirectoryName(normCloudDocs);
+        if (string.IsNullOrWhiteSpace(mobileDocs)) return false;
+
+        var normMobile = Path.TrimEndingDirectorySeparator(mobileDocs);
+        if (!Platforms.Abstractions.PlatformPath.IsSameOrChild(normPath, normMobile))
+            return false;
+        if (string.Equals(normPath, normMobile, StringComparison.Ordinal))
+            return false;
+
+        var icloudLabel = MacExplorer.Services.Impl.LocalizationText.Get("sidebar.locations.icloud");
+        if (string.Equals(normPath, normCloudDocs, StringComparison.Ordinal))
+        {
+            segments.Add(new BreadcrumbSegment { Name = icloudLabel, DisplayName = icloudLabel, FullPath = normCloudDocs, HasDropdown = false });
+            return true;
+        }
+
+        if (Platforms.Abstractions.PlatformPath.IsSameOrChild(normPath, normCloudDocs))
+        {
+            segments.Add(new BreadcrumbSegment { Name = icloudLabel, DisplayName = icloudLabel, FullPath = normCloudDocs, HasDropdown = false });
+            var sub = Path.GetRelativePath(normCloudDocs, normPath).Split('/', StringSplitOptions.RemoveEmptyEntries);
+            var build = normCloudDocs;
+            foreach (var part in sub)
+            {
+                build += "/" + part;
+                segments.Add(new BreadcrumbSegment { Name = part, DisplayName = part, FullPath = build, HasDropdown = true });
+            }
+            return true;
+        }
+
+        var relParts = Path.GetRelativePath(normMobile, normPath).Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (relParts.Length >= 2 && string.Equals(relParts[1], "Documents", StringComparison.Ordinal))
+        {
+            segments.Add(new BreadcrumbSegment { Name = icloudLabel, DisplayName = icloudLabel, FullPath = normCloudDocs, HasDropdown = false });
+            var docsPath = Path.Combine(normMobile, relParts[0], "Documents");
+            var displayName = Platforms.MacOS.MacSandboxNative.ICloudContainerDisplayName(docsPath) ?? relParts[0];
+            segments.Add(new BreadcrumbSegment { Name = displayName, DisplayName = displayName, FullPath = docsPath, HasDropdown = true });
+            var build = docsPath;
+            for (var i = 2; i < relParts.Length; i++)
+            {
+                build += "/" + relParts[i];
+                segments.Add(new BreadcrumbSegment { Name = relParts[i], DisplayName = relParts[i], FullPath = build, HasDropdown = true });
+            }
+            return true;
+        }
+
+        return false;
+    }
+
     private static void AppendLocalBreadcrumbs(List<BreadcrumbSegment> segments, string localPath, Func<string, string, string> localize)
     {
         if (string.IsNullOrWhiteSpace(localPath))
+            return;
+
+        if (TryAppendICloudBreadcrumbs(segments, localPath))
             return;
 
         if (!OperatingSystem.IsWindows() && localPath.StartsWith('/'))

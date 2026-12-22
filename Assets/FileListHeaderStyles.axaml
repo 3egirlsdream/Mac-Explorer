@@ -1,9 +1,31 @@
 <Styles xmlns="https://github.com/avaloniaui"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="using:MacExplorer.Controls">
 
     <Style Selector="Border.file-list-header">
         <Setter Property="Height" Value="30"/>
         <Setter Property="Padding" Value="12,0,12,0"/>
+    </Style>
+
+    <Style Selector="Border.file-list-header.frosted">
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="Padding" Value="0"/>
+        <Setter Property="Margin" Value="0"/>
+        <Setter Property="Height" Value="38"/>
+    </Style>
+
+    <Style Selector="controls|BackdropGlassSurface.file-list-header-glass">
+        <Setter Property="SurfaceColor" Value="{DynamicResource FileListHeaderGlassColor}"/>
+        <Setter Property="BlurRadius" Value="{DynamicResource FileListHeaderGlassBlur}"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="IsHitTestVisible" Value="False"/>
+    </Style>
+
+    <Style Selector="ScrollViewer.under-frosted-header /template/ ScrollBar#PART_VerticalScrollBar">
+        <Setter Property="Margin" Value="0,38,0,0"/>
     </Style>
 
     <Style Selector="TextBlock.file-list-column-caption">

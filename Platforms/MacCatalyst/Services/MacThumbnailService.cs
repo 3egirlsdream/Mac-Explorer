@@ -142,7 +142,8 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
         CancellationToken ct = default)
     {
         var extension = Path.GetExtension(filePath).ToLowerInvariant();
-        if (!SupportsThumbnailExtension(extension) || !DirectoryAccess.Current.CanAccess(filePath) || !File.Exists(filePath))
+        if (!SupportsThumbnailExtension(extension) || !DirectoryAccess.Current.CanAccess(filePath) || !File.Exists(filePath)
+            || MacOS.MacSandboxNative.IsDataless(filePath))
             return null;
 
         // Version generated thumbnails separately so older generic audio glyphs are never reused.

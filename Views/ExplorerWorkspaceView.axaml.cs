@@ -40,6 +40,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
     private bool _isPageSearchExpanded;
     private bool _isRestoringSearch;
     private bool _isSwitchingTab;
+    private int _infoDrawerSnapGeneration;
     private bool _resizingPreview;
     private double _normalPreviewWidth = 380;
     private double _pendingPreviewWidth;
@@ -101,6 +102,11 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         _singleSidebarOpen = WorkspaceSidebarPreferences.IsOpen(_settings);
         _memoryLifetime = MemoryDiagnostics.Track(this, DiagnosticObjectKind.Workspace);
         InitializeComponent();
+        InfoDrawer.TemplateApplied += (_, e) =>
+        {
+            if (e.NameScope.Find<Panel>("PART_PaneRoot") is { } paneRoot)
+                paneRoot.ClipToBounds = false;
+        };
         SidebarSplitView.PropertyChanged += (_, change) =>
         {
             if (change.Property != SplitView.IsPaneOpenProperty) return;
@@ -108,6 +114,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
             if (!open) FinishSidebarResize();
             PseudoClasses.Set(":sidebar-rail", !open);
             SidebarControl.SetRailMode(!open);
+            SyncFileListCardMargins();
         };
         SyncSidebarOpenState();
         SidebarControl.SidebarToggleRequested += ToggleSidebar;
@@ -254,7 +261,23 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
     private FileListView? _fileListView;
     internal bool IsFileListLoaded => _fileListView != null;
     internal bool IsFileListVisible => _fileListView?.IsVisible == true;
-    public FileListView FileListView => _fileListView ??= LoadPage<FileListView>(FileListHost, "FileListControl");
+    public FileListView FileListView
+    {
+        get
+        {
+            if (_fileListView != null) return _fileListView;
+            _fileListView = LoadPage<FileListView>(FileListHost, "FileListControl");
+            SyncFileListCardMargins();
+            return _fileListView;
+        }
+    }
+
+    private void SyncFileListCardMargins()
+    {
+        _fileListView?.SetCardMargins(
+            sidebarOpen: SidebarSplitView.IsPaneOpen && !IsCompact,
+            infoPanelOpen: InfoDrawer.IsPaneOpen);
+    }
 
     internal void SaveTabViewStateIfLoaded(ExplorerTabViewModel tab) => _fileListView?.SaveTabViewState(tab);
     internal void RestoreTabViewStateIfNeeded(ExplorerTabViewModel tab)
@@ -1039,9 +1062,20 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         var shouldOpen = canShow && fileList!.IsInfoPanelVisible;
         var wasOpen = InfoDrawer.IsPaneOpen;
         InfoDrawer.Classes.Set("reduced-motion", ViewMotion.PrefersReducedMotion);
+        if (_isSwitchingTab && shouldOpen != wasOpen)
+        {
+            InfoDrawer.Classes.Set("tab-switching", true);
+            var generation = ++_infoDrawerSnapGeneration;
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (generation == _infoDrawerSnapGeneration)
+                    InfoDrawer.Classes.Set("tab-switching", false);
+            }, DispatcherPriority.Background);
+        }
         if (shouldOpen) _ = InfoPanelControl;
         InfoDrawer.IsPaneOpen = shouldOpen;
-        if (shouldOpen && !wasOpen && _infoPanelPane != null)
+        SyncFileListCardMargins();
+        if (shouldOpen && !wasOpen && _infoPanelPane != null && !_isSwitchingTab)
             ViewMotion.AnimateEnter(_infoPanelPane, fromX: 20, fromOpacity: 0, durationMs: ViewMotion.StandardDurationMs);
     }
 
@@ -1343,6 +1377,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         SidebarSplitView.OpenPaneLength = layout.SidebarOpenPaneLength;
         SidebarSplitView.CompactPaneLength = layout.SidebarCompactPaneLength;
         InfoDrawer.DisplayMode = layout.InfoPanelDisplayMode;
+        SyncFileListCardMargins();
         if (Bounds.Width > 0)
             InfoDrawer.SetCurrentValue(SplitView.OpenPaneLengthProperty, ClampInfoPanelWidth(
                 _tab?.InfoPanelWidth ?? InfoDrawer.OpenPaneLength));

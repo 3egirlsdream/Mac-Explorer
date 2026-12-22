@@ -173,6 +173,28 @@ public sealed partial class FastFileList
                 }
             }
 
+            if (entry.IsCloudDownloading)
+            {
+                var waveBounds = isFullBleedThumbnail
+                    ? card
+                    : CardIconBounds(card, card.Height >= 42 && entry.FullPath != EditingPath);
+                CloudIconOverlay.DrawWaveOverlay(
+                    context, waveBounds, _cloudWavePhase,
+                    CloudIconOverlay.ResolveAccentColor(this),
+                    isCompact: Math.Min(waveBounds.Width, waveBounds.Height) < 28);
+            }
+            else if (entry.IsCloudOnly && card.Width >= 28 && card.Height >= 28)
+            {
+                var badgeBounds = isFullBleedThumbnail
+                    ? card.Deflate(6)
+                    : CardIconBounds(card, card.Height >= 42 && entry.FullPath != EditingPath);
+                CloudIconOverlay.DrawCloudBadge(
+                    context, badgeBounds,
+                    isLarge: Math.Min(badgeBounds.Width, badgeBounds.Height) >= 36,
+                    isDark: dark,
+                    avoidTopRight: !NameOnly && entry.HasStatusBadge);
+            }
+
             if (selected)
                 context.DrawRectangle(CardSelectedTint, null, card);
             if (isDrop && DropBrush != null)

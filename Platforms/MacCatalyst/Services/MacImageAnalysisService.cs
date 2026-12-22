@@ -18,7 +18,7 @@ public class MacImageAnalysisService(PhotoLocationConsent? locationConsent = nul
         CancellationToken ct = default)
     {
         FeatureAccess.Require(PremiumFeature.AiClassification);
-        if (!File.Exists(filePath)) return new ImageAnalysisResult();
+        if (!File.Exists(filePath) || MacOS.MacSandboxNative.IsDataless(filePath)) return new ImageAnalysisResult();
 
         var helperPath = Path.Combine(RuntimePaths.BundleExecutableDirectory, "MacExplorer.ImageAnalysis");
         if (!File.Exists(helperPath))

@@ -375,6 +375,9 @@ public partial class FinderSidebarView : UserControl
         ToggleClass(PicturesItem, string.Equals(current, Platforms.Abstractions.PlatformPath.GetUserFolder(home, "Pictures"), cmp));
         ToggleClass(MusicItem, string.Equals(current, Platforms.Abstractions.PlatformPath.GetUserFolder(home, "Music"), cmp));
         ToggleClass(VolumeItem, string.Equals(current, rootDir, cmp));
+        ToggleClass(ICloudDriveItem, !OperatingSystem.IsWindows()
+            && ViewModel.CloudDrive.ICloudDrivePath is { Length: > 0 } cloudRoot
+            && string.Equals(current, cloudRoot, cmp));
         ToggleClass(ApplicationsItem, !OperatingSystem.IsWindows() && string.Equals(current, "/Applications", cmp));
         ToggleClass(TrashItem, ViewModel.IsTrashActive);
         ToggleClass(NetworkItem, ViewModel.IsNetworkPage);
@@ -600,6 +603,7 @@ public partial class FinderSidebarView : UserControl
         if (border == PicturesItem) return Platforms.Abstractions.PlatformPath.GetUserFolder(ViewModel.HomeDirectory, "Pictures");
         if (border == MusicItem) return Platforms.Abstractions.PlatformPath.GetUserFolder(ViewModel.HomeDirectory, "Music");
         if (border == VolumeItem) return OperatingSystem.IsWindows() ? (Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\") : "/";
+        if (border == ICloudDriveItem) return OperatingSystem.IsWindows() ? null : ViewModel.CloudDrive.ICloudDrivePath;
         if (border == ApplicationsItem) return OperatingSystem.IsWindows() ? null : "/Applications";
         return border.Tag switch
         {

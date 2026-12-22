@@ -41,7 +41,9 @@ public partial class GitStatusService : IGitStatusService, IDisposable, IIdleMem
         "/usr/local/bin/git"
     ];
     private const string SystemGit = "/usr/bin/git";
-    private static string? _cachedWindowsGit;
+    private static readonly object _systemGitSync = new();
+    private static string? _cachedSystemGit;
+    private static bool _systemGitResolved;
     private static volatile Lazy<(string Path, string Version)?> _storeGit = new(FindStoreGit);
     internal static string? CurrentStoreGitPath => DistributionChannel.IsAppStore ? _storeGit.Value?.Path : null;
     internal static string NullDevicePath => OperatingSystem.IsWindows() ? "NUL" : "/dev/null";
@@ -49,57 +51,74 @@ public partial class GitStatusService : IGitStatusService, IDisposable, IIdleMem
 
     internal static string? ResolveSystemGit()
     {
-        if (!OperatingSystem.IsWindows())
-            return SystemGit;
-
-        var cached = _cachedWindowsGit;
-        if (cached != null && File.Exists(cached))
-            return cached;
-
-        var found = FindWindowsGit();
-        if (found != null)
-            _cachedWindowsGit = found;
-        return found;
+        if (DistributionChannel.IsAppStore) return null;
+        lock (_systemGitSync)
+        {
+            if (_systemGitResolved && (_cachedSystemGit == null || File.Exists(_cachedSystemGit))) return _cachedSystemGit;
+            CacheSystemGit(ProbeSystemGit()?.Path);
+            return _cachedSystemGit;
+        }
     }
 
-    private static string? FindWindowsGit()
+    internal static IReadOnlyList<string> BuildGitCandidates(string? pathEnv, char pathSeparator, string executableName,
+        IEnumerable<string> fallbackDirectories, Func<string, string, string> combine)
+    {
+        var candidates = new List<string>();
+        var seen = new HashSet<string>(pathSeparator == ';' ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        void Add(string rawDirectory)
+        {
+            var directory = rawDirectory.Trim().Trim('"');
+            if (directory.Length == 0 || !seen.Add(directory)) return;
+            candidates.Add(combine(directory, executableName));
+        }
+        if (!string.IsNullOrEmpty(pathEnv))
+            foreach (var directory in pathEnv.Split(pathSeparator, StringSplitOptions.RemoveEmptyEntries)) Add(directory);
+        foreach (var directory in fallbackDirectories) Add(directory);
+        return candidates;
+    }
+
+    private static IReadOnlyList<string> GetSystemGitCandidates()
     {
         var pathEnv = Environment.GetEnvironmentVariable("PATH");
-        if (!string.IsNullOrEmpty(pathEnv))
+        if (OperatingSystem.IsWindows())
+            return BuildGitCandidates(pathEnv, Path.PathSeparator, "git.exe", GetWindowsGitFallbackDirectories(), Path.Combine);
+
+        return BuildGitCandidates(pathEnv, Path.PathSeparator, "git", GetMacGitFallbackDirectories(), Path.Combine)
+            .Where(path => !string.Equals(path, SystemGit, StringComparison.Ordinal))
+            .ToArray();
+    }
+
+    private static IEnumerable<string> GetWindowsGitFallbackDirectories()
+    {
+        var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        if (!string.IsNullOrWhiteSpace(programFiles))
         {
-            foreach (var rawDir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
-            {
-                var dir = rawDir.Trim().Trim('"');
-                if (dir.Length == 0) continue;
-                try
-                {
-                    var candidate = Path.Combine(dir, "git.exe");
-                    if (File.Exists(candidate))
-                        return candidate;
-                }
-                catch { }
-            }
+            yield return Path.Combine(programFiles, "Git", "cmd");
+            yield return Path.Combine(programFiles, "Git", "bin");
         }
+        var programFilesX86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+        if (!string.IsNullOrWhiteSpace(programFilesX86)) yield return Path.Combine(programFilesX86, "Git", "cmd");
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (!string.IsNullOrWhiteSpace(localAppData)) yield return Path.Combine(localAppData, "Programs", "Git", "cmd");
+    }
 
-        string[] fallbackCandidates =
-        [
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Git", "cmd", "git.exe"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Git", "bin", "git.exe"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Git", "cmd", "git.exe"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Git", "cmd", "git.exe")
-        ];
+    private static IEnumerable<string> GetMacGitFallbackDirectories()
+    {
+        yield return "/opt/homebrew/bin";
+        yield return "/usr/local/bin";
+        var developerDirectory = ReadProcessOutput(new ProcessStartInfo("/usr/bin/xcode-select", "--print-path"), 5000)?.Trim();
+        if (!string.IsNullOrEmpty(developerDirectory)) yield return Path.Combine(developerDirectory, "usr", "bin");
+        yield return "/Library/Developer/CommandLineTools/usr/bin";
+        yield return "/Applications/Xcode.app/Contents/Developer/usr/bin";
+    }
 
-        foreach (var candidate in fallbackCandidates)
-        {
-            try
-            {
-                if (!string.IsNullOrWhiteSpace(candidate) && File.Exists(candidate))
-                    return candidate;
-            }
-            catch { }
-        }
+    private static (string Path, string Version)? ProbeSystemGit() => FindAvailableGit(
+        GetSystemGitCandidates().Where(File.Exists), path => RunGitProcess(path, null, "version"));
 
-        return null;
+    private static void CacheSystemGit(string? path)
+    {
+        _cachedSystemGit = path;
+        _systemGitResolved = true;
     }
     private readonly ILogger<GitStatusService>? _logger;
     private FileSystemWatcher? _watcher;
@@ -226,12 +245,6 @@ public partial class GitStatusService : IGitStatusService, IDisposable, IIdleMem
 
     internal static Task<string?> CheckAvailabilityAsync() => Task.Run(() =>
     {
-        if (OperatingSystem.IsWindows())
-        {
-            var winGit = ResolveSystemGit();
-            return winGit == null ? null : FindAvailableGit([winGit], path => RunGitProcess(path, null, "version"))?.Version;
-        }
-
         if (DistributionChannel.IsAppStore)
         {
             var installation = FindStoreGit();
@@ -239,12 +252,10 @@ public partial class GitStatusService : IGitStatusService, IDisposable, IIdleMem
             return installation?.Version;
         }
 
-        // Probe the selected development tools directly so the system launcher cannot show an installation prompt.
-        var developerDirectory = ReadProcessOutput(new ProcessStartInfo("/usr/bin/xcode-select", "--print-path"), 5000)?.Trim();
-        if (string.IsNullOrEmpty(developerDirectory)) return null;
-
-        var executable = Path.Combine(developerDirectory, "usr/bin/git");
-        return FindAvailableGit([executable], path => RunGitProcess(path, null, "version"))?.Version;
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsMacOS()) return null;
+        var systemInstallation = ProbeSystemGit();
+        lock (_systemGitSync) CacheSystemGit(systemInstallation?.Path);
+        return systemInstallation?.Version;
     });
 
     private static (string Path, string Version)? FindStoreGit() => FindAvailableGit(

@@ -44,8 +44,9 @@ public sealed class FileListViewLayoutViewModelTests : FileListViewModelTestBase
             else
             {
                 Assert.True(list.NameBounds(0).Width < list.ColumnWidths.Name - 16);
-                Assert.Null(list.EntryAt(new Point(list.ListRowRight - 4, 15), contentOnly: true));
-                Assert.Same(entry, list.EntryAt(new Point(list.ListRowRight - 4, 15)));
+                var whitespace = new Point(list.ListRowRight - 4, list.RowBounds(0).Center.Y);
+                Assert.Null(list.EntryAt(whitespace, contentOnly: true));
+                Assert.Same(entry, list.EntryAt(whitespace));
             }
         }
         finally { window.Close(); }

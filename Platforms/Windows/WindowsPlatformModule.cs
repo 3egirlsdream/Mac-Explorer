@@ -25,6 +25,7 @@ public sealed class WindowsPlatformModule : IPlatformServicesModule
         services.AddSingleton<IQuickLookService>(sp =>
             new WindowsQuickLookService(sp.GetRequiredService<MacExplorer.Services.Impl.OptionalComponentsService>()));
         services.AddSingleton<IThumbnailService, WindowsThumbnailService>();
+        services.AddSingleton<ICloudDriveService>(MacExplorer.Services.Impl.NoOpCloudDriveService.Instance);
         services.AddSingleton<IClipboardService, WindowsClipboardService>();
         services.AddSingleton<IDragDropService, MacDragDropBridge>();
         services.AddSingleton<IPinyinInitials, EmbeddedPinyinInitials>();

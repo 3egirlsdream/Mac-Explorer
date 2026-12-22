@@ -185,17 +185,19 @@ public partial class NetworkView : UserControl, IWorkspaceTabChangeAware
         RowActions.Children.Clear();
         if (ServersList.DetailColumnWidths is not { } widths) return;
         var x = 35 + widths.Take(5).Sum();
+        const double headerOffset = 38;
         for (var i = 0; i < ServersList.Rows.Count; i++)
         {
             var bounds = ServersList.RowBounds(i);
-            if (bounds.Bottom <= 0 || bounds.Top >= ServersList.Bounds.Height) continue;
+            if (bounds.Bottom <= headerOffset || bounds.Top >= ServersList.Bounds.Height) continue;
+            var actionTop = bounds.Top + 3 - headerOffset;
             var row = _byPath[ServersList.Rows[i].FullPath];
             var statusText = new TextBlock { Text = row.Status, Classes = { "tag-label" }, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
             var dot = new Border { Width = 6, Height = 6, CornerRadius = new CornerRadius(3), VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
             dot.Bind(Border.BackgroundProperty, ServersList.GetResourceObservable(row.IsConnected ? "SuccessBrush" : "TextMutedBrush"));
             var status = new Border { Classes = { "status-tag" }, IsHitTestVisible = false,
                 Child = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 6, Children = { dot, statusText } } };
-            Canvas.SetLeft(status, 35 + widths.Take(3).Sum()); Canvas.SetTop(status, bounds.Top + 3);
+            Canvas.SetLeft(status, 35 + widths.Take(3).Sum()); Canvas.SetTop(status, actionTop);
             RowActions.Children.Add(status);
             var open = new AppButton { Content = row.ActionText, Tag = row, Classes = { "secondary", "compact", "small", "row-action" } };
             open.Classes.Set("connected", row.IsConnected);
@@ -208,8 +210,8 @@ public partial class NetworkView : UserControl, IWorkspaceTabChangeAware
             ToolTip.SetTip(more, LocalizationText.Get("network.more"));
             Avalonia.Automation.AutomationProperties.SetName(more, $"{LocalizationText.Get("network.more")} — {row.Name}");
             more.PointerEntered += (_, e) => ServersList.UpdatePointerPosition(e.GetPosition(ServersList));
-            Canvas.SetLeft(open, x); Canvas.SetTop(open, bounds.Top + 3);
-            Canvas.SetLeft(more, x + 76); Canvas.SetTop(more, bounds.Top + 3);
+            Canvas.SetLeft(open, x); Canvas.SetTop(open, actionTop);
+            Canvas.SetLeft(more, x + 76); Canvas.SetTop(more, actionTop);
             RowActions.Children.Add(open); RowActions.Children.Add(more);
         }
     }

@@ -24,6 +24,7 @@ public sealed partial class WindowBackgroundTheme : AvaloniaObject, IDisposable,
         "WorkspaceControlBorderBrush", "WorkspaceDividerBrush", "WorkspaceInfoTagBrush", "WorkspacePreviewBadgeBrush", "WorkspacePreviewActionBrush",
         "HomeCardBrush", "HomeCardSubtleBrush", "HomeCardBorderBrush", "HomeRowHoverBrush", "HomeMiniSegBgBrush",
         "MorePanelTileBrush", "MorePanelTileHoverBrush", "MorePanelTilePressedBrush", "MorePanelIconBadgeBrush",
+        "FileListHeaderGlassColor", "ColumnStackGlassColor",
         "OverlayBrush", "OverlayPanelSurfaceBrush",
         "DialogGroupBrush", "DialogDividerBrush", "SettingsCardHoverBrush", "SettingsInsetBrush",
         "TextSecondaryBrush", "TextMutedBrush", "TextSubtleBrush"];
@@ -239,6 +240,8 @@ public sealed partial class WindowBackgroundTheme : AvaloniaObject, IDisposable,
         SetBrush("MorePanelTileHoverBrush", dark ? "#24FFFFFF" : "#60FFFFFF");
         SetBrush("MorePanelTilePressedBrush", dark ? "#30FFFFFF" : "#7AFFFFFF");
         SetBrush("MorePanelIconBadgeBrush", dark ? "#1EFFFFFF" : "#52FFFFFF");
+        _window.Resources["FileListHeaderGlassColor"] = Color.Parse(dark ? "#761F2229" : "#6EFFFFFF");
+        _window.Resources["ColumnStackGlassColor"] = Color.Parse(dark ? "#8C1F2229" : "#8AFFFFFF");
         SetBrush("OverlayBrush", dark ? "#52000000" : "#18000000");
         SetBrush("OverlayPanelSurfaceBrush", dark ? "#442B303A" : "#48FFFFFF");
         SetBrush("DialogGroupBrush", dark ? "#B824272E" : "#3DFFFFFF");

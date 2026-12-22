@@ -330,51 +330,6 @@
             <Setter Property="FontSize" Value="12.5"/>
             <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
         </Style>
-
-        <!-- Locations short entries (Network / Applications / Trash): 3-col vertical icon items when wide enough -->
-        <Style Selector="views|FinderSidebarView.card-mode:not(.rail-mode):not(.narrow-cards) Border.sidebar-location-tile">
-            <Setter Property="Margin" Value="0,1"/>
-            <Setter Property="Padding" Value="4,6"/>
-            <Setter Property="MinHeight" Value="48"/>
-        </Style>
-        <Style Selector="views|FinderSidebarView.card-mode:not(.rail-mode):not(.narrow-cards) Border.sidebar-location-tile StackPanel.sidebar-tile-content">
-            <Setter Property="Orientation" Value="Vertical"/>
-            <Setter Property="HorizontalAlignment" Value="Center"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
-            <Setter Property="Spacing" Value="4"/>
-        </Style>
-        <Style Selector="views|FinderSidebarView.card-mode:not(.rail-mode):not(.narrow-cards) Border.sidebar-location-tile PathIcon.sidebar-icon">
-            <Setter Property="Width" Value="16"/>
-            <Setter Property="Height" Value="16"/>
-            <Setter Property="HorizontalAlignment" Value="Center"/>
-        </Style>
-        <Style Selector="views|FinderSidebarView.card-mode:not(.rail-mode):not(.narrow-cards) Border.sidebar-location-tile TextBlock.sidebar-item-label">
-            <Setter Property="Margin" Value="0"/>
-            <Setter Property="FontSize" Value="11.5"/>
-            <Setter Property="LineHeight" Value="14"/>
-            <Setter Property="HorizontalAlignment" Value="Center"/>
-            <Setter Property="TextAlignment" Value="Center"/>
-            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
-        </Style>
-
-        <!-- Narrow width (< 212px): locations tiles fold cleanly to 2-col horizontal list-like items -->
-        <Style Selector="views|FinderSidebarView.card-mode.narrow-cards:not(.rail-mode) Border.sidebar-location-tile">
-            <Setter Property="Margin" Value="0,1"/>
-            <Setter Property="Padding" Value="10,3,8,3"/>
-            <Setter Property="MinHeight" Value="{DynamicResource TypographyListRowMinHeight}"/>
-        </Style>
-        <Style Selector="views|FinderSidebarView.card-mode.narrow-cards:not(.rail-mode) Border.sidebar-location-tile StackPanel.sidebar-tile-content">
-            <Setter Property="Orientation" Value="Horizontal"/>
-            <Setter Property="HorizontalAlignment" Value="Stretch"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
-            <Setter Property="Spacing" Value="7"/>
-        </Style>
-        <Style Selector="views|FinderSidebarView.card-mode.narrow-cards:not(.rail-mode) Border.sidebar-location-tile TextBlock.sidebar-item-label">
-            <Setter Property="Margin" Value="0"/>
-            <Setter Property="FontSize" Value="12.5"/>
-            <Setter Property="HorizontalAlignment" Value="Left"/>
-            <Setter Property="TextAlignment" Value="Left"/>
-        </Style>
     </UserControl.Styles>
 
     <Grid RowDefinitions="*,Auto,Auto">
@@ -653,46 +608,73 @@
                                               ItemTemplate="{StaticResource SidebarDiskTreeTemplate}"/>
                             </StackPanel>
 
-                            <Border x:Name="NetworkItem" Classes="sidebar-item sidebar-location-tile" Tag="__network__"
+                            <!-- iCloud Drive (macOS only, above Network) -->
+                            <Border x:Name="ICloudDriveItem"
+                                    Classes="sidebar-item"
+                                    Tag="icloud"
+                                    IsVisible="{Binding ShowSidebarICloudItem}"
+                                    ToolTip.Tip="{loc:Loc sidebar.locations.icloud}"
+                                    AutomationProperties.Name="{loc:Loc sidebar.locations.icloud}"
+                                    PointerPressed="OnSidebarItemPressed">
+                                <Grid ColumnDefinitions="Auto,16,*" Background="Transparent">
+                                    <Border Grid.Column="0" Classes="sidebar-tree-chevron" IsHitTestVisible="False"/>
+                                    <PathIcon Grid.Column="1" Data="{x:Static icons:Icons.Cloud}"
+                                              Classes="sidebar-icon sidebar-icon-icloud"/>
+                                    <TextBlock Grid.Column="2" Text="{loc:Loc sidebar.locations.icloud}"
+                                               Margin="8,0,0,0" VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis"/>
+                                </Grid>
+                            </Border>
+
+                            <Border x:Name="NetworkItem" Classes="sidebar-item" Tag="__network__"
                                     IsVisible="{Binding ShowSidebarNetwork}"
                                     ToolTip.Tip="{loc:Loc network.title}" AutomationProperties.Name="{loc:Loc network.title}" PointerPressed="OnSidebarItemPressed">
-                                <StackPanel Classes="sidebar-tile-content" Background="Transparent">
-                                    <PathIcon Data="{x:Static icons:Icons.Network}" Classes="sidebar-icon sidebar-icon-network"/>
-                                    <TextBlock Classes="sidebar-item-label" Text="{loc:Loc network.title}"/>
-                                </StackPanel>
+                                <Grid ColumnDefinitions="Auto,16,*" Background="Transparent">
+                                    <Border Grid.Column="0" Classes="sidebar-tree-chevron" IsHitTestVisible="False"/>
+                                    <PathIcon Grid.Column="1" Data="{x:Static icons:Icons.Network}"
+                                              Classes="sidebar-icon sidebar-icon-network"/>
+                                    <TextBlock Grid.Column="2" Text="{loc:Loc network.title}"
+                                               Margin="8,0,0,0" VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis"/>
+                                </Grid>
                             </Border>
 
                             <!-- Applications (macOS only) -->
-                            <Border Classes="sidebar-item sidebar-location-tile"
+                            <Border Classes="sidebar-item"
                                     Tag="applications"
                                     IsVisible="{Binding ShowSidebarApplications}"
                                     x:Name="ApplicationsItem"
                                     ToolTip.Tip="{Binding ApplicationsName}"
                                     AutomationProperties.Name="{loc:Loc ui.172}"
                                     PointerPressed="OnSidebarItemPressed">
-                                <StackPanel Classes="sidebar-tile-content" Background="Transparent">
-                                    <PathIcon Data="{x:Static icons:Icons.Apps}"
+                                <Grid ColumnDefinitions="Auto,16,*" Background="Transparent">
+                                    <Border Grid.Column="0" Classes="sidebar-tree-chevron" IsHitTestVisible="False"/>
+                                    <PathIcon Grid.Column="1" Data="{x:Static icons:Icons.Apps}"
                                               Classes="sidebar-icon sidebar-icon-apps"/>
-                                    <TextBlock Classes="sidebar-item-label" Text="{Binding ApplicationsName}"/>
-                                </StackPanel>
+                                    <TextBlock Grid.Column="2" Text="{Binding ApplicationsName}"
+                                               Margin="8,0,0,0" VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis"/>
+                                </Grid>
                             </Border>
 
                             <!-- Trash / Recycle Bin -->
-                            <Border Classes="sidebar-item sidebar-location-tile"
+                            <Border Classes="sidebar-item"
                                     Tag="trash"
                                     IsVisible="{Binding ShowSidebarTrash}"
                                     x:Name="TrashItem"
                                     ToolTip.Tip="{Binding TrashName}"
                                     AutomationProperties.Name="{loc:Loc ui.173}"
                                     PointerPressed="OnSidebarItemPressed">
-                                <StackPanel Classes="sidebar-tile-content" Background="Transparent">
-                                    <PathIcon Data="{x:Static icons:Icons.Trash}"
+                                <Grid ColumnDefinitions="Auto,16,*" Background="Transparent">
+                                    <Border Grid.Column="0" Classes="sidebar-tree-chevron" IsHitTestVisible="False"/>
+                                    <PathIcon Grid.Column="1" Data="{x:Static icons:Icons.Trash}"
                                               Classes="sidebar-icon sidebar-icon-trash"/>
-                                    <TextBlock Classes="sidebar-item-label" Text="{Binding TrashName}"/>
-                                </StackPanel>
+                                    <TextBlock Grid.Column="2" Text="{Binding TrashName}"
+                                               Margin="8,0,0,0" VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis"/>
+                                </Grid>
                             </Border>
                         </StackPanel>
-                        <Grid x:Name="LocationsQuickTilesHost" Background="Transparent" IsVisible="False"/>
                     </StackPanel>
                 </StackPanel>
 

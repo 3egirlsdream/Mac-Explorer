@@ -59,6 +59,9 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
     public static readonly StyledProperty<BoxShadows> SelectionOutlineProperty = AvaloniaProperty.Register<FastFileList, BoxShadows>(nameof(SelectionOutline));
     public static readonly StyledProperty<BoxShadows> FocusOutlineProperty = AvaloniaProperty.Register<FastFileList, BoxShadows>(nameof(FocusOutline));
     public static readonly StyledProperty<CornerRadius> RowCornerRadiusProperty = AvaloniaProperty.Register<FastFileList, CornerRadius>(nameof(RowCornerRadius), new CornerRadius(4));
+    public static readonly StyledProperty<double> TopInsetProperty =
+        AvaloniaProperty.Register<FastFileList, double>(nameof(TopInset), 0d,
+            coerce: (_, value) => double.IsFinite(value) ? Math.Max(0, value) : 0d);
 
     public IBrush? Background { get => GetValue(BackgroundProperty); set => SetValue(BackgroundProperty, value); }
     public bool IsLoading { get => GetValue(IsLoadingProperty); set => SetValue(IsLoadingProperty, value); }
@@ -89,6 +92,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
     public BoxShadows SelectionOutline { get => GetValue(SelectionOutlineProperty); set => SetValue(SelectionOutlineProperty, value); }
     public BoxShadows FocusOutline { get => GetValue(FocusOutlineProperty); set => SetValue(FocusOutlineProperty, value); }
     public CornerRadius RowCornerRadius { get => GetValue(RowCornerRadiusProperty); set => SetValue(RowCornerRadiusProperty, value); }
+    public double TopInset { get => GetValue(TopInsetProperty); set => SetValue(TopInsetProperty, value); }
 
     // Non-file locations reuse row geometry and painting without requesting file images.
     internal Func<FileSystemEntry, IReadOnlyList<string>>? DetailTextProvider { get; set; }
@@ -142,6 +146,9 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
     private double _offset;
     private bool _visibleUpdateQueued;
     private DispatcherTimer? _imageInvalidateTimer;
+    private DispatcherTimer? _cloudWaveTimer;
+    private double _cloudWavePhase;
+    private bool _hasCloudDownloadingRows;
     private bool _imageInvalidatePending;
     private long _lastImageInvalidateTimestamp;
     private bool _attached;
@@ -457,7 +464,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
         AffectsRender<FastFileList>(IsGridProperty, GridIconSizeProperty, GridLayoutStyleProperty, GridDensityProperty, IsLoadingProperty, BackgroundProperty, ForegroundProperty, SecondaryProperty, HoverProperty,
             SelectedProperty, SelectedHoverProperty, AlternateRowProperty, DropBrushProperty, FontFamilyProperty, FontWeightProperty,
             FontSizeProperty, DetailFontSizeProperty, CaptionFontSizeProperty, MetaFontSizeProperty, GroupMinHeightProperty,
-            MutedProperty, DividerProperty, FocusRingProperty, SelectionOutlineProperty, FocusOutlineProperty, RowCornerRadiusProperty, ThumbnailShadowProperty);
+            MutedProperty, DividerProperty, FocusRingProperty, SelectionOutlineProperty, FocusOutlineProperty, RowCornerRadiusProperty, ThumbnailShadowProperty, TopInsetProperty);
     }
 
     internal void PreviewGridIconSize(int size)
@@ -591,7 +598,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
         var gridRowHeight = GridIconSize + 50 + nameHeight;
         _layout.Build(_rows.Count, _groups, IsGrid, Bounds.Width, _hasVirtualRows,
             IsGrid && _hasVirtualRows ? index => gridRowHeight + (_rows[index].IsVirtual ? 2 + countHeight : 0) : null,
-            GroupMinHeight + 6, GridIconSize + 64, gridRowHeight);
+            GroupMinHeight + 6, GridIconSize + 64, gridRowHeight, TopInset);
         ClearHeaderTexts();
     }
 
@@ -627,7 +634,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
     public bool CanVerticallyScroll { get; set; }
     public bool IsLogicalScrollEnabled => true;
     public Size ScrollSize => new(HasHorizontalFileScroll ? 32 : 0, _layout.ItemHeight);
-    public Size PageScrollSize => new(HasHorizontalFileScroll ? Viewport.Width : 0, Math.Max(_layout.ItemHeight, Viewport.Height - _layout.ItemHeight));
+    public Size PageScrollSize => new(HasHorizontalFileScroll ? Viewport.Width : 0, Math.Max(_layout.ItemHeight, Viewport.Height - TopInset - _layout.ItemHeight));
     public event EventHandler? ScrollInvalidated;
     public event Action? ViewportChanged;
     public void RaiseScrollInvalidated(EventArgs e) => ScrollInvalidated?.Invoke(this, e);
@@ -697,7 +704,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
             _toolTip.Clear(this);
             ScheduleVisibleUpdate();
         }
-        if (change.Property == BoundsProperty || change.Property == IsGridProperty || gridSizeChanged || gridAppearanceChanged || typographyChanged || change.Property == GroupMinHeightProperty)
+        if (change.Property == BoundsProperty || change.Property == IsGridProperty || gridSizeChanged || gridAppearanceChanged || typographyChanged || change.Property == GroupMinHeightProperty || change.Property == TopInsetProperty)
         {
             var heightOnlyBoundsChange = change.Property == BoundsProperty
                 && _layout.Count == _rows.Count
@@ -793,11 +800,53 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
         return timer;
     }
 
+    private DispatcherTimer CreateCloudWaveTimer()
+    {
+        var timer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(33) };
+        timer.Tick += (_, _) =>
+        {
+            if (!_attached || !_hasCloudDownloadingRows)
+            {
+                timer.Stop();
+                return;
+            }
+            _cloudWavePhase += 0.033;
+            InvalidateVisual();
+        };
+        return timer;
+    }
+
+    private void UpdateCloudWaveTimerState()
+    {
+        if (_attached && _hasCloudDownloadingRows)
+        {
+            _cloudWaveTimer ??= CreateCloudWaveTimer();
+            if (!_cloudWaveTimer.IsEnabled) _cloudWaveTimer.Start();
+        }
+        else
+        {
+            _cloudWaveTimer?.Stop();
+        }
+    }
+
+    private void SyncCloudDownloadingPresence()
+    {
+        var hasDownloading = false;
+        foreach (var entry in _observed)
+        {
+            if (entry.IsCloudDownloading) { hasDownloading = true; break; }
+        }
+        _hasCloudDownloadingRows = hasDownloading;
+        UpdateCloudWaveTimerState();
+    }
+
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         CancelLayoutMorph();
         CancelWaterfallRatioRead();
         _imageInvalidateTimer?.Stop();
+        _cloudWaveTimer?.Stop();
+        _hasCloudDownloadingRows = false;
         _imageInvalidatePending = false;
         _isSizing = false;
         _toolTip.Clear(this);
@@ -974,8 +1023,9 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
         if (index < 0) return false;
         var bounds = _layout.Bounds(index);
         var top = bounds.Top;
+        var minVisibleY = _offset + TopInset;
         var target = viewportY.HasValue ? top - viewportY.Value
-            : top < _offset ? top
+            : top < minVisibleY ? Math.Max(0, top - TopInset)
             : bounds.Bottom > _offset + Viewport.Height ? bounds.Bottom - Viewport.Height : _offset;
         ScrollToOffset(target);
         return true;
@@ -1119,6 +1169,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
         }
         foreach (var entry in next)
             if (_observed.Add(entry)) entry.PropertyChanged += OnEntryChanged;
+        SyncCloudDownloadingPresence();
     }
     private void RefreshLanguage()
     {
@@ -1144,8 +1195,11 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
 
     private void OnEntryChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName is nameof(FileSystemEntry.IsCloudDownloading))
+            SyncCloudDownloadingPresence();
         InvalidateVisual();
-        if (e.PropertyName is nameof(FileSystemEntry.IconUrl) or nameof(FileSystemEntry.ThumbnailUrl))
+        if (e.PropertyName is nameof(FileSystemEntry.IconUrl) or nameof(FileSystemEntry.ThumbnailUrl)
+            or nameof(FileSystemEntry.IsCloudOnly))
             ScheduleVisibleUpdate();
     }
 
@@ -1160,7 +1214,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
         var rows = (int)Math.Ceiling(Bounds.Height / _layout.ItemHeight);
         for (var i = 0; i < rows; i++)
         {
-            var y = i * _layout.ItemHeight;
+            var y = TopInset + i * _layout.ItemHeight;
             if (IsGrid)
             {
                 for (var column = 0; column < _layout.Columns; column++)
@@ -1915,6 +1969,21 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
             using var transform = context.PushTransform(Matrix.CreateScale(bounds.Width / 24, bounds.Height / 24)
                 * Matrix.CreateTranslation(bounds.X, bounds.Y));
             context.DrawGeometry(Secondary, null, entry.DetailsIconSource.IsDirectory ? _folderFallback : _fileFallback);
+        }
+        if (entry.IsCloudDownloading)
+        {
+            CloudIconOverlay.DrawWaveOverlay(
+                context, bounds, _cloudWavePhase,
+                CloudIconOverlay.ResolveAccentColor(this),
+                isCompact: !IsGrid || Math.Min(bounds.Width, bounds.Height) < 28);
+        }
+        else if (entry.IsCloudOnly)
+        {
+            CloudIconOverlay.DrawCloudBadge(
+                context, bounds,
+                isLarge: IsGrid && Math.Min(bounds.Width, bounds.Height) >= 36,
+                isDark: ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark,
+                avoidBottomRight: !NameOnly && entry.HasStatusBadge);
         }
         if (NameOnly || !entry.HasStatusBadge) return;
         var badgeSize = IsGrid ? 16 : 10;
