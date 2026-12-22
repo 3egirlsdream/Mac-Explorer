@@ -857,9 +857,14 @@ pub struct PluginUiV2Capabilities {
     pub local_action_ops: Vec<String>,
     pub patch_ops: Vec<String>,
     pub canvas_features: Vec<String>,
+    #[serde(default)]
+    pub features: Vec<String>,
 }
 
 impl PluginUiV2Capabilities {
+    pub fn supports_feature(&self, feature: &str) -> bool {
+        self.features.iter().any(|c| c == feature)
+    }
     pub fn supports_component(&self, name: &str) -> bool {
         self.components.iter().any(|c| c == name)
     }

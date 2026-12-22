@@ -11,7 +11,7 @@ Mac Explorer 2.0+ 主程序采用 NativeAOT 编译，插件系统基于 **WAMR W
 
 ## 1. 准备环境
 
-- [下载完整 SDK](https://macexplorer.top/developers/sdk)（最新 `MacExplorer-PluginSDK-3.2.1.zip`），解压后保留整个目录。
+- [下载完整 SDK](https://macexplorer.top/developers/sdk)（最新 `MacExplorer-PluginSDK-3.3.0.zip`），解压后保留整个目录。
 - **官方示例仓库**：所有示例插件已统一维护在 [github.com/3egirlsdream/Mac-Explorer-Plugins](https://github.com/3egirlsdream/Mac-Explorer-Plugins)（不再打包进 SDK 压缩包）。
 - 安装 **Rust 工具链** 并添加 WASI 目标（也可使用 Go / TinyGo / C / C++ 等任意支持 `wasm32-wasip1` 的语言）：
   ```sh
@@ -20,17 +20,17 @@ Mac Explorer 2.0+ 主程序采用 NativeAOT 编译，插件系统基于 **WAMR W
 - **免安装 .NET**：SDK 已内置 macOS 全架构 NativeAOT 原生打包校验工具 `tools/mexplug-pack`（同时支持 Apple Silicon 与 Intel Mac），解压即用。
 - **最低宿主版本**：
   - `apiVersion: 3` 插件需要 **Mac Explorer 2.0.35+**（托管后台进程 `process.spawn` 需 SDK 2.2+，跨平台 `path.*` 需 SDK 2.3+）。
-  - `apiVersion: 4` / A2UI v2 插件需要 **Mac Explorer 2.0.46+**（配合本 SDK `3.2.1` 与 `macexplorer_plugin_sdk` `4.2.1`）。
+  - `apiVersion: 4` / A2UI v2 插件需要 **Mac Explorer 2.0.46+**；文件预览提供者协议需要 **Mac Explorer 2.0.48+**（配合本 SDK `3.3.0` 与 `macexplorer_plugin_sdk` `4.3.0`）。
 
 SDK 目录结构：
 
 | 目录或文件 | 用途 |
 | :--- | :--- |
-| `sdk/rust/` | Rust Guest SDK Crate（`macexplorer_plugin_sdk` **v4.2.1**，含 `export_plugin!`、`host::*`（含 `image.palette` / `path.*`）、`ui_v2::*` 47 项构造器、`validate_surface_v2`、`PluginSurfaceV2Schema` / `SurfaceV2Patch` 链式构建器与可嵌套 `mock_host`） |
+| `sdk/rust/` | Rust Guest SDK Crate（`macexplorer_plugin_sdk` **v4.3.0**，含 `export_plugin!`、`host::*`（含 `image.palette` / `path.*`）、`ui_v2::*` 47 项构造器、无状态文件预览请求与结果类型、`supports_feature`、`validate_surface_v2`、`PluginSurfaceV2Schema` / `SurfaceV2Patch` 链式构建器与可嵌套 `mock_host`） |
 | `tools/mexplug-pack` | 免 .NET 依赖的 NativeAOT 原生打包校验工具（macOS Universal，支持 `--help` / `--version` / `--check`） |
 | `src/SDK/`、`src/PackTool/` | 宿主契约与打包工具源码（供宿主集成或跨平台自行编译） |
 | `API.md`、`README.md`、`CHANGELOG.md` | 完整协议说明与版本记录 |
-| `sdk.json` | SDK 版本元信息（`apiVersion: 4`、`minWasmApiVersion: 3`、`a2UiVersion: 2`、`minimumHostVersionApiV4: "2.0.46"`）与示例仓库链接 |
+| `sdk.json` | SDK 版本元信息（`apiVersion: 4`、`minWasmApiVersion: 3`、`a2UiVersion: 2`、`minimumHostVersionApiV4: "2.0.48"`）与示例仓库链接 |
 
 ---
 
@@ -54,6 +54,7 @@ cargo test --workspace
 - `photo-grid-contact`：`responsive_grid`、`repeat`、`$item`/`$index`/`$parent`、`drop_zone`；
 - `folder-asset-picker`：`imageUrl`、`adaptiveThumbnail`、`drop_zone` 拖入本地 SVG、`gt` 绑定；
 - `svn-workspace`：三栏工作区、`workspace_split`、`tabs`、`table`、`diff_viewer`、`commit_input`、`openSurfaceV2` 动态菜单。
+- `sample-preview-plugin`：无状态文件预览提供者，演示 `contributions.previews` 与 `preview_open` / `preview_render` / `preview_close`。
 
 ---
 
@@ -90,7 +91,8 @@ cargo test --workspace
   ],
   "limits": {
     "maxMemoryMb": 128,
-    "maxDataMb": 64
+    "maxDataMb": 64,
+    "maxPreviewFileMb": 64
   },
   "settingsSchema": {
     "title": "插件设置",
@@ -110,7 +112,16 @@ cargo test --workspace
         "maxSelection": 20
       }
     }
-  ]
+  ],
+  "contributions": {
+    "previews": [
+      {
+        "id": "my-preview",
+        "extensions": [".dwg", ".dxf"],
+        "priority": 10
+      }
+    ]
+  }
 }
 ```
 
@@ -122,9 +133,9 @@ cargo test --workspace
 - `iconFile`：可选自定义图标相对路径（如 `"icon.png"`），支持 **PNG / WebP / JPEG** 且文件大小严格 **低于 50 KB**（推荐 `128×128` 或 `256×256` 正方形）。
 - `icon`：内置 Fluent 图标键名，支持 `convert`、`document`、`image`、`pdf`、`table`、`code`、`video`、`audio`、`compress`、`options`、`apps`、`compare`、`svn`。
 - `allowedCommands`：声明 `process:exec` 权限时必填，最多 32 项，仅允许列出纯命令名白名单（如 `["svn"]`、`["dotnet", "cargo"]`），禁止路径分隔符与通用 Shell / 提权解释器（`sh`、`bash`、`zsh`、`osascript`、`python`、`sudo` 等）。
-- `contributions`：可选宿主扩展点声明（`sidebarItems` 最多 8 项、`fileDecorations`、`contextMenus` 最多 12 项）；声明了 `sidebarItems` 或 `contextMenus` 时允许 `"commands": []`。`requiresMarkers` / `markerDirectories` / `markerFiles` 各自最多 16 项（仅单级文件名/目录名，禁止 `/`、`\`、`.`、`..`），`fileDecorations.ttlSeconds` 范围 1–60 秒。
+- `contributions`：可选宿主扩展点声明（`sidebarItems` 最多 8 项、`fileDecorations`、`contextMenus` 最多 12 项、`previews` 最多 8 项）；声明了 `sidebarItems`、`contextMenus` 或 `previews` 时允许 `"commands": []`。`previews` 每项支持 1–32 个带点号的小写单扩展名，`priority` 范围 `-100..100`，且必须声明 `files:read` 权限。`requiresMarkers` / `markerDirectories` / `markerFiles` 各自最多 16 项（仅单级文件名/目录名，禁止 `/`、`\`、`.`、`..`），`fileDecorations.ttlSeconds` 范围 1–60 秒。
 - `match.target`：`"files"`（默认）、`"directories"` 或 `"any"`；支持 `extensions`、`fileNames`、`textFiles` 或 `"anyFile": true`。`minSelection` / `maxSelection` 满足 `1 <= min <= max <= 1000`。
-- `limits`：`maxMemoryMb`（16–512，默认 256）、`maxDataMb`（1–2048，默认 500）。
+- `limits`：`maxMemoryMb`（16–512，默认 256）、`maxDataMb`（1–2048，默认 500）、`maxPreviewFileMb`（1–64，默认 64，仅预览提供者使用）。
 - `settingsSchema`：可选。声明后在「设置 → 插件」卡片上自动出现「配置」按钮，普通字段保存到 `storage`（键名 `settings:<id>`），`secret: true` 字段保存到隔离凭证存储 `secrets`（键名 `<id>`）。
 
 ### 权限列表（`permissions`）
@@ -224,6 +235,7 @@ fn handle(action: &str, req_bytes: &[u8]) -> Result<Vec<u8>, String> {
 - `"sidebar_badge"`：返回侧栏角标计数 `PluginSidebarBadgeResult`。
 - `"decorate_directory"`：命中标记目录时返回 `PluginDecorateDirectoryResult`。
 - `"load_menu"` / `"invoke_menu"`：动态右键菜单加载与执行；`PluginMenuInvokeResult` 支持 **`openSurfaceV2`**（优先于旧版 `openSurface`，自动支持 `"dialog"` 与 `"tab"`）。
+- `"preview_open"` / `"preview_render"` / `"preview_close"`：无状态文件预览提供者协议，由宿主按扩展名与优先级调用，详见 5.4。
 - `"check_access"`：付费插件授权与试用检查，返回 `PluginAccessResult`。
 
 ### 其他语言（Go / TinyGo / C / C++）底层 ABI
@@ -293,7 +305,8 @@ fn handle(action: &str, req_bytes: &[u8]) -> Result<Vec<u8>, String> {
     "rect", "gradient", "image", "svg", "text", "line", "qr",
     "rotation", "anchor", "blendMode", "tile", "livePointer",
     "srcRect", "flipX", "flipY", "tone", "blurMask"
-  ]
+  ],
+  "features": ["preview-v1", "stateless-render"]
 }
 ```
 
@@ -345,13 +358,24 @@ fn handle(action: &str, req_bytes: &[u8]) -> Result<Vec<u8>, String> {
 
 > 返回对象包含 `outputPath`、`outputFiles[]`（`{ path, suggestedName, subdirectory }`）与 `warnings[]`。
 
-### 5.3 Rust SDK（`macexplorer_plugin_sdk` v4.2.1）核心封装
+### 5.3 Rust SDK（`macexplorer_plugin_sdk` v4.3.0）核心封装
 
 - **强类型 Host API**：在基础 `host::*` 上新增 `image_palette(virtual_path, count)`、`canvas_render_typed`、`canvas_measure_text_typed`、`image_convert_typed`、`pdf_op_typed`、`document_op_typed`、`media_convert_typed`、`http_download_with_timeout`、`process_spawn_with_options`（支持 `max_log_bytes`）。
+- **无状态文件预览封装**：`preview` 模块导出 `PluginPreviewOpenRequest`、`PluginPreviewPageInfo`、`PluginPreviewOpenResult`、`PluginPreviewRenderRequest`、`PluginPreviewRenderResult`、`PluginPreviewCloseRequest`，并提供 `PREVIEW_FEATURES` 与 `PluginUiV2Capabilities::supports_feature`。
 - **A2UI v2 全量构建器**：`ui_v2::*` 完整覆盖 47 项组件（包含 `zoom_viewport`、`compare_slider`、`diff_viewer`、`commit_input`），另提供 `canvas_tile`、`table_column`、`local_button`、`text_bind`、`image_path`、`image_url`、`chip_bound`、`expander_bound` 与全套 `PluginUiStyle`/属性链式修饰方法。
 - **静态校验器与协议常量**：`validate_surface_v2(&schema) -> Vec<String>` 在单元测试里直接检查组件目录名、重复节点 ID、`localOn`/快捷键操作名、`expr` 长度/括号/引号/14 函数白名单，以及 `canvas` 图层约束（`tile` 必须为对象、禁止 `gradient.angle`、`qr.data` ≤ 62 UTF-8 字节、`image.tone` 数值范围）；配套常量 `A2UI_V2_COMPONENTS`、`A2UI_V2_BINDING_OPS`、`A2UI_V2_LOCAL_ACTION_OPS`、`A2UI_V2_PATCH_OPS`、`A2UI_V2_CANVAS_FEATURES`、`EXPR_ALLOWED_FUNCTIONS`。
 - **可嵌套 Mock 测试框架**：`mock_host::with_mock` 自动保存/恢复外层拦截器，支持安全嵌套；新增 `mock_host::with_recording_mock` 记录全部宿主调用序列及 `mock_host::default_capabilities_json()`。
 - **跨平台工具解析**：macOS 自动扫描 Homebrew、`~/.dotnet`、`~/.cargo/bin`、`~/.local/bin`、`~/.volta/bin`、`~/.docker/bin`、`/usr/local/go/bin` 等；Windows 自动扫描 `TortoiseSVN`/`SlikSvn`/`VisualSVN`、`dotnet`、`nodejs`、`Go`、`CMake`、`Git`、`Docker`、`scoop`、`chocolatey`、`pnpm`、`Volta`、`Python`、`VS Code` 等。Windows 无原生转换助手时常见位图自动回退 SkiaSharp（PDF/音视频暂仅 macOS 提供）。
+
+### 5.4 文件预览提供者协议（`preview-v1` · API v4）
+
+- **清单声明**：在 `contributions.previews` 中声明 `id`、`extensions[]` 与 `priority`，例如 `{ "id": "dwg-preview", "extensions": [".dwg", ".dxf"], "priority": 10 }`；宿主按 `priority` 降序、`pluginId` 升序、`providerId` 升序选择已启用插件，每个插件最多 8 个提供者。
+- **权限与配额**：声明预览提供者必须包含 `files:read`；`limits.maxPreviewFileMb` 可为单个插件设置 1–64 MiB 预览文件上限，超出时宿主直接提示文件过大而不启动 Worker。
+- **无状态请求**：`preview_render` 请求携带 `sessionId`、`providerId`、`file`、`pageIndex`、`targetWidthPx`、`targetHeightPx`、`scaleFactor`、`outputDir`、`renderSeq` 与 `culture`，**不包含主题字段**；插件不得依赖 `preview_open` 的内存状态，任意空闲 Worker 都必须能独立完成任意页渲染。
+- **输入与输出**：宿主将输入文件按会话暂存为 `/work/.preview-in/<sessionId>/<文件名>`；插件须将渲染图片写入 `outputDir`（即 `/work/preview/<sessionId>/`）并在结果中返回同一虚拟路径。宿主拒绝 `data:` URI、越界路径、符号链接/重解析点、超过 32 MiB 的图片与无法解码的内容。
+- **动作与结果**：`preview_open` 返回 `pageCount`、可选 `defaultAspectRatio`、`pages[]`、`title`、`supportsZoom`、`warnings`；`preview_render` 返回 `path`、`widthPx`、`heightPx`、可选 `format` 与 `pageAspectRatio`；`preview_close` 仅做会话级清理且可安全忽略。
+- **宿主能力与缓存**：`host.capabilities` 的 `features` 包含 `preview-v1` 与 `stateless-render`；宿主为每个预览面板保留最多 6 页 / 32 MiB 位图内存缓存，并使用 128 MiB / 7 天 TTL 的磁盘页缓存，缓存键不包含主题。临时压缩包解压目录不落盘缓存。
+- **官方示例**：`sample-preview-plugin` 完整演示 `.mepvw` 示例格式的无状态分页 PNG 渲染与单页失败场景，可在 `Mac-Explorer-Plugins/plugins/sample-preview-plugin` 查看。
 
 ---
 
@@ -406,10 +430,11 @@ fn handle(action: &str, req_bytes: &[u8]) -> Result<Vec<u8>, String> {
 - **语义色**：`AccentBrush`, `AccentHoverBrush`, `SuccessBrush`, `WarningBrush`, `DangerBrush`, `GitSuccessBgBrush`, `GitWarningBgBrush`, `GitDangerBgBrush`
 - **阴影（`shadow`）**：`"none"`、`"sm"`（`ControlSurfaceShadow`）、`"card"`（`SurfaceCardShadow`）、`"surface"`（`SettingsSurfaceShadow`）。
 
-### 6.5 四大宿主扩展点（`contributions`）
+### 6.5 五大宿主扩展点（`contributions`）
 - `sidebarItems`：向侧栏独立「插件」分组注入入口与数字角标（`badgeAction`），点击直达主窗口新页签。
 - `fileDecorations`：声明 `markerDirectories` / `markerFiles`（如 `[".svn"]`），仅在命中目录异步调用 `decorate_directory` 渲染状态角标。
 - `contextMenus`：声明选区与空白处动态右键菜单（`requiresMarkers` 剪枝、`load_menu` 懒加载与 `invoke_menu` 执行，可返回 `openSurfaceV2`）。
+- `previews`：声明文件扩展名与优先级，由宿主在超级预览、信息面板、画廊与分栏内嵌预览中调用无状态分页渲染协议；预览失败或未匹配时回退缩略图并可一键前往插件市场搜索匹配插件。
 
 > 完整示例与 API v4 审计报告详见独立仓库 [Mac-Explorer-Plugins](https://github.com/3egirlsdream/Mac-Explorer-Plugins)（`docs/sdk-v4-a2ui-v2-audit.md`）。
 
@@ -436,7 +461,7 @@ fn handle(action: &str, req_bytes: &[u8]) -> Result<Vec<u8>, String> {
 
 打包工具会自动执行以下校验与拦截，并精确输出字段名、当前值与合法范围：
 - 拒绝路径越界、符号链接、重复文件与覆盖已有输出；
-- 校验 `plugin.json`（含 `apiVersion` 1–4、权限白名单、`allowedCommands` 禁 Shell、`limits` 范围、`commands` 与 `contributions` 约束）、`.wasm` 魔数（`\0asm`）及 `iconFile`（PNG/WebP/JPEG 魔数且严格 < 50 KB）；
+- 校验 `plugin.json`（含 `apiVersion` 1–4、权限白名单、`allowedCommands` 禁 Shell、`limits` 范围、`commands` 与 `contributions` 约束、预览提供者扩展名/优先级与 `maxPreviewFileMb`）、`.wasm` 魔数（`\0asm`）及 `iconFile`（PNG/WebP/JPEG 魔数且严格 < 50 KB）；
 - **强制拒绝包含任何原生 Mach-O 二进制**；
 - 打包成功后打印完整 SHA-256 校验值。
 

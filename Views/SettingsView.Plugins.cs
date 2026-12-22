@@ -261,9 +261,31 @@ public partial class SettingsView
         await Task.WhenAll(listTask, discoverTask);
     }
 
+    internal void OpenPluginMarketSearch(string keyword)
+    {
+        if (DistributionChannel.IsAppStore) return;
+        var trimmed = (keyword ?? "").Trim();
+        var normalized = Services.Preview.PreviewExtensionHelper.ToSearchKeyword(trimmed);
+        if (string.IsNullOrEmpty(normalized) && !string.IsNullOrEmpty(trimmed))
+        {
+            var candidate = trimmed.TrimStart('.');
+            var ext = Path.GetExtension("f." + candidate);
+            if (ext.Length > 1) normalized = ext[1..].ToLowerInvariant();
+        }
+        _pluginTab = PluginSubTab.Discover;
+        _marketKeyword = normalized;
+        _marketCategory = "all";
+        _marketSource = "all";
+        _marketSort = "hot";
+        _marketFilterRenderKey = null;
+        SelectPage("plugins");
+        if (_pluginMarket != null)
+            _ = LoadPluginMarketListAsync(reset: true);
+    }
+
     private async Task LoadPluginMarketListAsync(bool reset)
     {
-        if (_pluginMarket == null || DistributionChannel.IsAppStore || _marketLoading) return;
+        if (_pluginMarket == null || DistributionChannel.IsAppStore || (!reset && _marketLoading)) return;
         CancelMarketRequest(ref _marketCts);
         _marketCts = new CancellationTokenSource();
         var cts = _marketCts;
@@ -993,7 +1015,8 @@ public partial class SettingsView
     private string BuildPluginMarketFilterKey()
     {
         var key = new StringBuilder(128);
-        key.Append(_marketCategory).Append('|')
+        key.Append(_marketKeyword).Append('|')
+            .Append(_marketCategory).Append('|')
             .Append(_marketSource).Append('|')
             .Append(_marketSort).Append('|')
             .Append(_marketTotal);

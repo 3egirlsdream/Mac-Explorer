@@ -19,10 +19,14 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Markup.Xaml.MarkupExtensions;
+using Avalonia.Styling;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using MacExplorer.Models;
 using MacExplorer.Services;
 using MacExplorer.Services.Preview;
+using MacExplorer.Services.Plugins;
+using MacExplorer.Services.Subscriptions;
 using MacExplorer.ViewModels;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -33,20 +37,14 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
     public static readonly StyledProperty<bool> IsLivePreviewEnabledProperty =
         AvaloniaProperty.Register<InfoPanelView, bool>(nameof(IsLivePreviewEnabled));
 
-    private static readonly HashSet<string> TextPreviewExtensions = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ".txt", ".md", ".markdown", ".log", ".csv", ".tsv", ".json", ".jsonl", ".xml", ".yaml", ".yml",
-        ".ini", ".conf", ".config", ".toml", ".properties", ".sh", ".zsh", ".bash", ".fish", ".ps1",
-        ".cs", ".fs", ".vb", ".js", ".jsx", ".ts", ".tsx", ".html", ".htm", ".css", ".scss", ".less",
-        ".py", ".rb", ".php", ".java", ".kt", ".kts", ".swift", ".m", ".mm", ".h", ".hpp", ".c", ".cpp",
-        ".go", ".rs", ".sql", ".graphql", ".gql", "Dockerfile", ".gitignore", ".editorconfig"
-    };
-    private static readonly HashSet<string> DocumentPreviewExtensions = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
-        ".pages", ".numbers", ".key", ".rtf", ".odt", ".ods", ".odp"
-    };
-    private const long MaxTextPreviewBytes = 2L * 1024 * 1024;
+    private readonly PreviewSessionCoordinator _previewCoordinator = new();
+    private INativeEmbeddedPreviewView? _nativePreviewView;
+    private PluginPagedPreviewView? _pluginPreview;
+    private string? _missingPreviewExtension;
+    private MainWindow? _hostMainWindow;
+    private AppWindow? _hostAppWindow;
+    private DialogHost? _hostDialogHost;
+    private SubscriptionService? _hostSubscription;
     private FileListViewModel? _subscribedViewModel;
     private long _previewRequestGeneration;
     private long _activationGeneration;
@@ -72,6 +70,7 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
     private MindMapPreviewView? _mindMapPreview;
     private PreviewSelectionIdentity? _currentPreviewSelection;
     private bool _deferInitialUpdateForTabSwitch;
+    private bool _pendingNativePreviewOnAttach;
 
     public event EventHandler<bool>? PreviewExpandedChanged;
 
@@ -313,14 +312,20 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
         CancelPanelLoad();
         var viewModel = ViewModel;
         var gallery = viewModel?.IsGalleryMode == true;
+        PreviewPinnedContainer.IsVisible = !gallery;
         PreviewImageArea.IsVisible = !gallery;
         ExpandPreviewBtn.IsVisible = !gallery;
-        if (gallery) ResetPreviewContent("选择文件以预览");
+        if (gallery)
+        {
+            _previewCoordinator.SetHostActive(false);
+            ResetPreviewContent("选择文件以预览");
+        }
         if (viewModel == null || !IsPanelActive || viewModel.SelectedEntries.Count != 1)
         {
             ClearPanel();
             return;
         }
+        if (!gallery) _previewCoordinator.SetHostActive(true);
 
         var entry = viewModel.SelectedEntries[0];
         MemoryDiagnostics.Operation(DiagnosticAction.PreviewSelection, _memoryLifetime?.Id ?? 0, viewModel.DiagnosticId, count: 1);
@@ -445,7 +450,7 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
                     if (result == null)
                         ShowFileIcon("暂时无法预览此文件：无法读取此文件", canRetry: true);
                     else
-                        ApplyPreviewResult(result);
+                        ApplyPreviewResult(result, entry, viewModel, activationGeneration, requestGeneration, selectionIdentity, cancellationToken);
                 }, DispatcherPriority.Background);
             }
             catch (OperationCanceledException)
@@ -494,9 +499,9 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
         CancellationToken cancellationToken)
     {
         if (entry.IsDirectory) return null;
-        var previewExtension = Path.GetExtension(entry.Name).ToLowerInvariant();
+        var previewExtension = PreviewFileClassifier.GetExtension(entry);
         var requestedPixels = isPreviewExpanded ? 1800 : 900;
-        if ((MindMapReader.Supports(previewExtension) || previewExtension == ".emmx")
+        if ((PreviewFileClassifier.IsMindMap(previewExtension) || PreviewFileClassifier.IsEmbeddedMindMapThumb(previewExtension))
             && await BuildMindMapPreviewResultAsync(entry, viewModel, previewExtension, requestedPixels, cancellationToken)
                 .ConfigureAwait(false) is { } mindMap)
             return mindMap;
@@ -504,14 +509,13 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
         if (!await FileExistsAsync(entry.FullPath, cancellationToken).ConfigureAwait(false))
             return null;
 
-        var extension = Path.GetExtension(entry.FullPath);
-        var fileName = Path.GetFileName(entry.FullPath);
-        if (TextPreviewExtensions.Contains(extension) || TextPreviewExtensions.Contains(fileName))
+        var extension = PreviewExtensionHelper.NormalizeFromFileName(entry.FullPath);
+        if (PreviewFileClassifier.IsMarkdown(entry) || PreviewFileClassifier.IsDiff(entry) || PreviewFileClassifier.IsText(entry))
         {
             try
             {
                 var fileLength = await GetFileLengthAsync(entry.FullPath, cancellationToken).ConfigureAwait(false);
-                if (fileLength > MaxTextPreviewBytes)
+                if (fileLength > PreviewLimits.MaxTextPreviewBytes)
                     return PreviewLoadResult.ForPlaceholder("文本文件过大（仅支持 2 MB 以内）");
 
                 var bytes = await File.ReadAllBytesAsync(entry.FullPath, cancellationToken).ConfigureAwait(false);
@@ -531,6 +535,26 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
             }
         }
 
+        var nativeService = App.Services?.GetService<INativeEmbeddedPreviewService>();
+        var hostKind = IsEmbeddedInColumnView ? PreviewHostKind.ColumnInline : PreviewHostKind.InfoPanel;
+        if (nativeService?.CanPreview(entry.FullPath, previewExtension, hostKind) == true)
+            return PreviewLoadResult.ForNativeCandidate(entry.FullPath, previewExtension, hostKind);
+
+        var pluginRegistry = App.Services?.GetService<PreviewPluginProviderRegistry>();
+        if (pluginRegistry?.Match(entry) is { Count: > 0 })
+            return PreviewLoadResult.ForNativeCandidate(entry.FullPath, previewExtension, hostKind);
+
+        return await BuildThumbnailFallbackResultAsync(entry, viewModel, previewExtension, requestedPixels, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private static async Task<PreviewLoadResult> BuildThumbnailFallbackResultAsync(
+        FileSystemEntry entry,
+        FileListViewModel viewModel,
+        string extension,
+        int requestedPixels,
+        CancellationToken cancellationToken)
+    {
         try
         {
             var thumbnailUrl = entry.ThumbnailUrl;
@@ -541,17 +565,9 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
                 .ConfigureAwait(false);
             if (bytes == null)
             {
-                var isKnownFormat = DocumentPreviewExtensions.Contains(extension)
+                var isKnownFormat = PreviewFileClassifier.IsDocument(extension)
+                    || PreviewFileClassifier.IsImage(entry)
                     || (App.Services?.GetService<IThumbnailService>()?.IsImageFile(extension) ?? false);
-                if (OperatingSystem.IsWindows()
-                    && (DocumentPreviewExtensions.Contains(extension)
-                        || FileIconResolver.ResolveIconKey(extension, fileName) == "file-video")
-                    && (App.Services?.GetService<IQuickLookService>()?.IsAvailable ?? false))
-                {
-                    return PreviewLoadResult.ForPlaceholder(
-                        LocalizationText.Get("preview.info.quicklook_hint"),
-                        canRetry: false);
-                }
                 return PreviewLoadResult.ForPlaceholder(
                     isKnownFormat ? "系统无法为此文件生成预览" : "暂不支持此格式的预览",
                     canRetry: isKnownFormat);
@@ -565,8 +581,8 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
             }, cancellationToken).ConfigureAwait(false);
 
             string? badge = null;
-            if (DocumentPreviewExtensions.Contains(extension))
-                badge = extension.Equals(".pdf", StringComparison.OrdinalIgnoreCase)
+            if (PreviewFileClassifier.IsDocument(extension))
+                badge = PreviewFileClassifier.IsPdf(extension)
                     ? "PDF 首页"
                     : $"{extension.TrimStart('.').ToUpperInvariant()} 预览";
             return PreviewLoadResult.ForImage(bitmap, bytes, badge);
@@ -639,11 +655,33 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
         }
     }
 
-    private void ApplyPreviewResult(PreviewLoadResult result)
+    private void ApplyPreviewResult(
+        PreviewLoadResult result,
+        FileSystemEntry entry,
+        FileListViewModel viewModel,
+        long activationGeneration,
+        long requestGeneration,
+        PreviewSelectionIdentity selectionIdentity,
+        CancellationToken cancellationToken)
     {
         if (!string.IsNullOrEmpty(result.Placeholder))
         {
-            ShowFileIcon(result.Placeholder, result.CanRetry);
+            ShowFileIcon(result.Placeholder, result.CanRetry, offerPluginSearchForExtension: PreviewFileClassifier.GetExtension(entry));
+            return;
+        }
+
+        if (result.NativePath != null && result.NativeExtension != null && result.NativeHostKind.HasValue)
+        {
+            _ = AttachNativePreviewAsync(
+                entry,
+                viewModel,
+                result.NativePath,
+                result.NativeExtension,
+                result.NativeHostKind.Value,
+                activationGeneration,
+                requestGeneration,
+                selectionIdentity,
+                cancellationToken);
             return;
         }
 
@@ -671,6 +709,7 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
             var bitmap = result.Bitmap;
             result.Bitmap = null;
             PreviewImage.Source = bitmap;
+            _previewCoordinator.TrackBitmapBytes((long)bitmap.PixelSize.Width * bitmap.PixelSize.Height * 4L);
             PreviewImage.IsVisible = true;
             PreviewPlaceholder.IsVisible = false;
             _ocrPreviewBytes = result.OcrBytes;
@@ -678,6 +717,309 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
             if (!string.IsNullOrEmpty(result.Badge))
                 ShowPreviewBadge(result.Badge);
         }
+    }
+
+    private PreviewRequest BuildNativePreviewRequest(FileSystemEntry entry, string path, string extension, PreviewHostKind hostKind)
+    {
+        var topLevel = TopLevel.GetTopLevel(this);
+        var scaling = topLevel?.RenderScaling ?? 1.0;
+        var wDip = PreviewImageArea.Bounds.Width > 0 ? PreviewImageArea.Bounds.Width : Math.Max(240, Bounds.Width - 28);
+        var hDip = PreviewImageArea.Bounds.Height > 0 ? PreviewImageArea.Bounds.Height : (_isPreviewExpanded ? Math.Max(320, Bounds.Height - 76) : 180);
+        return new PreviewRequest(
+            entry,
+            path,
+            extension,
+            hostKind,
+            NavigationKeysEnabled: false,
+            _isPreviewExpanded ? 1800 : 900,
+            ActualThemeVariant == ThemeVariant.Dark,
+            scaling,
+            Math.Max(1, (int)Math.Ceiling(wDip * scaling)),
+            Math.Max(1, (int)Math.Ceiling(hDip * scaling)),
+            topLevel,
+            SquareCorners: false);
+    }
+
+    private async Task AttachNativePreviewAsync(
+        FileSystemEntry entry,
+        FileListViewModel viewModel,
+        string path,
+        string extension,
+        PreviewHostKind hostKind,
+        long activationGeneration,
+        long requestGeneration,
+        PreviewSelectionIdentity selectionIdentity,
+        CancellationToken cancellationToken)
+    {
+        var service = App.Services?.GetService<INativeEmbeddedPreviewService>();
+        if (service == null)
+        {
+            await FallbackInfoPanelAfterNativeFailureAsync(entry, viewModel, path, extension, hostKind, activationGeneration, requestGeneration, selectionIdentity, cancellationToken);
+            return;
+        }
+
+        var topLevel = TopLevel.GetTopLevel(this);
+        if (topLevel == null)
+        {
+            _pendingNativePreviewOnAttach = true;
+            return;
+        }
+
+        INativeEmbeddedPreviewView? view = null;
+        try
+        {
+            var req = BuildNativePreviewRequest(entry, path, extension, hostKind);
+            view = await service.TryCreateAsync(req, cancellationToken);
+            if (!IsPreviewRequestCurrent(activationGeneration, requestGeneration, selectionIdentity, cancellationToken))
+            {
+                view?.Dispose();
+                return;
+            }
+            if (view == null)
+            {
+                await FallbackInfoPanelAfterNativeFailureAsync(entry, viewModel, path, extension, hostKind, activationGeneration, requestGeneration, selectionIdentity, cancellationToken);
+                return;
+            }
+            if (view.InitialOutcome is { Kind: PreviewOutcomeKind.BuiltInTerminalError } terminal)
+            {
+                view.Dispose();
+                ShowFileIcon(LocalizationService.Current?.Get(terminal.MessageKey ?? "ui.preview-document-unreadable")
+                    ?? terminal.FallbackMessage ?? "无法读取此文档", canRetry: false);
+                return;
+            }
+
+            ClearNativePreview();
+            _nativePreviewView = view;
+            var capturedView = view;
+            view.StateChanged += outcome => Dispatcher.UIThread.Post(() =>
+            {
+                if (!ReferenceEquals(_nativePreviewView, capturedView)
+                    || !IsPreviewRequestCurrent(activationGeneration, requestGeneration, selectionIdentity, cancellationToken))
+                    return;
+                if (outcome.Kind == PreviewOutcomeKind.Ready)
+                {
+                    PreviewPlaceholder.IsVisible = false;
+                    UpdateNativePreviewOcclusion();
+                }
+                else if (outcome.Kind is PreviewOutcomeKind.Failed or PreviewOutcomeKind.Unsupported)
+                {
+                    ClearNativePreview();
+                    _ = FallbackInfoPanelAfterNativeFailureAsync(entry, viewModel, path, extension, hostKind, activationGeneration, requestGeneration, selectionIdentity, cancellationToken);
+                }
+            });
+            PreviewSurface.Children.Add(view.View);
+            PreviewPlaceholder.IsVisible = false;
+            PreviewFileIcon.IsVisible = false;
+            PreviewImage.IsVisible = false;
+            PreviewText.IsVisible = false;
+            UpdateNativePreviewOcclusion();
+        }
+        catch (OperationCanceledException)
+        {
+            view?.Dispose();
+        }
+        catch
+        {
+            view?.Dispose();
+            if (IsPreviewRequestCurrent(activationGeneration, requestGeneration, selectionIdentity, cancellationToken))
+                await FallbackInfoPanelAfterNativeFailureAsync(entry, viewModel, path, extension, hostKind, activationGeneration, requestGeneration, selectionIdentity, cancellationToken);
+        }
+    }
+
+    private async Task FallbackInfoPanelAfterNativeFailureAsync(
+        FileSystemEntry entry,
+        FileListViewModel viewModel,
+        string path,
+        string extension,
+        PreviewHostKind hostKind,
+        long activationGeneration,
+        long requestGeneration,
+        PreviewSelectionIdentity selectionIdentity,
+        CancellationToken cancellationToken)
+    {
+        if (!IsPreviewRequestCurrent(activationGeneration, requestGeneration, selectionIdentity, cancellationToken))
+            return;
+
+#if WINDOWS
+        if (OperatingSystem.IsWindows() && PreviewFileClassifier.IsPdf(extension))
+        {
+            var pdfFallback = await Platforms.Windows.Services.WindowsEmbeddedPreviewService.TryCreatePdfFallbackAsync(
+                BuildNativePreviewRequest(entry, path, extension, hostKind), cancellationToken);
+            if (!IsPreviewRequestCurrent(activationGeneration, requestGeneration, selectionIdentity, cancellationToken))
+            {
+                pdfFallback?.Dispose();
+                return;
+            }
+            if (pdfFallback != null)
+            {
+                if (pdfFallback.InitialOutcome is { Kind: PreviewOutcomeKind.BuiltInTerminalError } terminal)
+                {
+                    pdfFallback.Dispose();
+                    ShowFileIcon(LocalizationService.Current?.Get(terminal.MessageKey ?? "ui.preview-pdf-locked")
+                        ?? terminal.FallbackMessage ?? "此 PDF 已加密，请解锁后预览", canRetry: false);
+                    return;
+                }
+                ClearNativePreview();
+                _nativePreviewView = pdfFallback;
+                PreviewSurface.Children.Add(pdfFallback.View);
+                PreviewPlaceholder.IsVisible = false;
+                PreviewFileIcon.IsVisible = false;
+                PreviewImage.IsVisible = false;
+                PreviewText.IsVisible = false;
+                UpdateNativePreviewOcclusion();
+                return;
+            }
+        }
+#endif
+
+        var requestedPixels = _isPreviewExpanded ? 1800 : 900;
+        if (await TryAttachPluginPreviewAsync(entry, path, extension, activationGeneration, requestGeneration, selectionIdentity, cancellationToken))
+            return;
+
+        var fallback = await BuildThumbnailFallbackResultAsync(entry, viewModel, extension, requestedPixels, cancellationToken);
+        if (!IsPreviewRequestCurrent(activationGeneration, requestGeneration, selectionIdentity, cancellationToken))
+        {
+            fallback.Dispose();
+            return;
+        }
+        if (!string.IsNullOrEmpty(fallback.Placeholder))
+        {
+            ShowFileIcon(fallback.Placeholder, fallback.CanRetry, offerPluginSearchForExtension: extension);
+            fallback.Dispose();
+            return;
+        }
+        ApplyPreviewResult(fallback, entry, viewModel, activationGeneration, requestGeneration, selectionIdentity, cancellationToken);
+    }
+
+    private async Task<bool> TryAttachPluginPreviewAsync(
+        FileSystemEntry entry,
+        string path,
+        string extension,
+        long activationGeneration,
+        long requestGeneration,
+        PreviewSelectionIdentity selectionIdentity,
+        CancellationToken cancellationToken)
+    {
+        var registry = App.Services?.GetService<PreviewPluginProviderRegistry>();
+        var pluginManager = App.Services?.GetService<PluginManager>();
+        if (registry == null || pluginManager == null) return false;
+        var providers = registry.Match(entry);
+        if (providers.Count == 0) return false;
+
+        FileInfo fileInfo;
+        try { fileInfo = new FileInfo(path); }
+        catch { return false; }
+        if (!fileInfo.Exists) return false;
+
+        var scaling = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0;
+        var vpW = Math.Max(1, (int)Math.Ceiling(Math.Max(PreviewImageArea.Bounds.Width, 240) * scaling));
+        var vpH = Math.Max(1, (int)Math.Ceiling(Math.Max(PreviewImageArea.Bounds.Height, 160) * scaling));
+        var culture = LocalizationService.Current?.Culture.Name ?? "zh-CN";
+
+        foreach (var provider in providers)
+        {
+            if (!IsPreviewRequestCurrent(activationGeneration, requestGeneration, selectionIdentity, cancellationToken))
+                return true;
+            if (PreviewSessionCoordinator.IsFileTooLargeForPreview(entry, path, provider.MaxFileBytes))
+            {
+                ShowFileIcon(LocalizationText.Get("preview.plugin.too_large", provider.MaxFileBytes / (1024 * 1024)), canRetry: false);
+                return true;
+            }
+
+            var docKey = PreviewDiskCache.ComputeDocumentKey(
+                provider.PluginId,
+                provider.PluginVersion,
+                path,
+                fileInfo.Length,
+                fileInfo.LastWriteTimeUtc.Ticks);
+            var sessionId = Guid.NewGuid().ToString("N");
+
+            MacExplorer.PluginSdk.PluginPreviewOpenResult? openResult = null;
+            if (!pluginManager.PreviewCache.TryGetMetadata(
+                    provider.PluginId,
+                    docKey,
+                    path,
+                    MacExplorer.PluginSdk.PluginJsonContext.Default.PluginPreviewOpenResult,
+                    out openResult))
+            {
+                try
+                {
+                    openResult = await pluginManager.PreviewPool.RunAsync(provider.PluginId, async (backend, _) =>
+                    {
+                        var file = backend.StageInput(sessionId, path, provider.MaxFileBytes);
+                        var req = new MacExplorer.PluginSdk.PluginPreviewOpenRequest(
+                            sessionId, provider.ProviderId, file, vpW, vpH, scaling, culture);
+                        return await backend.OpenAsync(req, PreviewLimits.PluginOpenTimeout, CancellationToken.None)
+                            .ConfigureAwait(false);
+                    }, cancellationToken);
+                    if (openResult.PageCount > 0)
+                    {
+                        pluginManager.PreviewCache.PutMetadata(
+                            provider.PluginId,
+                            docKey,
+                            path,
+                            openResult,
+                            MacExplorer.PluginSdk.PluginJsonContext.Default.PluginPreviewOpenResult);
+                    }
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    return true;
+                }
+                catch
+                {
+                    continue;
+                }
+            }
+
+            if (openResult == null || openResult.PageCount <= 0)
+                continue;
+            if (!IsPreviewRequestCurrent(activationGeneration, requestGeneration, selectionIdentity, cancellationToken))
+                return true;
+
+            ClearNativePreview();
+            var view = new PluginPagedPreviewView(
+                provider,
+                pluginManager.PreviewPool,
+                pluginManager.PreviewCache,
+                entry,
+                path,
+                fileInfo.Length,
+                fileInfo.LastWriteTimeUtc.Ticks,
+                sessionId,
+                openResult,
+                _previewCoordinator,
+                compact: !_isPreviewExpanded);
+            _pluginPreview = view;
+            PreviewSurface.Children.Add(view);
+            PreviewPlaceholder.IsVisible = false;
+            PreviewFileIcon.IsVisible = false;
+            PreviewImage.IsVisible = false;
+            PreviewText.IsVisible = false;
+            PreviewFeedback.IsVisible = false;
+            FindPreviewPluginButton.IsVisible = false;
+            return true;
+        }
+        return false;
+    }
+
+    private void ClearNativePreview()
+    {
+        if (_pluginPreview != null)
+        {
+            var pv = _pluginPreview;
+            _pluginPreview = null;
+            PreviewSurface.Children.Remove(pv);
+            pv.Dispose();
+        }
+        if (_nativePreviewView != null)
+        {
+            var view = _nativePreviewView;
+            _nativePreviewView = null;
+            view.Dispose();
+            PreviewSurface.Children.Remove(view.View);
+        }
+        _previewCoordinator.DeleteTrackedTemporaryFiles();
     }
 
     private void CancelPanelLoad()
@@ -701,6 +1043,7 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
 
     private void ResetPreviewContent(string placeholder)
     {
+        ClearNativePreview();
         ClearMindMapPreview();
         _ocrCts?.Cancel();
         _ocrCts?.Dispose();
@@ -710,6 +1053,8 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
         CopyImageTextBtn.IsEnabled = true;
         SetLocalized(CopyImageTextBtn, Button.ContentProperty, "复制图片文字");
         var imageToDispose = PreviewImage.Source as IDisposable;
+        if (PreviewImage.Source is global::Avalonia.Media.Imaging.Bitmap previousBitmap)
+            _previewCoordinator.TrackBitmapBytes(-((long)previousBitmap.PixelSize.Width * previousBitmap.PixelSize.Height * 4L));
         PreviewImage.Source = null;
         if (imageToDispose != null)
         {
@@ -725,11 +1070,13 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
         PreviewFileIcon.IsVisible = false;
         PreviewKindBadge.IsVisible = false;
         PreviewFeedback.IsVisible = false;
+        FindPreviewPluginButton.IsVisible = false;
+        _missingPreviewExtension = null;
         SetLocalized(PreviewPlaceholder, TextBlock.TextProperty, placeholder);
         PreviewPlaceholder.IsVisible = true;
     }
 
-    private void ShowFileIcon(string reason, bool canRetry = false)
+    private void ShowFileIcon(string reason, bool canRetry = false, string? offerPluginSearchForExtension = null)
     {
         ResetPreviewContent(reason);
         if (ViewModel?.SelectedEntries is not { Count: 1 } selected) return;
@@ -746,6 +1093,19 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
         PreviewFeedback.IsVisible = !entry.IsDirectory;
         SetLocalized(PreviewFeedbackText, TextBlock.TextProperty, reason);
         RetryPreviewButton.IsVisible = canRetry && IsLivePreviewEnabled;
+        var keyword = string.IsNullOrWhiteSpace(offerPluginSearchForExtension)
+            ? ""
+            : PreviewExtensionHelper.ToSearchKeyword(offerPluginSearchForExtension);
+        _missingPreviewExtension = !entry.IsDirectory && !DistributionChannel.IsAppStore && keyword.Length > 0 ? keyword : null;
+        FindPreviewPluginButton.IsVisible = _missingPreviewExtension != null;
+    }
+
+    private void OnFindPreviewPluginClick(object? sender, RoutedEventArgs e)
+    {
+        var keyword = _missingPreviewExtension;
+        if (string.IsNullOrWhiteSpace(keyword) || DistributionChannel.IsAppStore) return;
+        if (TopLevel.GetTopLevel(this) is MainWindow mainWindow)
+            _ = mainWindow.OpenSettingsAsync(targetPageKey: "plugins", pluginSubTab: "discover", marketKeyword: keyword);
     }
 
     private void OnFolderIconStyleChanged()
@@ -834,6 +1194,9 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
         public MindMapDocument? MindMap { get; private init; }
         public global::Avalonia.Media.Imaging.Bitmap? Bitmap { get; set; }
         public byte[]? OcrBytes { get; private init; }
+        public string? NativePath { get; private init; }
+        public string? NativeExtension { get; private init; }
+        public PreviewHostKind? NativeHostKind { get; private init; }
 
         public static PreviewLoadResult ForPlaceholder(string placeholder, bool canRetry = false)
             => new() { Placeholder = placeholder, CanRetry = canRetry };
@@ -843,6 +1206,9 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
 
         public static PreviewLoadResult ForMindMap(MindMapDocument document)
             => new() { MindMap = document };
+
+        public static PreviewLoadResult ForNativeCandidate(string path, string extension, PreviewHostKind hostKind)
+            => new() { NativePath = path, NativeExtension = extension, NativeHostKind = hostKind };
 
         public static PreviewLoadResult ForImage(
             global::Avalonia.Media.Imaging.Bitmap bitmap,
@@ -875,7 +1241,7 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
         CancellationToken cancellationToken)
     {
         const long maxInlinePreviewBytes = 8L * 1024 * 1024;
-        if (entry.IconKey != "file-image" || SvgThumbnailRenderer.Supports(entry.Extension.ToLowerInvariant()))
+        if (entry.IconKey != "file-image" || SvgThumbnailRenderer.Supports(PreviewFileClassifier.GetExtension(entry)))
             return null;
 
         try
@@ -1079,14 +1445,59 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
         if (_language != null) _language.LanguageChanged += RefreshLocalizedDetails;
         RefreshLocalizedDetails();
         if (_fileTagService != null) _fileTagService.TagsChanged += OnFileTagsChanged;
+
+        _hostMainWindow = TopLevel.GetTopLevel(this) as MainWindow;
+        _hostAppWindow = TopLevel.GetTopLevel(this) as AppWindow;
+        _hostDialogHost = _hostAppWindow?.GetVisualDescendants().OfType<DialogHost>().FirstOrDefault();
+        _hostSubscription = SubscriptionAccess.Current;
+        if (_hostMainWindow != null) _hostMainWindow.InfoPanelPreviewOcclusionChanged += UpdateNativePreviewOcclusion;
+        if (_hostAppWindow != null) _hostAppWindow.PropertyChanged += OnHostWindowPropertyChanged;
+        if (_hostDialogHost != null) _hostDialogHost.PropertyChanged += OnHostWindowPropertyChanged;
+        if (_hostSubscription != null) _hostSubscription.Changed += UpdateNativePreviewOcclusion;
+        TagSuggestionsPopup.Opened += OnTagPopupOcclusionChanged;
+        TagSuggestionsPopup.Closed += OnTagPopupOcclusionChanged;
+        ActualThemeVariantChanged += OnInfoPanelThemeChanged;
+        SizeChanged += OnInfoPanelSizeChanged;
+        PropertyChanged += OnInfoPanelVisibilityChanged;
+        UpdateCollapsedPreviewMaxHeight();
+        UpdateNativePreviewOcclusion();
+        if (_pendingNativePreviewOnAttach
+            || (IsPanelActive
+                && IsLivePreviewEnabled
+                && ViewModel?.SelectedEntries is { Count: 1 } attachedSelection
+                && !attachedSelection[0].IsDirectory
+                && _nativePreviewView == null
+                && _pluginPreview == null
+                && _mindMapPreview == null
+                && !PreviewImage.IsVisible
+                && !PreviewText.IsVisible))
+        {
+            _pendingNativePreviewOnAttach = false;
+            QueuePanelUpdate();
+        }
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         _memoryLifetime?.SetState(DiagnosticObjectState.Detached);
+        if (_hostMainWindow != null) _hostMainWindow.InfoPanelPreviewOcclusionChanged -= UpdateNativePreviewOcclusion;
+        if (_hostAppWindow != null) _hostAppWindow.PropertyChanged -= OnHostWindowPropertyChanged;
+        if (_hostDialogHost != null) _hostDialogHost.PropertyChanged -= OnHostWindowPropertyChanged;
+        if (_hostSubscription != null) _hostSubscription.Changed -= UpdateNativePreviewOcclusion;
+        TagSuggestionsPopup.Opened -= OnTagPopupOcclusionChanged;
+        TagSuggestionsPopup.Closed -= OnTagPopupOcclusionChanged;
+        ActualThemeVariantChanged -= OnInfoPanelThemeChanged;
+        SizeChanged -= OnInfoPanelSizeChanged;
+        PropertyChanged -= OnInfoPanelVisibilityChanged;
+        _hostMainWindow = null;
+        _hostAppWindow = null;
+        _hostDialogHost = null;
+        _hostSubscription = null;
         CancelQueuedPanelUpdate();
         CancelPanelLoad();
+        ClearNativePreview();
         ClearMindMapPreview();
+        _previewCoordinator.NotifyPreviewClosed();
         CloseTagSuggestions();
         if (_language != null) _language.LanguageChanged -= RefreshLocalizedDetails;
         SvgIconCache.FolderStyleChanged -= OnFolderIconStyleChanged;
@@ -1094,6 +1505,63 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
         if (_fileTagService != null) _fileTagService.TagsChanged -= OnFileTagsChanged;
         _tagReadGeneration++;
         base.OnDetachedFromVisualTree(e);
+    }
+
+    private void OnHostWindowPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property == AppWindow.IsModalInteractionBlockedProperty
+            || e.Property == AppWindow.IsUpgradeOpenProperty
+            || e.Property == IsVisibleProperty
+            || e.Property == Window.WindowStateProperty)
+            UpdateNativePreviewOcclusion();
+    }
+
+    private void OnTagPopupOcclusionChanged(object? sender, EventArgs e) => UpdateNativePreviewOcclusion();
+
+    private void OnInfoPanelVisibilityChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property == IsVisibleProperty) UpdateNativePreviewOcclusion();
+    }
+
+    private void OnInfoPanelThemeChanged(object? sender, EventArgs e)
+        => _nativePreviewView?.UpdateAppearance(ActualThemeVariant == ThemeVariant.Dark, cornerRadius: 8);
+
+    private void OnInfoPanelSizeChanged(object? sender, SizeChangedEventArgs e)
+    {
+        if (!_isPreviewExpanded) UpdateCollapsedPreviewMaxHeight();
+        if (_nativePreviewView != null)
+            _nativePreviewView.UpdateViewport(
+                PreviewImageArea.Bounds.Width,
+                PreviewImageArea.Bounds.Height,
+                TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0);
+    }
+
+    private void UpdateCollapsedPreviewMaxHeight()
+    {
+        if (_isPreviewExpanded) return;
+        var cap = IsEmbeddedInColumnView ? 280.0 : 220.0;
+        var target = Bounds.Height > 0 ? Math.Clamp(Bounds.Height * 0.42, 120.0, cap) : cap;
+        PreviewImageArea.MaxHeight = target;
+        PreviewImageArea.MinHeight = Math.Min(160.0, target);
+    }
+
+    private void UpdateNativePreviewOcclusion()
+    {
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            Dispatcher.UIThread.Post(UpdateNativePreviewOcclusion);
+            return;
+        }
+        var occluded = _hostMainWindow?.IsInfoPanelPreviewOccluded == true
+            || _hostAppWindow?.IsModalInteractionBlocked == true
+            || _hostAppWindow?.IsUpgradeOpen == true
+            || _hostAppWindow?.WindowState == WindowState.Minimized
+            || _hostDialogHost?.IsVisible == true
+            || TagSuggestionsPopup.IsOpen
+            || ViewModel?.IsGalleryMode == true
+            || !IsPanelActive
+            || !IsVisible;
+        _nativePreviewView?.SetOccluded(occluded);
     }
 
     private void OnFileTagsChanged(object? sender, EventArgs e) => Dispatcher.UIThread.Post(() =>
@@ -1394,8 +1862,23 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
         ExpandPreviewIcon.Data = Geometry.Parse(_isPreviewExpanded
             ? MacExplorer.Assets.Icons.CollapsePreview
             : MacExplorer.Assets.Icons.ExpandPreview);
-        PreviewImageArea.MaxHeight = expanded ? double.PositiveInfinity : 220;
-        PreviewImageArea.MinHeight = expanded ? Math.Max(360, Bounds.Height - 76) : 160;
+        if (expanded)
+        {
+            InfoPanelLayoutGrid.RowDefinitions[1].Height = new GridLength(1, GridUnitType.Star);
+            InfoPanelLayoutGrid.RowDefinitions[2].Height = new GridLength(0);
+            MetadataScrollViewer.IsVisible = false;
+            PreviewPinnedContainer.RowDefinitions[0].Height = new GridLength(1, GridUnitType.Star);
+            PreviewImageArea.MaxHeight = double.PositiveInfinity;
+            PreviewImageArea.MinHeight = 160;
+        }
+        else
+        {
+            InfoPanelLayoutGrid.RowDefinitions[1].Height = GridLength.Auto;
+            InfoPanelLayoutGrid.RowDefinitions[2].Height = new GridLength(1, GridUnitType.Star);
+            MetadataScrollViewer.IsVisible = true;
+            PreviewPinnedContainer.RowDefinitions[0].Height = GridLength.Auto;
+            UpdateCollapsedPreviewMaxHeight();
+        }
         if (notify)
             PreviewExpandedChanged?.Invoke(this, _isPreviewExpanded);
     }
@@ -1427,5 +1910,6 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
         if (ViewModel != null)
             ViewModel.IsInfoPanelVisible = false;
         ClearPanel();
+        _previewCoordinator.NotifyPreviewClosed();
     }
 }

@@ -53,20 +53,30 @@
                 HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ClipToBounds="False">
             <Border CornerRadius="{Binding CornerRadius, ElementName=Shell}" ClipToBounds="True">
             <Grid RowDefinitions="Auto,Auto,*">
-                <Grid Grid.Row="0" x:Name="PreviewHeader" ColumnDefinitions="Auto,*,Auto" Margin="16,12,12,8">
-                    <controls:AppButton AutomationProperties.Name="{loc:Loc ui.598}" Grid.Column="0" x:Name="BackButton" Classes="ghost icon-action" Click="GoBack" ToolTip.Tip="{loc:Loc ui.598}">
-                        <PathIcon Data="{x:Static icons:Icons.Back}" Width="14" Height="14"/>
-                    </controls:AppButton>
-                    <StackPanel Grid.Column="1" Margin="8,0,8,0" VerticalAlignment="Center">
-                        <TextBlock x:Name="TitleText" Text="{loc:Loc ui.599}" FontSize="{DynamicResource FontSizeTitle}"
-                                   FontWeight="{StaticResource FontWeightSemibold}"
-                                   TextTrimming="CharacterEllipsis"/>
-                        <TextBlock x:Name="BreadcrumbText" Text="" FontSize="{DynamicResource FontSizeCaption}"
-                                   Foreground="{DynamicResource TextMutedBrush}"
-                                   TextTrimming="CharacterEllipsis"/>
-                    </StackPanel>
-                    <controls:AppButton AutomationProperties.Name="{loc:Loc ui.600}" Grid.Column="2" x:Name="ClosePreviewButton" Classes="ghost icon-action"
-                            Click="ClosePreview" ToolTip.Tip="{loc:Loc ui.600}">
+                <Grid Grid.Row="0" x:Name="PreviewHeader" ColumnDefinitions="*,Auto,*" ColumnSpacing="12"
+                      Margin="16,8,12,8" MinHeight="38" SizeChanged="OnPreviewHeaderSizeChanged">
+                    <Grid Grid.Column="0" ColumnDefinitions="Auto,*" VerticalAlignment="Center" MinWidth="0">
+                        <controls:AppButton AutomationProperties.Name="{loc:Loc ui.598}" Grid.Column="0" x:Name="BackButton"
+                                            Classes="ghost icon-action" Click="GoBack" ToolTip.Tip="{loc:Loc ui.598}"
+                                            Margin="0,0,6,0" IsVisible="False">
+                            <PathIcon Data="{x:Static icons:Icons.Back}" Width="14" Height="14"/>
+                        </controls:AppButton>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" MinWidth="0">
+                            <TextBlock x:Name="TitleText" Text="{loc:Loc ui.599}" FontSize="{DynamicResource FontSizeTitle}"
+                                       FontWeight="{StaticResource FontWeightSemibold}"
+                                       TextTrimming="CharacterEllipsis"/>
+                            <TextBlock x:Name="BreadcrumbText" Text="" FontSize="{DynamicResource FontSizeCaption}"
+                                       Foreground="{DynamicResource TextMutedBrush}"
+                                       TextTrimming="CharacterEllipsis" IsVisible="False"/>
+                        </StackPanel>
+                    </Grid>
+                    <local:PreviewActionBar Grid.Column="1" x:Name="PreviewToolbar" IsVisible="False"
+                                            OpenPopupsBelow="True"
+                                            HorizontalAlignment="Center" VerticalAlignment="Center"
+                                            KeyDown="OnSuperPreviewKeyDown"/>
+                    <controls:AppButton AutomationProperties.Name="{loc:Loc ui.600}" Grid.Column="2" x:Name="ClosePreviewButton"
+                                        Classes="ghost icon-action" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                        Click="ClosePreview" ToolTip.Tip="{loc:Loc ui.600}">
                         <PathIcon Data="{x:Static icons:Icons.Close}" Width="12" Height="12"/>
                     </controls:AppButton>
                 </Grid>
@@ -122,10 +132,16 @@
                     <Border Grid.Column="2" x:Name="PreviewCard" ClipToBounds="True" SizeChanged="OnPreviewCardSizeChanged">
                         <Grid>
                         <Grid x:Name="PreviewHost" ClipToBounds="True">
-                            <TextBlock x:Name="PreviewPlaceholder" Text="{loc:Loc ui.603}"
-                                       HorizontalAlignment="Center" VerticalAlignment="Center"
-                                       Foreground="{DynamicResource TextMutedBrush}" FontSize="{DynamicResource FontSizeBodyLarge}"
-                                       TextAlignment="Center" TextWrapping="Wrap" MaxWidth="420"/>
+                            <StackPanel x:Name="PreviewPlaceholderStack" Spacing="12" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <TextBlock x:Name="PreviewPlaceholder" Text="{loc:Loc ui.603}"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource TextMutedBrush}" FontSize="{DynamicResource FontSizeBodyLarge}"
+                                           TextAlignment="Center" TextWrapping="Wrap" MaxWidth="420"/>
+                                <controls:AppButton x:Name="FindPreviewPluginButton" Classes="secondary compact"
+                                                    Content="{loc:Loc preview.plugin.find}"
+                                                    HorizontalAlignment="Center" IsVisible="False"
+                                                    Click="OnFindPreviewPluginClick"/>
+                            </StackPanel>
                             <Image x:Name="PreviewImage" IsVisible="False" Stretch="Uniform"
                                    HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             <controls:GalleryImageCanvas x:Name="GalleryImageCanvas" IsVisible="False"
@@ -181,11 +197,6 @@
                                     </Border>
                                 </controls:AppButton>
                             </Border>
-                        </Border>
-                        <Border x:Name="PreviewToolbarSlot" HorizontalAlignment="Center" VerticalAlignment="Bottom"
-                                Margin="14,0,14,14" ClipToBounds="False">
-                            <local:PreviewActionBar x:Name="PreviewToolbar" IsVisible="False"
-                                                    KeyDown="OnSuperPreviewKeyDown"/>
                         </Border>
                         </Grid>
                     </Border>

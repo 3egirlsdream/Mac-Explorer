@@ -165,7 +165,8 @@ public sealed class SuperPreviewLayoutViewModelTests : FileListViewModelTestBase
             var clipboard = new ImageClipboardService();
             await using var fixture = await TabCacheFixture.CreateAsync(entries: 0,
                 configureServices: services => services.AddSingleton<IFileService>(files)
-                    .AddSingleton<IClipboardService>(clipboard));
+                    .AddSingleton<IClipboardService>(clipboard)
+                    .AddSingleton<IApplicationLauncherService>(new BundleTestLauncher()));
             foreach (var asset in new[] { "ThemeTokens", "Styles", "ComponentStyles" })
                 fixture.Window.Styles.Add((Styles)AvaloniaXamlLoader.Load(new Uri($"avares://MacExplorer/Assets/{asset}.axaml")));
             fixture.Window.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
@@ -182,21 +183,36 @@ public sealed class SuperPreviewLayoutViewModelTests : FileListViewModelTestBase
             Assert.False(preview.FindControl<TextBlock>("BreadcrumbText")!.IsVisible);
             Assert.Equal(0, preview.FindControl<Grid>("PreviewContentGrid")!.ColumnDefinitions[0].Width.Value);
             var actionBar = preview.FindControl<PreviewActionBar>("PreviewToolbar")!;
+            var header = preview.FindControl<Grid>("PreviewHeader")!;
             var glassToolbar = actionBar.BarSurface;
             var previewHost = preview.FindControl<Grid>("PreviewHost")!;
             Assert.True(actionBar.IsVisible);
+            Assert.True(actionBar.OpenPopupsBelow);
+            Assert.Equal(PlacementMode.Bottom, actionBar.TagPopup.Placement);
+            Assert.Null(actionBar.FindControl<Control>("MoreButton"));
+            Assert.Null(preview.FindControl<Control>("PreviewToolbarSlot"));
+            Assert.Same(header, actionBar.Parent);
             Assert.True(PopupGlass.GetIsEnabled(glassToolbar));
             var toolbarMaterial = glassToolbar.GetVisualDescendants().OfType<BackdropGlassSurface>().Single();
             Assert.InRange(toolbarMaterial.SurfaceColor.A, 153, 178);
             Assert.IsType<Avalonia.Media.BlurEffect>(toolbarMaterial.BackdropLayer?.BackdropEffect);
+            Assert.True(toolbarMaterial.BoxShadow.Count > 0);
+            for (var i = 0; i < toolbarMaterial.BoxShadow.Count; i++)
+            {
+                Assert.Equal(0, toolbarMaterial.BoxShadow[i].OffsetX);
+                Assert.Equal(0, toolbarMaterial.BoxShadow[i].OffsetY);
+                Assert.InRange(toolbarMaterial.BoxShadow[i].Blur, 0, 4);
+            }
+            Assert.Equal(default, previewHost.Margin);
             Assert.Equal(preview.FindControl<Border>("PreviewCard")!.Bounds.Size, previewHost.Bounds.Size);
-            var toolbarOffset = actionBar.TranslatePoint(default, previewHost)!.Value;
-            Assert.InRange(toolbarOffset.Y + actionBar.Bounds.Height, previewHost.Bounds.Height - 15, previewHost.Bounds.Height - 13);
+            var toolbarOffset = actionBar.TranslatePoint(default, header)!.Value;
+            Assert.InRange(toolbarOffset.X + actionBar.Bounds.Width / 2, header.Bounds.Width / 2 - 1, header.Bounds.Width / 2 + 1);
+            Assert.InRange(toolbarOffset.Y + actionBar.Bounds.Height / 2, header.Bounds.Height / 2 - 1, header.Bounds.Height / 2 + 1);
             Assert.Null(preview.FindControl<Control>("PreviewMetadata"));
             Assert.True(double.IsPositiveInfinity(preview.FindControl<Image>("PreviewImage")!.MaxHeight));
-            Assert.True(actionBar.MoreButton.IsVisible);
-            Assert.True(actionBar.CopyPathMenuItem.IsVisible);
-            actionBar.CopyPathMenuItem.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Assert.True(actionBar.RevealButton.IsVisible);
+            Assert.True(actionBar.CopyPathButton.IsVisible);
+            actionBar.CopyPathButton.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             Assert.Equal(entry.FullPath, clipboard.CopiedText);
 
             await preview.OpenAsync(new FileSystemEntry { FullPath = root.FullName, Name = root.Name, IsDirectory = true });
@@ -226,7 +242,8 @@ public sealed class SuperPreviewLayoutViewModelTests : FileListViewModelTestBase
             RenderIssue11(fixture.Window);
             Assert.InRange(grid.ColumnDefinitions[0].ActualWidth, 335, 343);
             Assert.True(card.Bounds.Width >= 320);
-            Assert.True(actionBar.MoreButton.IsVisible);
+            Assert.True(actionBar.RevealButton.IsVisible);
+            Assert.True(actionBar.CopyPathButton.IsVisible);
             Assert.All(actionBar.ActionButtons.Children.OfType<Button>().Where(button => button.IsVisible), button =>
             {
                 Assert.NotEmpty(AutomationProperties.GetName(button)!);

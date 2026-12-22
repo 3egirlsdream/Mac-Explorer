@@ -10,6 +10,7 @@ using MacExplorer.Models;
 using MacExplorer.Controls;
 using MacExplorer.Services;
 using MacExplorer.Services.Impl;
+using MacExplorer.Services.Plugins;
 using MacExplorer.Services.Preview;
 using Microsoft.Extensions.DependencyInjection;
 using SharpCompress.Common;
@@ -46,6 +47,9 @@ public partial class SuperPreviewView : UserControl
 
     private readonly bool _isCompactPreview;
     private readonly bool _isGalleryPreview;
+    private readonly PreviewSessionCoordinator _previewCoordinator = new();
+    private PluginPagedPreviewView? _pluginPreview;
+    private string? _missingPreviewExtension;
     private int _galleryRotationDegrees;
     private bool _galleryShowCheckerboard;
     private bool? _checkerboardOverride;
@@ -159,6 +163,7 @@ public partial class SuperPreviewView : UserControl
     {
         MemoryDiagnostics.Operation(DiagnosticAction.PreviewOpen, DiagnosticId);
         IsVisible = true;
+        _previewCoordinator.SetHostActive(true);
         PreviewListCard.IsVisible = false;
         PreviewCard.IsVisible = true;
         PreviewContentGrid.ColumnDefinitions = ColumnDefinitions.Parse("0,0,*");
@@ -171,7 +176,7 @@ public partial class SuperPreviewView : UserControl
         catch (IOException) { return false; }
     }
 
-    internal bool HasNativePreview => _documentPreview != null || _videoPreview != null;
+    internal bool HasNativePreview => _documentPreview?.RequiresBottomToolbarInset == true || _videoPreview?.RequiresBottomToolbarInset == true;
 
     private void AnimatePreviewContentTransition()
     {
@@ -197,6 +202,7 @@ public partial class SuperPreviewView : UserControl
         _selectedEntry = null;
         _previewStepDirection = 0;
         IsVisible = true;
+        _previewCoordinator.SetHostActive(true);
         if (!_isCompactPreview)
         {
             if (!wasVisible)
@@ -231,6 +237,8 @@ public partial class SuperPreviewView : UserControl
         base.OnAttachedToVisualTree(e);
         _memoryLifetime?.Link((TopLevel.GetTopLevel(this) as AppWindow)?.DiagnosticId ?? 0);
         _memoryLifetime?.SetState(DiagnosticObjectState.Attached);
+        _previewCoordinator.SetHostActive(IsVisible);
+        _previewCoordinator.AttachProviderSource(App.Services?.GetService<PreviewPluginProviderRegistry>());
         if (!_isCompactPreview)
         {
             _toolbarLanguage = LocalizationService.Current;
@@ -244,6 +252,7 @@ public partial class SuperPreviewView : UserControl
         if (_toolbarLanguage != null) _toolbarLanguage.LanguageChanged -= RefreshToolbarLanguage;
         _toolbarLanguage = null;
         CloseResources();
+        _previewCoordinator.NotifyPreviewClosed();
         base.OnDetachedFromVisualTree(e);
     }
 
@@ -255,6 +264,7 @@ public partial class SuperPreviewView : UserControl
         MemoryDiagnostics.Operation(DiagnosticAction.PreviewClose, DiagnosticId, count: _isCompactPreview ? _entries.Count : PreviewTree.Rows.Count);
         IsVisible = false;
         CloseResources();
+        _previewCoordinator.NotifyPreviewClosed();
         _history.Clear();
         _entries.Clear();
         _location = null;
@@ -489,24 +499,18 @@ public partial class SuperPreviewView : UserControl
             return;
         }
 
-        var extension = Path.GetExtension(entry.Name).ToLowerInvariant();
-        if (MindMapReader.Supports(extension) && await TryShowMindMapAsync(previewPath, extension, token, version))
+        var extension = PreviewFileClassifier.GetExtension(entry);
+        if (PreviewFileClassifier.IsMindMap(extension) && await TryShowMindMapAsync(previewPath, extension, token, version))
             return;
 
-        if (TryShowDocumentPreview(previewPath, entry.Name))
-            return;
-
-        if (TryShowVideoPreview(previewPath, entry, token, version))
-            return;
-
-        if (MacExplorer.Services.Markdown.MarkdownDocument.IsMarkdown(entry.Name))
+        if (PreviewFileClassifier.IsMarkdown(entry))
         {
             await ShowMarkdownPreviewAsync(previewPath, entry, token, version);
             AnimatePreviewContentTransition();
             return;
         }
 
-        if (DiffPreviewDocument.IsDiff(entry.Name))
+        if (PreviewFileClassifier.IsDiff(entry))
         {
             await ShowDiffPreviewAsync(previewPath, token, version);
             AnimatePreviewContentTransition();
@@ -520,6 +524,54 @@ public partial class SuperPreviewView : UserControl
             return;
         }
 
+        if (await TryShowDocumentPreviewAsync(previewPath, entry, extension, token, version))
+            return;
+
+        if (await TryShowVideoPreviewAsync(previewPath, entry, extension, token, version))
+            return;
+
+        await FallbackAfterNativeFailureAsync(previewPath, entry, extension, token, version);
+    }
+
+    private async Task FallbackAfterNativeFailureAsync(string previewPath, FileSystemEntry entry, string extension, CancellationToken token, int version)
+    {
+        if (version != _operationVersion || token.IsCancellationRequested || !IsVisible)
+            return;
+
+#if WINDOWS
+        if (OperatingSystem.IsWindows() && PreviewFileClassifier.IsPdf(extension))
+        {
+            var pdfFallback = await Platforms.Windows.Services.WindowsEmbeddedPreviewService.TryCreatePdfFallbackAsync(
+                BuildNativeRequest(previewPath, entry, extension, navigationKeys: false, squareCorners: true), token);
+            if (version != _operationVersion || token.IsCancellationRequested || !IsVisible)
+            {
+                pdfFallback?.Dispose();
+                return;
+            }
+            if (pdfFallback != null)
+            {
+                if (pdfFallback.InitialOutcome is { Kind: PreviewOutcomeKind.BuiltInTerminalError } terminal)
+                {
+                    pdfFallback.Dispose();
+                    ShowPlaceholder(LocalizationService.Current?.Get(terminal.MessageKey ?? "ui.preview-pdf-locked")
+                        ?? terminal.FallbackMessage ?? "此 PDF 已加密，请解锁后预览");
+                    return;
+                }
+                _documentPreview = pdfFallback;
+                PreviewHost.Children.Add(pdfFallback.View);
+                PreviewPlaceholder.IsVisible = false;
+                PreviewImage.IsVisible = false;
+                PreviewTextScroll.IsVisible = false;
+                FolderSummary.IsVisible = false;
+                UpdatePreviewToolbar();
+                return;
+            }
+        }
+#endif
+
+        if (await TryShowPluginPreviewAsync(previewPath, entry, extension, token, version))
+            return;
+
         try
         {
             var maxPixels = _isCompactPreview && !_isGalleryPreview ? 720 : 1800;
@@ -532,16 +584,17 @@ public partial class SuperPreviewView : UserControl
             {
                 var bitmap = await Task.Run(() => MacExplorer.Services.BoundedImageDecoder.Decode(bytes, maxPixels, token), token);
                 if (version != _operationVersion || token.IsCancellationRequested || !IsVisible) { bitmap?.Dispose(); return; }
-                if (bitmap == null) { ShowPlaceholder(LocalizationText.Get("preview.unavailable")); return; }
+                if (bitmap == null) { ShowPlaceholder(LocalizationText.Get("preview.unavailable"), offerPluginSearchForExtension: extension); return; }
                 SetPreviewBitmap(bitmap);
                 if (UseEnhancedImageCanvas && !_isGalleryPreview)
                 {
-                    _galleryShowCheckerboard = _checkerboardOverride ?? TransparentImageExtensions.Contains(extension);
+                    _galleryShowCheckerboard = _checkerboardOverride ?? PreviewFileClassifier.IsTransparentImage(extension);
                     SyncGalleryImageCanvas();
                 }
                 PreviewImage.IsVisible = !UseEnhancedImageCanvas;
                 GalleryImageCanvas.IsVisible = UseEnhancedImageCanvas;
                 PreviewPlaceholder.IsVisible = false;
+                FindPreviewPluginButton.IsVisible = false;
                 PreviewTextScroll.IsVisible = false;
                 FolderSummary.IsVisible = false;
                 UpdatePreviewToolbar();
@@ -550,19 +603,9 @@ public partial class SuperPreviewView : UserControl
                 return;
             }
 
-            if (OperatingSystem.IsWindows() && ShouldUseExternalQuickLookOnWindows(entry))
-            {
-                var quickLookInstalled = await IsWindowsQuickLookAvailableAsync(token);
-                if (version != _operationVersion || token.IsCancellationRequested || !IsVisible)
-                    return;
-                ShowPlaceholder(LocalizationText.Get(quickLookInstalled
-                    ? "preview.quicklook.installed_hint"
-                    : "preview.quicklook.missing_hint"));
-                return;
-            }
-
             ShowPlaceholder(LocalizationText.Get(extension == ".emmx" ? "preview.mind-map.unavailable"
-                : IsVideoFile(entry) ? "preview.video.unavailable" : "preview.unavailable"));
+                : IsVideoFile(entry) ? "preview.video.unavailable" : "preview.unavailable"),
+                offerPluginSearchForExtension: extension);
         }
         catch (OperationCanceledException)
         {
@@ -737,7 +780,7 @@ public partial class SuperPreviewView : UserControl
             : $"{kind}\n{path}";
     }
 
-    private void ShowPlaceholder(string text)
+    private void ShowPlaceholder(string text, string? offerPluginSearchForExtension = null)
     {
         SetPreviewBitmap(null);
         PreviewImage.IsVisible = false;
@@ -746,7 +789,144 @@ public partial class SuperPreviewView : UserControl
         FolderSummary.IsVisible = false;
         PreviewPlaceholder.Text = text;
         PreviewPlaceholder.IsVisible = true;
+        var keyword = string.IsNullOrWhiteSpace(offerPluginSearchForExtension)
+            ? ""
+            : PreviewExtensionHelper.ToSearchKeyword(offerPluginSearchForExtension);
+        _missingPreviewExtension = !DistributionChannel.IsAppStore && keyword.Length > 0 ? keyword : null;
+        FindPreviewPluginButton.IsVisible = _missingPreviewExtension != null;
         UpdatePreviewToolbar();
+    }
+
+    private void OnFindPreviewPluginClick(object? sender, RoutedEventArgs e)
+    {
+        var keyword = _missingPreviewExtension;
+        var mainWindow = TopLevel.GetTopLevel(this) as MainWindow;
+        if (string.IsNullOrWhiteSpace(keyword) || DistributionChannel.IsAppStore) return;
+        Close();
+        if (mainWindow != null)
+            _ = mainWindow.OpenSettingsAsync(targetPageKey: "plugins", pluginSubTab: "discover", marketKeyword: keyword);
+    }
+
+    private async Task<bool> TryShowPluginPreviewAsync(
+        string previewPath,
+        FileSystemEntry entry,
+        string extension,
+        CancellationToken token,
+        int version)
+    {
+        var registry = App.Services?.GetService<PreviewPluginProviderRegistry>();
+        var pluginManager = App.Services?.GetService<PluginManager>();
+        if (registry == null || pluginManager == null) return false;
+        var providers = registry.Match(entry);
+        if (providers.Count == 0) return false;
+
+        FileInfo fileInfo;
+        try { fileInfo = new FileInfo(previewPath); }
+        catch { return false; }
+        if (!fileInfo.Exists) return false;
+
+        var scaling = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0;
+        var vpW = Math.Max(1, (int)Math.Ceiling(Math.Max(PreviewHost.Bounds.Width, 320) * scaling));
+        var vpH = Math.Max(1, (int)Math.Ceiling(Math.Max(PreviewHost.Bounds.Height, 240) * scaling));
+        var culture = LocalizationService.Current?.Culture.Name ?? "zh-CN";
+
+        foreach (var provider in providers)
+        {
+            if (version != _operationVersion || token.IsCancellationRequested || !IsVisible)
+                return true;
+
+            if (PreviewSessionCoordinator.IsFileTooLargeForPreview(entry, previewPath, provider.MaxFileBytes))
+            {
+                ShowPlaceholder(LocalizationText.Get("preview.plugin.too_large", provider.MaxFileBytes / (1024 * 1024)));
+                return true;
+            }
+
+            var docKey = PreviewDiskCache.ComputeDocumentKey(
+                provider.PluginId,
+                provider.PluginVersion,
+                previewPath,
+                fileInfo.Length,
+                fileInfo.LastWriteTimeUtc.Ticks);
+            var sessionId = Guid.NewGuid().ToString("N");
+
+            MacExplorer.PluginSdk.PluginPreviewOpenResult? openResult = null;
+            if (!pluginManager.PreviewCache.TryGetMetadata(
+                    provider.PluginId,
+                    docKey,
+                    previewPath,
+                    MacExplorer.PluginSdk.PluginJsonContext.Default.PluginPreviewOpenResult,
+                    out openResult))
+            {
+                try
+                {
+                    openResult = await pluginManager.PreviewPool.RunAsync(provider.PluginId, async (backend, _) =>
+                    {
+                        var file = backend.StageInput(sessionId, previewPath, provider.MaxFileBytes);
+                        var req = new MacExplorer.PluginSdk.PluginPreviewOpenRequest(
+                            sessionId, provider.ProviderId, file, vpW, vpH, scaling, culture);
+                        return await backend.OpenAsync(req, PreviewLimits.PluginOpenTimeout, CancellationToken.None)
+                            .ConfigureAwait(false);
+                    }, token);
+                    if (openResult.PageCount > 0)
+                    {
+                        pluginManager.PreviewCache.PutMetadata(
+                            provider.PluginId,
+                            docKey,
+                            previewPath,
+                            openResult,
+                            MacExplorer.PluginSdk.PluginJsonContext.Default.PluginPreviewOpenResult);
+                    }
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                {
+                    return true;
+                }
+                catch
+                {
+                    continue;
+                }
+            }
+
+            if (openResult == null || openResult.PageCount <= 0)
+                continue;
+
+            if (version != _operationVersion || token.IsCancellationRequested || !IsVisible)
+                return true;
+
+            ClearPluginPreview();
+            var view = new PluginPagedPreviewView(
+                provider,
+                pluginManager.PreviewPool,
+                pluginManager.PreviewCache,
+                entry,
+                previewPath,
+                fileInfo.Length,
+                fileInfo.LastWriteTimeUtc.Ticks,
+                sessionId,
+                openResult,
+                _previewCoordinator,
+                compact: _isCompactPreview && !_isGalleryPreview);
+            _pluginPreview = view;
+            PreviewHost.Children.Add(view);
+            PreviewPlaceholder.IsVisible = false;
+            FindPreviewPluginButton.IsVisible = false;
+            PreviewImage.IsVisible = false;
+            PreviewTextScroll.IsVisible = false;
+            FolderSummary.IsVisible = false;
+            UpdatePreviewToolbar();
+            return true;
+        }
+
+        return false;
+    }
+
+    private void ClearPluginPreview()
+    {
+        if (_pluginPreview == null) return;
+        var view = _pluginPreview;
+        _pluginPreview = null;
+        PreviewHost.Children.Remove(view);
+        view.Dispose();
     }
 
     private async void GoBack(object? sender, RoutedEventArgs e)
@@ -845,54 +1025,10 @@ public partial class SuperPreviewView : UserControl
     }
 
     private static bool IsTextFile(FileSystemEntry entry)
-        => TextFileTypes.IsText(entry.Name);
+        => PreviewFileClassifier.IsText(entry);
 
     private static bool IsVideoFile(FileSystemEntry entry)
-        => MacExplorer.Services.Impl.FileIconResolver.ResolveIconKey(Path.GetExtension(entry.Name), entry.Name) == "file-video";
-
-    internal static Func<bool>? WindowsQuickLookAvailabilityOverride { get; set; }
-
-    internal static async Task<bool> IsWindowsQuickLookAvailableAsync(CancellationToken token)
-    {
-        if (WindowsQuickLookAvailabilityOverride is { } probe)
-            return probe();
-        try
-        {
-            return await Task.Run(
-                () => App.Services?.GetService<IQuickLookService>()?.IsAvailable ?? false,
-                token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested)
-        {
-            return false;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    internal static bool ShouldUseExternalQuickLookOnWindows(FileSystemEntry entry)
-    {
-        if (entry.IsDirectory || entry.IsVirtual)
-            return false;
-
-        var ext = Path.GetExtension(entry.Name).ToLowerInvariant();
-        if (IsDocumentFile(entry.Name) || IsVideoFile(entry))
-            return true;
-
-        if (MindMapReader.Supports(ext)
-            || MacExplorer.Services.Markdown.MarkdownDocument.IsMarkdown(entry.Name)
-            || DiffPreviewDocument.IsDiff(entry.Name)
-            || IsTextFile(entry))
-            return false;
-
-        var iconKey = MacExplorer.Services.Impl.FileIconResolver.ResolveIconKey(ext, entry.Name);
-        if (iconKey is "file-image" or "file-archive")
-            return false;
-
-        return true;
-    }
+        => PreviewFileClassifier.IsVideo(entry);
 
     internal void ToggleGalleryZoom()
     {
@@ -971,6 +1107,7 @@ public partial class SuperPreviewView : UserControl
         ClearMindMapPreview();
         ClearVideoPreview();
         ClearDocumentPreview();
+        ClearPluginPreview();
         ClearMarkdownPreview();
         _loadedPreviewText = null;
         _galleryRotationDegrees = 0;
@@ -980,6 +1117,9 @@ public partial class SuperPreviewView : UserControl
         ZoomedImageScroll.IsVisible = false;
         var previous = _previewBitmap;
         _previewBitmap = bitmap;
+        var delta = (bitmap is { } nb ? (long)nb.PixelSize.Width * nb.PixelSize.Height * 4L : 0L)
+            - (previous is { } pb ? (long)pb.PixelSize.Width * pb.PixelSize.Height * 4L : 0L);
+        if (delta != 0) _previewCoordinator.TrackBitmapBytes(delta);
         PreviewImage.Source = UseEnhancedImageCanvas ? null : bitmap;
         GalleryImageCanvas.Source = UseEnhancedImageCanvas ? bitmap : null;
         if (bitmap == null) GalleryImageCanvas.IsVisible = false;

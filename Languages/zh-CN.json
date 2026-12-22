@@ -2675,7 +2675,21 @@
     "plugins.usage.decoration_where": "文件列表自动生效",
     "plugins.usage.more_items": "{0} 等 {1} 项",
     "plugins.usage.list_sep": "、",
-    "plugins.usage.fallback": "启用后，在匹配的文件或目录上右键即可看到该插件入口。"
+    "plugins.usage.fallback": "启用后，在匹配的文件或目录上右键即可看到该插件入口。",
+    "preview.plugin.find": "查找预览插件",
+    "preview.plugin.too_large": "文件过大（超过 {0} MiB），暂不支持插件预览",
+    "preview.plugin.prev_page": "上一页",
+    "preview.plugin.next_page": "下一页",
+    "preview.plugin.zoom_in": "放大",
+    "preview.plugin.zoom_out": "缩小",
+    "preview.plugin.zoom_reset": "恢复原始缩放",
+    "preview.plugin.rotate": "旋转 90°",
+    "preview.plugin.page_failed": "此页预览失败：{0}",
+    "plugins.detail.preview_formats": "预览格式",
+    "plugins.usage.preview_title": "文件预览",
+    "plugins.usage.preview_how": "选中或打开 {0} 文件",
+    "plugins.usage.preview_where": "信息面板、分栏预览与空格预览",
+    "plugins.usage.preview_short": "支持 {0} 文件内嵌预览"
   },
   "literalKeys": [
     "tasks.literal.000",

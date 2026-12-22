@@ -69,7 +69,7 @@ internal static class MacNetworkNative
     [DllImport(Library)] [return: MarshalAs(UnmanagedType.I1)] private static extern bool me_network_open([MarshalAs(UnmanagedType.LPUTF8Str)] string uri);
 }
 
-public sealed class NetworkMountException(int status) : IOException(Services.Impl.LocalizationText.Get("network.mount-error", status))
+public sealed class NetworkMountException(int status) : IOException(global::MacExplorer.Services.Impl.LocalizationText.Get("network.mount-error", status))
 {
     public int Status { get; } = status;
 }

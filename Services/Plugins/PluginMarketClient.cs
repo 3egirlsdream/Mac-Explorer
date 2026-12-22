@@ -28,7 +28,8 @@ public sealed record PluginMarketItem(
     bool Liked = false,
     bool IsFeatured = false,
     DateTimeOffset? PublishedAt = null,
-    DateTimeOffset? UpdatedAt = null)
+    DateTimeOffset? UpdatedAt = null,
+    string[]? PreviewExtensions = null)
 {
     public string EffectivePublisher =>
         IsOfficial ? PluginMarketClient.OfficialCommunityName
@@ -89,7 +90,8 @@ public sealed record PluginMarketDetailsResponse(
     bool IsFeatured = false,
     DateTimeOffset? PublishedAt = null,
     DateTimeOffset? UpdatedAt = null,
-    PluginMarketVersionInfo[]? Versions = null);
+    PluginMarketVersionInfo[]? Versions = null,
+    string[]? PreviewExtensions = null);
 
 public sealed record PluginMarketLikeRequest(string PluginId, string ClientId);
 public sealed record PluginMarketLikeResponse(string PluginId, bool Liked, long LikeCount);
@@ -128,16 +130,19 @@ public sealed class PluginMarketClient(HttpClient http, string? baseUrl = null)
         string sort,
         int page,
         string clientId,
-        CancellationToken token)
+        CancellationToken token,
+        string? previewExtension = null)
     {
         DistributionChannel.RequireWebsite("外部插件市场");
-        var url = BaseUrl.TrimEnd('/') + "/List?platform=osx&architecture=wasm32"
+        var url = BaseUrl.TrimEnd('/') + "/List?architecture=wasm32"
             + "&apiVersion=" + PluginProtocol.ApiVersion
             + "&keyword=" + Uri.EscapeDataString(keyword ?? "")
             + "&category=" + Uri.EscapeDataString(string.IsNullOrWhiteSpace(category) ? "all" : category)
             + "&source=" + Uri.EscapeDataString(string.IsNullOrWhiteSpace(source) ? "all" : source)
             + "&sort=" + Uri.EscapeDataString(string.IsNullOrWhiteSpace(sort) ? "hot" : sort)
             + "&page=" + Math.Max(0, page);
+        if (!string.IsNullOrWhiteSpace(previewExtension))
+            url += "&previewExtension=" + Uri.EscapeDataString(previewExtension);
         if (!string.IsNullOrWhiteSpace(clientId))
             url += "&clientId=" + Uri.EscapeDataString(clientId);
         RequireHttps(url);
@@ -153,7 +158,7 @@ public sealed class PluginMarketClient(HttpClient http, string? baseUrl = null)
     public async Task<PluginMarketDiscoverResponse> DiscoverAsync(string clientId, CancellationToken token)
     {
         DistributionChannel.RequireWebsite("外部插件市场");
-        var url = BaseUrl.TrimEnd('/') + "/Discover?platform=osx&architecture=wasm32"
+        var url = BaseUrl.TrimEnd('/') + "/Discover?architecture=wasm32"
             + "&apiVersion=" + PluginProtocol.ApiVersion;
         if (!string.IsNullOrWhiteSpace(clientId))
             url += "&clientId=" + Uri.EscapeDataString(clientId);
@@ -171,7 +176,7 @@ public sealed class PluginMarketClient(HttpClient http, string? baseUrl = null)
     {
         DistributionChannel.RequireWebsite("外部插件市场");
         var url = BaseUrl.TrimEnd('/') + "/Details?id=" + Uri.EscapeDataString(pluginId)
-            + "&platform=osx&architecture=wasm32&apiVersion=" + PluginProtocol.ApiVersion;
+            + "&architecture=wasm32&apiVersion=" + PluginProtocol.ApiVersion;
         if (!string.IsNullOrWhiteSpace(clientId))
             url += "&clientId=" + Uri.EscapeDataString(clientId);
         RequireHttps(url);

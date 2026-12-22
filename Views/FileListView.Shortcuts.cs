@@ -48,7 +48,7 @@ public partial class FileListView
             ShortcutIds.Paste => (!vm.IsArchiveView || vm.CanModifyArchive) && vm.HasPasteableContent,
             ShortcutIds.NewFile or ShortcutIds.NewFolder => vm.CanCreateItems,
             ShortcutIds.Open => vm.SelectedEntries.Count >= 1,
-            ShortcutIds.Preview => vm.SelectedEntries.Count >= 1,
+            ShortcutIds.Preview => vm.SelectedEntries.Count == 1,
             ShortcutIds.Rename => (vm.SelectedEntries.Count > 1 && vm.CanBatchRename)
                 || (vm.SelectedEntries.Count == 1 && !vm.IsArchiveView),
             ShortcutIds.Info => vm.SelectedEntries.Count == 1,
@@ -98,7 +98,13 @@ public partial class FileListView
             case ShortcutIds.Paste: _ = ViewModel.PasteAsync(); break;
             case ShortcutIds.SelectAll: ViewModel.SelectAll(); break;
             case ShortcutIds.Open: _ = ViewModel.OpenEntriesAsync(ViewModel.SelectedEntries.ToList()); break;
-            case ShortcutIds.Preview: _ = ViewModel.QuickLookSelectedAsync(); break;
+            case ShortcutIds.Preview:
+                if (Avalonia.Controls.TopLevel.GetTopLevel(this) is MainWindow mainWindow
+                    && ViewModel.SelectedEntries.Count == 1)
+                    _ = mainWindow.OpenSuperPreviewForEntryAsync(ViewModel.SelectedEntries[0]);
+                else
+                    _ = ViewModel.QuickLookSelectedAsync();
+                break;
             case ShortcutIds.Rename:
                 if (ViewModel.SelectedEntries.Count > 1 && ViewModel.CanBatchRename)
                     ViewModel.RaiseRequestBatchRename();

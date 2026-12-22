@@ -199,12 +199,78 @@ public sealed record PluginContextMenuContribution
     public string DynamicAction { get; init; } = "load_menu";
 }
 
+public sealed record PluginPreviewContribution
+{
+    public string Id { get; init; } = "";
+    /// <summary>Lowercase single extensions with leading dot (e.g. [".dwg", ".epub"]).</summary>
+    public string[] Extensions { get; init; } = [];
+    public int Priority { get; init; }
+}
+
 public sealed record PluginContributions
 {
     public PluginSidebarContribution[] SidebarItems { get; init; } = [];
     public PluginFileDecorationContribution? FileDecorations { get; init; }
     public PluginContextMenuContribution[] ContextMenus { get; init; } = [];
+    public PluginPreviewContribution[] Previews { get; init; } = [];
 }
+
+// ── Stateless Preview Provider RPC Payloads (API v4, host owns UI & theme) ──
+
+public sealed record PluginPreviewOpenRequest(
+    string SessionId,
+    string ProviderId,
+    PluginFile File,
+    int ViewportWidthPx,
+    int ViewportHeightPx,
+    double ScaleFactor,
+    string Culture = "zh-CN");
+
+public sealed record PluginPreviewPageInfo(
+    int Index,
+    int? WidthPx = null,
+    int? HeightPx = null,
+    string? Label = null);
+
+public sealed record PluginPreviewOpenResult
+{
+    public int PageCount { get; init; }
+    public double? DefaultAspectRatio { get; init; }
+    public PluginPreviewPageInfo[]? Pages { get; init; }
+    public string? Title { get; init; }
+    public bool SupportsZoom { get; init; } = true;
+    public string[]? Warnings { get; init; }
+}
+
+/// <summary>
+/// Self-contained stateless page render request. Carries <see cref="File"/> so any pooled worker
+/// can render any page without relying on in-memory state from a prior preview_open call.
+/// Deliberately carries no theme field: host owns UI chrome and dynamic theme brushes.
+/// </summary>
+public sealed record PluginPreviewRenderRequest(
+    string SessionId,
+    string ProviderId,
+    PluginFile File,
+    int PageIndex,
+    int TargetWidthPx,
+    int TargetHeightPx,
+    double ScaleFactor,
+    string OutputDir,
+    long RenderSeq,
+    string Culture = "zh-CN");
+
+public sealed record PluginPreviewRenderResult
+{
+    public string Path { get; init; } = "";
+    public int WidthPx { get; init; }
+    public int HeightPx { get; init; }
+    public string? Format { get; init; }
+    public double? PageAspectRatio { get; init; }
+}
+
+public sealed record PluginPreviewCloseRequest(
+    string SessionId,
+    string ProviderId);
 
 // ── Extension RPC Payloads ───────────────────────────────────────────────────
 

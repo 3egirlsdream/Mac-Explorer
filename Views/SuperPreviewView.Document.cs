@@ -1,49 +1,86 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
-using Avalonia.Platform;
+using Avalonia.Styling;
 using Avalonia.VisualTree;
 using MacExplorer.Controls;
-using MacExplorer.Services.Subscriptions;
+using MacExplorer.Models;
 using MacExplorer.Services.Impl;
+using MacExplorer.Services.Preview;
+using MacExplorer.Services.Subscriptions;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace MacExplorer.Views;
 
 public partial class SuperPreviewView
 {
-    private DocumentPreviewHost? _documentPreview;
+    private INativeEmbeddedPreviewView? _documentPreview;
     private AppWindow? _documentWindow;
     private DialogHost? _documentDialog;
     private SubscriptionService? _documentSubscription;
 
     internal static bool IsDocumentFile(string name)
-        => Path.GetExtension(name).ToLowerInvariant() is ".pdf" or ".doc" or ".docx"
-            or ".xls" or ".xlsx" or ".ppt" or ".pptx" or ".odt" or ".ods" or ".odp"
-            or ".pages" or ".numbers" or ".key" or ".rtf";
+        => PreviewFileClassifier.IsDocument(PreviewExtensionHelper.NormalizeFromFileName(name));
 
-    private bool TryShowDocumentPreview(string path, string name)
+    private PreviewHostKind CurrentHostKind
+        => _isGalleryPreview ? PreviewHostKind.Gallery
+            : _isCompactPreview ? PreviewHostKind.CompactOverlay
+            : PreviewHostKind.FullOverlay;
+
+    private PreviewRequest BuildNativeRequest(string path, FileSystemEntry entry, string extension, bool navigationKeys, bool squareCorners)
     {
-        if (!IsDocumentFile(name)
-            || !OperatingSystem.IsMacOS()
-            || TopLevel.GetTopLevel(this)?.TryGetPlatformHandle() is not IMacOSTopLevelPlatformHandle)
+        var topLevel = TopLevel.GetTopLevel(this);
+        var scaling = topLevel?.RenderScaling ?? 1.0;
+        var w = Math.Max(1, (int)Math.Ceiling(Math.Max(PreviewHost.Bounds.Width, 320) * scaling));
+        var h = Math.Max(1, (int)Math.Ceiling(Math.Max(PreviewHost.Bounds.Height, 240) * scaling));
+        return new PreviewRequest(
+            entry,
+            path,
+            extension,
+            CurrentHostKind,
+            navigationKeys,
+            _isCompactPreview && !_isGalleryPreview ? 720 : 1800,
+            ActualThemeVariant == ThemeVariant.Dark,
+            scaling,
+            w,
+            h,
+            topLevel,
+            squareCorners);
+    }
+
+    private async Task<bool> TryShowDocumentPreviewAsync(string path, FileSystemEntry entry, string extension, CancellationToken token, int version)
+    {
+        var service = App.Services?.GetService<INativeEmbeddedPreviewService>();
+        if (service == null || !service.CanPreview(path, extension, CurrentHostKind))
+            return false;
+        if (PreviewFileClassifier.IsVideo(entry))
             return false;
 
-        var host = new DocumentPreviewHost(key =>
-            RaiseEvent(new KeyEventArgs { RoutedEvent = KeyDownEvent, Key = key }), squareCorners: !_isCompactPreview);
+        INativeEmbeddedPreviewView? view = null;
         try
         {
-            var result = host.Load(path, Path.GetExtension(name).Equals(".pdf", StringComparison.OrdinalIgnoreCase),
-                !_isCompactPreview || _isGalleryPreview);
-            if (result != 1)
+            var req = BuildNativeRequest(path, entry, extension, !_isCompactPreview || _isGalleryPreview, squareCorners: !_isCompactPreview);
+            view = await service.TryCreateAsync(req, token);
+            if (version != _operationVersion || token.IsCancellationRequested || !IsVisible)
             {
-                host.Dispose();
-                ShowPlaceholder(result == 2
-                    ? LocalizationService.Current?.Get("ui.preview-pdf-locked") ?? "此 PDF 已加密，请解锁后预览"
-                    : LocalizationService.Current?.Get("ui.preview-document-unreadable") ?? "无法读取此文档");
+                view?.Dispose();
                 return true;
             }
-            _documentPreview = host;
-            PreviewHost.Children.Add(host);
+            if (view == null)
+                return false;
+
+            if (view.InitialOutcome is { Kind: PreviewOutcomeKind.BuiltInTerminalError } terminal)
+            {
+                view.Dispose();
+                ShowPlaceholder(LocalizationService.Current?.Get(terminal.MessageKey ?? "ui.preview-document-unreadable")
+                    ?? terminal.FallbackMessage ?? "无法读取此文档");
+                return true;
+            }
+
+            _documentPreview = view;
+            view.KeyForwarded += OnNativePreviewKeyForwarded;
+            view.StateChanged += outcome => OnNativeDocumentStateChanged(view, path, entry, extension, token, version, outcome);
+            PreviewHost.Children.Add(view.View);
             PreviewPlaceholder.IsVisible = false;
             PreviewImage.IsVisible = false;
             PreviewTextScroll.IsVisible = false;
@@ -61,9 +98,36 @@ public partial class SuperPreviewView
         catch (Exception ex)
         {
             System.Diagnostics.Trace.TraceWarning($"Native document preview: {ex.Message}");
-            if (ReferenceEquals(_documentPreview, host)) ClearDocumentPreview();
-            else host.Dispose();
+            if (view != null && ReferenceEquals(_documentPreview, view)) ClearDocumentPreview();
+            else view?.Dispose();
             return false;
+        }
+    }
+
+    private void OnNativePreviewKeyForwarded(Key key)
+        => RaiseEvent(new KeyEventArgs { RoutedEvent = KeyDownEvent, Key = key });
+
+    private void OnNativeDocumentStateChanged(
+        INativeEmbeddedPreviewView sender,
+        string path,
+        FileSystemEntry entry,
+        string extension,
+        CancellationToken token,
+        int version,
+        PreviewOutcome outcome)
+    {
+        if (!ReferenceEquals(_documentPreview, sender) || version != _operationVersion || token.IsCancellationRequested || !IsVisible)
+            return;
+        if (outcome.Kind == PreviewOutcomeKind.Ready)
+        {
+            PreviewPlaceholder.IsVisible = false;
+            UpdateDocumentVisibility();
+            return;
+        }
+        if (outcome.Kind is PreviewOutcomeKind.Failed or PreviewOutcomeKind.Unsupported)
+        {
+            ClearDocumentPreview();
+            _ = FallbackAfterNativeFailureAsync(path, entry, extension, token, version);
         }
     }
 
@@ -81,9 +145,11 @@ public partial class SuperPreviewView
             Avalonia.Threading.Dispatcher.UIThread.Post(UpdateDocumentVisibility);
             return;
         }
-        if (_documentPreview != null)
-            _documentPreview.IsVisible = _documentWindow?.IsModalInteractionBlocked != true && _documentWindow?.IsUpgradeOpen != true
-                && _documentDialog?.IsVisible != true;
+        var occluded = _documentWindow?.IsModalInteractionBlocked == true
+            || _documentWindow?.IsUpgradeOpen == true
+            || _documentDialog?.IsVisible == true
+            || (_documentWindow?.WindowState == WindowState.Minimized);
+        _documentPreview?.SetOccluded(occluded);
         UpdatePreviewToolbarPlacement();
     }
 
@@ -96,8 +162,10 @@ public partial class SuperPreviewView
         _documentWindow = null;
         _documentDialog = null;
         if (_documentPreview == null) return;
-        _documentPreview.Dispose();
-        PreviewHost.Children.Remove(_documentPreview);
+        _documentPreview.KeyForwarded -= OnNativePreviewKeyForwarded;
+        var view = _documentPreview;
         _documentPreview = null;
+        view.Dispose();
+        PreviewHost.Children.Remove(view.View);
     }
 }

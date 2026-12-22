@@ -1569,6 +1569,8 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         view.PrepareForDisplay();
         if (request.AvailableVersion != null)
             view.ShowAvailableUpdate(request.AvailableVersion);
+        else if (!string.IsNullOrWhiteSpace(request.MarketKeyword))
+            view.OpenPluginMarketSearch(request.MarketKeyword);
         else if (!string.IsNullOrWhiteSpace(request.PageKey))
             view.SelectPage(request.PageKey);
     }

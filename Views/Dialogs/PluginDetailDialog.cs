@@ -256,6 +256,12 @@ public sealed class PluginDetailDialog : DialogWindow
             (LocalizationText.Get("plugins.detail.pricing"), m.Paid ? (m.TrialDays > 0 ? LocalizationText.Get("付费 · 试用 {0} 天", m.TrialDays) : LocalizationText.Get("付费")) : LocalizationText.Get("免费")),
             ("SHA-256", item.Sha256)
         };
+        var previewExts = (item.PreviewExtensions is { Length: > 0 }
+                ? item.PreviewExtensions
+                : m.Contributions?.Previews?.SelectMany(p => p.Extensions).Distinct(StringComparer.Ordinal).ToArray())
+            ?? [];
+        if (previewExts.Length > 0)
+            fields.Insert(2, (LocalizationText.Get("plugins.detail.preview_formats"), string.Join("  ", previewExts)));
         for (int i = 0; i < fields.Count; i++)
         {
             var (label, value) = fields[i];

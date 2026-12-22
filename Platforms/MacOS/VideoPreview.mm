@@ -142,6 +142,15 @@ void me_video_preview_appearance(void *handle, bool dark, double radius) {
     view.appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
     view.layer.cornerRadius = MAX(0, radius);
 }
+void me_video_preview_bottom_corners(void *handle, double radius, bool leftRounded, bool rightRounded) {
+    MEVideoPreview *view = (__bridge MEVideoPreview *)handle;
+    BOOL flipped = view.isFlipped || view.layer.geometryFlipped;
+    CACornerMask mask = 0;
+    if (leftRounded) mask |= flipped ? kCALayerMinXMaxYCorner : kCALayerMinXMinYCorner;
+    if (rightRounded) mask |= flipped ? kCALayerMaxXMaxYCorner : kCALayerMaxXMinYCorner;
+    view.layer.maskedCorners = mask;
+    view.layer.cornerRadius = mask != 0 ? MAX(0, radius) : 0;
+}
 void me_video_preview_restore_focus(void *handle, void *rootHandle) {
     MEVideoPreview *view = (__bridge MEVideoPreview *)handle;
     NSView *root = (__bridge NSView *)rootHandle;

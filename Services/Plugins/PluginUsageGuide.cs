@@ -81,6 +81,20 @@ internal static class PluginUsageGuide
                 full));
         }
 
+        if (manifest.Contributions?.Previews is { Length: > 0 } previewProviders)
+        {
+            var exts = previewProviders.SelectMany(p => p.Extensions).Distinct(StringComparer.Ordinal).ToArray();
+            var (preview, full) = FormatBoundedList(exts, MaxPreviewFormats);
+            var how = LocalizationText.Get("plugins.usage.preview_how", preview);
+            var where = LocalizationText.Get("plugins.usage.preview_where");
+            entries.Add(new PluginUsageEntry(
+                LocalizationText.Get("plugins.usage.preview_title"),
+                how,
+                where,
+                full));
+            menuShortHint ??= LocalizationText.Get("plugins.usage.preview_short", preview);
+        }
+
         var shortSummary = (sidebarHint, menuShortHint) switch
         {
             ({ } s, { } m) => LocalizationText.Get("plugins.usage.short_both", s, m),

@@ -44,11 +44,11 @@ internal static class PluginPackage
                 throw new InvalidDataException("插件清单包含未识别的权限声明。");
             ValidateAllowedCommands(manifest);
             ValidateContributions(manifest);
-            if (manifest.Limits is { } limits && (limits.MaxMemoryMb is < 16 or > 512 || limits.MaxDataMb is < 1 or > 2048))
+            if (manifest.Limits is { } limits && (limits.MaxMemoryMb is < 16 or > 512 || limits.MaxDataMb is < 1 or > 2048 || limits.MaxPreviewFileMb is < 1 or > 64))
                 throw new InvalidDataException("插件资源配额超出允许范围。");
         }
         bool hasEntryContributions = manifest.Contributions is { } contrib &&
-            (contrib.SidebarItems is { Length: > 0 } || contrib.ContextMenus is { Length: > 0 });
+            (contrib.SidebarItems is { Length: > 0 } || contrib.ContextMenus is { Length: > 0 } || contrib.Previews is { Length: > 0 });
         if (manifest.Commands == null || manifest.Commands.Length > 100 ||
             (!hasEntryContributions && manifest.Commands.Length == 0) ||
             manifest.Commands.Any(c => c == null) ||
@@ -122,6 +122,28 @@ internal static class PluginPackage
                     menu.Scope is not ("selection" or "background" or "both"))
                     throw new InvalidDataException("动态右键菜单声明无效。");
                 ValidateMarkers(menu.RequiresMarkers);
+            }
+        }
+        if (c.Previews is { Length: > 8 })
+            throw new InvalidDataException("插件最多声明 8 个文件预览提供者。");
+        if (c.Previews is { Length: > 0 })
+        {
+            if (manifest.Permissions?.Contains(PluginPermissions.FilesRead, StringComparer.Ordinal) != true)
+                throw new InvalidDataException("声明文件预览提供者时必须包含 files:read 权限。");
+            var ids = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var preview in c.Previews)
+            {
+                if (preview == null || !Identifier.IsMatch(preview.Id) || !ids.Add(preview.Id))
+                    throw new InvalidDataException("预览提供者声明无效或存在重复标识。");
+                if (preview.Priority is < -100 or > 100)
+                    throw new InvalidDataException("预览提供者 priority 必须在 -100 到 100 之间。");
+                if (preview.Extensions is not { Length: >= 1 and <= 32 })
+                    throw new InvalidDataException("预览提供者 extensions 必须包含 1–32 个单扩展名。");
+                foreach (var ext in preview.Extensions)
+                {
+                    if (!MacExplorer.Services.Preview.PreviewExtensionHelper.IsValidDeclaredExtension(ext))
+                        throw new InvalidDataException($"预览扩展名无效：{ext}");
+                }
             }
         }
     }

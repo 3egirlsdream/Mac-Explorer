@@ -32,6 +32,11 @@ public sealed record InstalledPlugin(
                 if (c.Match.TextFiles) parts.Add(LocalizationText.Get("文本文件"));
                 if (c.Match.AnyFile) parts.Add(LocalizationText.Get("任意文件"));
             }
+            if (Manifest.Contributions?.Previews is { Length: > 0 } previews)
+            {
+                foreach (var p in previews)
+                    parts.AddRange(p.Extensions);
+            }
             return string.Join("、", parts.Distinct());
         }
     }
@@ -128,6 +133,8 @@ public sealed class PluginManager : IAsyncDisposable, IIdleMemoryCache
     private readonly ConcurrentDictionary<Task, byte> _pendingDisposals = new();
     private readonly PluginSurfaceSnapshotCache _surfaceSnapshots;
     private readonly PluginManagedProcessRegistry _managedProcesses = new();
+    private readonly MacExplorer.Services.Preview.PreviewPluginWorkerPool _previewPool;
+    private readonly MacExplorer.Services.Preview.PreviewDiskCache _previewCache;
 
     private InstalledPlugin[] _plugins = [];
     private Dictionary<string, string> _enabledPluginSha256s = new(StringComparer.Ordinal);
@@ -165,6 +172,11 @@ public sealed class PluginManager : IAsyncDisposable, IIdleMemoryCache
         _uiBridge = uiBridge;
         _serviceIdleTimeout = serviceIdleTimeout ?? DefaultServiceIdleTimeout;
         _maxServiceSessions = Math.Max(1, maxServiceSessions ?? DefaultMaxServiceSessions);
+        _previewCache = string.IsNullOrWhiteSpace(workerExecutableOverride)
+            && string.Equals(workRoot, Path.Combine(RuntimePaths.DataDirectory, "Plugins", ".work"), StringComparison.OrdinalIgnoreCase)
+            ? MacExplorer.Services.Preview.PreviewDiskCache.Default
+            : new MacExplorer.Services.Preview.PreviewDiskCache(Path.Combine(workRoot, ".preview-cache"));
+        _previewPool = new MacExplorer.Services.Preview.PreviewPluginWorkerPool(CreatePreviewWorkerBackendAsync);
         var reapInterval = serviceReapInterval ?? DefaultServiceReapInterval;
         if (_serviceIdleTimeout > TimeSpan.Zero && reapInterval > TimeSpan.Zero)
         {
@@ -177,7 +189,40 @@ public sealed class PluginManager : IAsyncDisposable, IIdleMemoryCache
     public IReadOnlyList<InstalledPlugin> Plugins => Volatile.Read(ref _plugins);
     public PluginStorageService Storage => _store.Storage;
     internal PluginSurfaceSnapshotCache SurfaceSnapshots => _surfaceSnapshots;
+    internal MacExplorer.Services.Preview.PreviewPluginWorkerPool PreviewPool => _previewPool;
+    internal MacExplorer.Services.Preview.PreviewDiskCache PreviewCache => _previewCache;
     public event Action? Changed;
+
+    private async Task<MacExplorer.Services.Preview.IPreviewWorkerBackend> CreatePreviewWorkerBackendAsync(string id, CancellationToken token)
+    {
+        await InitializeAsync(token).ConfigureAwait(false);
+        StoredPluginDescriptor desc;
+        await _gate.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            ObjectDisposedException.ThrowIf(_stopping, this);
+            if (!_descriptors.TryGetValue(id, out var found) || !found.Enabled || _pendingInstalls.Contains(id) || found.WasmEntryPath == null)
+                throw new InvalidOperationException($"预览插件不可用：{id}");
+            desc = found;
+        }
+        finally { _gate.Release(); }
+
+        var workDir = Path.Combine(_workRoot, "preview-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(workDir);
+        var session = new WasmPluginSession(
+            desc,
+            [],
+            workDir,
+            _store.Storage,
+            onLog: msg => AppendLog(id, msg),
+            workerExecutable: _workerExecutableOverride,
+            clipboardRead: _clipboardReadOverride,
+            clipboardWrite: _clipboardWriteOverride,
+            uiBridge: _uiBridge,
+            managedProcesses: _managedProcesses,
+            isPreviewMode: true);
+        return new MacExplorer.Services.Preview.WasmPreviewWorkerBackend(session, id);
+    }
 
     internal bool TryGetEnabledPluginSha256(string id, out string sha256)
     {
@@ -258,6 +303,8 @@ public sealed class PluginManager : IAsyncDisposable, IIdleMemoryCache
             }
             if (serviceToDispose != null)
                 await DisposeSessionBoundedAsync(serviceToDispose).ConfigureAwait(false);
+            if (installingId != null)
+                await _previewPool.EvictPluginAsync(installingId).ConfigureAwait(false);
 
             await _gate.WaitAsync(token).ConfigureAwait(false);
             try
@@ -274,6 +321,7 @@ public sealed class PluginManager : IAsyncDisposable, IIdleMemoryCache
                 _descriptors[desc.Manifest.Id] = desc;
                 _lastErrors[desc.Manifest.Id] = null;
                 _surfaceSnapshots.InvalidatePlugin(desc.Manifest.Id);
+                _previewCache.PurgePlugin(desc.Manifest.Id);
                 PublishLocked();
                 installed = Plugins.First(p => p.Manifest.Id == desc.Manifest.Id);
                 changed = true;
@@ -318,6 +366,8 @@ public sealed class PluginManager : IAsyncDisposable, IIdleMemoryCache
         finally { _gate.Release(); }
         if (serviceToDispose != null)
             await DisposeSessionBoundedAsync(serviceToDispose).ConfigureAwait(false);
+        await _previewPool.EvictPluginAsync(id).ConfigureAwait(false);
+        _previewCache.PurgePlugin(id);
         _managedProcesses.StopAllForPlugin(id);
         Changed?.Invoke();
     }
@@ -345,6 +395,8 @@ public sealed class PluginManager : IAsyncDisposable, IIdleMemoryCache
             logs.TrimTo(64);
         if (serviceToDispose != null)
             await DisposeSessionBoundedAsync(serviceToDispose).ConfigureAwait(false);
+        if (!enabled)
+            await _previewPool.EvictPluginAsync(id).ConfigureAwait(false);
         _managedProcesses.StopAllForPlugin(id);
         Changed?.Invoke();
     }
@@ -877,6 +929,7 @@ public sealed class PluginManager : IAsyncDisposable, IIdleMemoryCache
         finally { _gate.Release(); }
 
         _managedProcesses.StopAll();
+        await _previewPool.DisposeAsync().ConfigureAwait(false);
         await DisposeSessionsBoundedAsync(sessions).ConfigureAwait(false);
         var pendingDisposals = _pendingDisposals.Keys.ToArray();
         if (pendingDisposals.Length > 0)

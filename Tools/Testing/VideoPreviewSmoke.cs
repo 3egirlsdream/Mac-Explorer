@@ -49,14 +49,17 @@ internal static class VideoPreviewSmoke
                     await ReadyAsync();
                     Require(Rate(Player()) == 0, "Preview must start paused.");
                     var toolbar = preview.FindControl<PreviewActionBar>("PreviewToolbar")!;
+                    var header = preview.FindControl<Grid>("PreviewHeader")!;
                     var hostGrid = preview.FindControl<Grid>("PreviewHost")!;
                     var card = preview.FindControl<Border>("PreviewCard")!;
                     Require(toolbar.IsVisible && ReferenceEquals(TopLevel.GetTopLevel(toolbar), owner),
                         "Toolbar must stay inside the owner window.");
-                    Require(hostGrid.Bounds.Bottom <= toolbar.TranslatePoint(default, card)!.Value.Y + 0.5,
-                        "Native video host must reserve bottom room for the in-page toolbar.");
+                    Require(ReferenceEquals(toolbar.Parent, header),
+                        "Toolbar must sit in the preview titlebar.");
+                    Require(hostGrid.Bounds.Size == card.Bounds.Size && hostGrid.Margin == default,
+                        "Native video host must fill the entire preview body without a bottom toolbar inset.");
                     await CaptureAsync($"{(dark ? "dark" : "light")}-{(narrow ? "narrow" : "wide")}");
-                    checks.Add($"{(dark ? "dark" : "light")}/{(narrow ? "narrow" : "wide")}: first frame, paused and in-page toolbar");
+                    checks.Add($"{(dark ? "dark" : "light")}/{(narrow ? "narrow" : "wide")}: first frame, paused, titlebar toolbar and full-body preview");
                     preview.Close();
                 }
             }

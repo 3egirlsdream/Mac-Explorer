@@ -27,6 +27,7 @@ public sealed class MacPlatformModule : IPlatformServicesModule
         services.AddSingleton<IMetadataService, MacMetadataService>();
         services.AddSingleton<INativeContextMenuService, MacNativeContextMenuService>();
         services.AddSingleton<IQuickLookService, MacQuickLookService>();
+        services.AddSingleton<MacExplorer.Services.Preview.INativeEmbeddedPreviewService, Platforms.MacOS.Services.MacEmbeddedPreviewService>();
         services.AddSingleton<IThumbnailService, MacThumbnailService>();
         services.AddSingleton<ICloudDriveService>(sp => new MacCloudDriveService(
             sp.GetService<IBackgroundTaskManager>(),

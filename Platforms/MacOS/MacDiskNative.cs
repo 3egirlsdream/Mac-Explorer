@@ -14,7 +14,7 @@ internal static class MacDiskNative
         var pointer = me_disk_information();
         try
         {
-            if (pointer == IntPtr.Zero) throw new IOException(Services.Impl.LocalizationText.Get("disk.read-error"));
+            if (pointer == IntPtr.Zero) throw new IOException(global::MacExplorer.Services.Impl.LocalizationText.Get("disk.read-error"));
             return JsonSerializer.Deserialize(Marshal.PtrToStringUTF8(pointer)!, AppJsonContext.Default.DiskInfoArray) ?? [];
         }
         finally { me_string_free(pointer); }

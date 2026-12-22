@@ -244,7 +244,8 @@ public sealed record PluginUiV2Capabilities(
     string[] BindingOps,
     string[] LocalActionOps,
     string[] PatchOps,
-    string[] CanvasFeatures)
+    string[] CanvasFeatures,
+    string[]? Features = null)
 {
     public static PluginUiV2Capabilities Current { get; } = new(
         ApiVersion: PluginProtocol.ApiVersion,
@@ -268,5 +269,6 @@ public sealed record PluginUiV2Capabilities(
         ],
         LocalActionOps: ["set", "toggle", "clear", "append", "remove", "increment", "reset"],
         PatchOps: ["replace", "update", "remove", "appendChild", "insertChild", "clearChildren"],
-        CanvasFeatures: ["rect", "gradient", "image", "svg", "text", "line", "qr", "rotation", "anchor", "blendMode", "tile", "livePointer", "srcRect", "flipX", "flipY", "tone", "blurMask"]);
+        CanvasFeatures: ["rect", "gradient", "image", "svg", "text", "line", "qr", "rotation", "anchor", "blendMode", "tile", "livePointer", "srcRect", "flipX", "flipY", "tone", "blurMask"],
+        Features: ["preview-v1", "stateless-render"]);
 }

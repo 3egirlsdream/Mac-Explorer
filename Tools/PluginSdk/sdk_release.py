@@ -9,7 +9,7 @@ import re
 import subprocess
 import tempfile
 import time
-from build_sdk import version, minimum_host_version
+from build_sdk import version, minimum_host_version, minimum_host_version_api_v4
 
 TAG = re.compile(r'^sdk-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$')
 
@@ -82,6 +82,7 @@ def publish(repo, current, archive, commit, releases):
     tag = f'sdk-v{current}'
     if decide(current, releases) != 'publish': return
     minimum_host = minimum_host_version()
+    minimum_host_v4 = minimum_host_version_api_v4()
     compatible_host_release(repo, minimum_host)
     archive = Path(archive)
     expected = f'MacExplorer-PluginSDK-{current}.zip'
@@ -91,7 +92,7 @@ def publish(repo, current, archive, commit, releases):
     if existing and not existing['draft']: raise ValueError('Published SDK releases cannot be overwritten')
     with tempfile.TemporaryDirectory(prefix='sdk-release-') as temporary:
         notes = Path(temporary) / 'notes.md'
-        notes.write_text(f'# Plugin SDK {current}\n\n完整 API v3 Wasm 插件 SDK ZIP，包含 Rust Guest SDK、Wasm 示例、免安装 .NET 的 macOS 全架构 NativeAOT 打包工具 `tools/mexplug-pack` 与完整开发文档。\n\n要求：Mac Explorer {minimum_host}+、Rust (`wasm32-wasip1`)，协议 API v3 (`wasm-wasip1` / `wasm32`)。\n\n源码提交：{commit}\n\nSHA-256：`{digest}`\n\n' + (Path(__file__).parent / 'CHANGELOG.md').read_text())
+        notes.write_text(f'# Plugin SDK {current}\n\n完整 API v3/v4 Wasm 插件 SDK ZIP，包含 Rust Guest SDK、宿主契约源码、免安装 .NET 的 macOS 全架构 NativeAOT 打包工具 `tools/mexplug-pack` 与完整开发文档；官方示例独立维护在 `Mac-Explorer-Plugins`。\n\n要求：API v3 需要 Mac Explorer {minimum_host}+；API v4 / A2UI v2 需要 Mac Explorer {minimum_host_v4}+；文件预览提供者协议 `preview-v1` 需要 Mac Explorer 2.0.48+；Rust (`wasm32-wasip1`)，协议 API v3/v4 (`wasm-wasip1` / `wasm32`)。\n\n源码提交：{commit}\n\nSHA-256：`{digest}`\n\n' + (Path(__file__).parent / 'CHANGELOG.md').read_text())
         if existing:
             if existing.get('target_commitish') != commit:
                 gh('release', 'edit', tag, '--repo', repo, '--target', commit)

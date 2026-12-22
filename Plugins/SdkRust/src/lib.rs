@@ -2,10 +2,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
+pub mod preview;
 pub mod surface;
 pub mod surface_v2;
 pub mod ui;
 pub mod ui_v2;
+pub use preview::*;
 pub use surface::*;
 pub use surface_v2::{
     validate_surface_v2, PluginLocalAction, PluginNodePatch, PluginSurfaceShortcut,
@@ -87,6 +89,7 @@ pub mod mock_host {
             "localActionOps": crate::A2UI_V2_LOCAL_ACTION_OPS,
             "patchOps": crate::A2UI_V2_PATCH_OPS,
             "canvasFeatures": crate::A2UI_V2_CANVAS_FEATURES,
+            "features": crate::PREVIEW_FEATURES,
         })
     }
 

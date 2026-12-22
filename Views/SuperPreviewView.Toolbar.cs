@@ -227,11 +227,7 @@ public partial class SuperPreviewView
         var native = HasNativePreview;
         PreviewPreviousSlot.IsVisible = !native && _previousPreviewIndex >= 0;
         PreviewNextSlot.IsVisible = !native && _nextPreviewIndex >= 0;
-
-        // Leave room for the in-page toolbar below interactive and AppKit previews.
-        PreviewHost.Margin = (native || _mindMapPreview != null) && PreviewToolbar.IsVisible
-            ? new Thickness(0, 0, 0, 68)
-            : default;
+        SyncNativePreviewCorners();
 
         // The transparent hover zones must sit outside the selectable document.
         _markdownPreview?.SetNavigationGutters(ArrowGutter(PreviewPreviousSlot), ArrowGutter(PreviewNextSlot));
@@ -240,15 +236,33 @@ public partial class SuperPreviewView
             => slot.IsVisible ? slot.Width + slot.Margin.Left + slot.Margin.Right : 0;
     }
 
+    private void SyncNativePreviewCorners()
+    {
+        if (_isCompactPreview) return;
+        var radius = Math.Max(0, Shell.CornerRadius.BottomRight - Shell.BorderThickness.Bottom);
+        var roundBottomLeft = !PreviewListCard.IsVisible;
+        if (_documentPreview?.View is DocumentPreviewHost documentHost)
+            documentHost.SetBottomCornerRadius(radius, roundBottomLeft, right: true);
+        if (_videoPreview?.View is VideoPreviewHost videoHost)
+            videoHost.SetBottomCornerRadius(radius, roundBottomLeft, right: true);
+    }
+
+    private void OnPreviewHeaderSizeChanged(object? sender, SizeChangedEventArgs e)
+        => UpdateToolbarLabels();
+
     private void OnPreviewCardSizeChanged(object? sender, SizeChangedEventArgs e)
     {
         if (ZoomedImageScroll.IsVisible) SizeZoomedImage();
-        UpdateToolbarLabels();
+        var scaling = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0;
+        _documentPreview?.UpdateViewport(PreviewHost.Bounds.Width, PreviewHost.Bounds.Height, scaling);
+        _videoPreview?.UpdateViewport(PreviewHost.Bounds.Width, PreviewHost.Bounds.Height, scaling);
     }
 
     private void UpdateToolbarLabels()
     {
-        PreviewToolbar.UpdateAvailableWidth(PreviewCard.Bounds.Width);
+        const double HeaderSideReserve = 200;
+        var width = PreviewHeader.Bounds.Width;
+        PreviewToolbar.UpdateAvailableWidth(width > 0 ? Math.Max(1, width - HeaderSideReserve) : 0);
     }
 
     private void ToggleImageZoom()

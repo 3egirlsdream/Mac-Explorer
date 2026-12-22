@@ -103,15 +103,20 @@
                                               ToolTip.Tip="{loc:Loc file_gallery.action.info_tip}">
                         <controls:FluentIcon Data="{x:Static icons:Icons.Info}" Width="16" Height="16"/>
                     </controls:AppToggleButton>
+                    <controls:AppButton x:Name="RevealButton" Classes="ghost gallery-bar-btn" IsVisible="False"
+                                        AutomationProperties.Name="{loc:Loc preview.action.reveal}"
+                                        ToolTip.Tip="{loc:Loc preview.action.reveal}">
+                        <controls:FluentIcon Data="{x:Static icons:Icons.Location}" Width="16" Height="16"/>
+                    </controls:AppButton>
+                    <controls:AppButton x:Name="CopyPathButton" Classes="ghost gallery-bar-btn" IsVisible="False"
+                                        AutomationProperties.Name="{loc:Loc ui.355}"
+                                        ToolTip.Tip="{loc:Loc ui.355}">
+                        <controls:FluentIcon Data="{x:Static icons:Icons.CopyPath}" Width="16" Height="16"/>
+                    </controls:AppButton>
                     <controls:AppButton x:Name="DeleteButton" Classes="ghost gallery-bar-btn danger-action" IsVisible="False"
                                         AutomationProperties.Name="{loc:Loc file_gallery.action.delete}"
                                         ToolTip.Tip="{loc:Loc file_gallery.action.delete_tip}">
                         <controls:FluentIcon Data="{x:Static icons:Icons.Delete}" Width="16" Height="16"/>
-                    </controls:AppButton>
-                    <controls:AppButton x:Name="MoreButton" Classes="ghost gallery-bar-btn" IsVisible="False"
-                                        AutomationProperties.Name="{loc:Loc file_gallery.action.more}"
-                                        ToolTip.Tip="{loc:Loc file_gallery.action.more_tip}">
-                        <controls:FluentIcon Data="{x:Static icons:Icons.MoreHorizontal}" Width="16" Height="16"/>
                     </controls:AppButton>
                 </StackPanel>
             </StackPanel>
@@ -122,29 +127,6 @@
                WindowManagerAddShadowHint="False">
             <Border Classes="context-submenu-surface">
                 <ContentControl x:Name="TagHost"/>
-            </Border>
-        </Popup>
-
-        <Popup x:Name="MorePopup" Placement="TopEdgeAlignedRight" PlacementTarget="MoreButton"
-               VerticalOffset="4" IsLightDismissEnabled="True" OverlayDismissEventPassThrough="True"
-               WindowManagerAddShadowHint="False">
-            <Border Classes="toolbar-popup" MinWidth="172">
-                <StackPanel Spacing="2">
-                    <controls:AppButton x:Name="RevealMenuItem" Classes="toolbar-popup-item"
-                                        AutomationProperties.Name="{loc:Loc preview.action.reveal}">
-                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                            <controls:FluentIcon Data="{x:Static icons:Icons.Location}" Width="16" Height="16"/>
-                            <TextBlock Text="{loc:Loc preview.action.reveal}" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </controls:AppButton>
-                    <controls:AppButton x:Name="CopyPathMenuItem" Classes="toolbar-popup-item"
-                                        AutomationProperties.Name="{loc:Loc ui.355}">
-                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                            <controls:FluentIcon Data="{x:Static icons:Icons.CopyPath}" Width="16" Height="16"/>
-                            <TextBlock Text="{loc:Loc ui.355}" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </controls:AppButton>
-                </StackPanel>
             </Border>
         </Popup>
     </Grid>

@@ -34,6 +34,7 @@ internal sealed class WasmPluginSession : IAsyncDisposable
     private readonly Func<string, CancellationToken, Task>? _clipboardWrite;
     private readonly PluginHostUiBridge? _uiBridge;
     private readonly PluginManagedProcessRegistry? _managedProcesses;
+    private readonly bool _isPreviewMode;
 
     private readonly List<VirtualMountInfo> _mounts = [];
     private readonly Dictionary<string, string> _virtualToRealInput = new(StringComparer.Ordinal);
@@ -53,6 +54,7 @@ internal sealed class WasmPluginSession : IAsyncDisposable
     private volatile bool _faulted;
 
     internal bool IsInitialized => _initialized;
+    internal string WorkDirectory => _workDirectory;
 
     public async Task WarmUpAsync(CancellationToken token)
     {
@@ -91,7 +93,8 @@ internal sealed class WasmPluginSession : IAsyncDisposable
         Func<CancellationToken, Task<string>>? clipboardRead = null,
         Func<string, CancellationToken, Task>? clipboardWrite = null,
         PluginHostUiBridge? uiBridge = null,
-        PluginManagedProcessRegistry? managedProcesses = null)
+        PluginManagedProcessRegistry? managedProcesses = null,
+        bool isPreviewMode = false)
     {
         _descriptor = descriptor;
         _files = files;
@@ -105,6 +108,7 @@ internal sealed class WasmPluginSession : IAsyncDisposable
         _clipboardWrite = clipboardWrite;
         _uiBridge = uiBridge;
         _managedProcesses = managedProcesses;
+        _isPreviewMode = isPreviewMode;
     }
 
     public static string ResolveWorkerExecutable()
@@ -438,6 +442,108 @@ internal sealed class WasmPluginSession : IAsyncDisposable
         return await FinalizeResultForHostAsync(result, token).ConfigureAwait(false);
     }
 
+    internal PluginFile StagePreviewInput(string sessionId, string realPath, long maxBytes)
+    {
+        var fullSource = Path.GetFullPath(realPath);
+        DirectoryAccess.Current.EnsureAccess(fullSource);
+        var info = new FileInfo(fullSource);
+        if (!info.Exists)
+            throw new FileNotFoundException("找不到待预览文件。", fullSource);
+        if (info.Length > maxBytes)
+            throw new InvalidOperationException($"文件超过预览大小上限（{maxBytes / (1024 * 1024)} MiB）。");
+
+        var fileName = Path.GetFileName(fullSource);
+        var stageDir = Path.Combine(_workDirectory, ".preview-in", sessionId);
+        var outDir = Path.Combine(_workDirectory, "preview", sessionId);
+        Directory.CreateDirectory(stageDir);
+        Directory.CreateDirectory(outDir);
+        var destination = Path.Combine(stageDir, fileName);
+        if (!File.Exists(destination))
+            StageSingleFile(fullSource, destination, maxBytes);
+
+        var virtualPath = $"/work/.preview-in/{sessionId}/{fileName}";
+        return new PluginFile(virtualPath, "local", false) { FileName = fileName, VirtualPath = virtualPath };
+    }
+
+    internal void CleanupPreviewSessionDirectories(string sessionId)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId) || sessionId.Contains('/') || sessionId.Contains('\\') || sessionId.Contains(".."))
+            return;
+        TryDeleteDirectory(Path.Combine(_workDirectory, ".preview-in", sessionId));
+        TryDeleteDirectory(Path.Combine(_workDirectory, "preview", sessionId));
+    }
+
+    internal void CleanupAllPreviewDirectories()
+    {
+        TryDeleteDirectory(Path.Combine(_workDirectory, ".preview-in"));
+        TryDeleteDirectory(Path.Combine(_workDirectory, "preview"));
+    }
+
+    internal async Task<PluginPreviewOpenResult> InvokePreviewOpenAsync(
+        PluginPreviewOpenRequest request,
+        TimeSpan timeout,
+        CancellationToken token)
+    {
+        await _invokeLock.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            await EnsureInitializedAsync(token).ConfigureAwait(false);
+            var payload = JsonSerializer.SerializeToElement(request, PluginJsonContext.Default.PluginPreviewOpenRequest);
+            var resultEl = await InvokeActionAsync("preview_open", payload, timeout, token).ConfigureAwait(false);
+            if (resultEl is not { ValueKind: JsonValueKind.Object })
+                throw new InvalidDataException("预览插件未返回有效的文档结构。");
+            return resultEl.Value.Deserialize(PluginJsonContext.Default.PluginPreviewOpenResult)
+                ?? throw new InvalidDataException("无法解析预览插件打开结果。");
+        }
+        finally { _invokeLock.Release(); }
+    }
+
+    internal async Task<PluginPreviewRenderResult> InvokePreviewRenderAsync(
+        PluginPreviewRenderRequest request,
+        TimeSpan timeout,
+        CancellationToken token)
+    {
+        await _invokeLock.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            await EnsureInitializedAsync(token).ConfigureAwait(false);
+            var payload = JsonSerializer.SerializeToElement(request, PluginJsonContext.Default.PluginPreviewRenderRequest);
+            var resultEl = await InvokeActionAsync("preview_render", payload, timeout, token).ConfigureAwait(false);
+            if (resultEl is not { ValueKind: JsonValueKind.Object })
+                throw new InvalidDataException("预览插件未返回有效的渲染结果。");
+            return resultEl.Value.Deserialize(PluginJsonContext.Default.PluginPreviewRenderResult)
+                ?? throw new InvalidDataException("无法解析预览插件渲染结果。");
+        }
+        finally { _invokeLock.Release(); }
+    }
+
+    internal async Task InvokePreviewCloseAsync(
+        PluginPreviewCloseRequest request,
+        TimeSpan timeout,
+        CancellationToken token)
+    {
+        if (!_initialized || !IsHealthy) return;
+        await _invokeLock.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            if (!_initialized || !IsHealthy) return;
+            var payload = JsonSerializer.SerializeToElement(request, PluginJsonContext.Default.PluginPreviewCloseRequest);
+            await InvokeActionAsync("preview_close", payload, timeout, token).ConfigureAwait(false);
+        }
+        catch { }
+        finally { _invokeLock.Release(); }
+    }
+
+    private static void TryDeleteDirectory(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path))
+                Directory.Delete(path, recursive: true);
+        }
+        catch { }
+    }
+
     private async Task EnsureInitializedAsync(CancellationToken token)
     {
         if (_initialized) return;
@@ -515,6 +621,14 @@ internal sealed class WasmPluginSession : IAsyncDisposable
 
     private void StageInputs()
     {
+        if (_isPreviewMode)
+        {
+            _mounts.Clear();
+            _virtualToRealInput.Clear();
+            _realToVirtualInput.Clear();
+            return;
+        }
+
         _mounts.Clear();
         _virtualToRealInput.Clear();
         _realToVirtualInput.Clear();
@@ -551,7 +665,7 @@ internal sealed class WasmPluginSession : IAsyncDisposable
         }
     }
 
-    private static void StageSingleFile(string source, string destination)
+    private static void StageSingleFile(string source, string destination, long maxCopyBytes = MaxDirectStageCopyBytes)
     {
         if (OperatingSystem.IsMacOS())
         {
@@ -559,9 +673,15 @@ internal sealed class WasmPluginSession : IAsyncDisposable
             if (CloneFile(source, destination, 0) == 0) return;
         }
         var info = new FileInfo(source);
-        if (info.Exists && info.Length <= MaxDirectStageCopyBytes)
+        if (!info.Exists)
+            throw new FileNotFoundException("找不到待处理文件。", source);
+        if (info.Length <= maxCopyBytes)
         {
             File.Copy(source, destination, overwrite: true);
+        }
+        else
+        {
+            throw new InvalidOperationException($"文件超过暂存复制上限（{maxCopyBytes / (1024 * 1024)} MiB）。");
         }
     }
 

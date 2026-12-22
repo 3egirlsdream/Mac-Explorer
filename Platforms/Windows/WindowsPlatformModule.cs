@@ -18,12 +18,8 @@ public sealed class WindowsPlatformModule : IPlatformServicesModule
         services.AddSingleton<IContextMenuService, WindowsContextMenuService>();
         services.AddSingleton<IMetadataService, WindowsMetadataService>();
         services.AddSingleton<INativeContextMenuService, WindowsNativeContextMenuService>();
-        services.AddSingleton<MacExplorer.Services.Impl.OptionalComponentsService>(sp =>
-            new MacExplorer.Services.Impl.OptionalComponentsService(
-                customQuickLookPathProvider: () => sp.GetService<ISettingsService>()
-                    ?.Get(MacExplorer.Services.Impl.OptionalComponentsService.CustomQuickLookPathSettingKey)));
-        services.AddSingleton<IQuickLookService>(sp =>
-            new WindowsQuickLookService(sp.GetRequiredService<MacExplorer.Services.Impl.OptionalComponentsService>()));
+        services.AddSingleton<MacExplorer.Services.Impl.OptionalComponentsService>();
+        services.AddSingleton<MacExplorer.Services.Preview.INativeEmbeddedPreviewService, WindowsEmbeddedPreviewService>();
         services.AddSingleton<IThumbnailService, WindowsThumbnailService>();
         services.AddSingleton<ICloudDriveService>(MacExplorer.Services.Impl.NoOpCloudDriveService.Instance);
         services.AddSingleton<IClipboardService, WindowsClipboardService>();

@@ -1,18 +1,18 @@
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Input;
-using Avalonia.Platform;
 using Avalonia.VisualTree;
 using MacExplorer.Controls;
 using MacExplorer.Models;
 using MacExplorer.Services.Impl;
+using MacExplorer.Services.Preview;
 using MacExplorer.Services.Subscriptions;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace MacExplorer.Views;
 
 public partial class SuperPreviewView
 {
-    private VideoPreviewHost? _videoPreview;
+    private INativeEmbeddedPreviewView? _videoPreview;
     private AppWindow? _videoWindow;
     private DialogHost? _videoDialog;
     private SubscriptionService? _videoSubscription;
@@ -22,7 +22,7 @@ public partial class SuperPreviewView
 
     internal bool CanPlayGalleryVideo => _isGalleryPreview && _galleryVideoPath != null && _videoPreview == null
         && OperatingSystem.IsMacOS()
-        && TopLevel.GetTopLevel(this)?.TryGetPlatformHandle() is IMacOSTopLevelPlatformHandle;
+        && App.Services?.GetService<INativeEmbeddedPreviewService>() != null;
 
     internal void StartGalleryVideoPlayback()
     {
@@ -31,11 +31,13 @@ public partial class SuperPreviewView
         PreviewImage.IsVisible = false;
         GalleryImageCanvas.IsVisible = false;
         PreviewPlaceholder.IsVisible = false;
-        if (MountVideoPreviewHost(path, autoPlay: true, CancellationToken.None, _operationVersion))
+        var req = BuildNativeRequest(path, entry, PreviewFileClassifier.GetExtension(entry), navigationKeys: true, squareCorners: true);
+        var host = Platforms.MacOS.Services.MacEmbeddedPreviewService.CreateVideoViewForGallery(req);
+        if (host != null && MountNativeVideoView(host, CancellationToken.None, _operationVersion))
             GalleryImageStateChanged?.Invoke();
     }
 
-    private bool TryShowVideoPreview(string path, FileSystemEntry entry, CancellationToken token, int version)
+    private async Task<bool> TryShowVideoPreviewAsync(string path, FileSystemEntry entry, string extension, CancellationToken token, int version)
     {
         if (!IsVideoFile(entry)) return false;
         if (_isGalleryPreview)
@@ -45,31 +47,44 @@ public partial class SuperPreviewView
             // Stay fast with static thumbnail until the user explicitly clicks Play.
             return false;
         }
-        if (_isCompactPreview || !OperatingSystem.IsMacOS()
-            || TopLevel.GetTopLevel(this)?.TryGetPlatformHandle() is not IMacOSTopLevelPlatformHandle) return false;
+        if (_isCompactPreview) return false;
 
-        return MountVideoPreviewHost(path, autoPlay: false, token, version);
+        var service = App.Services?.GetService<INativeEmbeddedPreviewService>();
+        if (service == null || !service.CanPreview(path, extension, CurrentHostKind))
+            return false;
+
+        var req = BuildNativeRequest(path, entry, extension, navigationKeys: true, squareCorners: true);
+        var view = await service.TryCreateAsync(req, token);
+        if (version != _operationVersion || token.IsCancellationRequested || !IsVisible)
+        {
+            view?.Dispose();
+            return true;
+        }
+        if (view == null) return false;
+        return MountNativeVideoView(view, token, version);
     }
 
-    private bool MountVideoPreviewHost(string path, bool autoPlay, CancellationToken token, int version)
+    private bool MountNativeVideoView(INativeEmbeddedPreviewView view, CancellationToken token, int version)
     {
-        var host = new VideoPreviewHost(
-            key => RaiseEvent(new KeyEventArgs { RoutedEvent = KeyDownEvent, Key = key }),
-            loaded =>
+        try
+        {
+            _videoPreview = view;
+            _videoReady = view.IsReady;
+            view.KeyForwarded += OnNativePreviewKeyForwarded;
+            view.StateChanged += outcome =>
             {
-                if (token.IsCancellationRequested || version != _operationVersion || _videoPreview == null) return;
-                if (!loaded) { ShowVideoError(); return; }
+                if (token.IsCancellationRequested || version != _operationVersion || !ReferenceEquals(_videoPreview, view)) return;
+                if (outcome.Kind == PreviewOutcomeKind.Failed || outcome.Kind == PreviewOutcomeKind.Unsupported)
+                {
+                    ShowVideoError();
+                    return;
+                }
                 _videoReady = true;
                 PreviewPlaceholder.IsVisible = false;
                 UpdateVideoVisibility();
-                if (autoPlay) _videoPreview.Play();
                 if (_isGalleryPreview) GalleryImageStateChanged?.Invoke();
-            }, squareCorners: true) { IsVisible = false };
-        try
-        {
-            _videoPreview = host;
-            host.Load(path);
-            PreviewHost.Children.Add(host);
+            };
+            PreviewHost.Children.Add(view.View);
             _videoWindow = TopLevel.GetTopLevel(this) as AppWindow;
             _videoDialog = _videoWindow?.GetVisualDescendants().OfType<DialogHost>().FirstOrDefault();
             if (_videoWindow != null)
@@ -82,13 +97,14 @@ public partial class SuperPreviewView
             if (_videoSubscription != null) _videoSubscription.Changed += UpdateVideoVisibility;
             UpdateVideoVisibility();
             UpdatePreviewToolbar();
+            return true;
         }
         catch (Exception ex)
         {
             System.Diagnostics.Trace.TraceWarning($"Native video preview: {ex.Message}");
             ShowVideoError();
+            return true;
         }
-        return true;
     }
 
     private void ShowVideoError() => ShowPlaceholder(LocalizationText.Get("ui.preview-video-unplayable"));
@@ -108,9 +124,12 @@ public partial class SuperPreviewView
             Avalonia.Threading.Dispatcher.UIThread.Post(UpdateVideoVisibility);
             return;
         }
-        if (_videoPreview != null)
-            _videoPreview.IsVisible = _videoReady && _videoWindow?.IsModalInteractionBlocked != true
-                && _videoWindow?.IsUpgradeOpen != true && _videoDialog?.IsVisible != true;
+        var occluded = !_videoReady
+            || _videoWindow?.IsModalInteractionBlocked == true
+            || _videoWindow?.IsUpgradeOpen == true
+            || _videoDialog?.IsVisible == true
+            || _videoWindow?.WindowState == WindowState.Minimized;
+        _videoPreview?.SetOccluded(occluded);
         UpdatePreviewToolbarPlacement();
     }
 
@@ -128,8 +147,10 @@ public partial class SuperPreviewView
         _videoSubscription = null;
         _videoReady = false;
         if (_videoPreview == null) return;
-        _videoPreview.Dispose();
-        PreviewHost.Children.Remove(_videoPreview);
+        _videoPreview.KeyForwarded -= OnNativePreviewKeyForwarded;
+        var view = _videoPreview;
         _videoPreview = null;
+        view.Dispose();
+        PreviewHost.Children.Remove(view.View);
     }
 }

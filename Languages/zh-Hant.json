@@ -2682,6 +2682,20 @@
     "plugins.usage.decoration_where": "檔案清單自動生效",
     "plugins.usage.more_items": "{0} 等 {1} 項",
     "plugins.usage.list_sep": "、",
-    "plugins.usage.fallback": "啟用後，在符合的檔案或目錄上按右鍵即可看到該外掛入口。"
+    "plugins.usage.fallback": "啟用後，在符合的檔案或目錄上按右鍵即可看到該外掛入口。",
+    "preview.plugin.find": "尋找預覽外掛",
+    "preview.plugin.too_large": "檔案過大（超過 {0} MiB），暫不支援外掛預覽",
+    "preview.plugin.prev_page": "上一頁",
+    "preview.plugin.next_page": "下一頁",
+    "preview.plugin.zoom_in": "放大",
+    "preview.plugin.zoom_out": "縮小",
+    "preview.plugin.zoom_reset": "恢復原始縮放",
+    "preview.plugin.rotate": "旋轉 90°",
+    "preview.plugin.page_failed": "此頁預覽失敗：{0}",
+    "plugins.detail.preview_formats": "預覽格式",
+    "plugins.usage.preview_title": "檔案預覽",
+    "plugins.usage.preview_how": "選取或開啟 {0} 檔案",
+    "plugins.usage.preview_where": "資訊面板、分欄預覽與空白鍵預覽",
+    "plugins.usage.preview_short": "支援 {0} 檔案內嵌預覽"
   }
 }

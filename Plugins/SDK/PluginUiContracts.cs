@@ -43,6 +43,7 @@ public sealed record PluginLimits
 {
     public int MaxMemoryMb { get; init; } = 256;
     public int MaxDataMb { get; init; } = 500;
+    public int? MaxPreviewFileMb { get; init; }
 }
 
 public sealed record PluginSelectOption

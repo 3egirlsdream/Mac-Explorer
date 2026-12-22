@@ -136,13 +136,13 @@ try
     }
 
     bool hasEntryContributions = manifest.Contributions is { } contrib &&
-        (contrib.SidebarItems is { Length: > 0 } || contrib.ContextMenus is { Length: > 0 });
+        (contrib.SidebarItems is { Length: > 0 } || contrib.ContextMenus is { Length: > 0 } || contrib.Previews is { Length: > 0 });
     if (manifest.Commands == null)
-        throw new InvalidDataException("清单字段 commands 不能为空（可传 []，但此时必须在 contributions 中声明 sidebarItems 或 contextMenus）。");
+        throw new InvalidDataException("清单字段 commands 不能为空（可传 []，但此时必须在 contributions 中声明 sidebarItems、contextMenus 或 previews）。");
     if (manifest.Commands.Length > 100)
         throw new InvalidDataException($"清单字段 commands 数量超过上限 100（当前 {manifest.Commands.Length} 项）。");
     if (!hasEntryContributions && manifest.Commands.Length == 0)
-        throw new InvalidDataException("commands 为空时，必须在 contributions 中声明至少一个 sidebarItems 或 contextMenus 扩展点入口。");
+        throw new InvalidDataException("commands 为空时，必须在 contributions 中声明至少一个 sidebarItems、contextMenus 或 previews 扩展点入口。");
 
     var seenCmdIds = new HashSet<string>(StringComparer.Ordinal);
     for (int i = 0; i < manifest.Commands.Length; i++)
@@ -194,6 +194,30 @@ try
                 throw new InvalidDataException($"limits.maxMemoryMb 超出允许范围（当前值：{limits.MaxMemoryMb}），允许范围：16–512。");
             if (limits.MaxDataMb is < 1 or > 2048)
                 throw new InvalidDataException($"limits.maxDataMb 超出允许范围（当前值：{limits.MaxDataMb}），允许范围：1–2048。");
+            if (limits.MaxPreviewFileMb is < 1 or > 64)
+                throw new InvalidDataException($"limits.maxPreviewFileMb 超出允许范围（当前值：{limits.MaxPreviewFileMb}），允许范围：1–64。");
+        }
+        if (manifest.Contributions?.Previews is { Length: > 0 } previews)
+        {
+            if (previews.Length > 8)
+                throw new InvalidDataException($"contributions.previews 最多声明 8 项（当前 {previews.Length} 项）。");
+            if (!manifest.Permissions.Contains(PluginPermissions.FilesRead, StringComparer.Ordinal))
+                throw new InvalidDataException("声明 contributions.previews 时必须包含 files:read 权限。");
+            var seenPreviewIds = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var p in previews)
+            {
+                if (p == null || !Identifier(p.Id) || !seenPreviewIds.Add(p.Id))
+                    throw new InvalidDataException("contributions.previews 项无效或存在重复 id。");
+                if (p.Priority is < -100 or > 100)
+                    throw new InvalidDataException($"contributions.previews[{p.Id}].priority 必须在 -100–100 之间（当前 {p.Priority}）。");
+                if (p.Extensions is not { Length: >= 1 and <= 32 })
+                    throw new InvalidDataException($"contributions.previews[{p.Id}].extensions 必须包含 1–32 项单扩展名。");
+                foreach (var ext in p.Extensions)
+                {
+                    if (!IsValidPreviewExtension(ext))
+                        throw new InvalidDataException($"contributions.previews[{p.Id}] 包含非法单扩展名：\"{ext}\"（须以 . 开头，仅允许小写 [a-z0-9._+-]，且经 Path.GetExtension 校验）。");
+                }
+            }
         }
         var entry = files.SingleOrDefault(f => f.Relative == manifest.Entry);
         if (entry.Path == null || !entry.Relative.EndsWith(".wasm", StringComparison.OrdinalIgnoreCase))
@@ -288,6 +312,21 @@ static void ValidateIconFile(string path, string ext)
     {
         throw new InvalidDataException("插件图标不是有效的 JPEG 图片。");
     }
+}
+
+static bool IsValidPreviewExtension(string? ext)
+{
+    if (string.IsNullOrWhiteSpace(ext) || ext.Length is < 2 or > 24 || ext[0] != '.')
+        return false;
+    if (!string.Equals(Path.GetExtension("f" + ext), ext, StringComparison.Ordinal))
+        return false;
+    for (int i = 1; i < ext.Length; i++)
+    {
+        var ch = ext[i];
+        var ok = (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch is '_' or '+' or '-';
+        if (!ok) return false;
+    }
+    return true;
 }
 
 static bool IsMachOBinary(string path)

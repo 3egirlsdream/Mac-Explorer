@@ -8,6 +8,7 @@ using MacExplorer.Controls;
 using MacExplorer.Models;
 using MacExplorer.Services.Impl;
 using MacExplorer.Services.Preview;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace MacExplorer.Views.Dialogs;
 
@@ -17,7 +18,7 @@ internal sealed class ContentMatchDialog : DialogWindow
     private readonly string _keyword;
     private readonly DocumentMatch? _initialMatch;
     private readonly Panel _preview = new();
-    private DocumentPreviewHost? _native;
+    private INativeEmbeddedPreviewView? _native;
     private TextEditor? _text;
     private bool _excerptOnly;
     private readonly CancellationTokenSource _lifetime = new();
@@ -60,9 +61,34 @@ internal sealed class ContentMatchDialog : DialogWindow
             }
             else
             {
-                _native = new DocumentPreviewHost(_ => { });
-                if (_native.Load(_entry.FullPath, extension == ".pdf", false) != 1) throw new IOException(MacExplorer.Services.Impl.LocalizationText.Get("preview.text-unreadable"));
-                _preview.Children.Add(_native);
+                var service = App.Services?.GetService<INativeEmbeddedPreviewService>();
+                var ext = PreviewExtensionHelper.NormalizeFromFileName(_entry.FullPath);
+                if (service != null)
+                {
+                    var req = new PreviewRequest(
+                        _entry,
+                        _entry.FullPath,
+                        ext,
+                        PreviewHostKind.ContentMatch,
+                        NavigationKeysEnabled: false,
+                        MaxPixels: 1800,
+                        IsDarkTheme: ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark,
+                        RenderScaling: RenderScaling,
+                        TargetWidthPx: Math.Max(320, (int)(Bounds.Width * RenderScaling)),
+                        TargetHeightPx: Math.Max(320, (int)(Bounds.Height * RenderScaling)),
+                        OwnerTopLevel: this,
+                        SquareCorners: true);
+                    _native = await service.TryCreateAsync(req, _lifetime.Token);
+                }
+                if (_native?.InitialOutcome is { Kind: PreviewOutcomeKind.BuiltInTerminalError } terminal)
+                {
+                    _native.Dispose();
+                    _native = null;
+                    throw new IOException(LocalizationText.Get(terminal.MessageKey ?? "preview.text-unreadable"));
+                }
+                if (_native == null)
+                    throw new IOException(LocalizationText.Get("preview.text-unreadable"));
+                _preview.Children.Add(_native.View);
             }
             if ((_initialMatch ?? _entry.SearchMatches.FirstOrDefault()) is { } first) Navigate(first);
         }

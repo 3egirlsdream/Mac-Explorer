@@ -6,7 +6,11 @@ using MacExplorer.Services.Impl;
 
 namespace MacExplorer.ViewModels;
 
-internal sealed record SettingsOpenRequest(string? PageKey, VersionInfo? AvailableVersion = null);
+internal sealed record SettingsOpenRequest(
+    string? PageKey,
+    VersionInfo? AvailableVersion = null,
+    string? PluginSubTab = null,
+    string? MarketKeyword = null);
 
 public partial class FileListViewModel
 {
@@ -15,9 +19,13 @@ public partial class FileListViewModel
     public bool IsSettingsPage => CurrentPath == VirtualPath.Settings;
     public event Action? SettingsTargetRequested;
 
-    internal void RequestSettingsTarget(string? pageKey, VersionInfo? availableVersion = null)
+    internal void RequestSettingsTarget(
+        string? pageKey,
+        VersionInfo? availableVersion = null,
+        string? pluginSubTab = null,
+        string? marketKeyword = null)
     {
-        _pendingSettingsRequest = new SettingsOpenRequest(pageKey, availableVersion);
+        _pendingSettingsRequest = new SettingsOpenRequest(pageKey, availableVersion, pluginSubTab, marketKeyword);
         SettingsTargetRequested?.Invoke();
     }
 

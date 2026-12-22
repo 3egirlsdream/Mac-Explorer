@@ -2676,6 +2676,20 @@
     "plugins.usage.decoration_where": "Automatique dans la liste",
     "plugins.usage.more_items": "{0} ({1} au total)",
     "plugins.usage.list_sep": ", ",
-    "plugins.usage.fallback": "Une fois activé, faites un clic droit sur un élément compatible pour utiliser ce plugin."
+    "plugins.usage.fallback": "Une fois activé, faites un clic droit sur un élément compatible pour utiliser ce plugin.",
+    "preview.plugin.find": "Trouver un module d’aperçu",
+    "preview.plugin.too_large": "Fichier trop volumineux (plus de {0} Mio) pour l’aperçu par module",
+    "preview.plugin.prev_page": "Page précédente",
+    "preview.plugin.next_page": "Page suivante",
+    "preview.plugin.zoom_in": "Zoom avant",
+    "preview.plugin.zoom_out": "Zoom arrière",
+    "preview.plugin.zoom_reset": "Réinitialiser le zoom",
+    "preview.plugin.rotate": "Pivoter de 90°",
+    "preview.plugin.page_failed": "Échec du rendu de la page : {0}",
+    "plugins.detail.preview_formats": "Formats d’aperçu",
+    "plugins.usage.preview_title": "Aperçu de fichiers",
+    "plugins.usage.preview_how": "Sélectionner ou ouvrir des fichiers {0}",
+    "plugins.usage.preview_where": "Panneau d’infos, colonnes et aperçu rapide",
+    "plugins.usage.preview_short": "Aperçu intégré pour les fichiers {0}"
   }
 }

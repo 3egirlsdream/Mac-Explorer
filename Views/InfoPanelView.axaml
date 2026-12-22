@@ -24,7 +24,7 @@
         <Border x:Name="InfoPanelRoot" Classes="info-panel workspace-panel-card" ClipToBounds="True"
                 Background="{DynamicResource WorkspaceInfoBrush}"
                 BorderThickness="0">
-        <Grid RowDefinitions="Auto,*">
+        <Grid x:Name="InfoPanelLayoutGrid" RowDefinitions="Auto,Auto,*">
                 <!-- Header with preview controls -->
                 <DockPanel x:Name="InfoPanelHeader" Grid.Row="0" Margin="16,0" MinHeight="40" LastChildFill="True">
                     <controls:AppButton DockPanel.Dock="Right" x:Name="ClosePanelBtn" AutomationProperties.Name="{loc:Loc ui.569}" ToolTip.Tip="{loc:Loc ui.569}"
@@ -47,10 +47,10 @@
                                VerticalAlignment="Center"/>
                 </DockPanel>
 
-            <ScrollViewer Grid.Row="1">
-              <StackPanel Spacing="0">
+            <!-- Pinned preview area outside ScrollViewer so native HWNDs / NSViews stay anchored -->
+            <Grid x:Name="PreviewPinnedContainer" Grid.Row="1" RowDefinitions="Auto,Auto">
                 <!-- Type-aware preview host -->
-                <Border x:Name="PreviewImageArea" Classes="workspace-preview-surface" Margin="14,10,14,0"
+                <Border x:Name="PreviewImageArea" Grid.Row="0" Classes="workspace-preview-surface" Margin="14,10,14,0"
                         MinHeight="160" MaxHeight="220"
                         ClipToBounds="True">
                     <Panel x:Name="PreviewSurface">
@@ -86,10 +86,17 @@
                     </Panel>
                 </Border>
 
-                <StackPanel x:Name="PreviewFeedback" Margin="16,10,16,0" Spacing="8" IsVisible="False">
+                <StackPanel x:Name="PreviewFeedback" Grid.Row="1" Margin="16,10,16,0" Spacing="8" IsVisible="False">
                     <TextBlock x:Name="PreviewFeedbackText" TextWrapping="Wrap" FontSize="{DynamicResource FontSizeLabel}" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                    <controls:AppButton x:Name="RetryPreviewButton" Content="{loc:Loc ui.093}" Classes="secondary compact" Click="RetryPreview" HorizontalAlignment="Left"/>
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <controls:AppButton x:Name="RetryPreviewButton" Content="{loc:Loc ui.093}" Classes="secondary compact" Click="RetryPreview" HorizontalAlignment="Left"/>
+                        <controls:AppButton x:Name="FindPreviewPluginButton" Content="{loc:Loc preview.plugin.find}" Classes="secondary compact" Click="OnFindPreviewPluginClick" HorizontalAlignment="Left" IsVisible="False"/>
+                    </StackPanel>
                 </StackPanel>
+            </Grid>
+
+            <ScrollViewer x:Name="MetadataScrollViewer" Grid.Row="2">
+              <StackPanel Spacing="0">
                 <StackPanel x:Name="DetailsPanel" Spacing="0" IsVisible="False">
                     <TextBlock x:Name="SelectedFileName" Margin="8,16,8,0" FontSize="{DynamicResource FontSizeBodyLarge}" FontWeight="{StaticResource FontWeightSemibold}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"/>
                     <TextBlock x:Name="SelectedFileSummary" Margin="8,2,8,0" FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource TextSecondaryBrush}"/>

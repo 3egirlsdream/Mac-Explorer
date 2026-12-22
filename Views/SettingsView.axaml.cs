@@ -122,8 +122,7 @@ public partial class SettingsView : UserControl, IDisposable
         _globalSearchScopeService = globalSearchScopeService ?? new GlobalSearchScopeService(settingsService);
         _localSendService = localSendService;
         _optionalComponents = App.Services?.GetService<OptionalComponentsService>()
-            ?? new OptionalComponentsService(
-                customQuickLookPathProvider: () => _settingsService.Get(OptionalComponentsService.CustomQuickLookPathSettingKey));
+            ?? new OptionalComponentsService();
         _checkGitAvailability = checkGitAvailability ?? GitStatusService.CheckAvailabilityAsync;
         _localizationService.LanguageChanged += RefreshLanguage;
         SettingsTabs.SelectionChanged += OnSettingsPageChanged;
@@ -867,7 +866,6 @@ public partial class SettingsView : UserControl, IDisposable
         }
 
         WindowsOptionalComponentsGroup.IsVisible = true;
-        UpdateQuickLookComponentRow();
         UpdateOptionalComponentRow(
             OptionalComponentId.Ffmpeg,
             FfmpegComponentStatus,
@@ -911,81 +909,6 @@ public partial class SettingsView : UserControl, IDisposable
             removeBtn.IsVisible = false;
         }
         downloadBtn.IsEnabled = true;
-    }
-
-    private void UpdateQuickLookComponentRow()
-    {
-        var status = _optionalComponents.GetStatus(OptionalComponentId.QuickLook);
-        var customPath = _settingsService.Get(OptionalComponentsService.CustomQuickLookPathSettingKey);
-        var usingCustomPath = status.IsInstalled && status.IsSystemProvided
-            && !string.IsNullOrWhiteSpace(customPath)
-            && string.Equals(
-                OptionalComponentsService.ResolveQuickLookExecutableFromPath(customPath),
-                status.ResolvedPrimaryPath,
-                StringComparison.OrdinalIgnoreCase);
-
-        if (status.IsInstalled)
-        {
-            QuickLookComponentStatus.Text = usingCustomPath
-                ? $"已关联自定义位置（{status.ResolvedPrimaryPath}）"
-                : status.IsSystemProvided
-                    ? $"已检测到系统已安装版本（{status.ResolvedPrimaryPath}）"
-                    : $"已安装（{FormatComponentBytes(status.InstalledBytes)}）";
-            QuickLookDownloadButton.Content = "重新下载";
-            QuickLookRemoveButton.Content = usingCustomPath ? "清除关联" : "移除";
-            QuickLookRemoveButton.IsVisible = !status.IsSystemProvided || usingCustomPath;
-        }
-        else
-        {
-            QuickLookComponentStatus.Text = "按需下载或选择已有 QuickLook 目录，按空格键快速预览 PDF、Office、视频、音频等各类文件";
-            QuickLookDownloadButton.Content = "下载";
-            QuickLookRemoveButton.Content = "移除";
-            QuickLookRemoveButton.IsVisible = false;
-        }
-        QuickLookPickButton.IsVisible = true;
-        QuickLookPickButton.IsEnabled = true;
-        QuickLookDownloadButton.IsEnabled = true;
-    }
-
-    private async void OnPickQuickLookLocation(object? sender, RoutedEventArgs e)
-    {
-        if (HostStorageProvider is not { } storage) return;
-
-        var folders = await storage.OpenAuthorizedFolderPickerAsync(new FolderPickerOpenOptions
-        {
-            Title = "选择 QuickLook 所在目录",
-            AllowMultiple = false
-        });
-        var selectedDir = folders.FirstOrDefault()?.Path.LocalPath;
-        if (string.IsNullOrWhiteSpace(selectedDir)) return;
-
-        var resolvedExe = OptionalComponentsService.ResolveQuickLookExecutableFromPath(selectedDir);
-        if (resolvedExe == null)
-        {
-            QuickLookComponentStatus.Text = $"所选目录未找到 QuickLook.exe：{selectedDir}";
-            return;
-        }
-
-        _settingsService.Set(OptionalComponentsService.CustomQuickLookPathSettingKey, resolvedExe);
-        RefreshWindowsOptionalComponents();
-    }
-
-    private async void OnDownloadQuickLookComponent(object? sender, RoutedEventArgs e)
-        => await DownloadOptionalComponentAsync(OptionalComponentId.QuickLook, QuickLookComponentStatus, QuickLookDownloadButton, QuickLookRemoveButton);
-
-    private void OnRemoveQuickLookComponent(object? sender, RoutedEventArgs e)
-    {
-        var status = _optionalComponents.GetStatus(OptionalComponentId.QuickLook);
-        var customPath = _settingsService.Get(OptionalComponentsService.CustomQuickLookPathSettingKey);
-        if (status.IsSystemProvided && !string.IsNullOrWhiteSpace(customPath))
-        {
-            _settingsService.Set(OptionalComponentsService.CustomQuickLookPathSettingKey, string.Empty);
-        }
-        else
-        {
-            _optionalComponents.Remove(OptionalComponentId.QuickLook);
-        }
-        RefreshWindowsOptionalComponents();
     }
 
     private async void OnDownloadFfmpegComponent(object? sender, RoutedEventArgs e)

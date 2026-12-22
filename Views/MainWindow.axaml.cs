@@ -113,6 +113,10 @@ public partial class MainWindow : AppWindow
     private bool IsSuperPreviewOpen => _superPreviewControl?.IsVisible == true;
     private bool IsTaskOverlayOpen => _taskPanelMotion?.TargetOpen ?? (_taskOverlayView?.OverlayPanel.IsVisible == true);
     private bool IsPaneLayoutPopupOpen => _paneLayoutPopup?.IsOpen == true;
+    internal bool IsInfoPanelPreviewOccluded =>
+        IsModalInteractionBlocked || IsUpgradeOpen || IsSuperPreviewOpen || IsMarkdownEditorOpen || IsTaskOverlayOpen || IsGlobalSearchOpen || _windowOccluded;
+    internal event Action? InfoPanelPreviewOcclusionChanged;
+    internal void NotifyInfoPanelPreviewOcclusionChanged() => InfoPanelPreviewOcclusionChanged?.Invoke();
 
     internal SuperPreviewView EnsureSuperPreviewForTesting() => EnsureSuperPreview();
     internal TaskOverlayPanelView EnsureTaskOverlayForTesting() => EnsureTaskOverlayPanel();
@@ -145,6 +149,10 @@ public partial class MainWindow : AppWindow
             IsVisible = false
         };
         preview.RequestClose += OnSuperPreviewClosed;
+        preview.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == IsVisibleProperty) NotifyInfoPanelPreviewOcclusionChanged();
+        };
         _superPreviewControl = preview;
         AttachLazyHost(SuperPreviewHost, preview);
         RegisterHostNames(("SuperPreviewControl", preview));
@@ -1469,25 +1477,27 @@ public partial class MainWindow : AppWindow
         if (IsMarkdownEditorOpen || IsSuperPreviewOpen)
             return;
 
-        if (OperatingSystem.IsWindows()
-            && !entry.IsDirectory
-            && !ArchivePathHelper.IsArchivePath(entry.FullPath)
-            && SuperPreviewView.ShouldUseExternalQuickLookOnWindows(entry)
-            && App.Services.GetService<IQuickLookService>() is { } quickLook
-            && await quickLook.TryPreviewFileAsync(entry.FullPath))
+        try
         {
-            return;
+            var preview = EnsureSuperPreview();
+            var fileList = _vm?.FileList;
+            if (fileList != null)
+            {
+                preview.PasswordPrompt = fileList.RequestArchivePasswordAsync;
+                preview.ExtractToNamedFolder = fileList.ExtractToNamedFolder;
+                preview.AttachFileListContext(fileList);
+            }
+            await preview.OpenAsync(entry, fileList?.GetSelectableEntries());
         }
-
-        var preview = EnsureSuperPreview();
-        var fileList = _vm?.FileList;
-        if (fileList != null)
+        catch (Exception ex)
         {
-            preview.PasswordPrompt = fileList.RequestArchivePasswordAsync;
-            preview.ExtractToNamedFolder = fileList.ExtractToNamedFolder;
-            preview.AttachFileListContext(fileList);
+            System.Diagnostics.Trace.TraceWarning($"OpenSuperPreviewAsync failed: {ex}");
+            ClearSuperPreviewContext();
+            if (_superPreviewControl != null)
+                _superPreviewControl.IsVisible = false;
+            if (!_shutdownStarted)
+                AppToast.ShowError(this, Services.Impl.LocalizationText.Get("preview.unavailable"));
         }
-        await preview.OpenAsync(entry, fileList?.GetSelectableEntries());
     }
 
     private void OnSuperPreviewClosed(object? sender, EventArgs e)
@@ -1814,12 +1824,14 @@ public partial class MainWindow : AppWindow
                 UpdateTaskPanelWidth();
                 RebuildTaskPanelItems(_taskManager.PanelTasks);
             });
+            NotifyInfoPanelPreviewOcclusionChanged();
             UpdateTaskButton();
             await transition;
         }
         finally
         {
             _isTaskPanelAnimating = _taskPanelMotion?.IsAnimating == true;
+            NotifyInfoPanelPreviewOcclusionChanged();
             if (!_isTaskPanelAnimating && !_shutdownStarted)
             {
                 UpdateTaskButton();
@@ -2676,6 +2688,7 @@ public partial class MainWindow : AppWindow
         _globalSearchDismissGhost?.Dispose();
         _globalSearchDismissGhost = null;
         GlobalSearchOverlay.IsVisible = true;
+        NotifyInfoPanelPreviewOcclusionChanged();
         GlobalSearchOverlay.UpdateLayout();
         ViewMotion.AnimateEnter(GlobalSearchOverlay, fromOpacity: 0, durationMs: 150);
         ViewMotion.AnimateEnter(GlobalSearchPanel, fromY: -12, fromScale: 0.97, fromOpacity: 0, durationMs: 170);
@@ -2722,6 +2735,7 @@ public partial class MainWindow : AppWindow
             _globalSearchDismissGhost = ViewMotion.PlayDismissGhost(MainShellGrid, GlobalSearchPanel, toY: -10, toScale: 0.97, durationMs: 140);
         }
         GlobalSearchOverlay.IsVisible = false;
+        NotifyInfoPanelPreviewOcclusionChanged();
         _globalSearchSuggestions.Clear();
         GlobalSearchResults.SelectedIndex = -1;
         if (wasVisible) RequestFileListFocus();
@@ -3225,7 +3239,12 @@ public partial class MainWindow : AppWindow
 
     internal Task OpenSettingsPageAsync(string pageKey) => OpenSettingsAsync(targetPageKey: pageKey);
 
-    internal async Task OpenSettingsAsync(VersionInfo? availableVersion = null, bool showAbout = false, string? targetPageKey = null)
+    internal async Task OpenSettingsAsync(
+        VersionInfo? availableVersion = null,
+        bool showAbout = false,
+        string? targetPageKey = null,
+        string? pluginSubTab = null,
+        string? marketKeyword = null)
     {
         if (_vm == null) return;
         var targetPage = targetPageKey ?? (showAbout || availableVersion != null ? "about" : null);
@@ -3245,8 +3264,8 @@ public partial class MainWindow : AppWindow
             settingsTab = await AddTabAsync(directoryPath: VirtualPath.Settings, group: group);
         }
 
-        if (settingsTab != null && (targetPage != null || availableVersion != null))
-            settingsTab.FileList.RequestSettingsTarget(targetPage, availableVersion);
+        if (settingsTab != null && (targetPage != null || availableVersion != null || !string.IsNullOrWhiteSpace(marketKeyword)))
+            settingsTab.FileList.RequestSettingsTarget(targetPage, availableVersion, pluginSubTab, marketKeyword);
     }
 
     internal async Task OpenPluginSurfaceTabAsync(

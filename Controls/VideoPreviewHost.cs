@@ -21,6 +21,7 @@ internal sealed class VideoPreviewHost : NativeControlHost, IDisposable
     private readonly KeyCallback _keyCallback;
     private readonly StateCallback _stateCallback;
     private readonly bool _squareCorners;
+    private (double Radius, bool Left, bool Right)? _bottomCorners;
     private readonly MemoryDiagnosticLifetime? _memoryLifetime;
     private Control[] _ancestors = [];
     private IntPtr _view;
@@ -98,11 +99,25 @@ internal sealed class VideoPreviewHost : NativeControlHost, IDisposable
         me_video_preview_active(_view, active);
     }
 
+    internal void RefreshAppearance() => ApplyAppearance();
+
+    internal void SetBottomCornerRadius(double radius, bool left, bool right)
+    {
+        var next = (radius, left, right);
+        if (_bottomCorners == next) return;
+        _bottomCorners = next;
+        ApplyAppearance();
+    }
+
+    internal void SetOccluded(bool occluded) => IsVisible = !occluded;
+
     private void ApplyAppearance()
     {
         if (_disposed || _view == IntPtr.Zero) return;
         var radius = this.TryFindResource("RadiusLg", out var value) && value is CornerRadius corners ? corners.TopLeft : 10;
         me_video_preview_appearance(_view, ActualThemeVariant == ThemeVariant.Dark, _squareCorners ? 0 : radius);
+        if (_bottomCorners is { } bottom)
+            me_video_preview_bottom_corners(_view, bottom.Radius, bottom.Left, bottom.Right);
     }
 
     protected override void DestroyNativeControlCore(IPlatformHandle control)
@@ -145,6 +160,7 @@ internal sealed class VideoPreviewHost : NativeControlHost, IDisposable
     [DllImport(Library)] private static extern void me_video_preview_load(IntPtr view, [MarshalAs(UnmanagedType.LPUTF8Str)] string path);
     [DllImport(Library)] private static extern void me_video_preview_active(IntPtr view, [MarshalAs(UnmanagedType.I1)] bool active);
     [DllImport(Library)] private static extern void me_video_preview_appearance(IntPtr view, [MarshalAs(UnmanagedType.I1)] bool dark, double radius);
+    [DllImport(Library)] private static extern void me_video_preview_bottom_corners(IntPtr view, double radius, [MarshalAs(UnmanagedType.I1)] bool leftRounded, [MarshalAs(UnmanagedType.I1)] bool rightRounded);
     [DllImport(Library)] private static extern void me_video_preview_restore_focus(IntPtr view, IntPtr root);
     [DllImport(Library)] private static extern void me_video_preview_clear(IntPtr view);
     [DllImport(Library)] private static extern void me_video_preview_destroy(IntPtr view);

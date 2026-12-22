@@ -146,20 +146,6 @@
                                 <TextBlock Classes="settings-section-title" Text="可选扩展组件"/>
                                 <Border Classes="settings-group">
                                     <StackPanel>
-                                        <Border Classes="settings-row settings-divider">
-                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
-                                                <StackPanel Spacing="2" VerticalAlignment="Center">
-                                                    <TextBlock Classes="settings-label" Text="QuickLook 快速预览"/>
-                                                    <TextBlock x:Name="QuickLookComponentStatus" Classes="settings-description"
-                                                               Text="按需下载，按空格键快速预览 PDF、Office、视频、音频等各类文件" TextWrapping="Wrap"/>
-                                                </StackPanel>
-                                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                                    <controls:AppButton x:Name="QuickLookPickButton" Content="选择位置" Classes="ghost compact" Click="OnPickQuickLookLocation"/>
-                                                    <controls:AppButton x:Name="QuickLookDownloadButton" Content="下载" Classes="secondary compact" Click="OnDownloadQuickLookComponent"/>
-                                                    <controls:AppButton x:Name="QuickLookRemoveButton" Content="移除" Classes="ghost compact" IsVisible="False" Click="OnRemoveQuickLookComponent"/>
-                                                </StackPanel>
-                                            </Grid>
-                                        </Border>
                                         <Border x:Name="FfmpegComponentRow" Classes="settings-row settings-divider">
                                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
                                                 <StackPanel Spacing="2" VerticalAlignment="Center">

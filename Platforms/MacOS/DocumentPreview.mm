@@ -149,6 +149,15 @@ void me_document_preview_appearance(void *handle, bool dark, double radius) {
     view.layer.cornerRadius = MAX(0, radius);
     [view.appearance performAsCurrentDrawingAppearance:^{ view.pdf.backgroundColor = NSColor.windowBackgroundColor; }];
 }
+void me_document_preview_bottom_corners(void *handle, double radius, bool leftRounded, bool rightRounded) {
+    MEDocumentPreview *view = (__bridge MEDocumentPreview *)handle;
+    BOOL flipped = view.isFlipped || view.layer.geometryFlipped;
+    CACornerMask mask = 0;
+    if (leftRounded) mask |= flipped ? kCALayerMinXMaxYCorner : kCALayerMinXMinYCorner;
+    if (rightRounded) mask |= flipped ? kCALayerMaxXMaxYCorner : kCALayerMaxXMinYCorner;
+    view.layer.maskedCorners = mask;
+    view.layer.cornerRadius = mask != 0 ? MAX(0, radius) : 0;
+}
 void me_document_preview_scrollbars(void *handle, double width, uint32_t thumb, uint32_t hover, uint32_t pressed) {
     MEDocumentPreview *view = (__bridge MEDocumentPreview *)handle;
     [view.scrollStyle setWidth:width thumb:thumb hover:hover pressed:pressed];

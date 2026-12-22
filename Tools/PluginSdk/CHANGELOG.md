@@ -1,5 +1,18 @@
 # 版本记录
 
+## 3.3.0
+
+- **API v4 无状态文件预览提供者协议（`preview-v1`）**：
+  - 清单 `contributions.previews` 新增文件预览扩展点：每个插件最多 8 个提供者，每个提供者支持 1–32 个单扩展名，`priority` 范围 `-100..100`，声明时必须包含 `files:read` 权限。
+  - 新增 `preview_open`、`preview_render`、`preview_close` 动作。`preview_render` 请求自带 `PluginFile` 且不携带主题，任意空闲 Worker 均可独立渲染；插件将 PNG 写入本次会话的 `/work/preview/<sessionId>/`，由宿主负责界面、主题、缓存与安全路径校验。
+  - 新增 `limits.maxPreviewFileMb`（1–64，默认 64）与宿主能力 `features: ["preview-v1", "stateless-render"]`。
+- **Rust Guest SDK v4.3.0（`macexplorer_plugin_sdk`）**：
+  - 新增 `preview` 模块及 `PluginPreviewOpenRequest`、`PluginPreviewPageInfo`、`PluginPreviewOpenResult`、`PluginPreviewRenderRequest`、`PluginPreviewRenderResult`、`PluginPreviewCloseRequest` 强类型封装。
+  - `PluginUiV2Capabilities` 新增 `features` 字段与 `supports_feature` 辅助方法，`mock_host::default_capabilities_json()` 同步返回预览能力。
+- **打包器与文档**：
+  - `mexplug-pack` 与开放平台统一校验预览提供者数量、重复 ID、扩展名格式、优先级、权限和预览文件大小上限，并允许仅声明 `previews` 的插件使用 `"commands": []`。
+  - 新增官方无状态预览示例 `Mac-Explorer-Plugins/plugins/sample-preview-plugin`，同步更新 `API.md`、SDK README 与开放平台开发文档。
+
 ## 3.2.1
 
 - **Rust Guest SDK v4.2.1（`macexplorer_plugin_sdk`）**：

@@ -20,6 +20,9 @@
         <Setter Property="controls:PopupGlass.IsEnabled" Value="True"/>
         <Setter Property="controls:PopupGlass.IsFloating" Value="True"/>
     </Style>
+    <Style Selector="Border.gallery-floating-bar controls|BackdropGlassSurface.popup-glass">
+        <Setter Property="BoxShadow" Value="{DynamicResource PreviewBarShadow}"/>
+    </Style>
     <Style Selector="Border.gallery-counter-pill">
         <Setter Property="Background" Value="{DynamicResource GalleryCounterPillBrush}"/>
         <Setter Property="CornerRadius" Value="{DynamicResource RadiusFull}"/>

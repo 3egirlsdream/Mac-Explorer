@@ -176,51 +176,21 @@ public sealed class WindowsMilestone3Tests
     }
 
     [Fact]
-    public void WindowsQuickLookProtocolAndOptionalComponentInstallWorks()
+    public void OptionalComponentsExcludeExternalQuickLookAndSupportCleanup()
     {
-        if (!OperatingSystem.IsWindows())
-            return;
+        Assert.DoesNotContain("QuickLook", Enum.GetNames<OptionalComponentId>());
 
-        var pipeName = WindowsQuickLookService.GetPipeName();
-        Assert.StartsWith("QuickLook.App.Pipe.S-", pipeName, StringComparison.Ordinal);
-        Assert.Equal(
-            "QuickLook.App.PipeMessages.Toggle|C:\\demo\\report.pdf\n",
-            WindowsQuickLookService.BuildPipeMessage(WindowsQuickLookService.ToggleCommand, @"C:\demo\report.pdf"));
-
-        var tempDir = Path.Combine(Path.GetTempPath(), "MExplorer_M3_QL_" + Guid.NewGuid().ToString("N"));
+        var tempDir = Path.Combine(Path.GetTempPath(), "MExplorer_M3_OC_" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempDir);
         try
         {
             var svc = new OptionalComponentsService(Path.Combine(tempDir, "Components"));
-            Assert.Contains("QuickLook", svc.GetDefaultDownloadUrl(OptionalComponentId.QuickLook), StringComparison.OrdinalIgnoreCase);
-
-            var zipPath = Path.Combine(tempDir, "QuickLook-test.zip");
-            using (var zip = ZipFile.Open(zipPath, ZipArchiveMode.Create))
-            {
-                var entry = zip.CreateEntry("QuickLook.exe");
-                using var writer = new StreamWriter(entry.Open(), Encoding.UTF8);
-                writer.Write("stub");
-            }
-
-            svc.InstallFromZipArchive(OptionalComponentId.QuickLook, zipPath);
-            var installed = svc.GetStatus(OptionalComponentId.QuickLook);
-            Assert.True(installed.IsInstalled);
-            Assert.False(installed.IsSystemProvided);
-            Assert.EndsWith("QuickLook.exe", installed.ResolvedPrimaryPath!, StringComparison.OrdinalIgnoreCase);
-
-            var qlService = new WindowsQuickLookService(svc);
-            Assert.True(qlService.IsAvailable);
-
-            svc.Remove(OptionalComponentId.QuickLook);
-            Assert.False(File.Exists(installed.ResolvedPrimaryPath!));
-
-            // Stale download & staging cleanup removes only aged leftovers.
             var componentsDir = svc.ComponentsRoot;
             Directory.CreateDirectory(componentsDir);
-            var staleZip = Path.Combine(componentsDir, ".download-QuickLook-stale.zip");
-            var freshZip = Path.Combine(componentsDir, ".download-QuickLook-fresh.zip");
-            var staleStaging = Path.Combine(componentsDir, "quicklook.staging-old");
-            var freshStaging = Path.Combine(componentsDir, "quicklook.staging-new");
+            var staleZip = Path.Combine(componentsDir, ".download-Ffmpeg-stale.zip");
+            var freshZip = Path.Combine(componentsDir, ".download-Ffmpeg-fresh.zip");
+            var staleStaging = Path.Combine(componentsDir, "ffmpeg.staging-old");
+            var freshStaging = Path.Combine(componentsDir, "ffmpeg.staging-new");
             File.WriteAllText(staleZip, "old");
             File.WriteAllText(freshZip, "new");
             Directory.CreateDirectory(staleStaging);
@@ -236,28 +206,6 @@ public sealed class WindowsMilestone3Tests
             Assert.True(File.Exists(freshZip));
             Assert.False(Directory.Exists(staleStaging));
             Assert.True(Directory.Exists(freshStaging));
-
-            // Custom user-installed QuickLook folder resolution.
-            var customDir = Path.Combine(tempDir, "CustomQuickLook");
-            Directory.CreateDirectory(customDir);
-            var customExe = Path.Combine(customDir, "QuickLook.exe");
-            File.WriteAllText(customExe, "stub");
-            var customSvc = new OptionalComponentsService(
-                Path.Combine(tempDir, "ComponentsEmpty"),
-                customQuickLookPathProvider: () => customDir);
-            var customStatus = customSvc.GetStatus(OptionalComponentId.QuickLook);
-            Assert.True(customStatus.IsInstalled);
-            Assert.True(customStatus.IsSystemProvided);
-            Assert.Equal(Path.GetFullPath(customExe), customStatus.ResolvedPrimaryPath);
-            // Duplicate-process guard: never spawn another QuickLook.exe if already running or pipe delivered.
-            Assert.False(WindowsQuickLookService.ShouldSpawnNewProcess(isAlreadyRunning: true, pipeDelivered: false, customExe));
-            Assert.False(WindowsQuickLookService.ShouldSpawnNewProcess(isAlreadyRunning: false, pipeDelivered: true, customExe));
-            Assert.False(WindowsQuickLookService.ShouldSpawnNewProcess(isAlreadyRunning: false, pipeDelivered: false, "QuickLook.exe"));
-            Assert.True(WindowsQuickLookService.ShouldSpawnNewProcess(isAlreadyRunning: false, pipeDelivered: false, customExe));
-
-            // Calling Remove must never delete the user's own folder.
-            customSvc.Remove(OptionalComponentId.QuickLook);
-            Assert.True(File.Exists(customExe));
         }
         finally
         {

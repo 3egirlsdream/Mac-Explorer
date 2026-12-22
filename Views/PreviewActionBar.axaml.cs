@@ -47,8 +47,20 @@ internal sealed record PreviewActionBarState
 public sealed partial class PreviewActionBar : UserControl
 {
     private bool _syncing;
+    private bool _openPopupsBelow;
     private double _availableWidth = double.PositiveInfinity;
     private PreviewActionBarState _state = new();
+
+    public bool OpenPopupsBelow
+    {
+        get => _openPopupsBelow;
+        set
+        {
+            if (_openPopupsBelow == value) return;
+            _openPopupsBelow = value;
+            UpdatePopupPlacement();
+        }
+    }
 
     public event Action? PreviousClicked;
     public event Action? NextClicked;
@@ -71,7 +83,7 @@ public sealed partial class PreviewActionBar : UserControl
     public event Action? TagPopupClosed;
 
     internal bool IsTagPopupOpen => TagPopup.IsOpen;
-    internal bool IsAnyPopupOpen => TagPopup.IsOpen || MorePopup.IsOpen;
+    internal bool IsAnyPopupOpen => TagPopup.IsOpen;
     internal bool HasVisibleContent { get; private set; }
 
     public PreviewActionBar()
@@ -92,20 +104,9 @@ public sealed partial class PreviewActionBar : UserControl
         OpenButton.Click += (_, _) => OpenClicked?.Invoke();
         QuickLookButton.Click += (_, _) => QuickLookClicked?.Invoke();
         InfoButton.Click += (_, _) => { if (!_syncing) InfoClicked?.Invoke(); };
+        RevealButton.Click += (_, _) => RevealClicked?.Invoke();
+        CopyPathButton.Click += (_, _) => CopyPathClicked?.Invoke();
         DeleteButton.Click += (_, _) => DeleteClicked?.Invoke();
-        MoreButton.Click += (_, _) => MorePopup.IsOpen = !MorePopup.IsOpen;
-        MorePopup.Opened += (_, _) => MoreButton.Classes.Set("dropdown-open", true);
-        MorePopup.Closed += (_, _) => MoreButton.Classes.Set("dropdown-open", false);
-        RevealMenuItem.Click += (_, _) =>
-        {
-            MorePopup.IsOpen = false;
-            RevealClicked?.Invoke();
-        };
-        CopyPathMenuItem.Click += (_, _) =>
-        {
-            MorePopup.IsOpen = false;
-            CopyPathClicked?.Invoke();
-        };
         TagPopup.Opened += (_, _) => TagButton.Classes.Set("dropdown-open", true);
         TagPopup.Closed += (_, _) =>
         {
@@ -167,11 +168,9 @@ public sealed partial class PreviewActionBar : UserControl
             QuickLookButton.IsVisible = state.ShowQuickLook;
             InfoButton.IsVisible = state.ShowInfoToggle;
             InfoButton.IsChecked = state.ShowInfoToggle && state.IsInfoVisible;
+            RevealButton.IsVisible = state.ShowReveal;
+            CopyPathButton.IsVisible = state.ShowCopyPath;
             DeleteButton.IsVisible = state.ShowDelete;
-
-            RevealMenuItem.IsVisible = state.ShowReveal;
-            CopyPathMenuItem.IsVisible = state.ShowCopyPath;
-            MoreButton.IsVisible = state.ShowReveal || state.ShowCopyPath;
         }
         finally { _syncing = false; }
 
@@ -228,8 +227,13 @@ public sealed partial class PreviewActionBar : UserControl
     internal void CloseTagPopup()
     {
         if (TagPopup.IsOpen) TagPopup.IsOpen = false;
-        if (MorePopup.IsOpen) MorePopup.IsOpen = false;
         TagHost.Content = null;
+    }
+
+    private void UpdatePopupPlacement()
+    {
+        TagPopup.Placement = _openPopupsBelow ? PlacementMode.Bottom : PlacementMode.Top;
+        TagPopup.VerticalOffset = _openPopupsBelow ? 4 : -4;
     }
 
     private void UpdateResponsiveLayout()

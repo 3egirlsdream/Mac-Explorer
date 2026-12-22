@@ -60,9 +60,12 @@ internal sealed class MemoryPressureRelief : IDisposable
     private Timer? _pollTimer;
     private Timer? _postCloseTimer;
     private int _running;
+    public const long DefaultPreviewCloseGcThresholdBytes = 4L * 1024 * 1024;
     private int _pendingClosedTabs;
     private int _pendingReclaimedSlots;
     private int _pendingLargeDirLeft;
+    private long _pendingPreviewReleasedBytes;
+    private bool _pendingAllPreviewsClosed;
     private long _lastUserActivityUtcTicks = DateTime.UtcNow.Ticks;
     private DateTime _lastCompactionUtc = DateTime.MinValue;
     private DateTime _lastNonBlockingGcUtc = DateTime.MinValue;
@@ -166,6 +169,20 @@ internal sealed class MemoryPressureRelief : IDisposable
         }
     }
 
+    internal void NotifyPreviewClosed(long releasedBitmapBytes, bool allPreviewsClosed = false)
+    {
+        if (!_isEnabled()) return;
+        if (releasedBitmapBytes < DefaultPreviewCloseGcThresholdBytes && !allPreviewsClosed)
+            return;
+        lock (_gate)
+        {
+            if (_disposed || _stopped) return;
+            _pendingPreviewReleasedBytes += Math.Max(0, releasedBitmapBytes);
+            if (allPreviewsClosed) _pendingAllPreviewsClosed = true;
+            SchedulePostCloseTimerLocked(TimeSpan.FromMilliseconds(800));
+        }
+    }
+
     internal void NotifyTabClosed(int closedTabs = 1, int reclaimedSlots = 0)
     {
         if (!_isEnabled()) return;
@@ -190,6 +207,8 @@ internal sealed class MemoryPressureRelief : IDisposable
         var closedTabs = 0;
         var reclaimedSlots = 0;
         var largeDirLeft = 0;
+        var previewReleased = 0L;
+        var allPreviewsClosed = false;
         var requeue = false;
         var deferredLargeDir = 0;
         var deferredDelay = _postCloseDebounce;
@@ -201,11 +220,15 @@ internal sealed class MemoryPressureRelief : IDisposable
                 closedTabs = _pendingClosedTabs;
                 reclaimedSlots = _pendingReclaimedSlots;
                 largeDirLeft = _pendingLargeDirLeft;
+                previewReleased = _pendingPreviewReleasedBytes;
+                allPreviewsClosed = _pendingAllPreviewsClosed;
                 _pendingClosedTabs = 0;
                 _pendingReclaimedSlots = 0;
                 _pendingLargeDirLeft = 0;
+                _pendingPreviewReleasedBytes = 0;
+                _pendingAllPreviewsClosed = false;
             }
-            if (closedTabs == 0 && reclaimedSlots == 0 && largeDirLeft == 0) return false;
+            if (closedTabs == 0 && reclaimedSlots == 0 && largeDirLeft == 0 && previewReleased == 0 && !allPreviewsClosed) return false;
 
             var readiness = await _readWindows().ConfigureAwait(false);
             if (!CanRun()) return false;

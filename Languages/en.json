@@ -2676,6 +2676,20 @@
     "plugins.usage.decoration_where": "Automatic in file list",
     "plugins.usage.more_items": "{0} ({1} total)",
     "plugins.usage.list_sep": ", ",
-    "plugins.usage.fallback": "Once enabled, right-click matching files or folders to access this plugin."
+    "plugins.usage.fallback": "Once enabled, right-click matching files or folders to access this plugin.",
+    "preview.plugin.find": "Find preview plugin",
+    "preview.plugin.too_large": "File is too large (over {0} MiB) for plugin preview",
+    "preview.plugin.prev_page": "Previous page",
+    "preview.plugin.next_page": "Next page",
+    "preview.plugin.zoom_in": "Zoom in",
+    "preview.plugin.zoom_out": "Zoom out",
+    "preview.plugin.zoom_reset": "Reset zoom",
+    "preview.plugin.rotate": "Rotate 90°",
+    "preview.plugin.page_failed": "Failed to render page: {0}",
+    "plugins.detail.preview_formats": "Preview formats",
+    "plugins.usage.preview_title": "File Preview",
+    "plugins.usage.preview_how": "Select or open {0} files",
+    "plugins.usage.preview_where": "Info Panel, Column View, and Quick Preview",
+    "plugins.usage.preview_short": "Embedded preview for {0} files"
   }
 }

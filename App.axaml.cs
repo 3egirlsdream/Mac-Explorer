@@ -1199,6 +1199,7 @@ public partial class App : Application
         services.AddSingleton<IOpenWithAppService>(sp => new OpenWithAppService(sp.GetRequiredService<DatabaseConnectionFactory>(), sp.GetService<ILogger<OpenWithAppService>>()));
         services.AddSingleton<ApplicationOpenCommandService>();
         services.AddSingleton<Services.Plugins.PluginManager>();
+        services.AddSingleton<Services.Preview.PreviewPluginProviderRegistry>();
         services.AddSingleton<Services.Plugins.PluginContributionCoordinator>();
         services.AddSingleton<SearchCatalog>();
         services.AddSingleton<SearchIndexer>(sp =>
