@@ -53,7 +53,8 @@ public sealed class PlatformAbstractionsTests
             Assert.Equal("F2", service.GetDisplay("fixed.rename"));
             Assert.True(service.TrySet(ShortcutIds.PageSearch, new ShortcutBinding(Key.J, KeyModifiers.Control), out var error), error);
             Assert.Equal("Ctrl+J", service.GetDisplay(ShortcutIds.PageSearch));
-            Assert.False(service.TrySet(ShortcutIds.PageSearch, new ShortcutBinding(Key.J, KeyModifiers.None), out _));
+            Assert.True(service.TrySet(ShortcutIds.PageSearch, new ShortcutBinding(Key.J, KeyModifiers.None), out error), error);
+            Assert.Equal("J", service.GetDisplay(ShortcutIds.PageSearch));
         }
         else if (OperatingSystem.IsMacOS())
         {
