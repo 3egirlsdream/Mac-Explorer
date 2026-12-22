@@ -32,14 +32,14 @@ internal static class PluginPackage
         ValidateOptionalHttpsUrl(manifest.Homepage, "项目主页必须为有效的 HTTPS 链接。");
         ValidateOptionalHttpsUrl(manifest.Repository, "源码仓库必须为有效的 HTTPS 链接。");
         ValidateOptionalIconFile(directory, manifest.IconFile);
-        if (manifest.ApiVersion == 3)
+        if (manifest.ApiVersion is 3 or 4)
         {
             if (!string.Equals(manifest.Runtime, "wasm-wasip1", StringComparison.Ordinal))
-                throw new InvalidDataException("API v3 插件必须声明 runtime 为 wasm-wasip1。");
+                throw new InvalidDataException($"API v{manifest.ApiVersion} 插件必须声明 runtime 为 wasm-wasip1。");
             if (!string.Equals(manifest.Architecture, "wasm32", StringComparison.Ordinal))
-                throw new InvalidDataException("API v3 插件必须声明 architecture 为 wasm32。");
+                throw new InvalidDataException($"API v{manifest.ApiVersion} 插件必须声明 architecture 为 wasm32。");
             if (string.IsNullOrWhiteSpace(manifest.Entry) || !manifest.Entry.EndsWith(".wasm", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("API v3 插件入口必须为 .wasm 文件。");
+                throw new InvalidDataException($"API v{manifest.ApiVersion} 插件入口必须为 .wasm 文件。");
             if (manifest.Permissions != null && manifest.Permissions.Any(p => !PluginPermissions.All.Contains(p)))
                 throw new InvalidDataException("插件清单包含未识别的权限声明。");
             ValidateAllowedCommands(manifest);

@@ -14,17 +14,44 @@ internal readonly record struct FastFileListDetailColumn(FileListColumn Column, 
         ? Left + Width - 12 - Math.Ceiling(textWidth)
         : Left;
 
-    public static FastFileListDetailColumn[] Build(FileListColumnWidths widths, double firstColumnX)
+    public static FastFileListDetailColumn[] Build(
+        FileListColumnWidths widths,
+        double firstColumnX,
+        IReadOnlyList<FileListColumn>? order = null,
+        double nameIconSlot = 0)
     {
-        var details = new List<FastFileListDetailColumn>(3);
-        var x = firstColumnX + widths.Name;
-        foreach (var column in FileListColumnLayoutService.Columns)
+        var sequence = order ?? FileListColumnLayoutService.DefaultOrder;
+        var details = new List<FastFileListDetailColumn>(sequence.Count);
+        var x = firstColumnX;
+        foreach (var column in sequence)
         {
-            if (column == FileListColumn.Name || widths[column] <= 0) continue;
-            details.Add(new(column, x, widths[column]));
-            x += widths[column];
+            var width = widths[column];
+            if (width <= 0) continue;
+            if (column == FileListColumn.Name)
+            {
+                x += width + nameIconSlot;
+                continue;
+            }
+            details.Add(new(column, x, width));
+            x += width;
         }
         return details.ToArray();
+    }
+
+    public static double FindNameLeft(
+        FileListColumnWidths widths,
+        double firstColumnX,
+        IReadOnlyList<FileListColumn>? order = null)
+    {
+        var sequence = order ?? FileListColumnLayoutService.DefaultOrder;
+        var x = firstColumnX;
+        foreach (var column in sequence)
+        {
+            if (column == FileListColumn.Name) return x;
+            var width = widths[column];
+            if (width > 0) x += width;
+        }
+        return firstColumnX;
     }
 }
 

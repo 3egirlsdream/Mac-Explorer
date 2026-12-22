@@ -115,7 +115,7 @@ public sealed class ShortcutTests
             var names = hint.GetVisualDescendants().OfType<TextBlock>().Where(t => t.Classes.Contains("shortcut-name")).ToArray();
             Assert.DoesNotContain(names, name => name.Text!.Contains("Markdown"));
             Assert.Contains(names, name => name.Text == "复制文件");
-            Assert.Contains(names, name => name.Text == "复制文字 · 输入框／编辑器");
+            Assert.Contains(names, name => name.Text == "复制文字 · 输入框标准键");
             Assert.NotNull(names[0].Foreground);
             Assert.All(names, name =>
             {
@@ -172,7 +172,6 @@ public sealed class ShortcutTests
     [Theory]
     [InlineData(Key.None, KeyModifiers.Meta)]
     [InlineData(Key.LWin, KeyModifiers.Meta)]
-    [InlineData(Key.P, KeyModifiers.Control)]
     [InlineData(Key.Tab, KeyModifiers.Meta)]
     [InlineData(Key.H, KeyModifiers.Meta)]
     [InlineData(Key.Q, KeyModifiers.Meta)]
@@ -184,6 +183,7 @@ public sealed class ShortcutTests
     [InlineData(Key.Q, KeyModifiers.Meta | KeyModifiers.Shift | KeyModifiers.Alt)]
     [InlineData(Key.D, KeyModifiers.Meta | KeyModifiers.Alt)]
     [InlineData(Key.D6, KeyModifiers.Meta | KeyModifiers.Shift)]
+    [InlineData(Key.Escape, KeyModifiers.None)]
     [Trait("Kind", "Unit")]
     public void InvalidOrOverlappingBindingsLeaveExistingConfiguration(Key key, KeyModifiers modifiers)
     {
@@ -191,6 +191,41 @@ public sealed class ShortcutTests
         Assert.False(service.TrySet(ShortcutIds.Refresh, new(key, modifiers), out var error));
         Assert.False(string.IsNullOrEmpty(error));
         Assert.Equal("⌘R", service.GetDisplay(ShortcutIds.Refresh));
+    }
+
+    [Fact]
+    [Trait("Kind", "Unit")]
+    public void UnlockedShortcutsAllowSingleKeysClearReplaceAndMigrateLegacyV1()
+    {
+        var settings = new ShortcutMemorySettings();
+        settings.Set(ShortcutService.LegacyBindingsKey, JsonSerializer.Serialize(new Dictionary<string, ShortcutBinding>
+        {
+            [ShortcutIds.Refresh] = new(Key.P, KeyModifiers.Meta)
+        }));
+        using (var migrated = new ShortcutService(settings))
+        {
+            Assert.Equal("⌘P", migrated.GetDisplay(ShortcutIds.Refresh));
+            Assert.True(migrated.TrySet(ShortcutIds.Rename, new(Key.F2, KeyModifiers.None), out _));
+            Assert.True(migrated.TrySet(ShortcutIds.Open, new(Key.Enter, KeyModifiers.None), out _));
+            Assert.True(migrated.TrySet(ShortcutIds.Refresh, new(Key.F5, KeyModifiers.None), out _));
+            Assert.True(migrated.TrySet(ShortcutIds.GitPull, new(Key.P, KeyModifiers.Control), out _));
+            Assert.True(migrated.TrySet(ShortcutIds.EditorSave, new(Key.F9, KeyModifiers.None), out _));
+            Assert.True(migrated.TryClear(ShortcutIds.Preview, out _));
+            Assert.Empty(migrated.GetBindings(ShortcutIds.Preview));
+            Assert.Equal(string.Empty, migrated.GetDisplay(ShortcutIds.Preview));
+            Assert.False(migrated.TrySet(ShortcutIds.Copy, new(Key.F5, KeyModifiers.None), out _, out var conflict));
+            Assert.Equal(ShortcutIds.Refresh, conflict?.Id);
+            Assert.True(migrated.TrySetReplacingConflict(ShortcutIds.Copy, new(Key.F5, KeyModifiers.None), out _));
+            Assert.Empty(migrated.GetBindings(ShortcutIds.Refresh));
+            Assert.Equal("F5", migrated.GetDisplay(ShortcutIds.Copy));
+        }
+
+        using var reloaded = new ShortcutService(settings);
+        Assert.Equal("F2", reloaded.GetDisplay(ShortcutIds.Rename));
+        Assert.Equal("↩", reloaded.GetDisplay(ShortcutIds.Open));
+        Assert.Equal("F5", reloaded.GetDisplay(ShortcutIds.Copy));
+        Assert.Empty(reloaded.GetBindings(ShortcutIds.Refresh));
+        Assert.Empty(reloaded.GetBindings(ShortcutIds.Preview));
     }
 
     [Fact]
@@ -317,7 +352,14 @@ public sealed class ShortcutTests
             Assert.Contains("active", homeShift.Classes);
             key.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             window.KeyPress(Key.U, RawInputModifiers.None, PhysicalKey.U, "u");
+            Assert.Equal("U", service.GetDisplay(ShortcutIds.Refresh));
+            key.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            window.KeyPress(Key.U, RawInputModifiers.Alt | RawInputModifiers.Meta, PhysicalKey.U, "u");
             Assert.Equal("⌥⌘U", service.GetDisplay(ShortcutIds.Refresh));
+            var clear = panel.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "ShortcutClear_navigation_refresh");
+            clear.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.Empty(service.GetBindings(ShortcutIds.Refresh));
+            Assert.Equal("未设置", key.Content);
             key.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             window.Close(); Assert.False(service.IsRecording);
         }

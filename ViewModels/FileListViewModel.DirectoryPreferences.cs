@@ -19,15 +19,16 @@ public partial class FileListViewModel
         global.SortField,
         global.SortAscending,
         global.SortPriority,
-        [FileListColumnLayoutService.Defaults.Name, FileListColumnLayoutService.Defaults.Modified,
-         FileListColumnLayoutService.Defaults.Size, FileListColumnLayoutService.Defaults.Type],
+        FileListColumnLayoutService.Defaults.ToArray(),
         false, false, false,
         FileListColumns.None,
         FileListColumns.None,
         global.ViewMode,
         global.GroupField,
         global.GridLayoutStyle,
-        global.GridDensity);
+        global.GridDensity,
+        FileListColumns.DefaultVisible,
+        null);
 
     private static DirectoryPreferences ApplyGlobalDefaults(DirectoryPreferences target, DirectoryDefaults global) =>
         target with
@@ -59,10 +60,11 @@ public partial class FileListViewModel
             _gridLayoutStyle = global.GridLayoutStyle;
             _gridDensity = global.GridDensity;
             _columnLayoutService.Restore(
-                [FileListColumnLayoutService.Defaults.Name, FileListColumnLayoutService.Defaults.Modified,
-                 FileListColumnLayoutService.Defaults.Size, FileListColumnLayoutService.Defaults.Type],
+                FileListColumnLayoutService.Defaults.ToArray(),
                 FileListColumns.None,
-                FileListColumns.None);
+                FileListColumns.None,
+                FileListColumns.DefaultVisible,
+                FileListColumnLayoutService.DefaultOrder);
         }
         finally
         {
@@ -85,9 +87,12 @@ public partial class FileListViewModel
             ? (Models.GridDensity?)null
             : GridDensity;
         return new(SortField, SortAscending, SortPriority,
-            [widths.Name, widths.Modified, widths.Size, widths.Type], IsPreviewPaneVisible, IsMetadataPanelVisible, IsInfoPanelVisible,
-            _columnLayoutService.HiddenColumns, _columnLayoutService.ResizedColumnsOverride, ViewMode, GroupField,
-            saveGridLayout, saveGridDensity);
+            widths.ToArray(), IsPreviewPaneVisible, IsMetadataPanelVisible, IsInfoPanelVisible,
+            _columnLayoutService.HiddenColumns & (FileListColumns.Modified | FileListColumns.Size | FileListColumns.Type),
+            _columnLayoutService.ResizedColumnsOverride, ViewMode, GroupField,
+            saveGridLayout, saveGridDensity,
+            _columnLayoutService.VisibleColumns == FileListColumns.DefaultVisible ? null : _columnLayoutService.VisibleColumns,
+            _columnLayoutService.ColumnOrderOverride);
     }
     internal bool TrySyncGlobalDirectoryDefault(string propertyName)
     {
@@ -239,7 +244,9 @@ public partial class FileListViewModel
             _columnLayoutService.Restore(
                 _directoryDefaults.Columns,
                 _directoryDefaults.HiddenColumns,
-                _directoryDefaults.ResizedColumns);
+                _directoryDefaults.ResizedColumns,
+                _directoryDefaults.VisibleColumns,
+                _directoryDefaults.ColumnOrder);
         }
         finally
         {
@@ -346,7 +353,7 @@ public partial class FileListViewModel
             _gridLayoutStyle = Enum.IsDefined(targetGridLayout) ? targetGridLayout : Models.GridLayoutStyle.Standard;
             var targetGridDensity = state.GridDensity ?? _directoryDefaults?.GridDensity ?? Models.GridDensity.UltraCompact;
             _gridDensity = Enum.IsDefined(targetGridDensity) ? targetGridDensity : Models.GridDensity.UltraCompact;
-            _columnLayoutService.Restore(state.Columns ?? _directoryDefaults?.Columns ?? [], state.HiddenColumns, state.ResizedColumns);
+            _columnLayoutService.Restore(state.Columns ?? _directoryDefaults?.Columns ?? [], state.HiddenColumns, state.ResizedColumns, state.VisibleColumns, state.ColumnOrder);
             IsPreviewPaneVisible = state.PreviewPane; IsMetadataPanelVisible = state.MetadataPanel; IsInfoPanelVisible = state.InfoPanel;
         }
         finally

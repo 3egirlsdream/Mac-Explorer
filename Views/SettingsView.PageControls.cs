@@ -64,11 +64,14 @@ public partial class SettingsView
     // display
     private ToggleSwitch FolderPhotoCoversToggle => GetPageControl<ToggleSwitch>("display", "FolderPhotoCoversToggle");
     private ListBox FolderCoverStylePicker => GetPageControl<ListBox>("display", "FolderCoverStylePicker");
+    private ListBoxItem DefaultFolderStyleItem => GetPageControl<ListBoxItem>("display", "DefaultFolderStyleItem");
+    private TextBlock DefaultFolderStyleLabel => GetPageControl<TextBlock>("display", "DefaultFolderStyleLabel");
     private ToggleSwitch HideDotFoldersToggle => GetPageControl<ToggleSwitch>("display", "HideDotFoldersToggle");
     private ToggleSwitch HideDotFilesToggle => GetPageControl<ToggleSwitch>("display", "HideDotFilesToggle");
     private ToggleSwitch HideSystemFilesToggle => GetPageControl<ToggleSwitch>("display", "HideSystemFilesToggle");
     private StackPanel DirectoryDefaultsPanel => GetPageControl<StackPanel>("display", "DirectoryDefaultsPanel");
     private ToggleSwitch GlobalDirectoryDefaultsOverrideToggle => GetPageControl<ToggleSwitch>("display", "GlobalDirectoryDefaultsOverrideToggle");
+    private TextBlock FileNameTruncationPreview => GetPageControl<TextBlock>("display", "FileNameTruncationPreview");
     private Border DefaultGridLayoutRow => GetPageControl<Border>("display", "DefaultGridLayoutRow");
     private Border DefaultGridDensityRow => GetPageControl<Border>("display", "DefaultGridDensityRow");
 
@@ -111,6 +114,7 @@ public partial class SettingsView
     private ToggleSwitch LocalSendEnabledToggle => GetPageControl<ToggleSwitch>("integrations", "LocalSendEnabledToggle");
 
     // plugins
+    private ToggleSwitch GroupPluginMenusToggle => GetPageControl<ToggleSwitch>("plugins", "GroupPluginMenusToggle");
     private StackPanel PluginRows => GetPageControl<StackPanel>("plugins", "PluginRows");
     private TextBlock PluginStatusText => GetPageControl<TextBlock>("plugins", "PluginStatusText");
 

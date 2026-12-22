@@ -369,7 +369,8 @@ public sealed class FrostedFolderControl : Control
     /// covers and setting previews share one component. Cards are drawn front to back.
     /// </summary>
     internal static byte[] RenderIconPng(int pixels, IReadOnlyList<FrostedFolderCard>? cards = null,
-        CancellationToken token = default, FrostedFolderPose pose = default)
+        CancellationToken token = default, FrostedFolderPose pose = default,
+        FrostedFolderTheme theme = FrostedFolderTheme.Warm)
     {
         token.ThrowIfCancellationRequested();
         pixels = Math.Clamp(pixels, 16, 1024);
@@ -378,7 +379,7 @@ public sealed class FrostedFolderControl : Control
         var canvas = surface.Canvas;
         canvas.Clear(SKColors.Transparent);
         canvas.Scale(pixels / IconCanvasSize);
-        new FrostedFolderDrawOperation(default, IconState(cards, pose)).Draw(canvas, surface);
+        new FrostedFolderDrawOperation(default, IconState(cards, pose, theme)).Draw(canvas, surface);
         token.ThrowIfCancellationRequested();
         canvas.Flush();
         using var image = surface.Snapshot();
@@ -387,10 +388,12 @@ public sealed class FrostedFolderControl : Control
     }
 
     /// <summary>Draws the icon live at a hover pose; at rest it matches <see cref="RenderIconPng"/> pixel placement.</summary>
-    internal static ICustomDrawOperation CreateIconDrawOperation(Rect icon, IReadOnlyList<FrostedFolderCard>? cards, FrostedFolderPose pose)
-        => new IconDrawOperation(icon, IconState(cards, pose));
+    internal static ICustomDrawOperation CreateIconDrawOperation(Rect icon, IReadOnlyList<FrostedFolderCard>? cards,
+        FrostedFolderPose pose, FrostedFolderTheme theme = FrostedFolderTheme.Warm)
+        => new IconDrawOperation(icon, IconState(cards, pose, theme));
 
-    private static FolderRenderState IconState(IReadOnlyList<FrostedFolderCard>? cards, FrostedFolderPose pose)
+    private static FolderRenderState IconState(IReadOnlyList<FrostedFolderCard>? cards, FrostedFolderPose pose,
+        FrostedFolderTheme theme)
     {
         var folderHeight = IconFolderWidth * (float)StageAspect;
         // Align the resting folder's top and bottom edges with the 28/32 file-icon visual box (centred vertically).
@@ -400,7 +403,7 @@ public sealed class FrostedFolderControl : Control
         return new FolderRenderState(
             TileBounds: new Rect(0, 0, IconCanvasSize, IconCanvasSize),
             StageRect: new SKRect(left, top, left + IconFolderWidth, top + folderHeight),
-            Palette: FrostedFolderPalette.Warm,
+            Palette: FrostedFolderPalette.ForTheme(theme),
             Item: item,
             BlurAmount: 11f, Spread: 1f,
             FolderPose: pose.Folder, ViewTilt: 1, Card1: pose.Card1, Card2: pose.Card2, Card3: pose.Card3, Flap: pose.Flap, TileHover: 0,
@@ -671,7 +674,7 @@ public sealed class FrostedFolderControl : Control
                 var dashRect = new SKRect(4.5f, 4.5f, w - 4.5f, h - 4.5f);
                 using (var dashPaint = new SKPaint
                 {
-                    Color = new SKColor(120, 120, 115, 36),
+                    Color = s.Palette.BackStitchColor,
                     IsAntialias = true,
                     Style = SKPaintStyle.Stroke,
                     StrokeWidth = 1f,

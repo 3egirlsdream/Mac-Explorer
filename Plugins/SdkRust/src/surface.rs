@@ -1,3 +1,4 @@
+use crate::surface_v2::PluginSurfaceV2Schema;
 use crate::{PluginFile, PluginFormSchema, PluginInvocation, PluginResult, PluginUiAction};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -185,6 +186,7 @@ fn default_true_val() -> bool {
     true
 }
 
+/// Host-side confirmation prompt requested by a plugin surface update.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginConfirmModal {
@@ -199,6 +201,37 @@ pub struct PluginConfirmModal {
     pub submit_action_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub payload: Option<BTreeMap<String, Value>>,
+}
+
+impl PluginConfirmModal {
+    pub fn new(
+        title: impl Into<String>,
+        message: impl Into<String>,
+        submit_action_id: impl Into<String>,
+    ) -> Self {
+        Self {
+            title: title.into(),
+            message: message.into(),
+            submit_action_id: submit_action_id.into(),
+            ..Default::default()
+        }
+    }
+
+    pub fn labels(mut self, confirm: impl Into<String>, cancel: impl Into<String>) -> Self {
+        self.confirm_label = Some(confirm.into());
+        self.cancel_label = Some(cancel.into());
+        self
+    }
+
+    pub fn destructive(mut self, destructive: bool) -> Self {
+        self.destructive = destructive;
+        self
+    }
+
+    pub fn with_payload(mut self, key: impl Into<String>, val: Value) -> Self {
+        self.payload.get_or_insert_with(BTreeMap::new).insert(key.into(), val);
+        self
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -564,8 +597,12 @@ pub struct PluginMenuInvokeResult {
     pub invalidate_decorations_root: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notify_surface_ids: Option<Vec<String>>,
+    /// Legacy A2UI v1 surface opened after invoking the menu item. Ignored when `open_surface_v2` is set.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub open_surface: Option<PluginSurfaceSchema>,
+    /// API v4 / A2UI v2 surface opened after invoking the menu item (takes precedence over `open_surface`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub open_surface_v2: Option<PluginSurfaceV2Schema>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub host_actions: Option<Vec<PluginHostAction>>,
 }

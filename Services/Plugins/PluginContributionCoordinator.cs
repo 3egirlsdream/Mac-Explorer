@@ -589,11 +589,13 @@ public sealed class PluginContributionCoordinator : IDisposable, IIdleMemoryCach
                         else AppToast.ShowError(ownerWindow, result.Message);
                     }
 
-                    if (result.OpenSurface is { } surface)
+                    var surfaceToOpen = result.OpenSurfaceV2
+                        ?? (result.OpenSurface is { } legacySurface ? SurfaceV1ToV2Adapter.ConvertSchema(legacySurface) : null);
+                    if (surfaceToOpen != null)
                     {
-                        if (string.Equals(surface.Presentation, "tab", StringComparison.OrdinalIgnoreCase))
+                        if (string.Equals(surfaceToOpen.Presentation, "tab", StringComparison.OrdinalIgnoreCase))
                         {
-                            await openSurfaceTabAsync(pluginId, surface.SurfaceId, item.Payload);
+                            await openSurfaceTabAsync(pluginId, surfaceToOpen.SurfaceId, item.Payload);
                         }
                         else if (ownerWindow != null)
                         {
@@ -602,7 +604,7 @@ public sealed class PluginContributionCoordinator : IDisposable, IIdleMemoryCach
                             {
                                 var inv = new PluginInvocation(Guid.NewGuid().ToString("N"), menuId, files, surfaceSession.WorkDirectory) { Culture = culture };
                                 var roots = string.IsNullOrWhiteSpace(markerRoot) ? new[] { directoryPath } : new[] { markerRoot, directoryPath };
-                                var dialog = new PluginSurfaceDialog(surfaceSession, inv, surface, ownsSession: false, lifetimeToken, roots);
+                                var dialog = new PluginSurfaceDialog(surfaceSession, inv, surfaceToOpen, ownsSession: false, lifetimeToken, roots);
                                 await dialog.ShowDialog<PluginResult?>(ownerWindow);
                             }
                             finally

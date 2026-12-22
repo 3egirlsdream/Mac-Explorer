@@ -87,7 +87,7 @@ public sealed class FolderTabViewStateTests : FileListViewModelTestBase
         var directories = new DirectoryPreferencesStub();
         vm.UseDirectoryPreferences(directories);
         var state = new FolderTabViewState(mode, group, new(SortField.Size, false, SortPriority.Folders,
-            [320, 180, 120, 240], false, false, false,
+            [320, 180, 120, 240, 170, 90], false, false, false,
             ViewMode: mode, GroupField: group));
         vm.PrepareTabViewState(files.HomeDirectory, state);
         AssertState(state, vm.CaptureTabViewState());
@@ -126,7 +126,7 @@ public sealed class FolderTabViewStateTests : FileListViewModelTestBase
         var files = Files(root.Path);
         using var vm = CreateViewModel(files, sortFilter: new SortFilterViewModel { ViewMode = ViewMode.Tree, GroupField = GroupField.Type });
         var preferences = new DirectoryPreferences(SortField.Name, true, SortPriority.Files,
-            [330, 180, 120, 240], false, true, false);
+            [330, 180, 120, 240, 170, 90], false, true, false);
         vm.PrepareTabViewState(files.HomeDirectory, null, preferences);
         await vm.NavigateToAsync(files.HomeDirectory);
         AssertState(new(ViewMode.Tree, GroupField.Type, preferences with { ViewMode = ViewMode.Tree, GroupField = GroupField.Type }), vm);
@@ -203,9 +203,9 @@ public sealed class FolderTabViewStateTests : FileListViewModelTestBase
         Assert.NotEmpty(fixture.Model.FileList.Entries);
         var preferences = fixture.Model.FileList.CaptureDirectoryPreferences();
         var first = new FolderTabViewState(ViewMode.Tree, GroupField.Size,
-            preferences with { Sort = SortField.Size, HiddenColumns = FileListColumns.Type, ResizedColumns = FileListColumns.Name, ViewMode = ViewMode.Tree, GroupField = GroupField.Size });
+            preferences with { Sort = SortField.Size, HiddenColumns = FileListColumns.Type, VisibleColumns = FileListColumns.DefaultVisible & ~FileListColumns.Type, ResizedColumns = FileListColumns.Name, ViewMode = ViewMode.Tree, GroupField = GroupField.Size });
         var second = new FolderTabViewState(ViewMode.Grid, GroupField.Type,
-            preferences with { Ascending = false, HiddenColumns = FileListColumns.Size, ViewMode = ViewMode.Grid, GroupField = GroupField.Type });
+            preferences with { Ascending = false, HiddenColumns = FileListColumns.Size, VisibleColumns = FileListColumns.DefaultVisible & ~FileListColumns.Size, ViewMode = ViewMode.Grid, GroupField = GroupField.Type });
         var settings = new StartupSettings();
         settings.Set(FolderTabSession.EnabledKey, true);
         FolderWindowSession.Capture([FolderTabSession.Capture([root.Path, root.Path], 1,
@@ -243,7 +243,7 @@ public sealed class FolderTabViewStateTests : FileListViewModelTestBase
         Assert.Equal(ViewMode.List, vm.ViewMode);
         Assert.Equal(GroupField.None, vm.GroupField);
         Assert.Equal(FileListColumnLayoutService.Defaults, vm.ColumnLayoutService.PreferredWidths);
-        Assert.Equal(FileListColumns.None, vm.ColumnLayoutService.HiddenColumns);
+        Assert.Equal(FileListColumns.DefaultHidden, vm.ColumnLayoutService.HiddenColumns);
         Assert.Equal(FileListColumns.None, vm.ColumnLayoutService.ResizedColumns);
 
         // 2. Customize DirA: hide Type column, resize Name and Modified widths, switch to Grid view & group by Type.
@@ -267,7 +267,7 @@ public sealed class FolderTabViewStateTests : FileListViewModelTestBase
         Assert.Equal(ViewMode.List, vm.ViewMode);
         Assert.Equal(GroupField.None, vm.GroupField);
         Assert.Equal(FileListColumnLayoutService.Defaults, vm.ColumnLayoutService.PreferredWidths);
-        Assert.Equal(FileListColumns.None, vm.ColumnLayoutService.HiddenColumns);
+        Assert.Equal(FileListColumns.DefaultHidden, vm.ColumnLayoutService.HiddenColumns);
         Assert.Equal(FileListColumns.None, vm.ColumnLayoutService.ResizedColumns);
 
         // 5. Reopen DirA (even with trailing slash) -> restores DirA's saved view mode, grouping, columns and widths.
@@ -276,7 +276,7 @@ public sealed class FolderTabViewStateTests : FileListViewModelTestBase
         Assert.Equal(GroupField.Type, vm.GroupField);
         Assert.Equal(310, vm.ColumnLayoutService.PreferredWidths.Name);
         Assert.Equal(205, vm.ColumnLayoutService.PreferredWidths.Modified);
-        Assert.Equal(FileListColumns.Type, vm.ColumnLayoutService.HiddenColumns);
+        Assert.Equal(FileListColumns.Type | FileListColumns.DefaultHidden, vm.ColumnLayoutService.HiddenColumns);
 
         // 6. Simulate reopening in a fresh tab / after app restart using the same persisted directory store.
         using var reopened = CreateViewModel(files, sortFilter: new SortFilterViewModel(settings), settingsService: settings);
@@ -285,33 +285,33 @@ public sealed class FolderTabViewStateTests : FileListViewModelTestBase
 
         await reopened.NavigateToAsync(dirC);
         Assert.Equal(ViewMode.Tree, reopened.ViewMode);
-        Assert.Equal(FileListColumns.Size, reopened.ColumnLayoutService.HiddenColumns);
+        Assert.Equal(FileListColumns.Size | FileListColumns.DefaultHidden, reopened.ColumnLayoutService.HiddenColumns);
 
         await reopened.NavigateToAsync(dirA);
         Assert.Equal(ViewMode.Grid, reopened.ViewMode);
         Assert.Equal(GroupField.Type, reopened.GroupField);
         Assert.Equal(310, reopened.ColumnLayoutService.PreferredWidths.Name);
         Assert.Equal(205, reopened.ColumnLayoutService.PreferredWidths.Modified);
-        Assert.Equal(FileListColumns.Type, reopened.ColumnLayoutService.HiddenColumns);
+        Assert.Equal(FileListColumns.Type | FileListColumns.DefaultHidden, reopened.ColumnLayoutService.HiddenColumns);
 
         await reopened.NavigateToAsync(dirB);
         Assert.Equal(ViewMode.List, reopened.ViewMode);
         Assert.Equal(GroupField.None, reopened.GroupField);
         Assert.Equal(FileListColumnLayoutService.Defaults, reopened.ColumnLayoutService.PreferredWidths);
-        Assert.Equal(FileListColumns.None, reopened.ColumnLayoutService.HiddenColumns);
+        Assert.Equal(FileListColumns.DefaultHidden, reopened.ColumnLayoutService.HiddenColumns);
 
         // 7. Leave DirA for Home (non-directory view) -> resets column layout to defaults,
         //    and returning to DirA restores DirA's saved view & columns again.
         await reopened.NavigateToAsync(dirA);
         reopened.GoHome();
         Assert.Equal(FileListColumnLayoutService.Defaults, reopened.ColumnLayoutService.PreferredWidths);
-        Assert.Equal(FileListColumns.None, reopened.ColumnLayoutService.HiddenColumns);
+        Assert.Equal(FileListColumns.DefaultHidden, reopened.ColumnLayoutService.HiddenColumns);
 
         await reopened.NavigateToAsync(dirA);
         Assert.Equal(ViewMode.Grid, reopened.ViewMode);
         Assert.Equal(310, reopened.ColumnLayoutService.PreferredWidths.Name);
         Assert.Equal(205, reopened.ColumnLayoutService.PreferredWidths.Modified);
-        Assert.Equal(FileListColumns.Type, reopened.ColumnLayoutService.HiddenColumns);
+        Assert.Equal(FileListColumns.Type | FileListColumns.DefaultHidden, reopened.ColumnLayoutService.HiddenColumns);
     }
 
     [AvaloniaFact(Explicit = true)]

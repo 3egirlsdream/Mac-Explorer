@@ -496,6 +496,58 @@ public sealed class SidebarRedesignFeatureTests : FileListViewModelTestBase, IDi
         }
     }
 
+    [AvaloniaFact]
+    public async Task ClickingRecentFileNavigatesToParentAndSelectsIt()
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(_root, "nested")).FullName;
+        var path = Path.Combine(folder, "recent.txt");
+        await File.WriteAllTextAsync(path, "test", TestContext.Current.CancellationToken);
+
+        var files = new FakeFileService(_root);
+        files.Seed(new FileSystemEntry { FullPath = folder, Name = "nested", IsDirectory = true });
+        files.Seed(new FileSystemEntry { FullPath = path, Name = "recent.txt", Extension = ".txt" });
+        var launcher = new BundleTestLauncher();
+        using var vm = CreateViewModel(files, launcherService: launcher);
+        var scrolled = false;
+        vm.ScrollToSelectionRequested += () => scrolled = true;
+
+        await vm.OpenRecentFileAsync(path);
+
+        Assert.Equal(folder, vm.CurrentPath);
+        Assert.Equal(path, Assert.Single(vm.SelectedEntries).FullPath);
+        Assert.Empty(launcher.Opened);
+        Assert.True(scrolled);
+    }
+
+    [AvaloniaFact]
+    public async Task ClickingRecentFileSelectsItInAnAlreadyOpenColumn()
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(_root, "nested")).FullName;
+        var path = Path.Combine(folder, "recent.txt");
+        await File.WriteAllTextAsync(path, "test", TestContext.Current.CancellationToken);
+
+        var files = new FakeFileService(_root);
+        files.Seed(new FileSystemEntry { FullPath = folder, Name = "nested", IsDirectory = true });
+        files.Seed(new FileSystemEntry { FullPath = path, Name = "recent.txt", Extension = ".txt" });
+        using var vm = CreateViewModel(files);
+        await vm.RefreshAsync();
+        vm.SetViewMode(ViewMode.Column);
+        var nested = vm.MillerColumns[0].Entries.Single(entry => entry.Name == "nested");
+        await vm.OpenColumnForFolderAsync(0, nested);
+        var focusedColumn = -1;
+        var scrolled = false;
+        vm.MillerColumnFocusRequested += index => focusedColumn = index;
+        vm.ScrollToSelectionRequested += () => scrolled = true;
+
+        await vm.OpenRecentFileAsync(path);
+
+        Assert.Equal(1, vm.ActiveColumnIndex);
+        Assert.Equal(folder, vm.MillerColumns[1].DirectoryPath);
+        Assert.Equal(path, Assert.Single(vm.SelectedEntries).FullPath);
+        Assert.Equal(1, focusedColumn);
+        Assert.True(scrolled);
+    }
+
     public void Dispose()
     {
         SqliteConnection.ClearAllPools();

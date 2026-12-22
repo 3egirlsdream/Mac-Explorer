@@ -17,6 +17,7 @@ namespace MacExplorer.Serialization;
 [JsonSerializable(typeof(Dictionary<string, HomeFolderLayout>))]
 [JsonSerializable(typeof(Dictionary<string, HomeScriptCommand[]>))]
 [JsonSerializable(typeof(Dictionary<string, ShortcutBinding>))]
+[JsonSerializable(typeof(Dictionary<string, ShortcutBinding[]>))]
 [JsonSerializable(typeof(Dictionary<string, SftpHostKey>))]
 [JsonSerializable(typeof(Dictionary<string, string>))]
 [JsonSerializable(typeof(DirectoryAccess.BookmarkStore))]

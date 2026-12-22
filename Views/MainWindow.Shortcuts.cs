@@ -18,7 +18,7 @@ public partial class MainWindow
         if (IsModalInteractionBlocked || IsMarkdownEditorOpen || _homeFolderTransition != null
             || IsSuperPreviewOpen) return false;
         if (IsGlobalSearchOpen) return definition.Id == ShortcutIds.GlobalSearch;
-        if (definition.Id.StartsWith("fixed.git-", StringComparison.Ordinal))
+        if (definition.Id.StartsWith("fixed.git-", StringComparison.Ordinal) || definition.Id == ShortcutIds.GitReload)
             return !text && ActiveWorkspace?.Tab?.FileList.IsGitWorkspacePage == true;
         if (text && Shortcuts.GetBindings(definition.Id).Any(b => Services.Impl.ShortcutService.IsTextEditingGesture(
             new Avalonia.Input.KeyEventArgs { Key = b.Key, KeyModifiers = b.Modifiers }))) return false;

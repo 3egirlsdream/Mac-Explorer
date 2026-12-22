@@ -13,7 +13,9 @@ public sealed class FileListColumnLayoutServiceTests
     {
         var service = new FileListColumnLayoutService();
 
-        Assert.Equal(new FileListColumnWidths(420, 170, 110, 230), service.PreferredWidths);
+        Assert.Equal(new FileListColumnWidths(420, 170, 110, 230, 170, 90), service.PreferredWidths);
+        Assert.Equal(FileListColumns.DefaultVisible, service.VisibleColumns);
+        Assert.Equal(FileListColumnLayoutService.DefaultOrder, service.ColumnOrder);
     }
 
     [Fact]
@@ -83,8 +85,53 @@ public sealed class FileListColumnLayoutServiceTests
             FileListColumnLayoutService.Defaults,
             400);
 
-        Assert.Equal(FileListColumnLayoutService.Minimums, effective);
+        Assert.Equal(FileListColumnLayoutService.AutoShrinkMinimums with { Created = 0, Extension = 0 }, effective);
         Assert.Equal(520, effective.Total);
+    }
+
+    [Fact]
+    public void ManualResizeSupportsPermissiveBoundsAndReorderingPersists()
+    {
+        var settings = new MemorySettingsService();
+        var service = new FileListColumnLayoutService(settings);
+        service.SetWidth(FileListColumn.Name, 90);
+        service.SetWidth(FileListColumn.Modified, 420);
+        service.SetWidth(FileListColumn.Size, 320);
+        service.SetWidth(FileListColumn.Type, 600);
+        Assert.Equal(90, service.PreferredWidths.Name);
+        Assert.Equal(420, service.PreferredWidths.Modified);
+        Assert.Equal(320, service.PreferredWidths.Size);
+        Assert.Equal(600, service.PreferredWidths.Type);
+
+        service.SetVisible(FileListColumn.Created, true);
+        service.SetVisible(FileListColumn.Extension, true);
+        service.MoveColumn(FileListColumn.Name, 3);
+        Assert.Equal(
+            [FileListColumn.Modified, FileListColumn.Size, FileListColumn.Name, FileListColumn.Type, FileListColumn.Created, FileListColumn.Extension],
+            service.ColumnOrder);
+
+        var reloaded = new FileListColumnLayoutService(settings);
+        Assert.True(reloaded.IsVisible(FileListColumn.Created));
+        Assert.True(reloaded.IsVisible(FileListColumn.Extension));
+        Assert.Equal(service.ColumnOrder, reloaded.ColumnOrder);
+        Assert.Equal(420, reloaded.PreferredWidths.Modified);
+
+        reloaded.ResetAllLayout();
+        Assert.Equal(FileListColumnLayoutService.Defaults, reloaded.PreferredWidths);
+        Assert.Equal(FileListColumns.DefaultVisible, reloaded.VisibleColumns);
+        Assert.Equal(FileListColumnLayoutService.DefaultOrder, reloaded.ColumnOrder);
+    }
+
+    [Fact]
+    public void LegacyFourColumnStateAndHiddenFlagsRestoreCleanly()
+    {
+        var service = new FileListColumnLayoutService();
+        service.Restore([360, 180, 120, 200], FileListColumns.Type, null);
+        Assert.Equal(360, service.PreferredWidths.Name);
+        Assert.Equal(FileListColumns.Name | FileListColumns.Modified | FileListColumns.Size, service.VisibleColumns);
+        Assert.False(service.IsVisible(FileListColumn.Created));
+        Assert.False(service.IsVisible(FileListColumn.Extension));
+        Assert.Equal(FileListColumnLayoutService.DefaultOrder, service.ColumnOrder);
     }
 
     [Fact]
@@ -96,7 +143,7 @@ public sealed class FileListColumnLayoutServiceTests
         service.SetVisible(FileListColumn.Type, false);
         service.SetVisible(FileListColumn.Name, false);
 
-        Assert.Equal(FileListColumns.Modified | FileListColumns.Type, service.HiddenColumns);
+        Assert.Equal(FileListColumns.Modified | FileListColumns.Type | FileListColumns.DefaultHidden, service.HiddenColumns);
         var effective = FileListColumnLayoutService.CalculateEffective(service.PreferredWidths, 900,
             service.HiddenColumns, service.ResizedColumns);
         Assert.Equal(new FileListColumnWidths(790, 0, 110, 0), effective);

@@ -18,7 +18,8 @@ public sealed record PluginExecutionHost(
     Func<string> CurrentPath, Func<Task> Refresh,
     Action<IReadOnlyList<string>> SelectOutputs, Action<string> SetStatus,
     CancellationToken Lifetime,
-    Func<PluginSession, PluginInvocation, PluginSurfaceSchema, Task>? OpenSurfaceTab = null);
+    Func<PluginSession, PluginInvocation, PluginSurfaceSchema, Task>? OpenSurfaceTab = null,
+    Func<PluginSession, PluginInvocation, PluginSurfaceV2Schema, Task>? OpenSurfaceV2Tab = null);
 
 /// <summary>The one authorization, configuration, interactive-panel, execution and output-commit path for plugin commands.</summary>
 public sealed class PluginCommandExecutor(
@@ -92,7 +93,52 @@ public sealed class PluginCommandExecutor(
                 var preparation = await session.PrepareAsync(request, TimeSpan.FromSeconds(30), run.Token);
                 PluginResult? panelResult = null;
 
-                if (preparation.Surface is { } surfaceSchema)
+                if (preparation.SurfaceV2 is { } surfaceV2Schema)
+                {
+                    if (string.Equals(surfaceV2Schema.Presentation, "tab", StringComparison.OrdinalIgnoreCase) &&
+                        (host.OpenSurfaceV2Tab != null || host.OpenSurfaceTab != null))
+                    {
+                        await manager.PromoteToSurfaceSessionAsync(pluginId, session);
+                        pump.Complete();
+                        if (host.OpenSurfaceV2Tab != null)
+                        {
+                            await host.OpenSurfaceV2Tab(session, request, surfaceV2Schema);
+                        }
+                        else
+                        {
+                            await host.OpenSurfaceTab!(session, request, new PluginSurfaceSchema
+                            {
+                                SurfaceId = surfaceV2Schema.SurfaceId,
+                                Title = surfaceV2Schema.Title,
+                                Subtitle = surfaceV2Schema.Subtitle,
+                                Icon = surfaceV2Schema.Icon,
+                                Presentation = surfaceV2Schema.Presentation,
+                                Width = surfaceV2Schema.Width,
+                                Height = surfaceV2Schema.Height,
+                                HideHeader = surfaceV2Schema.HideHeader,
+                                RefreshIntervalSeconds = surfaceV2Schema.RefreshIntervalSeconds,
+                                HeaderActions = surfaceV2Schema.HeaderActions,
+                                StatusText = surfaceV2Schema.StatusText,
+                                FooterLeftKey = surfaceV2Schema.FooterLeftKey,
+                                FooterRightKey = surfaceV2Schema.FooterRightKey,
+                                FooterToneKey = surfaceV2Schema.FooterToneKey,
+                                DataModel = surfaceV2Schema.DataModel,
+                                SendDataKeys = surfaceV2Schema.SendDataKeys
+                            });
+                        }
+                        sessionTransferred = true;
+                        return new(true, surfaceV2Schema.Title, [], []);
+                    }
+                    if (host.Owner == null)
+                        throw new InvalidOperationException(MacExplorer.Services.Impl.LocalizationText.Get("此插件需要窗口交互，当前环境不支持。"));
+                    var surfaceV2Dialog = new PluginSurfaceDialog(session, request, surfaceV2Schema, ownsSession: false, run.Token);
+                    using var modalBlock = host.Owner is Views.MainWindow window ? window.BlockModalParentInteraction() : null;
+                    using var cancelDialog = run.Token.Register(() => Dispatcher.UIThread.Post(() => surfaceV2Dialog.Close(null)));
+                    panelResult = await surfaceV2Dialog.ShowDialog<PluginResult?>(host.Owner);
+                    if (panelResult == null)
+                        return new(false, MacExplorer.Services.Impl.LocalizationText.Get("用户取消了插件操作。"), [], []);
+                }
+                else if (preparation.Surface is { } surfaceSchema)
                 {
                     if (string.Equals(surfaceSchema.Presentation, "tab", StringComparison.OrdinalIgnoreCase) &&
                         host.OpenSurfaceTab != null)

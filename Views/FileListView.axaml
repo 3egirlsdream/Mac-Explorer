@@ -22,11 +22,12 @@
                 Background="{DynamicResource WorkspaceContentBrush}"
                 BorderBrush="{DynamicResource WorkspaceDividerBrush}"
                 BorderThickness="0,0,0,1"
-                CornerRadius="0" Margin="0,0,0,6" Height="38" Padding="13,0">
+                CornerRadius="0" Margin="0,0,0,6" Height="38" Padding="13,0"
+                ContextRequested="OnHeaderContextRequested">
             <Canvas x:Name="ListHeaderViewport" ClipToBounds="True">
-                    <Grid x:Name="ListHeaderGrid" ColumnDefinitions="22,420,170,110,230"
+                    <Grid x:Name="ListHeaderGrid" ColumnDefinitions="442,170,110,230,0,0"
                           Height="{Binding Bounds.Height, ElementName=ListHeaderViewport}">
-                        <Grid Grid.Column="1" x:Name="NameHeaderCell" ColumnDefinitions="*,24" Margin="6,0,6,0" ClipToBounds="True">
+                        <Grid Grid.Column="0" x:Name="NameHeaderCell" ColumnDefinitions="*,24" Margin="28,0,6,0" ClipToBounds="True">
                             <controls:AppButton x:Name="NameSortButton" Classes="file-header-button" Tag="{x:Static vm:SortField.Name}"
                                     Click="OnHeaderSortClicked" AutomationProperties.Name="{loc:Loc ui.080}">
                                 <StackPanel Orientation="Horizontal" Spacing="4">
@@ -41,7 +42,7 @@
                                 <PathIcon x:Name="NameFilterIcon" Data="{x:Static icons:FileListHeaderIcons.ChevronDown}" Width="12" Height="12"/>
                             </controls:AppButton>
                         </Grid>
-                        <Grid Grid.Column="2" x:Name="ModifiedHeaderCell" ColumnDefinitions="*,24" Margin="6,0,6,0" ClipToBounds="True">
+                        <Grid Grid.Column="1" x:Name="ModifiedHeaderCell" ColumnDefinitions="*,24" Margin="6,0,6,0" ClipToBounds="True">
                             <controls:AppButton x:Name="ModifiedSortButton" Classes="file-header-button" Tag="{x:Static vm:SortField.Modified}"
                                     Click="OnHeaderSortClicked" AutomationProperties.Name="{loc:Loc ui.079}">
                                 <StackPanel Orientation="Horizontal" Spacing="4">
@@ -56,7 +57,7 @@
                                 <PathIcon x:Name="ModifiedFilterIcon" Data="{x:Static icons:FileListHeaderIcons.ChevronDown}" Width="12" Height="12"/>
                             </controls:AppButton>
                         </Grid>
-                        <Grid Grid.Column="3" x:Name="SizeHeaderCell" ColumnDefinitions="*,24" Margin="6,0,6,0" ClipToBounds="True">
+                        <Grid Grid.Column="2" x:Name="SizeHeaderCell" ColumnDefinitions="*,24" Margin="6,0,6,0" ClipToBounds="True">
                             <controls:AppButton x:Name="SizeSortButton" Classes="file-header-button" Tag="{x:Static vm:SortField.Size}"
                                     Click="OnHeaderSortClicked" AutomationProperties.Name="{loc:Loc ui.081}">
                                 <StackPanel Orientation="Horizontal" Spacing="4">
@@ -71,7 +72,7 @@
                                 <PathIcon x:Name="SizeFilterIcon" Data="{x:Static icons:FileListHeaderIcons.ChevronDown}" Width="12" Height="12"/>
                             </controls:AppButton>
                         </Grid>
-                        <Grid Grid.Column="4" x:Name="TypeHeaderCell" ColumnDefinitions="*,24" Margin="6,0,6,0" ClipToBounds="True">
+                        <Grid Grid.Column="3" x:Name="TypeHeaderCell" ColumnDefinitions="*,24" Margin="6,0,6,0" ClipToBounds="True">
                             <controls:AppButton x:Name="TypeSortButton" Classes="file-header-button" Tag="{x:Static vm:SortField.Type}"
                                     Click="OnHeaderSortClicked" AutomationProperties.Name="{loc:Loc ui.082}">
                                 <StackPanel Orientation="Horizontal" Spacing="4">
@@ -86,31 +87,66 @@
                                 <PathIcon x:Name="TypeFilterIcon" Data="{x:Static icons:FileListHeaderIcons.ChevronDown}" Width="12" Height="12"/>
                             </controls:AppButton>
                         </Grid>
-                        <Border Grid.Column="1" x:Name="NameResizeHandle" Width="8" HorizontalAlignment="Right"
-                                Background="Transparent" Cursor="SizeWestEast"
+                        <Grid Grid.Column="4" x:Name="CreatedHeaderCell" ColumnDefinitions="*" Margin="6,0,6,0" ClipToBounds="True" IsVisible="False">
+                            <controls:AppButton x:Name="CreatedSortButton" Classes="file-header-button" Tag="{x:Static vm:SortField.Created}"
+                                    Click="OnHeaderSortClicked" AutomationProperties.Name="{loc:Loc file_list.column.created}">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <TextBlock x:Name="CreatedHeader" Text="{loc:Loc file_list.column.created}" VerticalAlignment="Center"/>
+                                    <PathIcon x:Name="CreatedSortIcon" Classes="file-header-sort-icon"
+                                              Data="{x:Static icons:FileListHeaderIcons.Sort}"/>
+                                </StackPanel>
+                            </controls:AppButton>
+                        </Grid>
+                        <Grid Grid.Column="5" x:Name="ExtensionHeaderCell" ColumnDefinitions="*" Margin="6,0,6,0" ClipToBounds="True" IsVisible="False">
+                            <controls:AppButton x:Name="ExtensionSortButton" Classes="file-header-button" Tag="{x:Static vm:SortField.Extension}"
+                                    Click="OnHeaderSortClicked" AutomationProperties.Name="{loc:Loc file_list.column.extension}">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <TextBlock x:Name="ExtensionHeader" Text="{loc:Loc file_list.column.extension}" VerticalAlignment="Center"/>
+                                    <PathIcon x:Name="ExtensionSortIcon" Classes="file-header-sort-icon"
+                                              Data="{x:Static icons:FileListHeaderIcons.Sort}"/>
+                                </StackPanel>
+                            </controls:AppButton>
+                        </Grid>
+                        <Border Grid.Column="0" x:Name="NameResizeHandle" Width="8" HorizontalAlignment="Right"
+                                Background="Transparent" Cursor="SizeWestEast" Tag="Name"
                                 PointerPressed="OnColumnResizePressed"
                                 PointerMoved="OnColumnResizeMoved"
                                 PointerReleased="OnColumnResizeReleased" PointerCaptureLost="OnColumnResizeCaptureLost"
                                 DoubleTapped="OnColumnResizeDoubleTapped"/>
-                        <Border Grid.Column="2" x:Name="ModifiedResizeHandle" Width="8" HorizontalAlignment="Right"
-                                Background="Transparent" Cursor="SizeWestEast"
+                        <Border Grid.Column="1" x:Name="ModifiedResizeHandle" Width="8" HorizontalAlignment="Right"
+                                Background="Transparent" Cursor="SizeWestEast" Tag="Modified"
                                 PointerPressed="OnColumnResizePressed"
                                 PointerMoved="OnColumnResizeMoved"
                                 PointerReleased="OnColumnResizeReleased" PointerCaptureLost="OnColumnResizeCaptureLost"
                                 DoubleTapped="OnColumnResizeDoubleTapped"/>
-                        <Border Grid.Column="3" x:Name="SizeResizeHandle" Width="8" HorizontalAlignment="Right"
-                                Background="Transparent" Cursor="SizeWestEast"
+                        <Border Grid.Column="2" x:Name="SizeResizeHandle" Width="8" HorizontalAlignment="Right"
+                                Background="Transparent" Cursor="SizeWestEast" Tag="Size"
                                 PointerPressed="OnColumnResizePressed"
                                 PointerMoved="OnColumnResizeMoved"
                                 PointerReleased="OnColumnResizeReleased" PointerCaptureLost="OnColumnResizeCaptureLost"
                                 DoubleTapped="OnColumnResizeDoubleTapped"/>
-                        <Border Grid.Column="4" x:Name="TypeResizeHandle" Width="8" HorizontalAlignment="Right"
-                                Background="Transparent" Cursor="SizeWestEast"
+                        <Border Grid.Column="3" x:Name="TypeResizeHandle" Width="8" HorizontalAlignment="Right"
+                                Background="Transparent" Cursor="SizeWestEast" Tag="Type"
+                                PointerPressed="OnColumnResizePressed"
+                                PointerMoved="OnColumnResizeMoved"
+                                PointerReleased="OnColumnResizeReleased" PointerCaptureLost="OnColumnResizeCaptureLost"
+                                DoubleTapped="OnColumnResizeDoubleTapped"/>
+                        <Border Grid.Column="4" x:Name="CreatedResizeHandle" Width="8" HorizontalAlignment="Right"
+                                Background="Transparent" Cursor="SizeWestEast" Tag="Created" IsVisible="False"
+                                PointerPressed="OnColumnResizePressed"
+                                PointerMoved="OnColumnResizeMoved"
+                                PointerReleased="OnColumnResizeReleased" PointerCaptureLost="OnColumnResizeCaptureLost"
+                                DoubleTapped="OnColumnResizeDoubleTapped"/>
+                        <Border Grid.Column="5" x:Name="ExtensionResizeHandle" Width="8" HorizontalAlignment="Right"
+                                Background="Transparent" Cursor="SizeWestEast" Tag="Extension" IsVisible="False"
                                 PointerPressed="OnColumnResizePressed"
                                 PointerMoved="OnColumnResizeMoved"
                                 PointerReleased="OnColumnResizeReleased" PointerCaptureLost="OnColumnResizeCaptureLost"
                                 DoubleTapped="OnColumnResizeDoubleTapped"/>
                     </Grid>
+                    <Border x:Name="ColumnDropIndicator" Width="2" IsVisible="False" IsHitTestVisible="False"
+                            CornerRadius="1" Background="{DynamicResource AccentBrush}"
+                            Height="{Binding Bounds.Height, ElementName=ListHeaderViewport}"/>
                 </Canvas>
         </Border>
 

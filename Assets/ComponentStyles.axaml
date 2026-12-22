@@ -536,6 +536,56 @@
                 <Setter Property="Cursor" Value="Arrow"/>
             </Style>
         </ControlTheme>
+        <!-- Compact checkbox removes Fluent's 32px inner spacer row so 16px boxes stay vertically centered without clipping in dense rows. -->
+        <ControlTemplate x:Key="CompactCheckBoxTemplate" TargetType="CheckBox">
+            <Grid Width="16" Height="16" Background="Transparent" VerticalAlignment="Center" HorizontalAlignment="Center">
+                <Border x:Name="NormalRectangle" Width="16" Height="16" CornerRadius="4"
+                        Background="{DynamicResource CheckBoxSurfaceBrush}"
+                        TemplatedControl.IsTemplateFocusTarget="True"/>
+                <Path x:Name="CompactCheckMark" Width="16" Height="16"
+                      Stretch="None" IsVisible="False" Fill="{x:Null}"
+                      Stroke="White" StrokeThickness="1.75" StrokeLineCap="Round" StrokeJoin="Round"/>
+            </Grid>
+        </ControlTemplate>
+        <ControlTheme x:Key="CompactCheckBoxTheme" TargetType="CheckBox">
+            <Setter Property="Width" Value="16"/>
+            <Setter Property="Height" Value="16"/>
+            <Setter Property="MinWidth" Value="16"/>
+            <Setter Property="MinHeight" Value="16"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Margin" Value="0"/>
+            <Setter Property="HorizontalAlignment" Value="Center"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template" Value="{StaticResource CompactCheckBoxTemplate}"/>
+            <Style Selector="^:pointerover /template/ Border#NormalRectangle">
+                <Setter Property="Background" Value="{DynamicResource CheckBoxSurfaceHoverBrush}"/>
+            </Style>
+            <Style Selector="^:pressed /template/ Border#NormalRectangle">
+                <Setter Property="Background" Value="{DynamicResource CheckBoxSurfacePressedBrush}"/>
+            </Style>
+            <Style Selector="^:checked /template/ Border#NormalRectangle, ^:indeterminate /template/ Border#NormalRectangle">
+                <Setter Property="Background" Value="{DynamicResource InputCaretBrush}"/>
+            </Style>
+            <Style Selector="^:checked:pointerover /template/ Border#NormalRectangle, ^:indeterminate:pointerover /template/ Border#NormalRectangle">
+                <Setter Property="Background" Value="{DynamicResource CheckBoxCheckedHoverBrush}"/>
+            </Style>
+            <Style Selector="^:checked:pressed /template/ Border#NormalRectangle, ^:indeterminate:pressed /template/ Border#NormalRectangle">
+                <Setter Property="Background" Value="{DynamicResource CheckBoxCheckedPressedBrush}"/>
+            </Style>
+            <Style Selector="^:checked /template/ Path#CompactCheckMark">
+                <Setter Property="IsVisible" Value="True"/>
+                <Setter Property="Data" Value="M 4.1,8.3 L 6.8,11.0 L 12.1,5.1"/>
+            </Style>
+            <Style Selector="^:indeterminate /template/ Path#CompactCheckMark">
+                <Setter Property="IsVisible" Value="True"/>
+                <Setter Property="Data" Value="M 4.2,8.0 L 11.8,8.0"/>
+            </Style>
+            <Style Selector="^:disabled">
+                <Setter Property="Opacity" Value="{DynamicResource InteractionDisabledOpacity}"/>
+                <Setter Property="Cursor" Value="Arrow"/>
+            </Style>
+        </ControlTheme>
         <!-- The header content stays independent from the disclosure hit target. -->
         <ControlTheme x:Key="CompactDetailsExpanderTheme" TargetType="Expander">
             <Setter Property="ClipToBounds" Value="False"/>
@@ -868,6 +918,10 @@
     <Style Selector="ToggleSwitch.compact">
         <Setter Property="Theme" Value="{StaticResource CompactToggleSwitchTheme}"/>
         <Setter Property="Template" Value="{StaticResource CompactToggleSwitchTemplate}"/>
+    </Style>
+    <Style Selector="CheckBox.compact">
+        <Setter Property="Theme" Value="{StaticResource CompactCheckBoxTheme}"/>
+        <Setter Property="Template" Value="{StaticResource CompactCheckBoxTemplate}"/>
     </Style>
 
     <!-- Preserve Fluent's checked/indeterminate glyphs while unifying surface and hover/pressed feedback. -->

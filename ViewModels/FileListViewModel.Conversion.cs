@@ -17,12 +17,15 @@ public partial class FileListViewModel
     private readonly Func<IAppCapabilityRegistry>? _appCapabilitiesFactory;
     private readonly CancellationTokenSource _pluginLifetime = new();
 
+    private const int MaxMenuCountHints = 2;
+
     private IReadOnlyList<ContextMenuAction> BuildPluginContextMenus(FileSystemEntry entry)
     {
         var entries = GetContextEntries(entry);
         if (_pluginManager == null || IsTrashActive || IsArchiveView ||
             entries.Any(e => !IsUsableLocalEntry(e) || e.FullPath.StartsWith(TrashPath.TrimEnd('/') + "/", StringComparison.Ordinal))) return [];
         var files = entries.Select(e => new PluginFile(e.FullPath, "local", e.IsDirectory)).ToArray();
+        var matchedPluginIds = new HashSet<string>(StringComparer.Ordinal);
         var staticMenus = _pluginManager.Plugins.Where(p => p.Enabled).Select(plugin =>
         {
             var commands = plugin.Manifest.Commands
@@ -44,6 +47,7 @@ public partial class FileListViewModel
                             System.Text.Json.JsonSerializer.Serialize(new ConversionPaths(files.Select(file => file.Path).ToArray()), AppJsonContext.Default.ConversionPaths), this);
                 }
             }).ToArray();
+            if (commands.Length > 0) matchedPluginIds.Add(plugin.Manifest.Id);
             var menuIcon = PluginIconOptimizer.TryLoadMenuIcon(plugin.IconPath);
             return new ContextMenuAction
             {
@@ -68,7 +72,66 @@ public partial class FileListViewModel
                 _pluginLifetime.Token));
         }
 
-        return staticMenus;
+        if (!PluginMenuPreferences.ShouldGroupInExtensions(_settingsService))
+            return staticMenus;
+
+        var countHints = BuildSelectionCountHints(files, matchedPluginIds);
+        return WrapPluginMenusIfNeeded(staticMenus, countHints);
+    }
+
+    private IReadOnlyList<string> BuildSelectionCountHints(PluginFile[] files, HashSet<string> matchedPluginIds)
+    {
+        if (_pluginManager == null || files.Length == 0) return [];
+        var hints = new List<string>(MaxMenuCountHints);
+        foreach (var plugin in _pluginManager.Plugins)
+        {
+            if (hints.Count >= MaxMenuCountHints) break;
+            if (!plugin.Enabled || plugin.IsBuiltIn || matchedPluginIds.Contains(plugin.Manifest.Id))
+                continue;
+            if (PluginUsageGuide.TryBuildSelectionCountHint(plugin.Manifest, plugin.Manifest.Name, files, out var hint))
+                hints.Add(hint);
+        }
+        return hints;
+    }
+
+    private IReadOnlyList<ContextMenuAction> WrapPluginMenusIfNeeded(
+        IReadOnlyList<ContextMenuAction> pluginMenus,
+        IReadOnlyList<string>? countHints = null)
+    {
+        if (!PluginMenuPreferences.ShouldGroupInExtensions(_settingsService))
+            return pluginMenus;
+
+        var hasHints = countHints is { Count: > 0 };
+        if (pluginMenus.Count == 0 && !hasHints)
+            return [];
+
+        var children = new List<ContextMenuAction>(pluginMenus.Count + (hasHints ? countHints!.Count + 1 : 0));
+        children.AddRange(pluginMenus);
+        if (hasHints)
+        {
+            if (children.Count > 0) children.Add(ContextMenuAction.Separator);
+            foreach (var hint in countHints!)
+            {
+                children.Add(new ContextMenuAction
+                {
+                    Label = hint,
+                    ToolTip = hint,
+                    IsEnabled = false,
+                    Tag = "plugin-count-hint"
+                });
+            }
+        }
+
+        return
+        [
+            new ContextMenuAction
+            {
+                Label = MacExplorer.Services.Impl.LocalizationText.Get("plugins.menu.extensions"),
+                IconSvg = AppIcons.PuzzlePiece,
+                Tag = "plugin-extensions-group",
+                SubItems = children
+            }
+        ];
     }
 
     private static bool IsRedundantSameFormatCommand(string pluginId, string commandId, PluginFile[] files)
@@ -151,7 +214,8 @@ public partial class FileListViewModel
                 var output = Entries.FirstOrDefault(item => outputSet.Contains(item.FullPath));
                 if (output != null) SelectEntry(output);
             }, message => StatusText = message, _pluginLifetime.Token,
-            OpenSurfaceTab: (session, invocation, schema) => OpenPreparedPluginSurfaceTabAsync(session, invocation, schema));
+            OpenSurfaceTab: (session, invocation, schema) => OpenPreparedPluginSurfaceTabAsync(session, invocation, schema),
+            OpenSurfaceV2Tab: (session, invocation, schema) => OpenPreparedPluginSurfaceV2TabAsync(session, invocation, schema));
         return executor.ExecuteAsync(pluginId, command, files, host);
     }
 }

@@ -16,7 +16,7 @@ namespace MacExplorer.Services.Impl;
 public static class SvgIconCache
 {
     private static readonly WeakBitmapCache Cache = new(8L * 1024 * 1024);
-    private static int _folderStyle;
+    private static int _folderStyle = (int)FolderPhotoCoverStyles.DefaultForPlatform;
     internal static FolderPhotoCoverStyle FolderStyle => (FolderPhotoCoverStyle)Volatile.Read(ref _folderStyle);
     internal static event Action? FolderStyleChanged;
 
@@ -71,8 +71,8 @@ public static class SvgIconCache
     }
 
     internal static byte[] RenderFolderPng(int size, FolderPhotoCoverStyle style)
-        => style == FolderPhotoCoverStyle.Portfolio
-            ? Controls.FrostedFolderControl.RenderIconPng(size)
+        => FolderPhotoCoverStyles.IsPortfolio(style)
+            ? Controls.FrostedFolderControl.RenderIconPng(size, theme: FolderPhotoCoverStyles.ToFrostedTheme(style))
             : FolderArtwork.ReadIcon(size, style) ?? RenderFolderPng(size);
 
     internal static byte[] RenderFolderPng(int size)

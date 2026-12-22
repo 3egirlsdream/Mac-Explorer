@@ -245,7 +245,9 @@ internal sealed class ShortcutHintView : Border
         var columns = Enumerable.Range(0, _columns).Select(_ => new StackPanel { Spacing = 14 }).ToArray();
         for (var i = 0; i < columns.Length; i++) { Grid.SetColumn(columns[i], i); _groups.Children.Add(columns[i]); }
         var heights = new int[_columns];
-        foreach (var group in _shortcuts.Definitions.Where(d => d.Scope != ShortcutScope.Editor).GroupBy(d => d.Group))
+        foreach (var group in _shortcuts.Definitions
+            .Where(d => d.Scope != ShortcutScope.Editor && _shortcuts.GetBindings(d.Id).Count > 0)
+            .GroupBy(d => d.Group))
         {
             var section = new StackPanel { Spacing = 3 };
             section.Children.Add(new TextBlock { Text = Services.Impl.LocalizationText.Get(group.Key), Classes = { "shortcut-group-title" }, Margin = new Thickness(0, 0, 0, 4) });

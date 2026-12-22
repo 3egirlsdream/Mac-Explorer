@@ -86,16 +86,7 @@ internal static class PluginCanvasRenderer
             foreach (var layer in layers.EnumerateArray())
             {
                 token.ThrowIfCancellationRequested();
-                bool hasClip = layer.TryGetProperty("clipRect", out var clipEl) && clipEl.ValueKind == JsonValueKind.Object;
-                if (hasClip)
-                {
-                    canvas.Save();
-                    canvas.ClipRect(SKRect.Create(
-                        GetFloat(clipEl, "x", 0), GetFloat(clipEl, "y", 0),
-                        GetFloat(clipEl, "width", width), GetFloat(clipEl, "height", height)));
-                }
-                DrawLayer(canvas, layer, resolveVirtualPath, token);
-                if (hasClip) canvas.Restore();
+                DrawLayer(canvas, layer, width, height, resolveVirtualPath, token);
             }
         }
 
@@ -163,7 +154,154 @@ internal static class PluginCanvasRenderer
         return (width, height);
     }
 
-    private static void DrawLayer(
+    internal static void DrawLayer(
+        SKCanvas canvas,
+        JsonElement layer,
+        int canvasWidth,
+        int canvasHeight,
+        Func<string, bool, string> resolveVirtualPath,
+        CancellationToken token = default)
+    {
+        if (layer.ValueKind != JsonValueKind.Object) return;
+        token.ThrowIfCancellationRequested();
+
+        bool hasClip = layer.TryGetProperty("clipRect", out var clipEl) && clipEl.ValueKind == JsonValueKind.Object;
+        var blendMode = ParseBlendMode(GetString(layer, "blendMode"));
+        bool hasBlend = blendMode != SKBlendMode.SrcOver;
+        int saveCount = canvas.SaveCount;
+
+        if (hasClip)
+        {
+            canvas.Save();
+            canvas.ClipRect(SKRect.Create(
+                GetFloat(clipEl, "x", 0), GetFloat(clipEl, "y", 0),
+                GetFloat(clipEl, "width", canvasWidth), GetFloat(clipEl, "height", canvasHeight)));
+        }
+
+        if (hasBlend)
+        {
+            using var blendPaint = new SKPaint { BlendMode = blendMode };
+            canvas.SaveLayer(blendPaint);
+        }
+
+        if (layer.TryGetProperty("tile", out var tileEl) && tileEl.ValueKind == JsonValueKind.Object)
+        {
+            DrawTiledLayer(canvas, layer, tileEl, canvasWidth, canvasHeight, resolveVirtualPath, token);
+        }
+        else
+        {
+            DrawTransformedLayer(canvas, layer, resolveVirtualPath, token);
+        }
+
+        canvas.RestoreToCount(saveCount);
+    }
+
+    private static void DrawTiledLayer(
+        SKCanvas canvas,
+        JsonElement layer,
+        JsonElement tileEl,
+        int canvasWidth,
+        int canvasHeight,
+        Func<string, bool, string> resolveVirtualPath,
+        CancellationToken token)
+    {
+        float spacingX = Math.Max(24f, GetFloat(tileEl, "spacingX", 240f));
+        float spacingY = Math.Max(24f, GetFloat(tileEl, "spacingY", 180f));
+        float staggerX = GetFloat(tileEl, "staggerX", spacingX * 0.5f);
+        float margin = Math.Max(0f, GetFloat(tileEl, "margin", 0f));
+        float tileAngle = GetFloat(tileEl, "angle", GetFloat(layer, "rotation", 0f));
+
+        float startX = margin - spacingX * 0.5f;
+        float startY = margin - spacingY * 0.5f;
+        float endX = canvasWidth - margin + spacingX * 0.5f;
+        float endY = canvasHeight - margin + spacingY * 0.5f;
+
+        float baseX = GetFloat(layer, "x", 0f);
+        float baseY = GetFloat(layer, "y", 0f);
+        var (anchorX, anchorY) = ResolveAnchorPoint(layer, baseX, baseY);
+
+        int drawn = 0;
+        const int maxTiles = 256;
+        int row = 0;
+        for (float y = startY; y <= endY && drawn < maxTiles; y += spacingY, row++)
+        {
+            float rowOffset = (row % 2 == 0) ? 0f : staggerX;
+            for (float x = startX + rowOffset; x <= endX && drawn < maxTiles; x += spacingX)
+            {
+                token.ThrowIfCancellationRequested();
+                canvas.Save();
+                canvas.Translate(x - baseX, y - baseY);
+                if (Math.Abs(tileAngle) > 0.001f)
+                    canvas.RotateDegrees(tileAngle, anchorX, anchorY);
+                DrawSingleLayer(canvas, layer, resolveVirtualPath, token);
+                canvas.Restore();
+                drawn++;
+            }
+        }
+    }
+
+    private static void DrawTransformedLayer(
+        SKCanvas canvas,
+        JsonElement layer,
+        Func<string, bool, string> resolveVirtualPath,
+        CancellationToken token)
+    {
+        float rotation = GetFloat(layer, "rotation", 0f);
+        if (Math.Abs(rotation) > 0.001f)
+        {
+            var (ax, ay) = ResolveAnchorPoint(layer, GetFloat(layer, "x", 0f), GetFloat(layer, "y", 0f));
+            canvas.Save();
+            canvas.RotateDegrees(rotation, ax, ay);
+            DrawSingleLayer(canvas, layer, resolveVirtualPath, token);
+            canvas.Restore();
+        }
+        else
+        {
+            DrawSingleLayer(canvas, layer, resolveVirtualPath, token);
+        }
+    }
+
+    private static (float X, float Y) ResolveAnchorPoint(JsonElement layer, float x, float y)
+    {
+        float w = GetFloat(layer, "width", 0f);
+        float h = GetFloat(layer, "height", 0f);
+        if (layer.TryGetProperty("anchor", out var anchorEl))
+        {
+            if (anchorEl.ValueKind == JsonValueKind.String)
+            {
+                return (anchorEl.GetString() ?? "").ToLowerInvariant() switch
+                {
+                    "topleft" or "top-left" => (x, y),
+                    "center" => (x + w * 0.5f, y + h * 0.5f),
+                    _ => (x + w * 0.5f, y + h * 0.5f)
+                };
+            }
+            if (anchorEl.ValueKind == JsonValueKind.Array && anchorEl.GetArrayLength() >= 2)
+            {
+                float ax = anchorEl[0].ValueKind == JsonValueKind.Number ? (float)anchorEl[0].GetDouble() : 0.5f;
+                float ay = anchorEl[1].ValueKind == JsonValueKind.Number ? (float)anchorEl[1].GetDouble() : 0.5f;
+                return (x + w * ax, y + h * ay);
+            }
+        }
+        var type = (GetString(layer, "type") ?? "").ToLowerInvariant();
+        if (type == "text") return (x, y);
+        return (x + w * 0.5f, y + h * 0.5f);
+    }
+
+    private static SKBlendMode ParseBlendMode(string? mode) => (mode ?? "").ToLowerInvariant() switch
+    {
+        "multiply" => SKBlendMode.Multiply,
+        "screen" => SKBlendMode.Screen,
+        "overlay" => SKBlendMode.Overlay,
+        "darken" => SKBlendMode.Darken,
+        "lighten" => SKBlendMode.Lighten,
+        "softlight" or "soft-light" => SKBlendMode.SoftLight,
+        "hardlight" or "hard-light" => SKBlendMode.HardLight,
+        "difference" => SKBlendMode.Difference,
+        _ => SKBlendMode.SrcOver
+    };
+
+    private static void DrawSingleLayer(
         SKCanvas canvas,
         JsonElement layer,
         Func<string, bool, string> resolveVirtualPath,
@@ -584,12 +722,14 @@ internal static class PluginCanvasRenderer
 
     private static void DrawLineLayer(SKCanvas canvas, JsonElement layer)
     {
+        float opacity = Math.Clamp(GetFloat(layer, "opacity", 1f), 0f, 1f);
+        if (opacity <= 0.001f) return;
         using var paint = new SKPaint
         {
             IsAntialias = true,
             Style = SKPaintStyle.Stroke,
             StrokeWidth = GetFloat(layer, "strokeWidth", 1f),
-            Color = ParseColor(GetString(layer, "color"), SKColors.LightGray)
+            Color = WithOpacity(ParseColor(GetString(layer, "color"), SKColors.LightGray), opacity)
         };
         canvas.DrawLine(
             GetFloat(layer, "x1", 0), GetFloat(layer, "y1", 0),
@@ -794,7 +934,7 @@ internal static class PluginCanvasRenderer
     private static SKColor WithOpacity(SKColor color, float opacity) =>
         new(color.Red, color.Green, color.Blue, (byte)(color.Alpha * opacity));
 
-    private static SKColor ParseColor(string? hex, SKColor fallback)
+    internal static SKColor ParseColor(string? hex, SKColor fallback)
     {
         if (string.IsNullOrWhiteSpace(hex)) return fallback;
         var s = hex.Trim().TrimStart('#');

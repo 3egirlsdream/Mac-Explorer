@@ -118,6 +118,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
     private static readonly IPen GitBadgePenGrid = new Pen(Brushes.White, 1.5);
     private static readonly IPen GitBadgePenList = new Pen(Brushes.White, 1);
     private readonly FastFileListImages _images = new();
+    private FileNameTruncationMode _lastTruncationMode = FileNameText.Mode;
     private bool _workspaceVisible = true;
     private DateTime _lastVisibleUse = DateTime.UtcNow;
     internal FastFileListImages Images => _images;
@@ -131,9 +132,11 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
     private readonly Geometry _folderFallback = Geometry.Parse(Icons.Folder);
     private readonly Geometry _chevronRight = Geometry.Parse(Icons.ChevronRight);
     private readonly Geometry _chevronDown = Geometry.Parse(Icons.ChevronDown);
-    private FileListColumnWidths _columns = FileListColumnLayoutService.Defaults;
+    private FileListColumnWidths _columns = FileListColumnLayoutService.Defaults with { Created = 0, Extension = 0 };
+    private IReadOnlyList<FileListColumn> _columnOrder = FileListColumnLayoutService.DefaultOrder;
+    private double _nameSlotOffset;
     private FastFileListDetailColumn[] _detailColumns =
-        FastFileListDetailColumn.Build(FileListColumnLayoutService.Defaults, Inset + IconSlot);
+        FastFileListDetailColumn.Build(FileListColumnLayoutService.Defaults with { Created = 0, Extension = 0 }, Inset, FileListColumnLayoutService.DefaultOrder, IconSlot);
     private double _columnOverflow;
     private double _horizontalOffset;
     private double _offset;
@@ -322,19 +325,27 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
         set => SetFileColumns(value, _columnOverflow);
     }
 
-    internal void SetFileColumns(FileListColumnWidths widths, double overflow)
+    internal void SetFileColumns(FileListColumnWidths widths, double overflow, IReadOnlyList<FileListColumn>? order = null)
     {
-        if (_columns == widths && _columnOverflow == overflow) return;
-        if (_columns != widths)
+        var nextOrder = order ?? _columnOrder;
+        var orderChanged = !_columnOrder.SequenceEqual(nextOrder);
+        if (_columns == widths && _columnOverflow == overflow && !orderChanged) return;
+        if (_columns != widths || orderChanged)
         {
-            var details = FastFileListDetailColumn.Build(widths, Inset + IconSlot);
+            var details = FastFileListDetailColumn.Build(widths, Inset, nextOrder, IconSlot);
             var detailColumnsChanged = _columns.Modified != widths.Modified
                 || _columns.Size != widths.Size
-                || _columns.Type != widths.Type;
+                || _columns.Type != widths.Type
+                || _columns.Created != widths.Created
+                || _columns.Extension != widths.Extension;
             var detailVisibilityChanged = (_columns.Modified == 0) != (widths.Modified == 0)
                 || (_columns.Size == 0) != (widths.Size == 0)
-                || (_columns.Type == 0) != (widths.Type == 0);
+                || (_columns.Type == 0) != (widths.Type == 0)
+                || (_columns.Created == 0) != (widths.Created == 0)
+                || (_columns.Extension == 0) != (widths.Extension == 0);
             _columns = widths;
+            _columnOrder = nextOrder;
+            _nameSlotOffset = FastFileListDetailColumn.FindNameLeft(widths, 0, nextOrder);
             _detailColumns = details;
             if (detailColumnsChanged || detailVisibilityChanged)
             {
@@ -355,6 +366,75 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
         if (_pointerPosition is { } position) UpdatePointerToolTip(position, allowImmediateReopen: false);
         InvalidateVisual();
         ViewportChanged?.Invoke();
+    }
+
+    internal double MeasureAutoFitColumnWidth(FileListColumn column, double headerMinWidth, int maxSamples = 2000)
+    {
+        var target = headerMinWidth;
+        var count = _rows.Count;
+        if (count > 0)
+        {
+            var typeface = new Typeface(FontFamily, weight: FontWeight);
+            var isName = column == FileListColumn.Name;
+            var fontSize = isName ? FontSize : DetailFontSize;
+            var seen = isName ? null : new HashSet<string>(StringComparer.Ordinal);
+            var maxContentWidth = 0d;
+
+            void SampleIndex(int index)
+            {
+                var entry = _rows[index];
+                var text = column switch
+                {
+                    FileListColumn.Name => entry.DisplayName,
+                    FileListColumn.Modified => entry.ModifiedText,
+                    FileListColumn.Size => entry.FormattedSize,
+                    FileListColumn.Type => entry.KindText,
+                    FileListColumn.Created => entry.CreatedText,
+                    FileListColumn.Extension => entry.ExtensionText,
+                    _ => string.Empty
+                };
+                if (string.IsNullOrEmpty(text)) return;
+                if (seen != null && !seen.Add(text)) return;
+                using var layout = new TextLayout(text, typeface, fontSize, Foreground,
+                    textWrapping: TextWrapping.NoWrap, maxWidth: double.PositiveInfinity, maxLines: 1);
+                var width = Math.Ceiling(layout.WidthIncludingTrailingWhitespace);
+                if (isName && IsTree)
+                    width += TreeDisclosureWidth + _treeRows[index].Depth * TreeStep;
+                if (width > maxContentWidth)
+                    maxContentWidth = width;
+            }
+
+            if (count <= maxSamples)
+            {
+                for (var i = 0; i < count; i++)
+                    SampleIndex(i);
+            }
+            else
+            {
+                var (first, end) = VisibleRange;
+                var sampled = 0;
+                var vStart = Math.Max(0, first - 32);
+                var vEnd = Math.Min(count, end + 32);
+                for (var i = vStart; i < vEnd && sampled < maxSamples / 2; i++, sampled++)
+                    SampleIndex(i);
+                var remaining = Math.Max(1, maxSamples - sampled);
+                var step = Math.Max(1, count / remaining);
+                for (var i = 0; i < count && sampled < maxSamples; i += step, sampled++)
+                    SampleIndex(i);
+            }
+
+            if (maxContentWidth > 0)
+            {
+                var padding = column switch
+                {
+                    FileListColumn.Name => 24,
+                    FileListColumn.Size => 20,
+                    _ => 16
+                };
+                target = Math.Max(target, maxContentWidth + padding);
+            }
+        }
+        return FileListColumnLayoutService.ClampWidth(column, target);
     }
 
     public FastFileList()
@@ -664,6 +744,13 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
         base.OnAttachedToVisualTree(e);
         if (MacExplorer.Services.Impl.LocalizationService.Current is { } language)
             language.LanguageChanged += RefreshLanguage;
+        FileNameText.ModeChanged += OnFileNameTruncationModeChanged;
+        if (_lastTruncationMode != FileNameText.Mode)
+        {
+            _lastTruncationMode = FileNameText.Mode;
+            ClearGridNames();
+            PruneStaleListTexts(clearAllListNames: true, evictAllListRows: true);
+        }
         _attached = true;
         _topLevel = TopLevel.GetTopLevel(this);
         if (_topLevel != null) _topLevel.ScalingChanged += OnScalingChanged;
@@ -725,6 +812,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
         ClearTexts();
         if (MacExplorer.Services.Impl.LocalizationService.Current is { } language)
             language.LanguageChanged -= RefreshLanguage;
+        FileNameText.ModeChanged -= OnFileNameTruncationModeChanged;
         base.OnDetachedFromVisualTree(e);
     }
 
@@ -766,6 +854,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
     internal double ListRowRight => ContentRight - _horizontalOffset;
     private bool DrawFileDetails => !NameOnly && DetailTextProvider == null && _detailColumns.Length != 0;
     private double ListInset => Inset - _horizontalOffset;
+    private double NameSlotInset => NameOnly ? ListInset : ListInset + _nameSlotOffset;
     private double NameColumnWidth => NameOnly ? Math.Max(0, Bounds.Width - Inset - IconSlot) : _columns.Name;
 
     public int RowIndexAt(Point point)
@@ -850,7 +939,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
         }
         var y = row.Y;
         if (IsTree && _treeRows[index].CanExpand) yield return TreeDisclosureBounds(index);
-        yield return new Rect(ListInset + TreeIndent(index), y + 4, IconSlot, IconSlot);
+        yield return new Rect(NameSlotInset + TreeIndent(index), y + 4, IconSlot, IconSlot);
         yield return NameBounds(index);
         if (!DrawFileDetails) yield break;
         foreach (var column in _detailColumns)
@@ -909,12 +998,12 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
             Math.Max(TreeDisclosureWidth, NameColumnWidth - 96));
     }
 
-    private double NameX(int index) => ListInset + IconSlot + 8 + TreeIndent(index);
+    private double NameX(int index) => NameSlotInset + IconSlot + 8 + TreeIndent(index);
 
     private Rect TreeDisclosureBounds(int index)
     {
         var row = RowBounds(index);
-        return new Rect(ListInset + TreeIndent(index) - TreeDisclosureWidth, row.Y + 4,
+        return new Rect(NameSlotInset + TreeIndent(index) - TreeDisclosureWidth, row.Y + 4,
             TreeDisclosureWidth, IconSlot);
     }
 
@@ -1014,7 +1103,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
                 : FileThumbnailSizing.GetPixelSize(18, scale);
             var typePixels = IsGrid ? Math.Clamp(pixels, 128, 256) : 48;
             _images.UpdateVisible(DetailTextProvider == null ? visible : [], pixels,
-                typePixels, IsGrid && _folderCoversEnabled, reuseSizes: IsGrid);
+                typePixels, ShouldLoadFolderCovers, reuseSizes: IsGrid);
             if (_workspaceVisible && IsEffectivelyVisible && !IsLoading && IsGrid && GridLayoutStyle == GridLayoutStyle.Waterfall)
                 ScheduleWaterfallRatioScan(first, end);
         }, DispatcherPriority.Background);
@@ -1036,6 +1125,20 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
         ClearTexts();
         if (_pointerPosition is { } position)
             UpdatePointerToolTip(position, allowImmediateReopen: false);
+        InvalidateVisual();
+    }
+
+    private void OnFileNameTruncationModeChanged()
+    {
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            Dispatcher.UIThread.Post(OnFileNameTruncationModeChanged);
+            return;
+        }
+        if (_lastTruncationMode == FileNameText.Mode) return;
+        _lastTruncationMode = FileNameText.Mode;
+        ClearGridNames();
+        PruneStaleListTexts(clearAllListNames: true, evictAllListRows: true);
         InvalidateVisual();
     }
 
@@ -1070,16 +1173,16 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
                 }
                 continue;
             }
-            Bar(ListInset + 2, y + 6, 18, 18);
-            var nameX = ListInset + IconSlot + 8;
+            Bar(NameSlotInset + 2, y + 6, 18, 18);
+            var nameX = NameSlotInset + IconSlot + 8;
             Bar(nameX, y + 10, Math.Max(0, NameColumnWidth - 24) * (0.40 + i % 4 * 0.12), 10);
             if (!DrawFileDetails) continue;
             foreach (var column in _detailColumns)
             {
                 var width = column.Column switch
                 {
-                    FileListColumn.Modified => (column.Width - 16) * 0.70,
-                    FileListColumn.Size => (column.Width - 24) * 0.60,
+                    FileListColumn.Modified or FileListColumn.Created => (column.Width - 16) * 0.70,
+                    FileListColumn.Size or FileListColumn.Extension => (column.Width - 24) * 0.60,
                     _ => (column.Width - 16) * 0.55
                 };
                 Bar(column.TextX(width) - _horizontalOffset, y + 10, width, 10);
@@ -1138,7 +1241,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
             FileListPerformanceMetrics.FastListRendered(LastRenderMilliseconds, LastRenderedRowCount);
             return;
         }
-        _deferPortfolioIcon = IsGrid;
+        _deferPortfolioIcon = true;
         for (var index = first; index < end; index++)
         {
             var entry = _rows[index];
@@ -1158,7 +1261,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
                 foreach (var content in ContentBounds(index)) context.DrawRectangle(DropBrush, null, content);
             if (IsTree && _treeRows[index].CanExpand)
                 DrawTreeDisclosure(context, index);
-            var iconRect = new Rect(ListInset + TreeIndent(index) + 2, row.Y + 6, 18, 18);
+            var iconRect = new Rect(NameSlotInset + TreeIndent(index) + 2, row.Y + 6, 18, 18);
             DrawIcon(context, entry, iconRect);
             if (DetailTextProvider != null && DetailColumnWidths is { } widths)
             {
@@ -1277,7 +1380,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
             }
             else
             {
-                icon = new Rect(ListInset + TreeIndent(i) + 2, row.Y + 6, 18, 18);
+                icon = new Rect(NameSlotInset + TreeIndent(i) + 2, row.Y + 6, 18, 18);
                 double nameWidth = Math.Max(1, NameColumnWidth - 16 - TreeIndent(i));
                 double nameHeight = 16;
                 if (_texts.TryGetValue(entry.FullPath, out var cached) && !cached.Value.IsGrid)
@@ -1479,7 +1582,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
             var targetRow = RowBounds(index);
             var targetIcon = IsGrid
                 ? GridImageBounds(targetRow.Center.X, targetRow.Y)
-                : new Rect(ListInset + TreeIndent(index) + 2, targetRow.Y + 6, 18, 18);
+                : new Rect(NameSlotInset + TreeIndent(index) + 2, targetRow.Y + 6, 18, 18);
             var targetText = modeSwitched && DetailTextProvider == null
                 ? TryGetOrWarmTargetText(entry, index, ref warmBudget)
                 : null;
@@ -1777,6 +1880,8 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
                 FileListColumn.Modified => entry.ModifiedText,
                 FileListColumn.Size => entry.FormattedSize,
                 FileListColumn.Type => entry.KindText,
+                FileListColumn.Created => entry.CreatedText,
+                FileListColumn.Extension => entry.ExtensionText,
                 _ => null
             };
             if (value != null && !_cellTexts.ContainsKey((column.Column, value)))
@@ -1795,7 +1900,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
             return;
         }
         if (TryDeferPortfolioIcon(entry, bounds)) return;
-        var image = _images.Get(entry, IsGrid && _folderCoversEnabled, out var isThumbnail);
+        var image = _images.Get(entry, ShouldLoadFolderCovers, out var isThumbnail);
         if (TryDrawPortfolioLive(context, entry, bounds)) { }
         else if (image != null)
         {
@@ -1877,7 +1982,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
             _textLru.Remove(node);
             node.Value.Release();
         }
-        CachedText? modified = null, size = null, kind = null;
+        CachedText? modified = null, size = null, kind = null, created = null, extension = null;
         if (IsGrid)
         {
             if (entry.IsVirtual) size = Format(entry.VirtualCountText, MetaFontSize, Secondary, GridNameWidth + 8);
@@ -1897,12 +2002,18 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
                     case FileListColumn.Type:
                         kind = CellText(column.Column, entry.KindText, column.TextWidth).Retain();
                         break;
+                    case FileListColumn.Created:
+                        created = CellText(column.Column, entry.CreatedText, column.TextWidth).Retain();
+                        break;
+                    case FileListColumn.Extension:
+                        extension = CellText(column.Column, entry.ExtensionText, column.TextWidth).Retain();
+                        break;
                 }
             }
         }
         var text = new RowText(entry,
             IsGrid ? GridName(entry).Retain() : ListName(entry.DisplayName, nameWidth).Retain(),
-            modified, size, kind, nameWidth, IsGrid);
+            modified, size, kind, created, extension, nameWidth, IsGrid);
         _texts[entry.FullPath] = _textLru.AddFirst(text);
         if (_texts.Count > TextCacheLimit && _textLru.Last is { } last)
         {
@@ -2009,7 +2120,9 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
                 var matchesVisibility = !evictAllListRows && (!DrawFileDetails
                     || ((_columns.Modified > 0) == (node.Value.Modified != null)
                         && (_columns.Size > 0) == (node.Value.Size != null)
-                        && (_columns.Type > 0) == (node.Value.Kind != null)));
+                        && (_columns.Type > 0) == (node.Value.Kind != null)
+                        && (_columns.Created > 0) == (node.Value.Created != null)
+                        && (_columns.Extension > 0) == (node.Value.Extension != null)));
                 if (!matchesWidth || !matchesVisibility)
                 {
                     _texts.Remove(node.Value.Entry.FullPath);
@@ -2052,17 +2165,28 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
         public void Release() { if (--_references == 0) layout.Dispose(); }
     }
 
-    private sealed record RowText(FileSystemEntry Entry, CachedText Name, CachedText? Modified, CachedText? Size, CachedText? Kind, double NameWidth, bool IsGrid)
+    private sealed record RowText(
+        FileSystemEntry Entry,
+        CachedText Name,
+        CachedText? Modified,
+        CachedText? Size,
+        CachedText? Kind,
+        CachedText? Created,
+        CachedText? Extension,
+        double NameWidth,
+        bool IsGrid)
     {
         public CachedText? Cell(FileListColumn column) => column switch
         {
             FileListColumn.Modified => Modified,
             FileListColumn.Size => Size,
             FileListColumn.Type => Kind,
+            FileListColumn.Created => Created,
+            FileListColumn.Extension => Extension,
             _ => null
         };
 
-        public void Release() { Name.Release(); Modified?.Release(); Size?.Release(); Kind?.Release(); }
+        public void Release() { Name.Release(); Modified?.Release(); Size?.Release(); Kind?.Release(); Created?.Release(); Extension?.Release(); }
         public bool Matches(FileSystemEntry other, double nameWidth, bool isGrid)
         {
             if (IsGrid != isGrid || NameWidth != nameWidth) return false;
@@ -2080,7 +2204,9 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
             var sameKind = Kind == null || sameVirtualStatus && (other.IsVirtual
                 ? Entry.VirtualFolderType == other.VirtualFolderType
                 : Entry.Extension == other.Extension && Entry.IsDirectory == other.IsDirectory);
-            return sameSize && sameKind && (Modified == null || Entry.LastModified == other.LastModified);
+            var sameCreated = Created == null || Entry.Created == other.Created;
+            var sameExtension = Extension == null || Entry.Extension == other.Extension && Entry.IsDirectory == other.IsDirectory;
+            return sameSize && sameKind && sameCreated && sameExtension && (Modified == null || Entry.LastModified == other.LastModified);
         }
     }
     protected override AutomationPeer OnCreateAutomationPeer() => new FastListPeer(this);

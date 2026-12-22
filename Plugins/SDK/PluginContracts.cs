@@ -5,7 +5,9 @@ namespace MacExplorer.PluginSdk;
 
 public static class PluginProtocol
 {
-    public const int ApiVersion = 3;
+    public const int ApiVersion = 4;
+    public const int A2UiVersion = 2;
+    public const int MinWasmApiVersion = 3;
     public static JsonSerializerOptions Json => PluginJsonContext.Default.Options;
 
 }
@@ -85,7 +87,13 @@ public sealed record PluginMatch
     }
 }
 
-public sealed record PluginFile(string Path, string Source = "local", bool IsDirectory = false);
+public sealed record PluginFile(string Path, string Source = "local", bool IsDirectory = false)
+{
+    /// <summary>Additive wire field preserving original file/folder name when mapped to virtual sandbox paths (HOST-BUG-03).</summary>
+    public string? FileName { get; init; }
+    /// <summary>Additive wire field carrying the guest virtual mount path (e.g. /in/0/photo.jpg).</summary>
+    public string? VirtualPath { get; init; }
+}
 public sealed record PluginInvocation(string InvocationId, string CommandId, PluginFile[] Files,
     string WorkDirectory, Dictionary<string, JsonElement>? Parameters = null)
 {
@@ -118,6 +126,7 @@ public sealed record PluginPreparation(PluginConfiguration? Configuration = null
     public PluginFormSchema? Form { get; init; }
     public PluginPanelSchema? Panel { get; init; }
     public PluginSurfaceSchema? Surface { get; init; }
+    public PluginSurfaceV2Schema? SurfaceV2 { get; init; }
 }
 public sealed record PluginOutput(string Path, string SuggestedName)
 {

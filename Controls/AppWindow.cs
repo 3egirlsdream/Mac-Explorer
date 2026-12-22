@@ -363,8 +363,11 @@ public class AppWindow : Window
     private void OnWindowKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Key == Key.Escape && _upgradeFeature != null) { CloseUpgrade(); e.Handled = true; return; }
-        if (e.Handled || !Shortcuts.Matches(ShortcutIds.FullScreen, e)
+        if (e.Handled || Shortcuts.IsRecording || !Shortcuts.Matches(ShortcutIds.FullScreen, e)
             || IsModalInteractionBlocked)
+            return;
+        if (e.Source is TextBox && (e.KeyModifiers & (KeyModifiers.Meta | KeyModifiers.Control | KeyModifiers.Alt)) == 0
+            && e.Key is not (>= Key.F1 and <= Key.F12))
             return;
 
         ToggleFullScreen();

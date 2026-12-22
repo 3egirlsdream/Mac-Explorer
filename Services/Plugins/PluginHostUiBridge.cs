@@ -14,6 +14,8 @@ namespace MacExplorer.Services.Plugins;
 public sealed class PluginHostUiBridge
 {
     public Func<string?, CancellationToken, Task<string?>>? PickDirectoryOverride { get; init; }
+    public Func<string?, bool, string[]?, CancellationToken, Task<string[]>>? PickFilesOverride { get; init; }
+    public Func<string?, string?, string[]?, CancellationToken, Task<string?>>? SaveFileOverride { get; init; }
     public Func<string, CancellationToken, Task>? OpenFolderOverride { get; init; }
     public Func<string, CancellationToken, Task>? OpenTerminalOverride { get; init; }
     public Func<string, string?>? ExecutableResolverOverride { get; init; }
@@ -32,6 +34,55 @@ public sealed class PluginHostUiBridge
             });
             return picked.FirstOrDefault()?.TryGetLocalPath();
         });
+    }
+
+    public Task<string[]> PickFilesAsync(string? title, bool allowMultiple, string[]? extensions, CancellationToken token)
+    {
+        if (PickFilesOverride != null) return PickFilesOverride(title, allowMultiple, extensions, token);
+        return Dispatcher.UIThread.InvokeAsync(async () =>
+        {
+            var topLevel = ResolveActiveWindow();
+            if (topLevel?.StorageProvider == null) return [];
+            var options = new FilePickerOpenOptions
+            {
+                Title = string.IsNullOrWhiteSpace(title) ? "选择文件" : title,
+                AllowMultiple = allowMultiple,
+                FileTypeFilter = BuildFileTypeFilters(extensions)
+            };
+            var picked = await topLevel.StorageProvider.OpenFilePickerAsync(options);
+            return picked.Select(p => p.TryGetLocalPath()).Where(p => !string.IsNullOrWhiteSpace(p)).ToArray()!;
+        });
+    }
+
+    public Task<string?> SaveFileAsync(string? title, string? suggestedName, string[]? extensions, CancellationToken token)
+    {
+        if (SaveFileOverride != null) return SaveFileOverride(title, suggestedName, extensions, token);
+        return Dispatcher.UIThread.InvokeAsync(async () =>
+        {
+            var topLevel = ResolveActiveWindow();
+            if (topLevel?.StorageProvider == null) return null;
+            var options = new FilePickerSaveOptions
+            {
+                Title = string.IsNullOrWhiteSpace(title) ? "保存文件" : title,
+                SuggestedFileName = suggestedName,
+                FileTypeChoices = BuildFileTypeFilters(extensions)
+            };
+            var saved = await topLevel.StorageProvider.SaveFilePickerAsync(options);
+            return saved?.TryGetLocalPath();
+        });
+    }
+
+    private static List<FilePickerFileType>? BuildFileTypeFilters(string[]? extensions)
+    {
+        if (extensions is not { Length: > 0 }) return null;
+        var patterns = extensions
+            .Where(e => !string.IsNullOrWhiteSpace(e))
+            .Select(e => e.Trim())
+            .Select(e => e.StartsWith('*') ? e : (e.StartsWith('.') ? "*" + e : "*." + e))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        if (patterns.Length == 0) return null;
+        return [new FilePickerFileType("Files") { Patterns = patterns }];
     }
 
     public Task OpenFolderAsync(string path, CancellationToken token)

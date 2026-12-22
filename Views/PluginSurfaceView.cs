@@ -1,7 +1,9 @@
+using System.Diagnostics;
 using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Shapes;
+using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Path = System.IO.Path;
 using Avalonia.Layout;
@@ -19,9 +21,9 @@ using MacExplorer.Views.Dialogs;
 namespace MacExplorer.Views;
 
 /// <summary>
-/// Reusable A2UI Surface host view. Embeds cleanly in either <see cref="PluginSurfaceDialog"/>
-/// or as a full tab page inside <see cref="ExplorerWorkspaceView"/>.
-/// Handles reactive DataModel patching, incremental event dispatch, nested modals, and lifecycle cleanup.
+/// Reusable A2UI v1 &amp; v2 Surface host view. Embeds cleanly in <see cref="PluginSurfaceDialog"/>,
+/// legacy dialog wrappers (Form/Panel/Result), or full tab pages inside <see cref="ExplorerWorkspaceView"/>.
+/// Handles reactive DataModel patching, node-level `patchNodes`, shortcuts, nested modals, and lifecycle cleanup.
 /// </summary>
 public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabChangeAware
 {
@@ -31,11 +33,15 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
     private PluginSession? _session;
     private bool _ownsSession;
     private PluginInvocation? _invocation;
-    private readonly string[]? _transientAuthorizedRoots;
+    private readonly List<string> _transientAuthorizedRoots = [];
     private readonly CancellationTokenSource _lifetime;
     private readonly bool _showEmbeddedHeader;
     private readonly PluginDataModel _dataModel;
     private HashSet<string>? _sendDataKeys;
+    private PluginSurfaceShortcut[] _shortcuts = [];
+    private readonly Func<string, string?, string, Dictionary<string, JsonElement>?, Task>? _localEventHandler;
+    private readonly Func<string?, string?>? _localImageResolver;
+    private readonly bool _allowNetworkImagesOverride;
 
     private readonly TextBlock _titleText = new() { FontSize = 14, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _subtitleText = new() { Classes = { "settings-description" }, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
@@ -105,20 +111,80 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
             session.Manifest.Icon,
             session,
             invocation,
+            SurfaceV1ToV2Adapter.ConvertSchema(initial),
+            ownsSession,
+            showEmbeddedHeader,
+            hydrating: false,
+            token,
+            transientAuthorizedRoots,
+            localEventHandler: null,
+            localImageResolver: null,
+            allowNetworkImagesOverride: false)
+    {
+    }
+
+    public PluginSurfaceView(
+        PluginSession session,
+        PluginInvocation invocation,
+        PluginSurfaceV2Schema initial,
+        bool ownsSession,
+        bool showEmbeddedHeader,
+        CancellationToken token,
+        string[]? transientAuthorizedRoots = null)
+        : this(
+            session.Manifest.Id,
+            session.Manifest.Name,
+            session.Manifest.Icon,
+            session,
+            invocation,
             initial,
             ownsSession,
             showEmbeddedHeader,
             hydrating: false,
             token,
-            transientAuthorizedRoots)
+            transientAuthorizedRoots,
+            localEventHandler: null,
+            localImageResolver: null,
+            allowNetworkImagesOverride: false)
     {
     }
+
+    internal static PluginSurfaceView CreateLocal(
+        PluginSurfaceV2Schema schema,
+        Func<string, string?, string, Dictionary<string, JsonElement>?, Task>? onEvent = null,
+        Func<string?, string?>? resolveImagePath = null,
+        CancellationToken token = default,
+        bool allowNetworkImages = false)
+        => new(
+            "host.local",
+            schema.Title,
+            schema.Icon,
+            session: null,
+            invocation: null,
+            initial: schema,
+            ownsSession: false,
+            showEmbeddedHeader: false,
+            hydrating: false,
+            token: token,
+            transientAuthorizedRoots: null,
+            localEventHandler: onEvent,
+            localImageResolver: resolveImagePath,
+            allowNetworkImagesOverride: allowNetworkImages);
 
     internal static PluginSurfaceView CreateHydrating(
         string pluginId,
         string fallbackTitle,
         string? fallbackIcon,
         PluginSurfaceSchema snapshot,
+        bool showEmbeddedHeader,
+        CancellationToken token)
+        => CreateHydrating(pluginId, fallbackTitle, fallbackIcon, SurfaceV1ToV2Adapter.ConvertSchema(snapshot), showEmbeddedHeader, token);
+
+    internal static PluginSurfaceView CreateHydrating(
+        string pluginId,
+        string fallbackTitle,
+        string? fallbackIcon,
+        PluginSurfaceV2Schema snapshot,
         bool showEmbeddedHeader,
         CancellationToken token)
         => new(
@@ -132,7 +198,10 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
             showEmbeddedHeader: showEmbeddedHeader,
             hydrating: true,
             token: token,
-            transientAuthorizedRoots: null);
+            transientAuthorizedRoots: null,
+            localEventHandler: null,
+            localImageResolver: null,
+            allowNetworkImagesOverride: false);
 
     private PluginSurfaceView(
         string pluginId,
@@ -140,18 +209,24 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
         string? fallbackIcon,
         PluginSession? session,
         PluginInvocation? invocation,
-        PluginSurfaceSchema initial,
+        PluginSurfaceV2Schema initial,
         bool ownsSession,
         bool showEmbeddedHeader,
         bool hydrating,
         CancellationToken token,
-        string[]? transientAuthorizedRoots)
+        string[]? transientAuthorizedRoots,
+        Func<string, string?, string, Dictionary<string, JsonElement>?, Task>? localEventHandler,
+        Func<string?, string?>? localImageResolver,
+        bool allowNetworkImagesOverride)
     {
         _pluginId = pluginId;
         _session = session;
         _ownsSession = ownsSession;
         _invocation = invocation;
-        _transientAuthorizedRoots = transientAuthorizedRoots;
+        if (transientAuthorizedRoots != null) _transientAuthorizedRoots.AddRange(transientAuthorizedRoots);
+        _localEventHandler = localEventHandler;
+        _localImageResolver = localImageResolver;
+        _allowNetworkImagesOverride = allowNetworkImagesOverride;
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
         _showEmbeddedHeader = showEmbeddedHeader;
         _isHydrating = hydrating;
@@ -163,6 +238,7 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
         _sendDataKeys = initial.SendDataKeys is { } keys
             ? new HashSet<string>(keys.Where(k => !string.IsNullOrWhiteSpace(k)), StringComparer.Ordinal)
             : null;
+        _shortcuts = initial.Shortcuts ?? [];
 
         Styles.Add(new DialogSettingsStyles());
         if (showEmbeddedHeader)
@@ -249,6 +325,40 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
 
         if (!hydrating && initial.RefreshIntervalSeconds > 0)
             ConfigureRefreshTimer(initial.RefreshIntervalSeconds);
+
+        KeyDown += OnSurfaceKeyDown;
+    }
+
+    internal PluginDataModel DataModel => _dataModel;
+    internal PluginSurfaceRenderer? Renderer => _renderer;
+    internal Dictionary<string, JsonElement> GetDataModelSnapshot() => _dataModel.Snapshot();
+
+    internal Task ApplyLocalUpdateAsync(PluginSurfaceV2Update update) => ApplyUpdateAsync(update);
+
+    private void OnSurfaceKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (_disposed || _shortcuts.Length == 0) return;
+        foreach (var sc in _shortcuts)
+        {
+            if (string.IsNullOrWhiteSpace(sc.Key)) continue;
+            if (!Enum.TryParse<Key>(sc.Key, ignoreCase: true, out var targetKey) || e.Key != targetKey) continue;
+            bool needMeta = sc.Modifiers?.Any(m => m.Equals("Meta", StringComparison.OrdinalIgnoreCase) || m.Equals("Cmd", StringComparison.OrdinalIgnoreCase)) == true;
+            bool needCtrl = sc.Modifiers?.Any(m => m.Equals("Control", StringComparison.OrdinalIgnoreCase) || m.Equals("Ctrl", StringComparison.OrdinalIgnoreCase)) == true;
+            bool needAlt = sc.Modifiers?.Any(m => m.Equals("Alt", StringComparison.OrdinalIgnoreCase) || m.Equals("Option", StringComparison.OrdinalIgnoreCase)) == true;
+            bool needShift = sc.Modifiers?.Any(m => m.Equals("Shift", StringComparison.OrdinalIgnoreCase)) == true;
+            if (e.KeyModifiers.HasFlag(KeyModifiers.Meta) != needMeta ||
+                e.KeyModifiers.HasFlag(KeyModifiers.Control) != needCtrl ||
+                e.KeyModifiers.HasFlag(KeyModifiers.Alt) != needAlt ||
+                e.KeyModifiers.HasFlag(KeyModifiers.Shift) != needShift)
+                continue;
+
+            if (sc.LocalActions is { Length: > 0 })
+                _dataModel.ExecuteLocalActions(sc.LocalActions);
+            if (!string.IsNullOrWhiteSpace(sc.ActionId))
+                _ = DispatchEventAsync(sc.ActionId, null, "shortcut", null);
+            e.Handled = true;
+            return;
+        }
     }
 
     private void ConfigureRefreshTimer(int refreshIntervalSeconds)
@@ -269,6 +379,13 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
         PluginInvocation invocation,
         PluginSurfaceSchema liveSchema,
         bool ownsSession = true)
+        => AttachLiveSession(session, invocation, SurfaceV1ToV2Adapter.ConvertSchema(liveSchema), ownsSession);
+
+    internal void AttachLiveSession(
+        PluginSession session,
+        PluginInvocation invocation,
+        PluginSurfaceV2Schema liveSchema,
+        bool ownsSession = true)
     {
         if (_disposed)
         {
@@ -288,6 +405,7 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
         _sendDataKeys = liveSchema.SendDataKeys is { } keys
             ? new HashSet<string>(keys.Where(k => !string.IsNullOrWhiteSpace(k)), StringComparer.Ordinal)
             : null;
+        _shortcuts = liveSchema.Shortcuts ?? [];
 
         var incomingData = liveSchema.DataModel;
         var existingKeys = _dataModel.GetKeys();
@@ -324,10 +442,10 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
         }
     }
 
-    private static string? SerializeRootNode(PluginUiNode? rootNode)
+    private static string? SerializeRootNode(PluginUiV2Node? rootNode)
     {
         if (rootNode == null) return null;
-        try { return JsonSerializer.Serialize(rootNode, PluginJsonContext.Default.PluginUiNode); }
+        try { return JsonSerializer.Serialize(rootNode, PluginJsonContext.Default.PluginUiV2Node); }
         catch { return null; }
     }
 
@@ -441,7 +559,7 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
             btn.IsEnabled = baseEnabled && !_busy;
     }
 
-    private void RebuildBody(PluginUiNode? rootNode)
+    private void RebuildBody(PluginUiV2Node? rootNode)
     {
         _renderer?.Dispose();
         _renderer = null;
@@ -452,21 +570,51 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
             return;
         }
         RootRebuildCount++;
+        var bridge = App.Services?.GetService(typeof(PluginHostUiBridge)) as PluginHostUiBridge ?? new PluginHostUiBridge();
         _renderer = new PluginSurfaceRenderer(
             _dataModel,
             path => ResolveDisplayImagePath(path),
             (actionId, nodeId, eventType, payload) => _ = DispatchEventAsync(actionId, nodeId, eventType, payload),
-            active: !_disposed && _workspaceVisible && IsEffectivelyVisible);
-        _bodyHost.Content = _renderer.Render(rootNode);
+            active: !_disposed && _workspaceVisible && IsEffectivelyVisible,
+            allowNetworkImages: _session?.AllowsNetworkImages ?? _allowNetworkImagesOverride,
+            pickDirectory: bridge.PickDirectoryAsync,
+            pickFiles: bridge.PickFilesAsync,
+            saveFile: bridge.SaveFileAsync,
+            onDropPaths: paths =>
+            {
+                foreach (var p in paths)
+                {
+                    if (!_transientAuthorizedRoots.Contains(p, StringComparer.Ordinal))
+                        _transientAuthorizedRoots.Add(p);
+                }
+            },
+            onCopyText: text =>
+            {
+                if (TopLevel.GetTopLevel(this) is Window win && win.Clipboard != null)
+                    _ = win.Clipboard.SetTextAsync(text);
+            },
+            onOpenUrl: url =>
+            {
+                if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https")
+                {
+                    try { Process.Start(new ProcessStartInfo(uri.ToString()) { UseShellExecute = true }); } catch { }
+                }
+            });
+        _bodyHost.Content = _renderer.RenderV2(rootNode);
     }
 
     private string? ResolveDisplayImagePath(string? path)
     {
-        if (string.IsNullOrWhiteSpace(path) || _session == null) return null;
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        if (_localImageResolver != null) return _localImageResolver(path);
+        if (_session == null) return null;
         var resolved = _session.ResolveUiImagePath(path);
         if (resolved != null) return resolved;
         if (_invocation != null && Path.IsPathFullyQualified(path) && File.Exists(path) &&
             _invocation.Files.Any(f => string.Equals(Path.GetFullPath(f.Path), Path.GetFullPath(path), StringComparison.Ordinal)))
+            return path;
+        if (Path.IsPathFullyQualified(path) && File.Exists(path) &&
+            _transientAuthorizedRoots.Any(r => string.Equals(Path.GetFullPath(r), Path.GetFullPath(path), StringComparison.Ordinal)))
             return path;
         return null;
     }
@@ -479,7 +627,13 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
         Dictionary<string, JsonElement>? formValues = null,
         bool silent = false)
     {
-        if (_disposed || _busy || _session == null || _invocation == null) return;
+        if (_disposed) return;
+        if (_localEventHandler != null)
+        {
+            await _localEventHandler(actionId, nodeId, eventType, payload);
+            return;
+        }
+        if (_busy || _session == null || _invocation == null) return;
         if (!silent) SetBusy(true);
         else _busy = true;
         try
@@ -498,8 +652,9 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
                 System.Diagnostics.Debug.WriteLine(
                     $"Plugin surface {_session.Manifest.Id}:{_surfaceId} is sending {outboundDataBytes} bytes of DataModel on every event.");
             }
-            var req = new PluginSurfaceEventRequest
+            var req = new PluginSurfaceV2EventRequest
             {
+                SurfaceVersion = _session.Manifest.ApiVersion >= 4 ? PluginProtocol.A2UiVersion : 1,
                 Invocation = _invocation,
                 SurfaceId = _surfaceId,
                 ActionId = actionId,
@@ -510,20 +665,21 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
                 FormValues = formValues
             };
             var eventTimeout = TimeSpan.FromSeconds(180);
-            PluginSurfaceUpdate update;
+            var roots = _transientAuthorizedRoots.Count > 0 ? _transientAuthorizedRoots.ToArray() : null;
+            PluginSurfaceV2Update update;
             try
             {
                 if (!_session.IsHealthy)
                     await TryRecoverSessionAsync().ConfigureAwait(true);
-                update = await _session.InvokeSurfaceEventAsync(
-                    req, _transientAuthorizedRoots, eventTimeout, _lifetime.Token);
+                update = await _session.InvokeSurfaceEventV2Async(
+                    req, roots, eventTimeout, _lifetime.Token);
             }
             catch (Exception ex) when ((ex is IOException or ObjectDisposedException) && !_disposed)
             {
                 if (!await TryRecoverSessionAsync().ConfigureAwait(true))
                     throw;
-                update = await _session.InvokeSurfaceEventAsync(
-                    req, _transientAuthorizedRoots, eventTimeout, _lifetime.Token);
+                update = await _session.InvokeSurfaceEventV2Async(
+                    req, roots, eventTimeout, _lifetime.Token);
             }
             if (_disposed) return;
             await ApplyUpdateAsync(update);
@@ -545,13 +701,26 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
         }
     }
 
-    private async Task ApplyUpdateAsync(PluginSurfaceUpdate update)
+    private async Task ApplyUpdateAsync(PluginSurfaceV2Update update)
     {
         if (update.PatchData != null || update.RemoveDataKeys != null)
             _dataModel.ApplyPatch(update.PatchData, update.RemoveDataKeys);
 
+        if (update.ValidationErrors is { Count: > 0 })
+        {
+            var errPatch = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+            foreach (var (field, msg) in update.ValidationErrors)
+                errPatch[$"__errors.{field}"] = JsonSerializer.SerializeToElement(msg, PluginJsonContext.Default.String);
+            _dataModel.ApplyPatch(errPatch);
+        }
+
         if (update.ReplaceRoot != null)
             RebuildBody(update.ReplaceRoot);
+        else if (update.PatchNodes is { Length: > 0 } && _renderer != null)
+            _renderer.ApplyPatches(update.PatchNodes);
+
+        if (!string.IsNullOrWhiteSpace(update.FocusNodeId) && _renderer != null)
+            _renderer.FocusNode(update.FocusNodeId);
 
         if (update.Title != null || update.Subtitle != null || update.HeaderActions != null || update.StatusText != null)
             ApplyHeader(update.Title, update.Subtitle, update.HeaderActions, update.StatusText);
@@ -565,7 +734,6 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
             return;
         }
 
-        // Allow long-lived Tab surfaces (e.g. Image Compare export) to commit outputs without closing the tab.
         if (!update.Completed && update.Result is { } inlineResult && _session != null && _invocation != null)
         {
             if (inlineResult.Outputs is { Length: > 0 })
@@ -587,17 +755,13 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
         }
 
         if (update.ConfirmModal is { } confirm)
-        {
             _ = OpenConfirmModalAsync(confirm);
-        }
         else if (update.FormModal is { } form && !string.IsNullOrWhiteSpace(update.FormModalSubmitActionId))
-        {
             _ = OpenFormModalAsync(form, update.FormModalSubmitActionId);
-        }
+        else if (update.ChildSurfaceV2 is { } childV2)
+            _ = OpenChildSurfaceAsync(childV2);
         else if (update.ChildSurface is { } child)
-        {
-            _ = OpenChildSurfaceAsync(child);
-        }
+            _ = OpenChildSurfaceAsync(SurfaceV1ToV2Adapter.ConvertSchema(child));
     }
 
     private async Task ExecuteHostActionsAsync(PluginHostAction[] actions)
@@ -687,12 +851,13 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
             await DispatchEventAsync(submitActionId, null, "form_submit", null, values);
     }
 
-    private async Task OpenChildSurfaceAsync(PluginSurfaceSchema child)
+    private async Task OpenChildSurfaceAsync(PluginSurfaceV2Schema child)
     {
         try
         {
             if (_session == null || _invocation == null || TopLevel.GetTopLevel(this) is not Window owner) return;
-            var dialog = new PluginSurfaceDialog(_session, _invocation, child, ownsSession: false, _lifetime.Token, _transientAuthorizedRoots);
+            var roots = _transientAuthorizedRoots.Count > 0 ? _transientAuthorizedRoots.ToArray() : null;
+            var dialog = new PluginSurfaceDialog(_session, _invocation, child, ownsSession: false, _lifetime.Token, roots);
             var result = await dialog.ShowDialog<PluginResult?>(owner);
             if (result != null && !_disposed)
             {

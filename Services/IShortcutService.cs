@@ -3,7 +3,7 @@ using Avalonia.Input;
 namespace MacExplorer.Services;
 
 [Flags]
-internal enum ShortcutScope { Browser = 1, Delivery = 2, Editor = 4, Dialog = 8, Text = 16, Git = 32, All = 31 }
+internal enum ShortcutScope { Browser = 1, Delivery = 2, Editor = 4, Dialog = 8, Text = 16, Git = 32, All = 63 }
 
 internal sealed record ShortcutBinding(Key Key, KeyModifiers Modifiers)
 {
@@ -63,6 +63,9 @@ internal interface IShortcutService
     string GetDisplay(string id);
     bool Matches(string id, KeyEventArgs e);
     bool TrySet(string id, ShortcutBinding binding, out string? error);
+    bool TrySet(string id, ShortcutBinding binding, out string? error, out ShortcutDefinition? conflict);
+    bool TrySetReplacingConflict(string id, ShortcutBinding binding, out string? error);
+    bool TryClear(string id, out string? error);
     bool TryReset(string id, out string? error);
     void ResetAll();
     bool HintsEnabled { get; set; }
@@ -78,10 +81,14 @@ internal static class ShortcutIds
         Cut = "file.cut", Paste = "file.paste", SelectAll = "file.select-all", Open = "file.open",
         Refresh = "navigation.refresh", Info = "file.info", NewFile = "file.new", NewFolder = "file.new-folder",
         BatchRename = "file.batch-rename", CopyPath = "file.copy-path", Home = "navigation.home",
-        Up = "navigation.up", Back = "navigation.back", Forward = "navigation.forward",
-        PreviewPane = "view.preview", Trash = "file.trash", FullScreen = "window.fullscreen",
+        Up = "navigation.up", UpKey = "fixed.up", Back = "navigation.back", Forward = "navigation.forward",
+        PreviewPane = "view.preview", Trash = "file.trash", Delete = "fixed.delete",
+        Rename = "fixed.rename", Preview = "fixed.preview", FullScreen = "window.fullscreen",
         NextTab = "fixed.next-tab", PreviousTab = "fixed.previous-tab", GitWorkspace = "git.workspace",
         GitChanges = "fixed.git-changes", GitHistory = "fixed.git-history", GitPull = "fixed.git-pull",
-        GitPush = "fixed.git-push", GitRefresh = "fixed.git-refresh", GitStage = "fixed.git-stage",
-        GitCommit = "fixed.git-commit";
+        GitPush = "fixed.git-push", GitRefresh = "fixed.git-refresh", GitReload = "git.reload",
+        GitStage = "fixed.git-stage", GitCommit = "fixed.git-commit",
+        EditorSave = "editor.save", EditorSaveAs = "editor.save-as", EditorClose = "editor.close",
+        EditorFind = "editor.find", EditorFindNext = "editor.find-next", EditorFindPrevious = "editor.find-previous",
+        EditorBold = "editor.bold", EditorItalic = "editor.italic", EditorLink = "editor.link";
 }

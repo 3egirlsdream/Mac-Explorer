@@ -68,10 +68,10 @@ public sealed class FileListViewLayoutViewModelTests : FileListViewModelTestBase
                 Dispatcher.UIThread.RunJobs();
                 var list = view.FindControl<FastFileList>("FastList")!;
                 var header = view.FindControl<Grid>("ListHeaderGrid")!;
-                Assert.Equal(header.ColumnDefinitions[1].Width.Value, list.ColumnWidths.Name);
-                Assert.Equal(header.ColumnDefinitions[2].Width.Value, list.ColumnWidths.Modified);
-                Assert.Equal(header.ColumnDefinitions[3].Width.Value, list.ColumnWidths.Size);
-                Assert.Equal(header.ColumnDefinitions[4].Width.Value, list.ColumnWidths.Type);
+                Assert.Equal(header.ColumnDefinitions[0].Width.Value - FastFileList.IconSlot, list.ColumnWidths.Name);
+                Assert.Equal(header.ColumnDefinitions[1].Width.Value, list.ColumnWidths.Modified);
+                Assert.Equal(header.ColumnDefinitions[2].Width.Value, list.ColumnWidths.Size);
+                Assert.Equal(header.ColumnDefinitions[3].Width.Value, list.ColumnWidths.Type);
                 Assert.True(list.NameBounds(0).Right <= 12 + 22 + list.ColumnWidths.Name);
             }
         }
@@ -235,10 +235,10 @@ public sealed class FileListViewLayoutViewModelTests : FileListViewModelTestBase
     }
 
     [AvaloniaTheory(Explicit = true)]
-    [InlineData("Name", 1)]
-    [InlineData("Modified", 2)]
-    [InlineData("Size", 3)]
-    [InlineData("Type", 4)]
+    [InlineData("Name", 0)]
+    [InlineData("Modified", 1)]
+    [InlineData("Size", 2)]
+    [InlineData("Type", 3)]
     public void HeaderDividersMoveBothWaysAndStayAlignedWithFileRows(string name, int index)
     {
         using var theme = new FastListTestTheme();
@@ -278,17 +278,60 @@ public sealed class FileListViewLayoutViewModelTests : FileListViewModelTestBase
 
             host.Offset = default;
             Settle(window);
-            if (index == 1)
+            if (index == 0)
             {
                 var nameDivider = Center(handle, window);
                 Click(window, nameDivider);
                 Click(window, nameDivider);
-                Assert.Equal(originalWidth, list.ColumnWidths.Name, 1);
+                Assert.True(list.ColumnWidths.Name > 160 && list.ColumnWidths.Name < originalWidth - FastFileList.IconSlot);
+                vm.ColumnLayoutService.Reset(FileListColumn.Name);
+                Settle(window);
             }
             var oldLast = Center(last, window);
             window.Width += 150;
             Settle(window);
             Assert.Equal(oldLast.X + 150, Center(last, window).X, 0);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact(Explicit = true)]
+    public void NameColumnReorderKeepsAlignmentAndDoubleClickAutoFitsContent()
+    {
+        using var theme = new FastListTestTheme();
+        using var vm = CreateViewModel(new FakeFileService("/tmp/layout"),
+            sortFilter: new SortFilterViewModel { ViewMode = ViewMode.List });
+        const string longName = "VeryLongWindowsStyleProjectSummaryReport_Q1_2026_FinalVersion_ExtraWide.docx";
+        vm.Entries.Add(new FileSystemEntry { Name = longName, Extension = ".docx", FullPath = "/tmp/layout/" + longName, Created = new DateTime(2026, 3, 1, 10, 0, 0) });
+        var view = new FileListView { DataContext = vm };
+        var window = new Window { Width = 1100, Height = 480, Content = view };
+        try
+        {
+            window.Show();
+            Settle(window);
+            var list = view.FindControl<FastFileList>("FastList")!;
+            var header = view.FindControl<Grid>("ListHeaderGrid")!;
+            vm.ColumnLayoutService.SetVisible(FileListColumn.Created, true);
+            vm.ColumnLayoutService.SetVisible(FileListColumn.Extension, true);
+            Settle(window);
+            Assert.True(view.FindControl<Grid>("CreatedHeaderCell")!.IsVisible);
+            Assert.True(view.FindControl<Grid>("ExtensionHeaderCell")!.IsVisible);
+
+            // Reorder Name after Modified + Size and verify header + row X shift together.
+            vm.ColumnLayoutService.MoveColumn(FileListColumn.Name, 3);
+            Settle(window);
+            Assert.Equal(2, Grid.GetColumn(view.FindControl<Grid>("NameHeaderCell")!));
+            var expectedNameX = FastFileList.Inset + list.ColumnWidths.Modified + list.ColumnWidths.Size + FastFileList.IconSlot + 8;
+            Assert.Equal(expectedNameX, list.NameBounds(0).X, 1);
+
+            // Double-click Name divider to auto-fit to the longest entry name instead of resetting to 420.
+            vm.ColumnLayoutService.SetWidth(FileListColumn.Name, 140);
+            Settle(window);
+            var nameHandle = view.FindControl<Border>("NameResizeHandle")!;
+            nameHandle.RaiseEvent(new TappedEventArgs(InputElement.DoubleTappedEvent, null!));
+            Settle(window);
+            Assert.True(list.ColumnWidths.Name > 350, $"Expected auto-fit > 350, got {list.ColumnWidths.Name}");
+            Assert.Equal(list.ColumnWidths.Name + FastFileList.IconSlot, header.ColumnDefinitions[2].Width.Value, 1);
         }
         finally { window.Close(); }
     }

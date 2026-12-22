@@ -1684,14 +1684,17 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
             }
         }
 
-        if (pending?.ExistingSession != null && pending.ExistingInvocation != null && pending.InitialSchema != null)
+        if (pending?.ExistingSession != null && pending.ExistingInvocation != null && (pending.InitialSchemaV2 != null || pending.InitialSchema != null))
         {
             var session = pending.ExistingSession;
             bool transferred = false;
             try
             {
                 PluginSurfaceLoadTriggerCount++;
-                MountLivePluginSurfaceView(fileList, route, pending.PluginId, pending.SurfaceId, session, pending.ExistingInvocation, pending.InitialSchema);
+                if (pending.InitialSchemaV2 is { } schemaV2)
+                    MountLivePluginSurfaceV2View(fileList, route, pending.PluginId, pending.SurfaceId, session, pending.ExistingInvocation, schemaV2);
+                else
+                    MountLivePluginSurfaceView(fileList, route, pending.PluginId, pending.SurfaceId, session, pending.ExistingInvocation, pending.InitialSchema!);
                 transferred = true;
             }
             finally
@@ -1737,7 +1740,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         if (initialPayload == null &&
             manager != null &&
             manager.TryGetEnabledPluginSha256(pluginId, out var pluginSha256) &&
-            manager.SurfaceSnapshots.TryGet(pluginId, surfaceId, language, pluginSha256, out var snapshot) &&
+            manager.SurfaceSnapshots.TryGetV2(pluginId, surfaceId, language, pluginSha256, out var snapshot) &&
             snapshot != null)
         {
             var hydratingView = PluginSurfaceView.CreateHydrating(
@@ -1767,11 +1770,11 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
             if (manager == null) return;
             session = await manager.OpenSurfaceSessionAsync(pluginId, [], cts.Token);
             var invocation = new PluginSdk.PluginInvocation(Guid.NewGuid().ToString("N"), surfaceId, [], session.WorkDirectory) { Culture = language };
-            var schema = await session.OpenSurfaceAsync(surfaceId, invocation, initialPayload, null, TimeSpan.FromSeconds(30), cts.Token);
+            var schema = await session.OpenSurfaceV2Async(surfaceId, invocation, initialPayload, null, TimeSpan.FromSeconds(30), cts.Token);
             if (_disposed || cts.IsCancellationRequested || fileList.IsDisposed) return;
 
             if (initialPayload == null && manager.TryGetEnabledPluginSha256(pluginId, out var liveSha))
-                manager.SurfaceSnapshots.Save(pluginId, surfaceId, language, liveSha, schema);
+                manager.SurfaceSnapshots.SaveV2(pluginId, surfaceId, language, liveSha, schema);
 
             transferred = await Dispatcher.UIThread.InvokeAsync(() =>
             {
@@ -1858,6 +1861,16 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         Services.Plugins.PluginSession session,
         PluginSdk.PluginInvocation invocation,
         PluginSdk.PluginSurfaceSchema schema)
+        => MountLivePluginSurfaceV2View(fileList, route, pluginId, surfaceId, session, invocation, PluginSdk.SurfaceV1ToV2Adapter.ConvertSchema(schema));
+
+    private void MountLivePluginSurfaceV2View(
+        FileListViewModel fileList,
+        string route,
+        string pluginId,
+        string surfaceId,
+        Services.Plugins.PluginSession session,
+        PluginSdk.PluginInvocation invocation,
+        PluginSdk.PluginSurfaceV2Schema schema)
     {
         DisposePluginSurfaceSlot(fileList);
         var slot = new PluginTabSurfaceSlot

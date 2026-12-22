@@ -287,6 +287,9 @@ public sealed record PluginMenuInvokeResult
     public bool RefreshDirectory { get; init; }
     public string? InvalidateDecorationsRoot { get; init; }
     public string[]? NotifySurfaceIds { get; init; }
+    /// <summary>Legacy A2UI v1 surface opened after invoking the menu item. Ignored if <see cref="OpenSurfaceV2"/> is set.</summary>
     public PluginSurfaceSchema? OpenSurface { get; init; }
+    /// <summary>API v4 / A2UI v2 surface opened after invoking the menu item (takes precedence over <see cref="OpenSurface"/>).</summary>
+    public PluginSurfaceV2Schema? OpenSurfaceV2 { get; init; }
     public PluginHostAction[]? HostActions { get; init; }
 }

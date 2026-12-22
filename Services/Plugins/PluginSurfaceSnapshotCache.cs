@@ -49,6 +49,42 @@ internal sealed class PluginSurfaceSnapshotCache : IIdleMemoryCache
         }
     }
 
+    public bool TryGetV2(
+        string pluginId,
+        string surfaceId,
+        string culture,
+        string pluginSha256,
+        out PluginSurfaceV2Schema? schema)
+    {
+        schema = null;
+        if (!TryReadSnapshotJson(pluginId, surfaceId, culture, pluginSha256, out var key, out var json))
+            return false;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                RemoveKey(key);
+                return false;
+            }
+            if (IsV2Json(doc.RootElement))
+            {
+                schema = JsonSerializer.Deserialize(json, PluginJsonContext.Default.PluginSurfaceV2Schema);
+                return schema?.Root != null;
+            }
+            var v1 = JsonSerializer.Deserialize(json, PluginJsonContext.Default.PluginSurfaceSchema);
+            if (v1?.Root == null) return false;
+            schema = SurfaceV1ToV2Adapter.ConvertSchema(v1);
+            return true;
+        }
+        catch
+        {
+            RemoveKey(key);
+            return false;
+        }
+    }
+
     public bool TryGet(
         string pluginId,
         string surfaceId,
@@ -57,12 +93,39 @@ internal sealed class PluginSurfaceSnapshotCache : IIdleMemoryCache
         out PluginSurfaceSchema? schema)
     {
         schema = null;
+        if (!TryReadSnapshotJson(pluginId, surfaceId, culture, pluginSha256, out var key, out var json))
+            return false;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object || IsV2Json(doc.RootElement))
+                return false;
+            schema = JsonSerializer.Deserialize(json, PluginJsonContext.Default.PluginSurfaceSchema);
+            return schema?.Root != null;
+        }
+        catch
+        {
+            RemoveKey(key);
+            return false;
+        }
+    }
+
+    private bool TryReadSnapshotJson(
+        string pluginId,
+        string surfaceId,
+        string culture,
+        string pluginSha256,
+        out SnapshotKey key,
+        out string json)
+    {
+        json = "";
+        key = default;
         if (string.IsNullOrWhiteSpace(pluginId) || string.IsNullOrWhiteSpace(surfaceId) || string.IsNullOrWhiteSpace(pluginSha256))
             return false;
 
         var normCulture = NormalizeCulture(culture);
-        var key = new SnapshotKey(pluginId, surfaceId, normCulture);
-        string? json = null;
+        key = new SnapshotKey(pluginId, surfaceId, normCulture);
 
         lock (_gate)
         {
@@ -72,46 +135,61 @@ internal sealed class PluginSurfaceSnapshotCache : IIdleMemoryCache
                 {
                     entry.LastUsedUtc = DateTime.UtcNow;
                     json = entry.SchemaJson;
+                    return true;
                 }
-                else
-                {
-                    _memory.Remove(key);
-                }
-            }
-        }
-
-        if (json == null)
-        {
-            try
-            {
-                var persisted = _storage.GetSurfaceSnapshot(pluginId, surfaceId, normCulture);
-                if (persisted is not { } row)
-                    return false;
-                if (!string.Equals(row.PluginSha256, pluginSha256, StringComparison.Ordinal) ||
-                    Encoding.UTF8.GetByteCount(row.SchemaJson) > _maxSnapshotBytes)
-                {
-                    _storage.DeleteSurfaceSnapshot(pluginId, surfaceId, normCulture);
-                    return false;
-                }
-                json = row.SchemaJson;
-                PutMemory(key, pluginSha256, json);
-            }
-            catch
-            {
-                return false;
+                _memory.Remove(key);
             }
         }
 
         try
         {
-            schema = JsonSerializer.Deserialize(json, PluginJsonContext.Default.PluginSurfaceSchema);
-            return schema?.Root != null;
+            var persisted = _storage.GetSurfaceSnapshot(pluginId, surfaceId, normCulture);
+            if (persisted is not { } row)
+                return false;
+            if (!string.Equals(row.PluginSha256, pluginSha256, StringComparison.Ordinal) ||
+                Encoding.UTF8.GetByteCount(row.SchemaJson) > _maxSnapshotBytes)
+            {
+                _storage.DeleteSurfaceSnapshot(pluginId, surfaceId, normCulture);
+                return false;
+            }
+            json = row.SchemaJson;
+            PutMemory(key, pluginSha256, json);
+            return true;
         }
         catch
         {
-            RemoveKey(key);
             return false;
         }
+    }
+
+    private static bool IsV2Json(JsonElement root)
+        => (root.TryGetProperty("a2UiVersion", out var v) && v.ValueKind == JsonValueKind.Number && v.GetInt32() >= 2)
+           || (root.TryGetProperty("a2uiVersion", out var v2) && v2.ValueKind == JsonValueKind.Number && v2.GetInt32() >= 2);
+
+    public bool SaveV2(
+        string pluginId,
+        string surfaceId,
+        string culture,
+        string pluginSha256,
+        PluginSurfaceV2Schema schema)
+    {
+        if (string.IsNullOrWhiteSpace(pluginId) ||
+            string.IsNullOrWhiteSpace(surfaceId) ||
+            string.IsNullOrWhiteSpace(pluginSha256) ||
+            schema.Root == null)
+            return false;
+
+        string json;
+        try
+        {
+            json = JsonSerializer.Serialize(schema, PluginJsonContext.Default.PluginSurfaceV2Schema);
+        }
+        catch
+        {
+            return false;
+        }
+
+        return SaveSnapshotJson(pluginId, surfaceId, culture, pluginSha256, json);
     }
 
     public bool Save(
@@ -127,9 +205,6 @@ internal sealed class PluginSurfaceSnapshotCache : IIdleMemoryCache
             schema.Root == null)
             return false;
 
-        var normCulture = NormalizeCulture(culture);
-        var key = new SnapshotKey(pluginId, surfaceId, normCulture);
-
         string json;
         try
         {
@@ -139,6 +214,19 @@ internal sealed class PluginSurfaceSnapshotCache : IIdleMemoryCache
         {
             return false;
         }
+
+        return SaveSnapshotJson(pluginId, surfaceId, culture, pluginSha256, json);
+    }
+
+    private bool SaveSnapshotJson(
+        string pluginId,
+        string surfaceId,
+        string culture,
+        string pluginSha256,
+        string json)
+    {
+        var normCulture = NormalizeCulture(culture);
+        var key = new SnapshotKey(pluginId, surfaceId, normCulture);
 
         if (Encoding.UTF8.GetByteCount(json) > _maxSnapshotBytes)
         {

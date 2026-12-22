@@ -236,6 +236,8 @@ internal sealed class PluginHostApiDispatcher
             case "host.openTerminal":
                 RequirePermission(PluginPermissions.HostNavigation);
                 return await HostOpenTerminalAsync(payload, token).ConfigureAwait(false);
+            case "host.capabilities":
+                return JsonSerializer.SerializeToElement(PluginUiV2Capabilities.Current, PluginJsonContext.Default.PluginUiV2Capabilities);
 
             default:
                 throw new InvalidOperationException($"不支持的宿主能力调用：{op}");

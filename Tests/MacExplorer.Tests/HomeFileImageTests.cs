@@ -38,6 +38,10 @@ public sealed class HomeFileImageTests
             Assert.Same(SvgIconCache.GetFolderIcon(FileThumbnailSizing.GetPixelSize(image.Width, window.RenderScaling),
                 FolderPhotoCoverStyle.Skeuomorphic), image.Source);
             settings.Set(FolderPhotoCoverStyles.SettingKey, "default");
+            Assert.Equal(FolderPhotoCoverStyle.Default, SvgIconCache.FolderStyle);
+            Assert.Same(SvgIconCache.GetFolderIcon(FileThumbnailSizing.GetPixelSize(image.Width, window.RenderScaling),
+                FolderPhotoCoverStyle.Default), image.Source);
+            settings.Set(FolderPhotoCoverStyles.SettingKey, FolderPhotoCoverStyles.Value(FolderPhotoCoverStyles.DefaultForPlatform));
             Assert.Same(original, image.Source);
             window.Content = null;
             settings.Set(FolderPhotoCoverStyles.SettingKey, "frosted");

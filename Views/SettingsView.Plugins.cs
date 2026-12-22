@@ -61,6 +61,7 @@ public partial class SettingsView
     private CancellationTokenSource? _marketCts;
     private CancellationTokenSource? _discoverCts;
     private bool _pluginMarketChromeActive;
+    private bool _updatingGroupPluginMenusToggle;
     private string _pluginMarketUiCulture = "";
     private int _pluginMarketExternalCount;
     private int _pluginMarketBuiltInCount;
@@ -115,6 +116,7 @@ public partial class SettingsView
 
     private async Task InitializePluginsAsync()
     {
+        SyncGroupPluginMenusToggle();
         _plugins = App.Services?.GetService<PluginManager>();
         if (_plugins == null) return;
         if (!DistributionChannel.IsAppStore && _pluginMarket == null)
@@ -136,6 +138,37 @@ public partial class SettingsView
         ResetPluginCollectionShell();
         if (_plugins != null)
             _plugins.Changed -= OnPluginRegistryChanged;
+    }
+
+    private void OnPluginMenuSettingChanged(string key)
+    {
+        if (key != PluginMenuPreferences.GroupInExtensionsKey || _disposed || _pluginsClosed) return;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (_disposed || _pluginsClosed || !IsPageLoaded("plugins")) return;
+            SyncGroupPluginMenusToggle();
+            if (_plugins != null) RenderPlugins();
+        });
+    }
+
+    private void SyncGroupPluginMenusToggle()
+    {
+        if (!IsPageLoaded("plugins") || GroupPluginMenusToggle == null) return;
+        var grouped = PluginMenuPreferences.ShouldGroupInExtensions(_settingsService);
+        if (GroupPluginMenusToggle.IsChecked == grouped) return;
+        _updatingGroupPluginMenusToggle = true;
+        try { GroupPluginMenusToggle.IsChecked = grouped; }
+        finally { _updatingGroupPluginMenusToggle = false; }
+    }
+
+    private void OnGroupPluginMenusChanged(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (_initializing || _updatingGroupPluginMenusToggle || _disposed || _pluginsClosed || !IsPageLoaded("plugins")) return;
+        var grouped = GroupPluginMenusToggle.IsChecked == true;
+        if (PluginMenuPreferences.ShouldGroupInExtensions(_settingsService) == grouped) return;
+        _settingsService.Set(PluginMenuPreferences.GroupInExtensionsKey, grouped);
+        if (_plugins != null && IsPageLoaded("plugins"))
+            RenderPlugins();
     }
 
     private void OnPluginRegistryChanged() => Dispatcher.UIThread.Post(() =>
@@ -173,7 +206,9 @@ public partial class SettingsView
             if (!_pluginsClosed)
             {
                 _pluginTab = PluginSubTab.Installed;
-                PluginStatusText.Text = LocalizationText.Get("已安装插件：{0}", installed.Manifest.Name);
+                ShowSuccessToast(PluginUsageGuide.FormatInstallToast(
+                    installed.Manifest,
+                    PluginMenuPreferences.ShouldGroupInExtensions(_settingsService)));
             }
         });
     }
@@ -371,7 +406,9 @@ public partial class SettingsView
             });
             var installed = await _pluginMarket.InstallAsync(item, _plugins, progress, clientId, CancellationToken.None);
             if (!_pluginsClosed)
-                PluginStatusText.Text = LocalizationText.Get("已安装插件：{0}", installed.Manifest.Name);
+                ShowSuccessToast(PluginUsageGuide.FormatInstallToast(
+                    installed.Manifest,
+                    PluginMenuPreferences.ShouldGroupInExtensions(_settingsService)));
         });
     }
 
@@ -387,7 +424,8 @@ public partial class SettingsView
             DistributionChannel.IsAppStore ? null : TogglePluginLikeAsync,
             _pluginMarket == null ? null : (id, ct) => _pluginMarket.GetDetailsAsync(id, clientId, ct),
             FormatPermissions,
-            ResolvePluginIconSvg);
+            ResolvePluginIconSvg,
+            PluginMenuPreferences.ShouldGroupInExtensions(_settingsService));
         await dialog.ShowDialog(owner);
     }
 
@@ -1630,7 +1668,7 @@ public partial class SettingsView
             state.IconKey = iconKey;
         }
 
-        var contentKey = BuildPluginCardContentKey(plugin);
+        var contentKey = BuildPluginCardContentKey(plugin, PluginMenuPreferences.ShouldGroupInExtensions(_settingsService));
         if (string.Equals(state.ContentKey, contentKey, StringComparison.Ordinal)) return;
         state.Details.Children.Clear();
         PopulatePluginCardDetails(state.Details, plugin);
@@ -1639,7 +1677,7 @@ public partial class SettingsView
         state.ContentKey = contentKey;
     }
 
-    private static string BuildPluginCardContentKey(InstalledPlugin plugin)
+    private static string BuildPluginCardContentKey(InstalledPlugin plugin, bool groupedInExtensions)
     {
         var key = new StringBuilder(256);
         key.Append(plugin.Manifest.Name).Append('\u001f')
@@ -1653,6 +1691,11 @@ public partial class SettingsView
             .Append(plugin.BackgroundRunning ? '1' : '0').Append('\u001f')
             .Append(plugin.LastError ?? "").Append('\u001f')
             .Append(plugin.SupportedTypes).Append('\u001f')
+            .Append(groupedInExtensions ? '1' : '0').Append('\u001f')
+            .Append(CultureInfo.CurrentUICulture.Name).Append('\u001f')
+            .Append(plugin.Manifest.Contributions?.SidebarItems?.Length ?? 0).Append('\u001f')
+            .Append(plugin.Manifest.Contributions?.ContextMenus?.Length ?? 0).Append('\u001f')
+            .Append(plugin.Manifest.Contributions?.FileDecorations != null ? '1' : '0').Append('\u001f')
             .Append(plugin.Manifest.SettingsSchema != null ? '1' : '0').Append('\u001f');
         if (plugin.Manifest.Permissions is { Length: > 0 } permissions)
             key.Append(string.Join('\u001e', permissions));
@@ -1704,15 +1747,19 @@ public partial class SettingsView
                 TextWrapping = TextWrapping.Wrap
             });
         }
-        if (plugin.SupportedTypes is { Length: > 0 } types)
+        var usage = PluginUsageGuide.Build(
+            plugin.Manifest,
+            PluginMenuPreferences.ShouldGroupInExtensions(_settingsService));
+        var usageText = new TextBlock
         {
-            details.Children.Add(new TextBlock
-            {
-                Text = LocalizationText.Get("支持：") + types,
-                Classes = { "settings-description" },
-                TextWrapping = TextWrapping.Wrap
-            });
-        }
+            Text = LocalizationText.Get("plugins.usage.card_prefix", usage.ShortSummary),
+            Classes = { "settings-description" },
+            TextWrapping = TextWrapping.Wrap,
+            MaxLines = 2,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        ToolTip.SetTip(usageText, usage.ShortSummary);
+        details.Children.Add(usageText);
         if (plugin.Manifest.Permissions is { Length: > 0 } perms && !plugin.IsBuiltIn)
         {
             details.Children.Add(new TextBlock
@@ -1744,6 +1791,10 @@ public partial class SettingsView
             configBtn.Click += async (_, _) => await OpenPluginSettingsAsync(pluginId, settingsSchema);
             actionRow.Children.Add(configBtn);
         }
+
+        var usageBtn = new AppButton { Content = LocalizationText.Get("plugins.usage.button"), Classes = { "ghost", "compact" } };
+        usageBtn.Click += async (_, _) => await OpenPluginUsageAsync(plugin.Manifest);
+        actionRow.Children.Add(usageBtn);
 
         var logsBtn = new AppButton { Content = LocalizationText.Get("日志"), Classes = { "ghost", "compact" } };
         logsBtn.Click += async (_, _) => await OpenPluginLogsAsync(displayName, pluginId);
@@ -2078,6 +2129,13 @@ public partial class SettingsView
         if (_plugins == null || TopLevel.GetTopLevel(this) is not Window owner) return;
         var saved = await PluginFormDialog.ShowPluginSettingsAsync(owner, _plugins.Storage, pluginId, schema);
         if (saved && !_pluginsClosed) PluginStatusText.Text = LocalizationText.Get("已保存插件配置。");
+    }
+
+    private async Task OpenPluginUsageAsync(PluginManifest manifest)
+    {
+        if (TopLevel.GetTopLevel(this) is not Window owner) return;
+        var dialog = new PluginUsageDialog(manifest, PluginMenuPreferences.ShouldGroupInExtensions(_settingsService));
+        await dialog.ShowDialog(owner);
     }
 
     private async Task OpenPluginLogsAsync(string displayName, string pluginId)

@@ -434,9 +434,9 @@
                                                          AutomationProperties.Name="{loc:Loc settings.folder-cover-style}"
                                                          SelectionMode="Single" SelectionChanged="OnFolderCoverStyleChanged">
                                                     <ListBox.ItemsPanel>
-                                                        <ItemsPanelTemplate><UniformGrid Columns="4"/></ItemsPanelTemplate>
+                                                        <ItemsPanelTemplate><UniformGrid Columns="3" RowSpacing="4"/></ItemsPanelTemplate>
                                                     </ListBox.ItemsPanel>
-                                                    <ListBoxItem AutomationProperties.Name="{loc:Loc settings.folder-cover-default}">
+                                                    <ListBoxItem x:Name="DefaultFolderStyleItem" AutomationProperties.Name="{loc:Loc settings.folder-cover-default}">
                                                         <StackPanel Spacing="8">
                                                             <Viewbox Stretch="Uniform" MaxWidth="166" Height="80">
                                                                 <StackPanel Orientation="Horizontal" Spacing="6">
@@ -446,7 +446,7 @@
                                                             </Viewbox>
                                                             <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
                                                                 <Border Classes="settings-preview-dot"><Border Classes="settings-preview-dot-mark"/></Border>
-                                                                <TextBlock Classes="settings-label" Text="{loc:Loc settings.folder-cover-default}"/>
+                                                                <TextBlock x:Name="DefaultFolderStyleLabel" Classes="settings-label" Text="{loc:Loc settings.folder-cover-default}"/>
                                                             </StackPanel>
                                                         </StackPanel>
                                                     </ListBoxItem>
@@ -486,6 +486,28 @@
                                                             <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
                                                                 <Border Classes="settings-preview-dot"><Border Classes="settings-preview-dot-mark"/></Border>
                                                                 <TextBlock Classes="settings-label" Text="{loc:Loc settings.folder-cover-portfolio}"/>
+                                                            </StackPanel>
+                                                        </StackPanel>
+                                                    </ListBoxItem>
+                                                    <ListBoxItem AutomationProperties.Name="{loc:Loc settings.folder-cover-portfolio-mac-blue}">
+                                                        <StackPanel Spacing="8">
+                                                            <Viewbox Stretch="Uniform" MaxWidth="166" Height="80">
+                                                                <Image x:Name="PortfolioMacBlueFolderCoverPreview" Width="80" Height="80" Stretch="Uniform"/>
+                                                            </Viewbox>
+                                                            <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                                                                <Border Classes="settings-preview-dot"><Border Classes="settings-preview-dot-mark"/></Border>
+                                                                <TextBlock Classes="settings-label" Text="{loc:Loc settings.folder-cover-portfolio-mac-blue}"/>
+                                                            </StackPanel>
+                                                        </StackPanel>
+                                                    </ListBoxItem>
+                                                    <ListBoxItem AutomationProperties.Name="{loc:Loc settings.folder-cover-portfolio-windows-yellow}">
+                                                        <StackPanel Spacing="8">
+                                                            <Viewbox Stretch="Uniform" MaxWidth="166" Height="80">
+                                                                <Image x:Name="PortfolioWindowsYellowFolderCoverPreview" Width="80" Height="80" Stretch="Uniform"/>
+                                                            </Viewbox>
+                                                            <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                                                                <Border Classes="settings-preview-dot"><Border Classes="settings-preview-dot-mark"/></Border>
+                                                                <TextBlock Classes="settings-label" Text="{loc:Loc settings.folder-cover-portfolio-windows-yellow}"/>
                                                             </StackPanel>
                                                         </StackPanel>
                                                     </ListBoxItem>
@@ -737,7 +759,7 @@
                                             </Grid>
                                         </Border>
 
-                                        <Border Classes="settings-pill-row">
+                                        <Border Classes="settings-pill-row settings-divider">
                                             <Grid ColumnSpacing="14">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="Auto" MinWidth="68" SharedSizeGroup="DirDefaultLabel"/>
@@ -769,6 +791,33 @@
                                                     </Grid>
                                                 </Border>
                                             </Grid>
+                                        </Border>
+
+                                        <Border Classes="settings-pill-row">
+                                            <StackPanel Spacing="6">
+                                                <Grid ColumnSpacing="14">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" MinWidth="68" SharedSizeGroup="DirDefaultLabel"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Classes="settings-pill-row-label" Text="{loc:Loc settings.file_name_truncation.label}"/>
+                                                    <Border Grid.Column="1" Classes="settings-pill-track">
+                                                        <Grid ColumnDefinitions="*,*" ColumnSpacing="3">
+                                                            <controls:AppButton Tag="Middle" Classes="settings-pill-item file-name-truncation"
+                                                                                Click="OnFileNameTruncationClicked"
+                                                                                AutomationProperties.Name="{loc:Loc settings.file_name_truncation.middle}">
+                                                                <TextBlock Text="{loc:Loc settings.file_name_truncation.middle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                            </controls:AppButton>
+                                                            <controls:AppButton Grid.Column="1" Tag="End" Classes="settings-pill-item file-name-truncation"
+                                                                                Click="OnFileNameTruncationClicked"
+                                                                                AutomationProperties.Name="{loc:Loc settings.file_name_truncation.end}">
+                                                                <TextBlock Text="{loc:Loc settings.file_name_truncation.end}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                            </controls:AppButton>
+                                                        </Grid>
+                                                    </Border>
+                                                </Grid>
+                                                <TextBlock x:Name="FileNameTruncationPreview" Classes="settings-description" Margin="82,0,0,0"/>
+                                            </StackPanel>
                                         </Border>
                                     </StackPanel>
                                 </Border>
@@ -1403,6 +1452,19 @@
                                                         Click="OnImportLocalPluginClick"/>
                                 </StackPanel>
                             </Grid>
+                            <Border Classes="settings-group">
+                                <Border Classes="settings-row">
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                        <StackPanel Spacing="2" VerticalAlignment="Center">
+                                            <TextBlock Classes="settings-label" Text="{loc:Loc plugins.menu.group_title}"/>
+                                            <TextBlock Classes="settings-description" Text="{loc:Loc plugins.menu.group_desc}" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                        <ToggleSwitch Grid.Column="1" x:Name="GroupPluginMenusToggle" Classes="settings-toggle compact"
+                                                      AutomationProperties.Name="{loc:Loc plugins.menu.group_title}" VerticalAlignment="Center"
+                                                      IsCheckedChanged="OnGroupPluginMenusChanged"/>
+                                    </Grid>
+                                </Border>
+                            </Border>
                             <TextBlock x:Name="PluginStatusText" Classes="settings-description" TextWrapping="Wrap" Margin="2,0,0,0"
                                        IsVisible="{Binding Text, RelativeSource={RelativeSource Self}, Converter={x:Static avconv:StringConverters.IsNotNullOrEmpty}}"/>
                             <StackPanel x:Name="PluginRows" Spacing="14"/>

@@ -3,8 +3,18 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
 pub mod surface;
+pub mod surface_v2;
 pub mod ui;
+pub mod ui_v2;
 pub use surface::*;
+pub use surface_v2::{
+    validate_surface_v2, PluginLocalAction, PluginNodePatch, PluginSurfaceShortcut,
+    PluginSurfaceV2EventRequest, PluginSurfaceV2Schema, PluginSurfaceV2Update, PluginUiStyle,
+    PluginUiV2Binding, PluginUiV2Capabilities, PluginUiV2Node, SurfaceV2Patch, A2UI_V2_BINDING_OPS,
+    A2UI_V2_CANVAS_FEATURES, A2UI_V2_COMPONENTS, A2UI_V2_LOCAL_ACTION_OPS, A2UI_V2_PATCH_OPS,
+    A2UI_VERSION, API_VERSION, EXPR_ALLOWED_FUNCTIONS,
+};
+pub use ui_v2::{canvas_tile, table_column};
 
 #[cfg(target_arch = "wasm32")]
 #[link(wasm_import_module = "macexplorer")]
@@ -29,20 +39,55 @@ pub mod mock_host {
     }
 
     /// Runs `body` with a thread-local mock handler intercepting every `host::*` call.
+    /// Properly restores any outer mock handler on exit so nested `with_mock` calls are safe.
     pub fn with_mock<F, R, T>(handler: F, body: R) -> T
     where
         F: FnMut(&str, &Value) -> Result<Value, String> + 'static,
         R: FnOnce() -> T,
     {
-        HANDLER.with(|h| *h.borrow_mut() = Some(Box::new(handler)));
-        struct Reset;
+        let prev = HANDLER.with(|h| h.borrow_mut().replace(Box::new(handler)));
+        struct Reset(Option<MockHandler>);
         impl Drop for Reset {
             fn drop(&mut self) {
-                HANDLER.with(|h| *h.borrow_mut() = None);
+                let prev = self.0.take();
+                HANDLER.with(|h| *h.borrow_mut() = prev);
             }
         }
-        let _guard = Reset;
+        let _guard = Reset(prev);
         body()
+    }
+
+    /// Runs `body` with a mock handler while recording every `(op, payload)` call in order.
+    pub fn with_recording_mock<F, R, T>(mut handler: F, body: R) -> (T, Vec<(String, Value)>)
+    where
+        F: FnMut(&str, &Value) -> Result<Value, String> + 'static,
+        R: FnOnce() -> T,
+    {
+        use std::rc::Rc;
+        let log: Rc<RefCell<Vec<(String, Value)>>> = Rc::new(RefCell::new(Vec::new()));
+        let log_writer = Rc::clone(&log);
+        let result = with_mock(
+            move |op, req| {
+                log_writer.borrow_mut().push((op.to_string(), req.clone()));
+                handler(op, req)
+            },
+            body,
+        );
+        let recorded = log.borrow().clone();
+        (result, recorded)
+    }
+
+    /// Returns a realistic `host.capabilities` JSON payload matching the current API v4 / A2UI v2 host.
+    pub fn default_capabilities_json() -> Value {
+        serde_json::json!({
+            "apiVersion": crate::API_VERSION,
+            "a2UiVersion": crate::A2UI_VERSION,
+            "components": crate::A2UI_V2_COMPONENTS,
+            "bindingOps": crate::A2UI_V2_BINDING_OPS,
+            "localActionOps": crate::A2UI_V2_LOCAL_ACTION_OPS,
+            "patchOps": crate::A2UI_V2_PATCH_OPS,
+            "canvasFeatures": crate::A2UI_V2_CANVAS_FEATURES,
+        })
     }
 
     pub(crate) fn invoke(op: &str, payload: &Value) -> Result<Value, String> {
@@ -161,6 +206,9 @@ pub struct PluginConfiguration {
     pub options: Option<Value>,
 }
 
+/// Preparation result returned from `"prepare"`.
+///
+/// Host precedence if multiple UI fields are set: `surface_v2 > surface > panel > form > configuration`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginSelectOption {
@@ -170,6 +218,9 @@ pub struct PluginSelectOption {
     pub description: Option<String>,
 }
 
+/// Preparation result returned from `"prepare"`.
+///
+/// Host precedence if multiple UI fields are set: `surface_v2 > surface > panel > form > configuration`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginFormField {
@@ -203,6 +254,9 @@ pub struct PluginFormField {
     pub options: Option<Vec<PluginSelectOption>>,
 }
 
+/// Preparation result returned from `"prepare"`.
+///
+/// Host precedence if multiple UI fields are set: `surface_v2 > surface > panel > form > configuration`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginFormSection {
@@ -214,6 +268,9 @@ pub struct PluginFormSection {
     pub fields: Vec<PluginFormField>,
 }
 
+/// Preparation result returned from `"prepare"`.
+///
+/// Host precedence if multiple UI fields are set: `surface_v2 > surface > panel > form > configuration`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginFormSchema {
@@ -245,6 +302,35 @@ pub struct PluginUiAction {
     pub payload: Option<BTreeMap<String, Value>>,
 }
 
+impl PluginUiAction {
+    pub fn new(id: impl Into<String>, label: impl Into<String>, style: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            style: style.into(),
+            enabled: true,
+            payload: None,
+        }
+    }
+    pub fn primary(id: impl Into<String>, label: impl Into<String>) -> Self {
+        Self::new(id, label, "primary")
+    }
+    pub fn secondary(id: impl Into<String>, label: impl Into<String>) -> Self {
+        Self::new(id, label, "secondary")
+    }
+    pub fn ghost(id: impl Into<String>, label: impl Into<String>) -> Self {
+        Self::new(id, label, "ghost")
+    }
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+    pub fn with_payload(mut self, key: impl Into<String>, val: Value) -> Self {
+        self.payload.get_or_insert_with(BTreeMap::new).insert(key.into(), val);
+        self
+    }
+}
+
 fn default_secondary() -> String {
     "secondary".to_string()
 }
@@ -253,6 +339,9 @@ fn default_true() -> bool {
     true
 }
 
+/// Preparation result returned from `"prepare"`.
+///
+/// Host precedence if multiple UI fields are set: `surface_v2 > surface > panel > form > configuration`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginPanelCard {
@@ -270,6 +359,9 @@ pub struct PluginPanelCard {
     pub secondary_action: Option<PluginUiAction>,
 }
 
+/// Preparation result returned from `"prepare"`.
+///
+/// Host precedence if multiple UI fields are set: `surface_v2 > surface > panel > form > configuration`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginPanelPane {
@@ -288,6 +380,9 @@ pub struct PluginPanelPane {
     pub footer_action: Option<PluginUiAction>,
 }
 
+/// Preparation result returned from `"prepare"`.
+///
+/// Host precedence if multiple UI fields are set: `surface_v2 > surface > panel > form > configuration`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginPanelSchema {
@@ -360,6 +455,9 @@ impl PluginPanelActionRequest {
     }
 }
 
+/// Preparation result returned from `"prepare"`.
+///
+/// Host precedence if multiple UI fields are set: `surface_v2 > surface > panel > form > configuration`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginPreparation {
@@ -371,6 +469,8 @@ pub struct PluginPreparation {
     pub panel: Option<PluginPanelSchema>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub surface: Option<PluginSurfaceSchema>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub surface_v2: Option<PluginSurfaceV2Schema>,
 }
 
 impl PluginPreparation {
@@ -384,6 +484,10 @@ impl PluginPreparation {
 
     pub fn with_surface(surface: PluginSurfaceSchema) -> Self {
         Self { surface: Some(surface), ..Default::default() }
+    }
+
+    pub fn with_surface_v2(surface: PluginSurfaceV2Schema) -> Self {
+        Self { surface_v2: Some(surface), ..Default::default() }
     }
 }
 
@@ -407,6 +511,9 @@ pub struct PluginResultItem {
     pub copyable: bool,
 }
 
+/// Preparation result returned from `"prepare"`.
+///
+/// Host precedence if multiple UI fields are set: `surface_v2 > surface > panel > form > configuration`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginResultViewSchema {
@@ -423,6 +530,9 @@ pub struct PluginResultViewSchema {
     pub open_url_label: Option<String>,
 }
 
+/// Preparation result returned from `"prepare"`.
+///
+/// Host precedence if multiple UI fields are set: `surface_v2 > surface > panel > form > configuration`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginResult {
@@ -553,6 +663,9 @@ pub fn log_error(message: &str) {
     log_msg(LOG_ERROR, message);
 }
 
+/// Preparation result returned from `"prepare"`.
+///
+/// Host precedence if multiple UI fields are set: `surface_v2 > surface > panel > form > configuration`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ZipEntry {
@@ -563,6 +676,9 @@ pub struct ZipEntry {
     pub compressed_length: u64,
 }
 
+/// Preparation result returned from `"prepare"`.
+///
+/// Host precedence if multiple UI fields are set: `surface_v2 > surface > panel > form > configuration`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FsStat {
@@ -574,6 +690,9 @@ pub struct FsStat {
     pub size: u64,
 }
 
+/// Preparation result returned from `"prepare"`.
+///
+/// Host precedence if multiple UI fields are set: `surface_v2 > surface > panel > form > configuration`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FsEntry {
@@ -584,6 +703,9 @@ pub struct FsEntry {
     pub size: u64,
 }
 
+/// Preparation result returned from `"prepare"`.
+///
+/// Host precedence if multiple UI fields are set: `surface_v2 > surface > panel > form > configuration`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImageInfo {
@@ -593,6 +715,9 @@ pub struct ImageInfo {
     pub height: i32,
 }
 
+/// Preparation result returned from `"prepare"`.
+///
+/// Host precedence if multiple UI fields are set: `surface_v2 > surface > panel > form > configuration`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExifInfo {
@@ -622,6 +747,9 @@ pub struct ExifInfo {
     pub image_description: Option<String>,
 }
 
+/// Preparation result returned from `"prepare"`.
+///
+/// Host precedence if multiple UI fields are set: `surface_v2 > surface > panel > form > configuration`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CanvasRenderResult {
@@ -633,6 +761,9 @@ pub struct CanvasRenderResult {
     pub bytes: u64,
 }
 
+/// Preparation result returned from `"prepare"`.
+///
+/// Host precedence if multiple UI fields are set: `surface_v2 > surface > panel > form > configuration`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TextMetrics {
@@ -642,6 +773,9 @@ pub struct TextMetrics {
     pub height: f64,
 }
 
+/// Preparation result returned from `"prepare"`.
+///
+/// Host precedence if multiple UI fields are set: `surface_v2 > surface > panel > form > configuration`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConversionOutputFile {
@@ -650,6 +784,9 @@ pub struct ConversionOutputFile {
     pub subdirectory: Option<String>,
 }
 
+/// Preparation result returned from `"prepare"`.
+///
+/// Host precedence if multiple UI fields are set: `surface_v2 > surface > panel > form > configuration`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConversionResult {
@@ -773,8 +910,38 @@ pub mod host {
         call_host("canvas.render", payload)
     }
 
+    pub fn canvas_render_typed(payload: &Value) -> Result<CanvasRenderResult, String> {
+        let res = canvas_render(payload)?;
+        serde_json::from_value(res).map_err(|e| format!("Invalid canvas.render response: {e}"))
+    }
+
     pub fn canvas_measure_text(payload: &Value) -> Result<Value, String> {
         call_host("canvas.measureText", payload)
+    }
+
+    pub fn canvas_measure_text_typed(payload: &Value) -> Result<TextMetrics, String> {
+        let res = canvas_measure_text(payload)?;
+        serde_json::from_value(res).map_err(|e| format!("Invalid canvas.measureText response: {e}"))
+    }
+
+    pub fn image_convert_typed(payload: &Value) -> Result<ConversionResult, String> {
+        let res = image_convert(payload)?;
+        serde_json::from_value(res).map_err(|e| format!("Invalid image.convert response: {e}"))
+    }
+
+    pub fn pdf_op_typed(op: &str, payload: &Value) -> Result<ConversionResult, String> {
+        let res = pdf_op(op, payload)?;
+        serde_json::from_value(res).map_err(|e| format!("Invalid {op} response: {e}"))
+    }
+
+    pub fn document_op_typed(op: &str, payload: &Value) -> Result<ConversionResult, String> {
+        let res = document_op(op, payload)?;
+        serde_json::from_value(res).map_err(|e| format!("Invalid {op} response: {e}"))
+    }
+
+    pub fn media_convert_typed(payload: &Value) -> Result<ConversionResult, String> {
+        let res = media_convert(payload)?;
+        serde_json::from_value(res).map_err(|e| format!("Invalid media.convert response: {e}"))
     }
 
     pub fn clipboard_read_text() -> Result<String, String> {
@@ -792,9 +959,21 @@ pub mod host {
     }
 
     pub fn http_download(url: &str, output_virtual_path: &str, headers: Option<&Value>) -> Result<Value, String> {
+        http_download_with_timeout(url, output_virtual_path, headers, None)
+    }
+
+    pub fn http_download_with_timeout(
+        url: &str,
+        output_virtual_path: &str,
+        headers: Option<&Value>,
+        timeout_seconds: Option<i32>,
+    ) -> Result<Value, String> {
         let mut obj = json!({ "url": url, "output": output_virtual_path });
         if let Some(h) = headers {
             obj["headers"] = h.clone();
+        }
+        if let Some(t) = timeout_seconds {
+            obj["timeoutSeconds"] = json!(t);
         }
         call_host("http.download", &obj)
     }
@@ -889,6 +1068,27 @@ pub mod host {
         executable_setting_key: Option<&str>,
         startup_wait_ms: Option<i32>,
     ) -> Result<ProcessSpawnResult, String> {
+        process_spawn_with_options(
+            executable,
+            args,
+            cwd,
+            label,
+            executable_setting_key,
+            startup_wait_ms,
+            None,
+        )
+    }
+
+    /// Spawns a managed background CLI process with optional `maxLogBytes` ring buffer limit (default 512 KB, max 2 MB).
+    pub fn process_spawn_with_options(
+        executable: &str,
+        args: &[&str],
+        cwd: Option<&str>,
+        label: Option<&str>,
+        executable_setting_key: Option<&str>,
+        startup_wait_ms: Option<i32>,
+        max_log_bytes: Option<usize>,
+    ) -> Result<ProcessSpawnResult, String> {
         let mut obj = json!({
             "executable": executable,
             "args": args
@@ -904,6 +1104,9 @@ pub mod host {
         }
         if let Some(ms) = startup_wait_ms {
             obj["startupWaitMs"] = json!(ms);
+        }
+        if let Some(max) = max_log_bytes {
+            obj["maxLogBytes"] = json!(max);
         }
         let res = call_host("process.spawn", &obj)?;
         serde_json::from_value(res).map_err(|e| format!("Invalid process.spawn response: {e}"))
@@ -971,6 +1174,12 @@ pub mod host {
     pub fn open_terminal(path: &str) -> Result<(), String> {
         call_host("host.openTerminal", &json!({ "path": path }))?;
         Ok(())
+    }
+
+    /// Queries the host's supported API/A2UI version and catalog capabilities (no permission required).
+    pub fn capabilities() -> Result<PluginUiV2Capabilities, String> {
+        let res = call_host("host.capabilities", &json!({}))?;
+        serde_json::from_value(res).map_err(|e| format!("Invalid host.capabilities response: {e}"))
     }
 
     /// Pure host-side path inspection backed by `PlatformPath` / `System.IO.Path` (no permission required).
@@ -1186,5 +1395,129 @@ mod tests {
             .build();
         assert_eq!(upd.patch_data.unwrap()["opacity"], json!(75.0));
         assert_eq!(upd.host_actions.unwrap()[0].action_type, "open_plugin_settings");
+    }
+
+    #[test]
+    fn ui_v2_covers_all_47_components_and_validator_works() {
+        let built_types = vec![
+            ui_v2::flex_row(4.0, vec![]).node_type,
+            ui_v2::row(4.0, vec![]).node_type,
+            ui_v2::column(4.0, vec![]).node_type,
+            ui_v2::wrap(4.0, vec![]).node_type,
+            ui_v2::grid(None, None, vec![]).node_type,
+            ui_v2::responsive_grid(120.0, 8.0, vec![]).node_type,
+            ui_v2::dock(vec![]).node_type,
+            ui_v2::split_pane(true, &["*"], &[100.0], vec![]).node_type,
+            ui_v2::overlay(vec![]).node_type,
+            ui_v2::box_node(vec![]).node_type,
+            ui_v2::card("8", vec![]).node_type,
+            ui_v2::pane(vec![]).node_type,
+            ui_v2::pane_header(vec![]).node_type,
+            ui_v2::pane_footer(vec![]).node_type,
+            ui_v2::tabs("tab", vec![]).node_type,
+            ui_v2::expander("More", false, vec![]).node_type,
+            ui_v2::scroll(vec![]).node_type,
+            ui_v2::divider(false).node_type,
+            ui_v2::spacer(4.0, 4.0).node_type,
+            ui_v2::empty_state("apps", "Empty", "").node_type,
+            ui_v2::drop_zone("Drop", &[".png"], "drop").node_type,
+            ui_v2::repeat("items", "column", ui_v2::text("x")).node_type,
+            ui_v2::list("items", "sel", "Empty").node_type,
+            ui_v2::table("items", "sel", vec![table_column("id", "ID", "*", true, "left")]).node_type,
+            ui_v2::text("hi").node_type,
+            ui_v2::icon("code", 14.0).node_type,
+            ui_v2::badge("ok", "success").node_type,
+            ui_v2::chip("tag", false).node_type,
+            ui_v2::banner("info", "T", "M").node_type,
+            ui_v2::progress_bar(None, true).node_type,
+            ui_v2::local_button("Reset", "ghost", vec![PluginLocalAction::reset("x")]).node_type,
+            ui_v2::segmented(vec![], "seg").node_type,
+            ui_v2::slider(0.0, 100.0, 1.0, "val").node_type,
+            ui_v2::toggle("On", "flag").node_type,
+            ui_v2::checkbox("Ok", "chk").node_type,
+            ui_v2::commit_input("msg", 60.0, "msg").node_type,
+            ui_v2::number_input(0.0, 10.0, 1.0, "n").node_type,
+            ui_v2::select(vec![], "sel").node_type,
+            ui_v2::color_picker("col", true).node_type,
+            ui_v2::file_picker("file", "Pick", "p").node_type,
+            ui_v2::image_url("contain", PluginUiV2Binding::path("u")).node_type,
+            ui_v2::canvas(100, 100, "#FFFFFFFF", vec![json!({ "type": "rect", "tile": canvas_tile(80.0, 80.0, Some(40.0), None, Some(-15.0)) })]).node_type,
+            ui_v2::zoom_viewport("z", "r", vec![]).node_type,
+            ui_v2::compare_slider("s", true).node_type,
+            ui_v2::diff_viewer("d", PluginUiV2Binding::equals("m", json!("unified")), "empty").node_type,
+            ui_v2::markdown("md").node_type,
+            ui_v2::code_block("code", "rust").node_type,
+        ];
+        assert_eq!(built_types.len(), 47);
+        for expected in A2UI_V2_COMPONENTS {
+            assert!(built_types.iter().any(|t| t == expected), "missing builder for {expected}");
+        }
+
+        let schema = PluginSurfaceV2Schema::new("s", "Title")
+            .send_data_keys(&["x"])
+            .shortcut(PluginSurfaceShortcut::local("r", vec![PluginLocalAction::reset_to("x", json!(0))]))
+            .root(ui_v2::flex_col(8.0, vec![
+                ui_v2::canvas(200, 200, "#FFFFFFFF", vec![json!({ "type": "text", "tile": canvas_tile(100.0, 100.0, None, None, Some(-20.0)) })]),
+                ui_v2::badge("", "accent").bind("text", PluginUiV2Binding::gt("x", 0.0)),
+            ]));
+        assert!(validate_surface_v2(&schema).is_empty());
+
+        let bad_schema = PluginSurfaceV2Schema::new("bad", "Bad").root(
+            ui_v2::canvas(100, 100, "#FFFFFFFF", vec![json!({ "type": "text", "tile": true })])
+                .bind("x", PluginUiV2Binding::expr("eval('1')"))
+                .local_on("click", vec![PluginLocalAction { op: "bogus".into(), key: "k".into(), value: None, value_from: None }]),
+        );
+        let issues = validate_surface_v2(&bad_schema);
+        assert!(issues.iter().any(|m| m.contains("tile must be an object")));
+        assert!(issues.iter().any(|m| m.contains("disallowed expr function")));
+        assert!(issues.iter().any(|m| m.contains("unknown op 'bogus'")));
+    }
+
+    #[test]
+    fn mock_host_supports_nesting_recording_and_typed_helpers() {
+        let (outer, log) = mock_host::with_recording_mock(
+            |op, req| match op {
+                "host.capabilities" => Ok(mock_host::default_capabilities_json()),
+                "canvas.render" => Ok(json!({ "width": req["width"], "height": req["height"], "bytes": 42 })),
+                "storage.get" => Ok(json!({ "value": "outer" })),
+                _ => Err(format!("unexpected {op}")),
+            },
+            || {
+                let inner = mock_host::with_mock(
+                    |op, _| match op {
+                        "storage.get" => Ok(json!({ "value": "inner" })),
+                        _ => Err(format!("unexpected inner {op}")),
+                    },
+                    || host::storage_get("k").unwrap(),
+                );
+                assert_eq!(inner.as_deref(), Some("inner"));
+                let caps = host::capabilities().unwrap();
+                assert!(caps.supports_component("compare_slider"));
+                assert!(caps.supports_canvas_feature("tile"));
+                let rendered = host::canvas_render_typed(&json!({ "width": 320, "height": 240 })).unwrap();
+                assert_eq!(rendered.bytes, 42);
+                host::storage_get("k").unwrap()
+            },
+        );
+        assert_eq!(outer.as_deref(), Some("outer"));
+        assert_eq!(log.len(), 3);
+        assert_eq!(log[0].0, "host.capabilities");
+
+        let menu_res = PluginMenuInvokeResult {
+            open_surface_v2: Some(PluginSurfaceV2Schema::new("diff", "Diff")),
+            ..Default::default()
+        };
+        let encoded = serde_json::to_value(&menu_res).unwrap();
+        assert_eq!(encoded["openSurfaceV2"]["surfaceId"], "diff");
+
+        let ev: PluginSurfaceV2EventRequest = serde_json::from_value(json!({
+            "a2UiVersion": 2,
+            "invocation": { "invocationId": "1", "commandId": "c", "files": [], "workDirectory": "/work" },
+            "actionId": "ok",
+            "dataModel": { "tags": ["a", "b"], "count": 3 }
+        })).unwrap();
+        assert_eq!(ev.surface_version, 2);
+        assert_eq!(ev.data_strings("tags"), vec!["a", "b"]);
+        assert_eq!(ev.data_i64("count"), Some(3));
     }
 }

@@ -111,6 +111,7 @@ public partial class SettingsView : UserControl, IDisposable
         _settingsService.SettingChanged += OnFolderCoverSettingChanged;
         _settingsService.SettingChanged += OnDirectoryDefaultsSettingChanged;
         _settingsService.SettingChanged += OnSidebarConfigSettingChanged;
+        _settingsService.SettingChanged += OnPluginMenuSettingChanged;
         _themeService = themeService;
         _typographyService = typographyService;
         _interactionStyleService = interactionStyleService ?? new InteractionStyleService(settingsService);
@@ -175,6 +176,7 @@ public partial class SettingsView : UserControl, IDisposable
         _settingsService.SettingChanged -= OnFolderCoverSettingChanged;
         _settingsService.SettingChanged -= OnDirectoryDefaultsSettingChanged;
         _settingsService.SettingChanged -= OnSidebarConfigSettingChanged;
+        _settingsService.SettingChanged -= OnPluginMenuSettingChanged;
         DetachSidebarConfigViewModel();
         DisposePlugins();
         DisposeFolderCoverPreviews();
@@ -331,6 +333,8 @@ public partial class SettingsView : UserControl, IDisposable
             }
             if (IsPageLoaded("plugins") && _plugins != null)
                 RenderPlugins();
+            if (IsPageLoaded("display"))
+                SyncDefaultFolderStyleLabel();
             if (IsPageLoaded("appearance"))
                 InteractionSelectedTokenText.Text = LocalizationText.Get("正在设置：{0}（{1}）", GetInteractionTokenName(_selectedInteractionToken), GetInteractionThemeName(_editingInteractionTheme));
             if (IsPageLoaded("openwith"))

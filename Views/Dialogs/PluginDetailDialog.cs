@@ -39,7 +39,8 @@ public sealed class PluginDetailDialog : DialogWindow
         Func<PluginMarketItem, Task<PluginMarketLikeResponse?>>? onToggleLike,
         Func<string, CancellationToken, Task<PluginMarketDetailsResponse?>>? loadDetails,
         Func<string[]?, string> formatPermissions,
-        Func<string?, string> resolveIconSvg)
+        Func<string?, string> resolveIconSvg,
+        bool groupPluginMenus = false)
     {
         _item = item;
         _onInstall = onInstall;
@@ -250,10 +251,9 @@ public sealed class PluginDetailDialog : DialogWindow
         var fields = new List<(string Label, string Value)>
         {
             (LocalizationText.Get("插件 ID"), m.Id),
-            (LocalizationText.Get("运行时"), m.ApiVersion == 3 ? "WAMR Wasm (wasm32-wasip1)" : $"{m.Platform} / {m.Architecture}"),
+            (LocalizationText.Get("运行时"), m.ApiVersion >= 3 ? $"WAMR Wasm (wasm32-wasip1 · API v{m.ApiVersion})" : $"{m.Platform} / {m.Architecture}"),
             (LocalizationText.Get("所需权限"), _formatPermissions(m.Permissions)),
-            (LocalizationText.Get("使用方式"), m.Paid ? (m.TrialDays > 0 ? LocalizationText.Get("付费 · 试用 {0} 天", m.TrialDays) : LocalizationText.Get("付费")) : LocalizationText.Get("免费")),
-            (LocalizationText.Get("支持命令"), string.Join("、", m.Commands.Select(c => c.Title))),
+            (LocalizationText.Get("plugins.detail.pricing"), m.Paid ? (m.TrialDays > 0 ? LocalizationText.Get("付费 · 试用 {0} 天", m.TrialDays) : LocalizationText.Get("付费")) : LocalizationText.Get("免费")),
             ("SHA-256", item.Sha256)
         };
         for (int i = 0; i < fields.Count; i++)
@@ -280,6 +280,38 @@ public sealed class PluginDetailDialog : DialogWindow
             infoRows.Children.Add(rowBorder);
         }
         body.Children.Add(new Border { Classes = { "settings-group" }, Child = infoRows });
+
+        // 2b. How to use section (auto-derived from manifest rules)
+        var usage = PluginUsageGuide.Build(m, groupPluginMenus);
+        var usageSection = new StackPanel { Spacing = 6 };
+        usageSection.Children.Add(new TextBlock { Text = LocalizationText.Get("plugins.usage.section_title"), Classes = { "settings-section-title" } });
+        var usageRows = new StackPanel();
+        if (usage.Entries.Count == 0)
+        {
+            usageRows.Children.Add(new Border
+            {
+                Classes = { "settings-row" },
+                Child = new TextBlock { Text = LocalizationText.Get("plugins.usage.fallback"), Classes = { "settings-description" }, TextWrapping = TextWrapping.Wrap }
+            });
+        }
+        else
+        {
+            for (var i = 0; i < usage.Entries.Count; i++)
+            {
+                var entry = usage.Entries[i];
+                var stack = new StackPanel { Spacing = 2 };
+                stack.Children.Add(new TextBlock { Text = entry.Title, Classes = { "settings-label" }, FontWeight = FontWeight.Medium, TextWrapping = TextWrapping.Wrap });
+                stack.Children.Add(new TextBlock { Text = LocalizationText.Get("plugins.usage.trigger_line", entry.HowToTrigger), Classes = { "settings-description" }, TextWrapping = TextWrapping.Wrap });
+                stack.Children.Add(new TextBlock { Text = LocalizationText.Get("plugins.usage.location_line", entry.WhereToFind), Classes = { "settings-description" }, TextWrapping = TextWrapping.Wrap });
+                if (!string.IsNullOrWhiteSpace(entry.FullFormats))
+                    stack.Children.Add(new TextBlock { Text = LocalizationText.Get("plugins.usage.all_formats_line", entry.FullFormats), Classes = { "settings-description" }, FontSize = 11.5, TextWrapping = TextWrapping.Wrap });
+                var rowBorder = new Border { Classes = { "settings-row" }, Child = stack };
+                if (i < usage.Entries.Count - 1) rowBorder.Classes.Add("settings-divider");
+                usageRows.Children.Add(rowBorder);
+            }
+        }
+        usageSection.Children.Add(new Border { Classes = { "settings-group" }, Child = usageRows });
+        body.Children.Add(usageSection);
 
         // 3. Version history section
         var versionsSection = new StackPanel { Spacing = 6 };

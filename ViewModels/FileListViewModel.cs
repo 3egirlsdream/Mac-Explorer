@@ -1768,6 +1768,27 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             || !Entries.Any(candidate => PlatformPath.PathsEqual(candidate.FullPath, fullPath)))
             await NavigateToAsync(parentPath);
 
+        if (ViewMode == ViewMode.Column)
+        {
+            var columnIndex = FindColumnIndexByDirectory(parentPath);
+            if (columnIndex >= 0)
+            {
+                var columnTarget = GetEntriesForColumn(columnIndex)
+                    .FirstOrDefault(candidate => PlatformPath.PathsEqual(candidate.FullPath, fullPath));
+                if (columnTarget == null || (!File.Exists(fullPath) && !Directory.Exists(fullPath)))
+                {
+                    ClearSelection();
+                    StatusText = MacExplorer.Services.Impl.LocalizationText.Get("项目或所在目录已不存在");
+                    return;
+                }
+                ScrollBehaviorAfterLoad = ScrollMode.PreservePosition;
+                SelectSingleColumnEntry(columnIndex, columnTarget);
+                MillerColumnFocusRequested?.Invoke(columnIndex);
+                ScrollToSelectionRequested?.Invoke();
+                return;
+            }
+        }
+
         if (!PlatformPath.PathsEqual(CurrentPath, parentPath) || IsSearchMode
             || !string.IsNullOrEmpty(ReadErrorMessage))
             return;
@@ -5165,7 +5186,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     internal Task<IReadOnlyList<Controls.FrostedFolderCard>?> GetPortfolioCardsAsync(FileSystemEntry entry, int pixelSize,
         CancellationToken ct)
         => entry.IsFolder && entry.IsReadable && !entry.IsSymbolicLink && !entry.IsVirtual && !IsRemoteView && !IsArchiveView
-            && PhotoCoverStyle == FolderPhotoCoverStyle.Portfolio && _folderPhotoCoverService != null
+            && FolderPhotoCoverStyles.IsPortfolio(PhotoCoverStyle) && _folderPhotoCoverService != null
             ? _folderPhotoCoverService.LoadPortfolioCardsAsync(entry.FullPath, pixelSize, ct)
             : Task.FromResult<IReadOnlyList<Controls.FrostedFolderCard>?>(null);
 
@@ -5821,7 +5842,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
 
 // Enums - kept here for backward compatibility
 public enum ViewMode { Grid, List, Column, Gallery, Tree }
-public enum SortField { Name, Modified, Size, Type }
+public enum SortField { Name, Modified, Size, Type, Created, Extension }
 public enum SortPriority { Files, Folders, None }
 public enum GroupField { None, Type, Modified, Size }
 

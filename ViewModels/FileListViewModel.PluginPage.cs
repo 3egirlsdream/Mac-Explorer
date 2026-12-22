@@ -16,7 +16,8 @@ public sealed record PendingPluginSurfaceLaunch(
     PluginSession? ExistingSession = null,
     PluginInvocation? ExistingInvocation = null,
     PluginSurfaceSchema? InitialSchema = null,
-    Dictionary<string, JsonElement>? Payload = null);
+    Dictionary<string, JsonElement>? Payload = null,
+    PluginSurfaceV2Schema? InitialSchemaV2 = null);
 
 public partial class FileListViewModel
 {
@@ -220,10 +221,35 @@ public partial class FileListViewModel
         return NavigateToAsync(route);
     }
 
+    internal Task OpenPreparedPluginSurfaceV2TabAsync(PluginSession session, PluginInvocation invocation, PluginSurfaceV2Schema schema)
+    {
+        var surfaceId = string.IsNullOrWhiteSpace(schema.SurfaceId) ? "main" : schema.SurfaceId;
+        var launch = new PendingPluginSurfaceLaunch(
+            session.Manifest.Id, surfaceId, session, invocation, InitialSchemaV2: schema);
+        var route = VirtualPath.BuildPluginPath(session.Manifest.Id, surfaceId);
+        if (_topLevelWindow is Views.MainWindow mainWindow && !string.Equals(CurrentPath, route, StringComparison.Ordinal))
+            return mainWindow.OpenPluginSurfaceTabAsync(session.Manifest.Id, surfaceId, launch);
+
+        if (string.Equals(CurrentPath, route, StringComparison.Ordinal))
+        {
+            ApplyPendingPluginSurfaceLaunch(launch);
+            return Task.CompletedTask;
+        }
+        StagePendingPluginSurfaceLaunch(launch);
+        return NavigateToAsync(route);
+    }
+
     internal void StagePendingPluginSurfaceLaunch(PendingPluginSurfaceLaunch launch)
     {
         ReplacePendingPluginSurface(launch);
-        if (launch.InitialSchema is { } schema)
+        if (launch.InitialSchemaV2 is { } schemaV2)
+        {
+            _activePluginPageTitle = string.IsNullOrWhiteSpace(schemaV2.Title)
+                ? (launch.ExistingSession?.Manifest.Name ?? LocalizationText.Get("插件页面"))
+                : schemaV2.Title;
+            _activePluginPageIcon = PluginIconCatalog.Resolve(schemaV2.Icon ?? launch.ExistingSession?.Manifest.Icon);
+        }
+        else if (launch.InitialSchema is { } schema)
         {
             _activePluginPageTitle = string.IsNullOrWhiteSpace(schema.Title)
                 ? (launch.ExistingSession?.Manifest.Name ?? LocalizationText.Get("插件页面"))
@@ -384,7 +410,7 @@ public partial class FileListViewModel
         var currentPath = _navigation.CurrentPath;
         if (coordinator == null || IsTrashActive || IsArchiveView || !Path.IsPathFullyQualified(currentPath))
             return [];
-        return coordinator.BuildDynamicContextMenus(
+        var menus = coordinator.BuildDynamicContextMenus(
             "background",
             currentPath,
             [new PluginFile(currentPath, "local", IsDirectory: true)],
@@ -393,5 +419,6 @@ public partial class FileListViewModel
             (pluginId, surfaceId, payload) => OpenPluginSurfaceTabAsync(pluginId, surfaceId, payload),
             RefreshAsync,
             _pluginLifetime.Token);
+        return WrapPluginMenusIfNeeded(menus);
     }
 }

@@ -85,7 +85,69 @@ public sealed class FileNameLayoutTests
         var visible = VisibleText(layout);
         Assert.Contains("…", visible);
         Assert.Contains(".pptx", visible);
-        Assert.True(list.NameBounds(0).Bottom <= list.RowBounds(0).Bottom);
+            Assert.True(list.NameBounds(0).Bottom <= list.RowBounds(0).Bottom);
+    }
+
+    [AvaloniaTheory]
+    [InlineData(170, 13, 1)]
+    [InlineData(136, 12, 2)]
+    public void EndTruncationModeMatchesWindowsRule(double width, double size, int lines)
+    {
+        const string name = "MacExplorer-2.0.3-vs-Finder-性能对比最终版.pptx";
+        var displayed = "";
+        using var layout = FileNameText.CreateLayout(name, value =>
+        {
+            displayed = value;
+            return new TextLayout(value, Typeface.Default, size, Brushes.Black,
+                textWrapping: lines == 1 ? TextWrapping.NoWrap : TextWrapping.Wrap,
+                maxWidth: width, maxLines: lines);
+        }, FileNameTruncationMode.End);
+        Assert.StartsWith("MacExplorer", displayed);
+        Assert.EndsWith("…", displayed);
+        Assert.DoesNotContain(".pptx", displayed);
+        Assert.InRange(layout.TextLines.Count, 1, lines);
+        Assert.InRange(layout.WidthIncludingTrailingWhitespace, 0, width + 0.01);
+    }
+
+    [AvaloniaFact]
+    public void FastFileListInvalidatesNamesWhenTruncationModeChanges()
+    {
+        var previous = FileNameText.Mode;
+        var window = new Avalonia.Controls.Window { Width = 600, Height = 300 };
+        var list = new FastFileList();
+        const string name = "MacExplorer-2.0.3-vs-Finder-性能对比最终版.pptx";
+        window.Content = list;
+        window.Show();
+        try
+        {
+            FileNameText.Mode = FileNameTruncationMode.Middle;
+            list.SetRows([new FileSystemEntry { Name = name, FullPath = "/truncation-test/" + name }]);
+            list.ColumnWidths = new MacExplorer.Services.Impl.FileListColumnWidths(160, 170, 110, 230, 0, 0);
+            list.Measure(new Size(600, 300));
+            list.Arrange(new Rect(0, 0, 600, 300));
+            var mid = VisibleText(ExtractNameLayout(list));
+            Assert.EndsWith(".pptx", mid);
+
+            FileNameText.Mode = FileNameTruncationMode.End;
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            var end = VisibleText(ExtractNameLayout(list));
+            Assert.EndsWith("…", end);
+            Assert.DoesNotContain(".pptx", end);
+        }
+        finally
+        {
+            FileNameText.Mode = previous;
+            window.Close();
+        }
+    }
+
+    private static TextLayout ExtractNameLayout(FastFileList list)
+    {
+        var row = typeof(FastFileList).GetMethod("Texts", System.Reflection.BindingFlags.Instance
+            | System.Reflection.BindingFlags.NonPublic)!.Invoke(list, [list.Rows[0], 0])!;
+        var cached = row.GetType().GetProperty("Name")!.GetValue(row)!;
+        return (TextLayout)cached.GetType().GetFields(System.Reflection.BindingFlags.Instance
+            | System.Reflection.BindingFlags.NonPublic).Single(field => field.FieldType == typeof(TextLayout)).GetValue(cached)!;
     }
 
     private static string VisibleText(TextLayout layout)

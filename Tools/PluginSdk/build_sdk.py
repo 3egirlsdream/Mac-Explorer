@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the complete API v3 Wasm Plugin SDK ZIP with a macOS Universal NativeAOT mexplug-pack binary."""
+"""Build the complete API v3/v4 (A2UI v2) Wasm Plugin SDK ZIP with a macOS Universal NativeAOT mexplug-pack binary."""
 import argparse
 import json
 import os
@@ -35,9 +35,14 @@ def minimum_host_version():
     return ET.parse(ROOT / 'Plugins/SDK/Sdk.Version.props').findtext('.//MinimumHostVersion')
 
 
+def minimum_host_version_api_v4():
+    return ET.parse(ROOT / 'Plugins/SDK/Sdk.Version.props').findtext('.//MinimumHostVersionApiV4') or '2.0.45'
+
+
 def build(output):
     ver = version()
     minimum_host = minimum_host_version()
+    minimum_host_v4 = minimum_host_version_api_v4()
     output = Path(output).resolve()
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='macexplorer-sdk-build-') as staging:
@@ -86,10 +91,13 @@ def build(output):
         (root / 'API.md').write_text(api_doc)
         (root / 'sdk.json').write_text(json.dumps({
             'version': ver,
-            'apiVersion': 3,
+            'apiVersion': 4,
+            'minWasmApiVersion': 3,
+            'a2UiVersion': 2,
             'runtime': 'wasm-wasip1',
             'architecture': 'wasm32',
             'minimumHostVersion': minimum_host,
+            'minimumHostVersionApiV4': minimum_host_v4,
             'rustTarget': 'wasm32-wasip1',
             'packTool': 'tools/mexplug-pack',
             'packToolRuntime': 'native-aot-macos-universal' if sys.platform == 'darwin' else 'native-aot',

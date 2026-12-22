@@ -28,8 +28,8 @@ def verify(archive, directory):
         raise ValueError('Expected one SDK root')
     root = roots[0]
     sdk_meta = json.loads((root / 'sdk.json').read_text())
-    if sdk_meta.get('apiVersion') != 3 or sdk_meta.get('runtime') != 'wasm-wasip1':
-        raise ValueError('Unexpected sdk.json metadata')
+    if sdk_meta.get('apiVersion') != 4 or sdk_meta.get('a2UiVersion') != 2 or sdk_meta.get('runtime') != 'wasm-wasip1':
+        raise ValueError(f'Unexpected sdk.json metadata: {sdk_meta}')
 
     pack_tool = root / 'tools/mexplug-pack'
     if not pack_tool.is_file() or not os.access(pack_tool, os.X_OK):
@@ -101,6 +101,9 @@ def verify(archive, directory):
     stage.mkdir(parents=True, exist_ok=True)
     shutil.copy2(smoke / 'target/wasm32-wasip1/release/sdk_smoke_plugin.wasm', stage / 'sdk_smoke_plugin.wasm')
     shutil.copy2(smoke / 'plugin.json', stage / 'plugin.json')
+    run(pack_tool, '--version', custom_env=no_dotnet_env)
+    run(pack_tool, '--help', custom_env=no_dotnet_env)
+    run(pack_tool, '--check', stage, custom_env=no_dotnet_env)
     run(pack_tool, stage, 'sdk_smoke_plugin.mexplug', custom_env=no_dotnet_env)
     # Reject overwriting an existing package
     run(pack_tool, stage, 'sdk_smoke_plugin.mexplug', succeeds=False, custom_env=no_dotnet_env)
@@ -154,7 +157,7 @@ def verify(archive, directory):
     if (root / 'invalid.mexplug').exists():
         raise RuntimeError('Invalid package was retained')
     shutil.rmtree(fixture)
-    print(f'Independent Wasm SDK v2 verification passed (NativeAOT universal mexplug-pack): {root}')
+    print(f'Independent Wasm SDK v{sdk_meta.get("version")} verification passed (NativeAOT universal mexplug-pack): {root}')
     return root
 
 

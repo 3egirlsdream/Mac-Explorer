@@ -43,6 +43,7 @@ public partial class MillerColumnsView : UserControl
     private readonly List<ColumnSlot> _slots = [];
     private readonly Dictionary<string, double> _customColumnWidths = new(StringComparer.Ordinal);
     private readonly FastFileListImages _images = new();
+    private readonly PortfolioHoverController _portfolioHover = new();
     private InfoPanelView? _inlineInfoPanel;
     private double _defaultColumnWidth = DefaultColumnWidth;
     private int _activeColumnIndex;
@@ -62,6 +63,17 @@ public partial class MillerColumnsView : UserControl
     public Func<FileSystemEntry, bool>? CanExpandEntry { get; set; }
 
     internal FastFileListImages Images => _images;
+    internal Func<FileSystemEntry, int, CancellationToken, Task<ThumbnailResult?>>? FolderCoverProvider
+    {
+        get => _images.FolderCoverProvider;
+        set { _images.FolderCoverProvider = value; InvalidateColumnIcons(); }
+    }
+    internal Func<FileSystemEntry, int, CancellationToken, Task<IReadOnlyList<FrostedFolderCard>?>>? PortfolioCardsProvider
+    {
+        get => _portfolioHover.CardsProvider;
+        set { _portfolioHover.CardsProvider = value; _portfolioHover.Reset(); InvalidateColumnIcons(); }
+    }
+    private bool LoadFolderCovers => FolderPhotoCoverStyles.IsPortfolio(FolderIconStyle) && FolderCoverProvider != null;
     internal int ColumnCount => _slots.Count;
     internal bool IsInlineDetailVisible => InlineDetailHost.IsVisible;
     internal InfoPanelView? InlineInfoPanel => _inlineInfoPanel;
@@ -83,6 +95,7 @@ public partial class MillerColumnsView : UserControl
         {
             if (_images.FolderStyle == value) return;
             _images.FolderStyle = value;
+            _portfolioHover.Reset();
             InvalidateColumnIcons();
         }
     }
@@ -123,6 +136,8 @@ public partial class MillerColumnsView : UserControl
 
     internal void InvalidateColumnIcons()
     {
+        _portfolioHover.Reset();
+        _images.InvalidateFolderCovers();
         foreach (var slot in _slots)
             slot.List.InvalidateIcons();
         ScheduleVisibleImagesUpdate();
@@ -143,7 +158,7 @@ public partial class MillerColumnsView : UserControl
                 if (visible.Count > 0) allVisible.AddRange(visible);
             }
             var pixels = FileThumbnailSizing.GetPixelSize(FastColumnList.IconSize, _topLevel?.RenderScaling ?? 1);
-            _images.UpdateVisible(allVisible, pixels, 48, folderCoversEnabled: false, reuseSizes: false);
+            _images.UpdateVisible(allVisible, pixels, 48, folderCoversEnabled: LoadFolderCovers, reuseSizes: false);
         }, DispatcherPriority.Background);
     }
 
@@ -374,6 +389,7 @@ public partial class MillerColumnsView : UserControl
     public void ReleaseResources()
     {
         CancelSpringLoad();
+        _portfolioHover.Reset();
         foreach (var slot in _slots)
         {
             slot.List.DetachImages();
@@ -406,6 +422,7 @@ public partial class MillerColumnsView : UserControl
             VerticalAlignment = VerticalAlignment.Stretch
         };
         list.AttachImages(_images);
+        list.AttachPortfolioHover(_portfolioHover);
 
         var verticalScroll = new ScrollViewer
         {

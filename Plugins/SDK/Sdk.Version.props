@@ -1,13 +1,14 @@
 <Project>
   <PropertyGroup>
-    <PluginSdkVersion>2.3.0</PluginSdkVersion>
+    <PluginSdkVersion>3.1.0</PluginSdkVersion>
     <Version>$(PluginSdkVersion)</Version>
-    <AssemblyVersion>2.3.0.0</AssemblyVersion>
+    <AssemblyVersion>3.1.0.0</AssemblyVersion>
     <MinimumHostVersion>2.0.35</MinimumHostVersion>
+    <MinimumHostVersionApiV4>2.0.45</MinimumHostVersionApiV4>
     <Authors>Mac Explorer contributors</Authors>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <RepositoryUrl>https://github.com/3egirlsdream/Mac-Explorer</RepositoryUrl>
     <PackageProjectUrl>https://macexplorer.top/developers/sdk</PackageProjectUrl>
-    <Description>Mac Explorer API v3 Wasm (WASI Preview 1) plugin SDK</Description>
+    <Description>Mac Explorer API v3/v4 (A2UI v2) Wasm (WASI Preview 1) plugin SDK</Description>
   </PropertyGroup>
 </Project>

@@ -202,6 +202,83 @@ public sealed class FolderPhotoCoverTests : IDisposable
 
     [Fact]
     [Trait("Kind", "Unit")]
+    public void PortfolioColorVariantsReuseRendererWithDistinctMacBlueAndWindowsYellowTints()
+    {
+        var variants = new[]
+        {
+            Models.FolderPhotoCoverStyle.Portfolio,
+            Models.FolderPhotoCoverStyle.PortfolioMacBlue,
+            Models.FolderPhotoCoverStyle.PortfolioWindowsYellow
+        };
+
+        var rendered = new Dictionary<Models.FolderPhotoCoverStyle, byte[]>();
+        foreach (var style in variants)
+        {
+            Assert.True(FolderPhotoCoverStyles.IsPortfolio(style));
+            Assert.Equal(style, FolderPhotoCoverStyles.Read(new StubSettings(FolderPhotoCoverStyles.Value(style))));
+            var bytes = SvgIconCache.RenderFolderPng(128, style);
+            rendered[style] = bytes;
+            using var bmp = SKBitmap.Decode(bytes);
+            Assert.Equal(128, bmp.Width);
+            Assert.Equal(0, bmp.GetPixel(0, 0).Alpha);
+            Assert.True(bmp.GetPixel(64, 64).Alpha > 200);
+        }
+
+        Assert.False(rendered[Models.FolderPhotoCoverStyle.Portfolio].SequenceEqual(rendered[Models.FolderPhotoCoverStyle.PortfolioMacBlue]));
+        Assert.False(rendered[Models.FolderPhotoCoverStyle.Portfolio].SequenceEqual(rendered[Models.FolderPhotoCoverStyle.PortfolioWindowsYellow]));
+        Assert.False(rendered[Models.FolderPhotoCoverStyle.PortfolioMacBlue].SequenceEqual(rendered[Models.FolderPhotoCoverStyle.PortfolioWindowsYellow]));
+
+        var (macR, _, macB) = AverageOpaqueRgb(rendered[Models.FolderPhotoCoverStyle.PortfolioMacBlue]);
+        var (winR, winG, winB) = AverageOpaqueRgb(rendered[Models.FolderPhotoCoverStyle.PortfolioWindowsYellow]);
+        Assert.True(macB > macR + 40, $"Expected MAC blue folder to be blue-dominant (R={macR}, B={macB}).");
+        Assert.True(winR > winB + 60 && winG > winB + 40, $"Expected Windows yellow folder to be yellow-dominant (R={winR}, G={winG}, B={winB}).");
+
+        Assert.Equal(FrostedFolderTheme.Warm, FolderPhotoCoverStyles.ToFrostedTheme(Models.FolderPhotoCoverStyle.Portfolio));
+        Assert.Equal(FrostedFolderTheme.MacBlue, FolderPhotoCoverStyles.ToFrostedTheme(Models.FolderPhotoCoverStyle.PortfolioMacBlue));
+        Assert.Equal(FrostedFolderTheme.WindowsYellow, FolderPhotoCoverStyles.ToFrostedTheme(Models.FolderPhotoCoverStyle.PortfolioWindowsYellow));
+        Assert.Equal(FolderPhotoCoverStyles.DefaultForPlatform, FolderPhotoCoverStyles.Read(new StubSettings(string.Empty)));
+        Assert.Equal(Models.FolderPhotoCoverStyle.Default, FolderPhotoCoverStyles.Read(new StubSettings("default")));
+        Assert.Equal(
+            OperatingSystem.IsWindows() ? Models.FolderPhotoCoverStyle.PortfolioWindowsYellow : Models.FolderPhotoCoverStyle.PortfolioMacBlue,
+            FolderPhotoCoverStyles.DefaultForPlatform);
+
+        using var photo = new SKBitmap(96, 96);
+        photo.Erase(new SKColor(40, 120, 90));
+        var warmCover = FolderPhotoCoverService.ComposeStyle([photo], 128, Models.FolderPhotoCoverStyle.Portfolio);
+        var blueCover = FolderPhotoCoverService.ComposeStyle([photo], 128, Models.FolderPhotoCoverStyle.PortfolioMacBlue);
+        var yellowCover = FolderPhotoCoverService.ComposeStyle([photo], 128, Models.FolderPhotoCoverStyle.PortfolioWindowsYellow);
+        Assert.False(warmCover.SequenceEqual(blueCover));
+        Assert.False(warmCover.SequenceEqual(yellowCover));
+        Assert.False(blueCover.SequenceEqual(yellowCover));
+
+        static (double R, double G, double B) AverageOpaqueRgb(byte[] png)
+        {
+            using var bitmap = SKBitmap.Decode(png);
+            double r = 0, g = 0, b = 0;
+            var count = 0;
+            for (var y = 0; y < bitmap.Height; y++)
+            for (var x = 0; x < bitmap.Width; x++)
+            {
+                var p = bitmap.GetPixel(x, y);
+                if (p.Alpha < 180) continue;
+                r += p.Red; g += p.Green; b += p.Blue; count++;
+            }
+            return (r / count, g / count, b / count);
+        }
+    }
+
+    private sealed class StubSettings(string value) : Services.ISettingsService
+    {
+        public event Action<string>? SettingChanged { add { } remove { } }
+        public string? Get(string key) => key == FolderPhotoCoverStyles.SettingKey ? value : null;
+        public T Get<T>(string key, T defaultValue) => defaultValue;
+        public void Set(string key, string value) => throw new NotSupportedException();
+        public void Set<T>(string key, T value) => throw new NotSupportedException();
+        public Dictionary<string, string> GetAll() => new() { [FolderPhotoCoverStyles.SettingKey] = value };
+    }
+
+    [Fact]
+    [Trait("Kind", "Unit")]
     public void PortfolioRestingIconAlignsTopAndBottomWithFileIcon()
     {
         const int size = 192;

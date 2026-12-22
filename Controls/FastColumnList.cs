@@ -77,6 +77,9 @@ public sealed class FastColumnList : Control, ILogicalScrollable
     private readonly Geometry _chevronRight = Icons.ChevronRightGeometry;
 
     private FastFileListImages? _images;
+    private PortfolioHoverController? _portfolioHover;
+    private bool _deferPortfolioIcon;
+    private (FileSystemEntry Entry, Rect Bounds)? _deferredPortfolioIcon;
     private IReadOnlyList<FileSystemEntry> _rows = [];
     private readonly Dictionary<string, int> _indices = new(StringComparer.Ordinal);
     private readonly HashSet<FileSystemEntry> _observed = [];
@@ -91,6 +94,7 @@ public sealed class FastColumnList : Control, ILogicalScrollable
     private string? _editingPath;
     private string? _keyboardFocusPath;
     private bool _attached;
+    private FileNameTruncationMode _lastTruncationMode = FileNameText.Mode;
 
     public int ColumnIndex { get; internal set; }
     public Func<FileSystemEntry, bool>? CanExpandEntry { get; set; }
@@ -176,8 +180,42 @@ public sealed class FastColumnList : Control, ILogicalScrollable
             _images.Changed -= OnImagesChanged;
             _images = null;
         }
+        DetachPortfolioHover();
         ClearObserved();
         ClearTextCache();
+    }
+
+    internal void AttachPortfolioHover(PortfolioHoverController hover)
+    {
+        if (ReferenceEquals(_portfolioHover, hover)) return;
+        _portfolioHover?.Reset(this);
+        _portfolioHover = hover;
+        UpdatePortfolioHover();
+    }
+
+    internal void DetachPortfolioHover()
+    {
+        _portfolioHover?.Reset(this);
+        _portfolioHover = null;
+        _deferredPortfolioIcon = null;
+    }
+
+    private FolderPhotoCoverStyle CurrentFolderStyle => _images?.FolderStyle ?? FolderPhotoCoverStyle.Default;
+    private bool LoadFolderCovers => FolderPhotoCoverStyles.IsPortfolio(CurrentFolderStyle) && _images?.FolderCoverProvider != null;
+
+    internal bool IsPortfolioHoverExpanded => _portfolioHover?.IsExpanded == true;
+
+    private void UpdatePortfolioHover()
+    {
+        if (_portfolioHover == null) return;
+        FileSystemEntry? target = null;
+        if (!IsLoading && _pointerPosition is { } pos)
+        {
+            var idx = RowIndexAt(pos);
+            if (idx >= 0 && _rows[idx].IsDirectory) target = _rows[idx];
+        }
+        var pixels = FileThumbnailSizing.GetPixelSize(IconSize, TopLevel.GetTopLevel(this)?.RenderScaling ?? 1);
+        _portfolioHover.Update(this, CurrentFolderStyle, target, pixels);
     }
 
     internal void InvalidateIcons()
@@ -201,6 +239,7 @@ public sealed class FastColumnList : Control, ILogicalScrollable
 
         RaiseScrollInvalidated();
         ScheduleVisibleUpdate();
+        UpdatePortfolioHover();
         InvalidateVisual();
     }
 
@@ -296,6 +335,7 @@ public sealed class FastColumnList : Control, ILogicalScrollable
             _offset = next;
             if (_pointerPosition is { } position)
                 UpdatePointerToolTip(position, allowImmediateReopen: false);
+            UpdatePortfolioHover();
             ScheduleVisibleUpdate();
             ViewportChanged?.Invoke();
             InvalidateVisual();
@@ -329,16 +369,38 @@ public sealed class FastColumnList : Control, ILogicalScrollable
     {
         base.OnAttachedToVisualTree(e);
         _attached = true;
+        FileNameText.ModeChanged += OnFileNameTruncationModeChanged;
+        if (_lastTruncationMode != FileNameText.Mode)
+        {
+            _lastTruncationMode = FileNameText.Mode;
+            ClearTextCache();
+        }
         ScheduleVisibleUpdate();
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         _attached = false;
+        FileNameText.ModeChanged -= OnFileNameTruncationModeChanged;
         _toolTip.Clear(this);
+        _portfolioHover?.Reset(this);
+        _deferredPortfolioIcon = null;
         ClearObserved();
         ClearTextCache();
         base.OnDetachedFromVisualTree(e);
+    }
+
+    private void OnFileNameTruncationModeChanged()
+    {
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            Dispatcher.UIThread.Post(OnFileNameTruncationModeChanged);
+            return;
+        }
+        if (_lastTruncationMode == FileNameText.Mode) return;
+        _lastTruncationMode = FileNameText.Mode;
+        ClearTextCache();
+        InvalidateVisual();
     }
 
     protected override Size MeasureOverride(Size availableSize) => new(
@@ -374,6 +436,7 @@ public sealed class FastColumnList : Control, ILogicalScrollable
         base.OnPointerMoved(e);
         var pos = e.GetPosition(this);
         _pointerPosition = pos;
+        UpdatePortfolioHover();
         UpdatePointerToolTip(pos, allowImmediateReopen: true);
         InvalidateVisual();
     }
@@ -395,6 +458,7 @@ public sealed class FastColumnList : Control, ILogicalScrollable
         base.OnPointerExited(e);
         _pointerPosition = null;
         _toolTip.Clear(this);
+        UpdatePortfolioHover();
         InvalidateVisual();
     }
 
@@ -482,6 +546,7 @@ public sealed class FastColumnList : Control, ILogicalScrollable
         if (end <= first) return;
 
         var hoverIndex = _pointerPosition is { } pos ? RowIndexAt(pos) : -1;
+        _deferPortfolioIcon = true;
         for (var i = first; i < end; i++)
         {
             var entry = _rows[i];
@@ -545,6 +610,16 @@ public sealed class FastColumnList : Control, ILogicalScrollable
                 context.DrawGeometry(Secondary, null, _chevronRight);
             }
         }
+        DrawDeferredPortfolioIcon(context);
+    }
+
+    private void DrawDeferredPortfolioIcon(DrawingContext context)
+    {
+        _deferPortfolioIcon = false;
+        if (_deferredPortfolioIcon is not var (entry, bounds)) return;
+        _deferredPortfolioIcon = null;
+        using var opacity = context.PushOpacity(entry.IsCut ? 0.45 : 1);
+        DrawIcon(context, entry, bounds);
     }
 
     private void RenderSkeleton(DrawingContext context)
@@ -565,9 +640,15 @@ public sealed class FastColumnList : Control, ILogicalScrollable
 
     private void DrawIcon(DrawingContext context, FileSystemEntry entry, Rect bounds)
     {
+        if (_deferPortfolioIcon && _portfolioHover?.IsLive(this, entry) == true)
+        {
+            _deferredPortfolioIcon = (entry, bounds);
+            return;
+        }
         var isThumbnail = false;
-        var image = _images?.Get(entry, folderCoversEnabled: false, out isThumbnail);
-        if (image != null)
+        var image = _images?.Get(entry, folderCoversEnabled: LoadFolderCovers, out isThumbnail);
+        if (_portfolioHover?.TryDraw(context, this, entry, bounds, CurrentFolderStyle) == true) { }
+        else if (image != null)
         {
             var scale = Math.Min(bounds.Width / image.Size.Width, bounds.Height / image.Size.Height);
             var size = new Size(image.Size.Width * scale, image.Size.Height * scale);

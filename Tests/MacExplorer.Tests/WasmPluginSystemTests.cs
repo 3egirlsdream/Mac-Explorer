@@ -369,7 +369,7 @@ public sealed class WasmPluginSystemTests : IDisposable
 
         var page = await client.ListAsync("水印", 0, Token);
         Assert.Contains("architecture=wasm32", requestedListUri);
-        Assert.Contains("apiVersion=3", requestedListUri);
+        Assert.Contains("apiVersion=4", requestedListUri);
         Assert.Contains("page=0", requestedListUri);
         var listed = Assert.Single(page.Items);
         Assert.Equal("com.thankful.litograph", listed.Manifest.Id);

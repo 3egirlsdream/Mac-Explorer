@@ -117,6 +117,9 @@ public sealed class PluginSession : IAsyncDisposable
         return RunWasmAsync(timeout, token, ct => _wasm.InvokeUiActionAsync(request, timeout, ct));
     }
 
+    public bool AllowsNetworkImages
+        => Manifest.Permissions?.Contains(PluginPermissions.Network, StringComparer.Ordinal) == true;
+
     public Task<PluginSurfaceSchema> OpenSurfaceAsync(
         string surfaceId,
         PluginInvocation invocation,
@@ -129,6 +132,18 @@ public sealed class PluginSession : IAsyncDisposable
         return RunWasmAsync(timeout, token, ct => _wasm.InvokeOpenSurfaceAsync(surfaceId, invocation, initialPayload, transientAuthorizedRoots, timeout, ct));
     }
 
+    public Task<PluginSurfaceV2Schema> OpenSurfaceV2Async(
+        string surfaceId,
+        PluginInvocation invocation,
+        Dictionary<string, System.Text.Json.JsonElement>? initialPayload,
+        string[]? transientAuthorizedRoots,
+        TimeSpan timeout,
+        CancellationToken token)
+    {
+        if (_wasm == null) throw new NotSupportedException("当前插件不支持声明式界面。");
+        return RunWasmAsync(timeout, token, ct => _wasm.InvokeOpenSurfaceV2Async(surfaceId, invocation, initialPayload, transientAuthorizedRoots, timeout, ct));
+    }
+
     public Task<PluginSurfaceUpdate> InvokeSurfaceEventAsync(
         PluginSurfaceEventRequest request,
         string[]? transientAuthorizedRoots,
@@ -137,6 +152,16 @@ public sealed class PluginSession : IAsyncDisposable
     {
         if (_wasm == null) throw new NotSupportedException("当前插件不支持声明式界面事件。");
         return RunWasmAsync(timeout, token, ct => _wasm.InvokeSurfaceEventAsync(request, transientAuthorizedRoots, timeout, ct));
+    }
+
+    public Task<PluginSurfaceV2Update> InvokeSurfaceEventV2Async(
+        PluginSurfaceV2EventRequest request,
+        string[]? transientAuthorizedRoots,
+        TimeSpan timeout,
+        CancellationToken token)
+    {
+        if (_wasm == null) throw new NotSupportedException("当前插件不支持声明式界面事件。");
+        return RunWasmAsync(timeout, token, ct => _wasm.InvokeSurfaceEventV2Async(request, transientAuthorizedRoots, timeout, ct));
     }
 
     public Task<PluginDecorateDirectoryResult> DecorateDirectoryAsync(

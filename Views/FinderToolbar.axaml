@@ -391,32 +391,52 @@
                                     <!-- Unified list / tree visible columns toggle chips -->
                                     <StackPanel x:Name="ColumnsSection" IsVisible="True">
                                         <TextBlock Text="{loc:Loc file_list.columns}" Classes="more-panel-section"/>
-                                        <Grid ColumnDefinitions="Auto,*,*" ColumnSpacing="6">
-                                            <controls:AppToggleButton x:Name="ShowModifiedColumn" Grid.Column="0" Classes="more-column-chip"
-                                                    MinWidth="102" Tag="Modified" Click="OnListColumnToggled"
-                                                    AutomationProperties.Name="{loc:Loc ui.003}">
-                                                <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                                                    <PathIcon Classes="more-chip-check" Data="{x:Static icons:Icons.Checkmark}"/>
-                                                    <TextBlock Text="{loc:Loc ui.003}" VerticalAlignment="Center"/>
-                                                </StackPanel>
-                                            </controls:AppToggleButton>
-                                            <controls:AppToggleButton x:Name="ShowSizeColumn" Grid.Column="1" Classes="more-column-chip"
-                                                    Tag="Size" Click="OnListColumnToggled"
-                                                    AutomationProperties.Name="{loc:Loc ui.013}">
-                                                <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                                                    <PathIcon Classes="more-chip-check" Data="{x:Static icons:Icons.Checkmark}"/>
-                                                    <TextBlock Text="{loc:Loc ui.013}" VerticalAlignment="Center"/>
-                                                </StackPanel>
-                                            </controls:AppToggleButton>
-                                            <controls:AppToggleButton x:Name="ShowTypeColumn" Grid.Column="2" Classes="more-column-chip"
-                                                    Tag="Type" Click="OnListColumnToggled"
-                                                    AutomationProperties.Name="{loc:Loc file_list.kind}">
-                                                <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                                                    <PathIcon Classes="more-chip-check" Data="{x:Static icons:Icons.Checkmark}"/>
-                                                    <TextBlock Text="{loc:Loc file_list.kind}" VerticalAlignment="Center"/>
-                                                </StackPanel>
-                                            </controls:AppToggleButton>
-                                        </Grid>
+                                        <StackPanel Spacing="6">
+                                            <Grid ColumnDefinitions="Auto,*,*" ColumnSpacing="6">
+                                                <controls:AppToggleButton x:Name="ShowModifiedColumn" Grid.Column="0" Classes="more-column-chip"
+                                                        MinWidth="102" Tag="Modified" Click="OnListColumnToggled"
+                                                        AutomationProperties.Name="{loc:Loc ui.003}">
+                                                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                        <PathIcon Classes="more-chip-check" Data="{x:Static icons:Icons.Checkmark}"/>
+                                                        <TextBlock Text="{loc:Loc ui.003}" VerticalAlignment="Center"/>
+                                                    </StackPanel>
+                                                </controls:AppToggleButton>
+                                                <controls:AppToggleButton x:Name="ShowSizeColumn" Grid.Column="1" Classes="more-column-chip"
+                                                        Tag="Size" Click="OnListColumnToggled"
+                                                        AutomationProperties.Name="{loc:Loc ui.013}">
+                                                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                        <PathIcon Classes="more-chip-check" Data="{x:Static icons:Icons.Checkmark}"/>
+                                                        <TextBlock Text="{loc:Loc ui.013}" VerticalAlignment="Center"/>
+                                                    </StackPanel>
+                                                </controls:AppToggleButton>
+                                                <controls:AppToggleButton x:Name="ShowTypeColumn" Grid.Column="2" Classes="more-column-chip"
+                                                        Tag="Type" Click="OnListColumnToggled"
+                                                        AutomationProperties.Name="{loc:Loc file_list.kind}">
+                                                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                        <PathIcon Classes="more-chip-check" Data="{x:Static icons:Icons.Checkmark}"/>
+                                                        <TextBlock Text="{loc:Loc file_list.kind}" VerticalAlignment="Center"/>
+                                                    </StackPanel>
+                                                </controls:AppToggleButton>
+                                            </Grid>
+                                            <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
+                                                <controls:AppToggleButton x:Name="ShowCreatedColumn" Grid.Column="0" Classes="more-column-chip"
+                                                        Tag="Created" Click="OnListColumnToggled"
+                                                        AutomationProperties.Name="{loc:Loc file_list.column.created}">
+                                                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                        <PathIcon Classes="more-chip-check" Data="{x:Static icons:Icons.Checkmark}"/>
+                                                        <TextBlock Text="{loc:Loc file_list.column.created}" VerticalAlignment="Center"/>
+                                                    </StackPanel>
+                                                </controls:AppToggleButton>
+                                                <controls:AppToggleButton x:Name="ShowExtensionColumn" Grid.Column="1" Classes="more-column-chip"
+                                                        Tag="Extension" Click="OnListColumnToggled"
+                                                        AutomationProperties.Name="{loc:Loc file_list.column.extension}">
+                                                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                        <PathIcon Classes="more-chip-check" Data="{x:Static icons:Icons.Checkmark}"/>
+                                                        <TextBlock Text="{loc:Loc file_list.column.extension}" VerticalAlignment="Center"/>
+                                                    </StackPanel>
+                                                </controls:AppToggleButton>
+                                            </Grid>
+                                        </StackPanel>
                                     </StackPanel>
 
                                     <!-- Workspace tools bento grid -->

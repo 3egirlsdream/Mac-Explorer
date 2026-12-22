@@ -54,7 +54,9 @@ public sealed class ShortcutTip : AvaloniaObject
             if (GetCommand(_control) is not { } id) return;
             var service = _service ?? ShortcutService.Resolve();
             var label = AutomationProperties.GetName(_control);
-            ToolTip.SetTip(_control, $"{(string.IsNullOrEmpty(label) ? service.Definitions.First(d => d.Id == id).Name : label)} {service.GetDisplay(id)}");
+            var text = string.IsNullOrEmpty(label) ? service.Definitions.First(d => d.Id == id).Name : label;
+            var display = service.GetDisplay(id);
+            ToolTip.SetTip(_control, string.IsNullOrEmpty(display) ? text : $"{text} {display}");
         }
         private void OnPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
         {

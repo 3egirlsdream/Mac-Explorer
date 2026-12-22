@@ -6,6 +6,17 @@ using MacExplorer.PluginSdk;
 namespace MacExplorer.Controls.PluginUi;
 
 /// <summary>
+/// Lexical data scope supplied to nodes rendered inside `repeat`, virtualized `list`, or `table` cell templates.
+/// Enables `$item`, `$item.*`, `$index`, `$count`, and `$parent.*` resolution.
+/// </summary>
+public sealed record PluginBindingScope(
+    JsonElement? Item,
+    int Index,
+    int Count,
+    PluginBindingScope? Parent = null,
+    string? ItemId = null);
+
+/// <summary>
 /// Lightweight reactive key-value DataModel for A2UI Plugin Surfaces.
 /// Updating a single key only notifies bindings subscribed to that key (zero tree rebuild).
 /// </summary>
@@ -35,21 +46,91 @@ public sealed class PluginDataModel
     }
 
     public JsonElement? Get(string path)
+        => Get(path, scope: null);
+
+    public JsonElement? Get(string path, PluginBindingScope? scope)
     {
         if (string.IsNullOrEmpty(path)) return null;
+
+        if (scope != null && path.StartsWith('$'))
+        {
+            return ResolveScoped(path, scope);
+        }
+
         if (_values.TryGetValue(path, out var direct))
             return direct;
 
-        var dot = path.IndexOf('.');
-        if (dot <= 0) return null;
-        var rootKey = path[..dot];
+        var sep = path.IndexOfAny(['.', '[']);
+        if (sep <= 0) return null;
+        var rootKey = path[..sep];
         if (!_values.TryGetValue(rootKey, out var current))
             return null;
 
-        foreach (var seg in path[(dot + 1)..].Split('.'))
+        return TraversePath(current, path[sep..]);
+    }
+
+    private JsonElement? ResolveScoped(string path, PluginBindingScope scope)
+    {
+        if (path.Equals("$item", StringComparison.Ordinal)) return scope.Item;
+        if (path.Equals("$index", StringComparison.Ordinal))
+            return JsonSerializer.SerializeToElement(scope.Index, PluginJsonContext.Default.Int32);
+        if (path.Equals("$count", StringComparison.Ordinal))
+            return JsonSerializer.SerializeToElement(scope.Count, PluginJsonContext.Default.Int32);
+        if (path.Equals("$itemId", StringComparison.Ordinal))
+            return scope.ItemId != null ? JsonSerializer.SerializeToElement(scope.ItemId, PluginJsonContext.Default.String) : null;
+        if (path.StartsWith("$item.", StringComparison.Ordinal) || path.StartsWith("$item[", StringComparison.Ordinal))
         {
-            if (current.ValueKind != JsonValueKind.Object || !current.TryGetProperty(seg, out current))
-                return null;
+            return scope.Item is { } it ? TraversePath(it, path[5..]) : null;
+        }
+        if (path.StartsWith("$parent.", StringComparison.Ordinal))
+        {
+            var tail = path[8..];
+            if (scope.Parent != null)
+            {
+                if (tail.StartsWith('$'))
+                    return ResolveScoped(tail, scope.Parent);
+                return scope.Parent.Item is { } parentItem ? TraversePath(parentItem, "." + tail) : null;
+            }
+            // Top-level repeat/template scopes have no parent item scope; resolve `$parent.<key>` against the root DataModel.
+            return Get(tail, null);
+        }
+        return null;
+    }
+
+    private static JsonElement? TraversePath(JsonElement current, string remainder)
+    {
+        int i = 0;
+        while (i < remainder.Length)
+        {
+            if (remainder[i] == '.')
+            {
+                i++;
+                int start = i;
+                while (i < remainder.Length && remainder[i] is not ('.' or '[')) i++;
+                var seg = remainder[start..i];
+                if (seg.Length == 0 || current.ValueKind != JsonValueKind.Object || !current.TryGetProperty(seg, out current))
+                    return null;
+            }
+            else if (remainder[i] == '[')
+            {
+                int close = remainder.IndexOf(']', i + 1);
+                if (close < 0) return null;
+                var idxText = remainder[(i + 1)..close];
+                if (!int.TryParse(idxText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var idx) || idx < 0)
+                    return null;
+                if (current.ValueKind != JsonValueKind.Array || idx >= current.GetArrayLength())
+                    return null;
+                current = current[idx];
+                i = close + 1;
+            }
+            else
+            {
+                int start = i;
+                while (i < remainder.Length && remainder[i] is not ('.' or '[')) i++;
+                var seg = remainder[start..i];
+                if (seg.Length == 0 || current.ValueKind != JsonValueKind.Object || !current.TryGetProperty(seg, out current))
+                    return null;
+            }
         }
         return current;
     }
@@ -243,6 +324,324 @@ public sealed class PluginDataModel
         return raw;
     }
 
+    public JsonElement? EvaluateV2Element(PluginUiV2Binding binding, PluginBindingScope? scope = null)
+    {
+        JsonElement? raw = null;
+        if (!string.IsNullOrWhiteSpace(binding.Expr) && PluginSafeExpression.TryCompile(binding.Expr, out var compiled) && compiled != null)
+        {
+            raw = compiled.Evaluate(p => Get(p, scope));
+        }
+        else if (!string.IsNullOrWhiteSpace(binding.Template))
+        {
+            raw = JsonSerializer.SerializeToElement(EvaluateTemplate(binding.Template, scope), PluginJsonContext.Default.String);
+        }
+        else if (!string.IsNullOrEmpty(binding.Path))
+        {
+            raw = Get(binding.Path, scope);
+        }
+
+        if (binding.Map is { Count: > 0 })
+        {
+            var key = ElementToPlainString(raw);
+            if (key != null && binding.Map.TryGetValue(key, out var mapped))
+                return mapped;
+            return binding.Fallback;
+        }
+
+        if (raw is null or { ValueKind: JsonValueKind.Null or JsonValueKind.Undefined })
+            return binding.Fallback;
+        return raw;
+    }
+
+    public bool EvaluateV2Bool(PluginUiV2Binding binding, PluginBindingScope? scope = null)
+    {
+        if (binding.All is { Length: > 0 } all)
+        {
+            bool combined = true;
+            foreach (var sub in all)
+            {
+                if (!EvaluateV2Bool(sub, scope)) { combined = false; break; }
+            }
+            return binding.Negate ? !combined : combined;
+        }
+        if (binding.Any is { Length: > 0 } any)
+        {
+            bool combined = false;
+            foreach (var sub in any)
+            {
+                if (EvaluateV2Bool(sub, scope)) { combined = true; break; }
+            }
+            return binding.Negate ? !combined : combined;
+        }
+
+        var raw = EvaluateV2Element(binding, scope);
+        bool result;
+        if (binding.EqualsValue is { } eq)
+            result = raw is { } actual && JsonEquals(actual, eq);
+        else if (binding.NotEqualsValue is { } neq)
+            result = raw is null || !JsonEquals(raw.Value, neq);
+        else if (binding.Gt is { } gt)
+            result = TryAsDouble(raw, out var d) && d > gt;
+        else if (binding.Gte is { } gte)
+            result = TryAsDouble(raw, out var d) && d >= gte;
+        else if (binding.Lt is { } lt)
+            result = TryAsDouble(raw, out var d) && d < lt;
+        else if (binding.Lte is { } lte)
+            result = TryAsDouble(raw, out var d) && d <= lte;
+        else if (binding.NotEmpty)
+            result = IsNonEmpty(raw);
+        else
+            result = IsTruthy(raw);
+
+        return binding.Negate ? !result : result;
+    }
+
+    public double EvaluateV2Double(PluginUiV2Binding binding, double fallback = 0, PluginBindingScope? scope = null)
+    {
+        var raw = EvaluateV2Element(binding, scope);
+        return TryAsDouble(raw, out var d) ? d : fallback;
+    }
+
+    public string EvaluateV2String(PluginUiV2Binding binding, string fallback = "", PluginBindingScope? scope = null)
+    {
+        var raw = EvaluateV2Element(binding, scope);
+        if (raw is null or { ValueKind: JsonValueKind.Null or JsonValueKind.Undefined })
+            return fallback;
+
+        if (!string.IsNullOrEmpty(binding.Format))
+        {
+            try
+            {
+                object arg = raw.Value.ValueKind switch
+                {
+                    JsonValueKind.Number when raw.Value.TryGetDouble(out var d) => d,
+                    JsonValueKind.True => true,
+                    JsonValueKind.False => false,
+                    JsonValueKind.String => raw.Value.GetString() ?? "",
+                    _ => raw.Value.GetRawText()
+                };
+                return string.Format(CultureInfo.InvariantCulture, binding.Format, arg);
+            }
+            catch { /* fall through */ }
+        }
+
+        return ElementToPlainString(raw) ?? fallback;
+    }
+
+    private string EvaluateTemplate(string template, PluginBindingScope? scope)
+    {
+        var sb = new StringBuilder(template.Length + 16);
+        int i = 0;
+        while (i < template.Length)
+        {
+            if (template[i] == '{')
+            {
+                int close = template.IndexOf('}', i + 1);
+                if (close > i + 1)
+                {
+                    var expr = template[(i + 1)..close];
+                    var colon = expr.IndexOf(':');
+                    var path = colon > 0 ? expr[..colon].Trim() : expr.Trim();
+                    var fmt = colon > 0 ? expr[(colon + 1)..] : null;
+                    var el = Get(path, scope);
+                    if (fmt != null && el is { ValueKind: JsonValueKind.Number } num && num.TryGetDouble(out var dv))
+                    {
+                        try { sb.Append(dv.ToString(fmt, CultureInfo.InvariantCulture)); }
+                        catch { sb.Append(ElementToPlainString(el) ?? ""); }
+                    }
+                    else
+                    {
+                        sb.Append(ElementToPlainString(el) ?? "");
+                    }
+                    i = close + 1;
+                    continue;
+                }
+            }
+            sb.Append(template[i++]);
+        }
+        return sb.ToString();
+    }
+
+    public static IReadOnlyCollection<string> CollectDependencies(PluginUiV2Binding binding)
+    {
+        var deps = new HashSet<string>(StringComparer.Ordinal);
+        static void AddPathDep(HashSet<string> target, string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return;
+            if (raw.StartsWith("$parent.", StringComparison.Ordinal))
+            {
+                var tail = raw[8..];
+                if (!string.IsNullOrWhiteSpace(tail) && !tail.StartsWith('$'))
+                    target.Add(RootKeyOf(tail));
+                return;
+            }
+            if (!raw.StartsWith('$'))
+                target.Add(RootKeyOf(raw));
+        }
+        void Walk(PluginUiV2Binding b)
+        {
+            if (!string.IsNullOrWhiteSpace(b.Path))
+                AddPathDep(deps, b.Path);
+            if (!string.IsNullOrWhiteSpace(b.Template))
+            {
+                int i = 0;
+                while (i < b.Template.Length)
+                {
+                    if (b.Template[i] == '{')
+                    {
+                        int close = b.Template.IndexOf('}', i + 1);
+                        if (close > i + 1)
+                        {
+                            var expr = b.Template[(i + 1)..close];
+                            var colon = expr.IndexOf(':');
+                            var p = (colon > 0 ? expr[..colon] : expr).Trim();
+                            AddPathDep(deps, p);
+                            i = close + 1;
+                            continue;
+                        }
+                    }
+                    i++;
+                }
+            }
+            if (!string.IsNullOrWhiteSpace(b.Expr) && PluginSafeExpression.TryCompile(b.Expr, out var compiled) && compiled != null)
+            {
+                foreach (var d in compiled.Dependencies)
+                    AddPathDep(deps, d);
+            }
+            if (b.All != null) foreach (var s in b.All) Walk(s);
+            if (b.Any != null) foreach (var s in b.Any) Walk(s);
+        }
+        Walk(binding);
+        return deps;
+    }
+
+    public void ExecuteLocalActions(
+        PluginLocalAction[] actions,
+        JsonElement? eventValue = null,
+        string? itemId = null,
+        PluginBindingScope? scope = null)
+    {
+        foreach (var act in actions)
+        {
+            if (string.IsNullOrWhiteSpace(act.Key)) continue;
+            JsonElement? ResolveInput()
+            {
+                if (!string.IsNullOrEmpty(act.ValueFrom))
+                {
+                    if (act.ValueFrom.Equals("$value", StringComparison.Ordinal)) return eventValue;
+                    if (act.ValueFrom.Equals("$itemId", StringComparison.Ordinal))
+                        return itemId != null ? JsonSerializer.SerializeToElement(itemId, PluginJsonContext.Default.String) : null;
+                    return Get(act.ValueFrom, scope);
+                }
+                return act.Value;
+            }
+
+            switch ((act.Op ?? "set").ToLowerInvariant())
+            {
+                case "set":
+                    if (ResolveInput() is { } v) TrySet(act.Key, v);
+                    else Remove(act.Key);
+                    break;
+                case "toggle":
+                    TrySetBool(act.Key, !IsTruthy(Get(act.Key, scope)));
+                    break;
+                case "clear":
+                    Remove(act.Key);
+                    break;
+                case "reset":
+                    if (act.Value is { } rv) TrySet(act.Key, rv);
+                    else Remove(act.Key);
+                    break;
+                case "increment":
+                {
+                    double cur = TryAsDouble(Get(act.Key, scope), out var cd) ? cd : 0;
+                    double delta = TryAsDouble(ResolveInput(), out var dd) ? dd : 1;
+                    TrySetDouble(act.Key, cur + delta);
+                    break;
+                }
+                case "append":
+                {
+                    var val = ResolveInput();
+                    if (val == null) break;
+                    var existing = Get(act.Key);
+                    var items = new List<JsonElement>();
+                    if (existing is { ValueKind: JsonValueKind.Array } arr)
+                    {
+                        foreach (var e in arr.EnumerateArray()) items.Add(e.Clone());
+                    }
+                    items.Add(val.Value.Clone());
+                    TrySet(act.Key, SerializeElementArray(items));
+                    break;
+                }
+                case "remove":
+                {
+                    var target = ResolveInput();
+                    if (target == null) break;
+                    var existing = Get(act.Key);
+                    if (existing is not { ValueKind: JsonValueKind.Array } arr) break;
+                    var items = new List<JsonElement>();
+                    foreach (var e in arr.EnumerateArray())
+                    {
+                        if (!JsonEquals(e, target.Value)) items.Add(e.Clone());
+                    }
+                    TrySet(act.Key, SerializeElementArray(items));
+                    break;
+                }
+            }
+        }
+    }
+
+    private static JsonElement SerializeElementArray(List<JsonElement> items)
+    {
+        using var ms = new MemoryStream();
+        using (var w = new Utf8JsonWriter(ms))
+        {
+            w.WriteStartArray();
+            foreach (var item in items) item.WriteTo(w);
+            w.WriteEndArray();
+        }
+        using var doc = JsonDocument.Parse(ms.ToArray());
+        return doc.RootElement.Clone();
+    }
+
+    private static bool TryAsDouble(JsonElement? el, out double d)
+    {
+        if (el is { ValueKind: JsonValueKind.Number } num && num.TryGetDouble(out d) && double.IsFinite(d))
+            return true;
+        if (el is { ValueKind: JsonValueKind.String } str &&
+            double.TryParse(str.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out d) && double.IsFinite(d))
+            return true;
+        d = 0;
+        return false;
+    }
+
+    private static bool IsNonEmpty(JsonElement? el)
+    {
+        if (el is null) return false;
+        return el.Value.ValueKind switch
+        {
+            JsonValueKind.Null or JsonValueKind.Undefined => false,
+            JsonValueKind.String => !string.IsNullOrWhiteSpace(el.Value.GetString()),
+            JsonValueKind.Array => el.Value.GetArrayLength() > 0,
+            JsonValueKind.Object => el.Value.EnumerateObject().MoveNext(),
+            _ => true
+        };
+    }
+
+    private static string? ElementToPlainString(JsonElement? el)
+    {
+        if (el is null) return null;
+        return el.Value.ValueKind switch
+        {
+            JsonValueKind.Null or JsonValueKind.Undefined => null,
+            JsonValueKind.String => el.Value.GetString() ?? "",
+            JsonValueKind.Number => el.Value.GetRawText(),
+            JsonValueKind.True => "true",
+            JsonValueKind.False => "false",
+            _ => el.Value.GetRawText()
+        };
+    }
+
     public bool EvaluateBool(PluginUiBinding binding)
     {
         if (binding.All is { Length: > 0 } all)
@@ -321,8 +720,8 @@ public sealed class PluginDataModel
 
     private static string RootKeyOf(string path)
     {
-        var dot = path.IndexOf('.');
-        return dot > 0 ? path[..dot] : path;
+        var sep = path.IndexOfAny(['.', '[']);
+        return sep > 0 ? path[..sep] : path;
     }
 
     public static bool IsTruthy(JsonElement? el)

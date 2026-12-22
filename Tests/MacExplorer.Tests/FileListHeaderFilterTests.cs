@@ -72,6 +72,9 @@ public sealed class FileListHeaderFilterViewModelTests : FileListViewModelTestBa
     public void HeaderSortButtonsToggleEveryColumnAndStaySeparateFromDropdowns()
     {
         using var host = new HeaderFilterHost();
+        host.Vm.ColumnLayoutService.SetVisible(MacExplorer.Services.Impl.FileListColumn.Created, true);
+        host.Vm.ColumnLayoutService.SetVisible(MacExplorer.Services.Impl.FileListColumn.Extension, true);
+        Dispatcher.UIThread.RunJobs();
         foreach (var field in Enum.GetValues<SortField>())
         {
             host.Vm.SetSort(field, false);
@@ -106,7 +109,7 @@ public sealed class FileListHeaderFilterViewModelTests : FileListViewModelTestBa
     public void HeaderLabelsIconsAndDropdownTargetsFitTheirColumns(double width, bool dark)
     {
         using var host = new HeaderFilterHost(width: width, dark: dark);
-        foreach (var field in Enum.GetValues<SortField>())
+        foreach (var field in new[] { SortField.Name, SortField.Modified, SortField.Size, SortField.Type })
         {
             var sort = host.View.FindControl<Button>(field + "SortButton")!;
             var filter = host.View.FindControl<Button>(field + "FilterButton")!;

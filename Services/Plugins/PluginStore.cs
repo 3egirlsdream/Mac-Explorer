@@ -257,7 +257,7 @@ public sealed class PluginStore
     {
         var manifest = PluginPackage.ReadManifest(directory);
         string? wasmPath = null;
-        if (manifest.ApiVersion == 3)
+        if (manifest.ApiVersion is 3 or 4)
         {
             wasmPath = PluginPackage.ContainedPath(directory, manifest.Entry);
             if (!File.Exists(wasmPath))

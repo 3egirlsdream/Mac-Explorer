@@ -78,6 +78,7 @@ public partial class SettingsView
                     break;
                 case "display":
                     InitializeFolderStylePicker();
+                    SyncDefaultFolderStyleLabel();
                     FolderPhotoCoversToggle.IsChecked = _settingsService.Get(FileListViewModel.FolderPhotoCoverSettingKey, false);
                     FolderCoverStylePicker.SelectedIndex = (int)FolderPhotoCoverStyles.Read(_settingsService);
                     SyncFolderPhotoCoversToggleState();

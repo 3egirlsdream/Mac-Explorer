@@ -136,55 +136,82 @@ public partial class MarkdownEditorView : UserControl, IDisposable
     public void HandleWindowKeyDown(KeyEventArgs e)
     {
         if (_disposed || ConfirmOverlay.IsVisible) return;
-        var modifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
-        if (!e.KeyModifiers.HasFlag(modifier)) return;
+        var shortcuts = Services.Impl.ShortcutService.Resolve();
+        if (shortcuts.IsRecording) return;
+        var inEditor = IsEditorInput(e.Source);
+        var hasPrimary = e.KeyModifiers.HasFlag(OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control);
+        var allowUnmodified = !inEditor || hasPrimary || e.KeyModifiers.HasFlag(KeyModifiers.Alt)
+            || e.Key is >= Key.F1 and <= Key.F12;
+
+        if (allowUnmodified && shortcuts.Matches(Services.ShortcutIds.EditorSaveAs, e))
+        {
+            e.Handled = true;
+            _ = SaveAsync(saveAs: true);
+            return;
+        }
+        if (allowUnmodified && shortcuts.Matches(Services.ShortcutIds.EditorSave, e))
+        {
+            e.Handled = true;
+            _ = SaveAsync(saveAs: false);
+            return;
+        }
+        if (allowUnmodified && shortcuts.Matches(Services.ShortcutIds.EditorClose, e))
+        {
+            e.Handled = true;
+            _ = TryCloseAsync();
+            return;
+        }
+        if (allowUnmodified && shortcuts.Matches(Services.ShortcutIds.EditorFind, e))
+        {
+            e.Handled = true;
+            ShowSearch();
+            return;
+        }
+        if (SearchBar.IsVisible && allowUnmodified && shortcuts.Matches(Services.ShortcutIds.EditorFindPrevious, e))
+        {
+            e.Handled = true;
+            Find(backwards: true);
+            return;
+        }
+        if (SearchBar.IsVisible && allowUnmodified && shortcuts.Matches(Services.ShortcutIds.EditorFindNext, e))
+        {
+            e.Handled = true;
+            Find(backwards: false);
+            return;
+        }
+        if (_isMarkdown && inEditor && allowUnmodified)
+        {
+            if (shortcuts.Matches(Services.ShortcutIds.EditorBold, e)) { e.Handled = true; ApplyFormat("Bold"); return; }
+            if (shortcuts.Matches(Services.ShortcutIds.EditorItalic, e)) { e.Handled = true; ApplyFormat("Italic"); return; }
+            if (shortcuts.Matches(Services.ShortcutIds.EditorLink, e)) { e.Handled = true; ApplyFormat("Link"); return; }
+        }
+
+        if (!hasPrimary || !inEditor) return;
         switch (e.Key)
         {
-            case Key.S:
-                e.Handled = true;
-                _ = SaveAsync(e.KeyModifiers.HasFlag(KeyModifiers.Shift));
-                break;
-            case Key.W:
-                e.Handled = true;
-                _ = TryCloseAsync();
-                break;
-            case Key.F:
-                e.Handled = true;
-                ShowSearch();
-                break;
-            case Key.G when SearchBar.IsVisible:
-                e.Handled = true;
-                Find(e.KeyModifiers.HasFlag(KeyModifiers.Shift));
-                break;
-            case Key.Z when IsEditorInput(e.Source):
+            case Key.Z:
                 e.Handled = true;
                 if (e.KeyModifiers.HasFlag(KeyModifiers.Shift)) Editor.Redo(); else Editor.Undo();
                 break;
-            case Key.Y when IsEditorInput(e.Source) && !OperatingSystem.IsMacOS():
+            case Key.Y when !OperatingSystem.IsMacOS():
                 e.Handled = true;
                 Editor.Redo();
                 break;
-            case Key.A when IsEditorInput(e.Source):
+            case Key.A:
                 e.Handled = true;
                 Editor.SelectAll();
                 break;
-            case Key.C when IsEditorInput(e.Source):
+            case Key.C:
                 e.Handled = true;
                 Editor.Copy();
                 break;
-            case Key.X when IsEditorInput(e.Source):
+            case Key.X:
                 e.Handled = true;
                 Editor.Cut();
                 break;
-            case Key.V when IsEditorInput(e.Source):
+            case Key.V:
                 e.Handled = true;
                 Editor.Paste();
-                break;
-            case Key.B when _isMarkdown && IsEditorInput(e.Source):
-            case Key.I when _isMarkdown && IsEditorInput(e.Source):
-            case Key.K when _isMarkdown && IsEditorInput(e.Source):
-                e.Handled = true;
-                ApplyFormat(e.Key == Key.B ? "Bold" : e.Key == Key.I ? "Italic" : "Link");
                 break;
         }
     }

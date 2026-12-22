@@ -8,7 +8,9 @@ public enum FrostedFolderTheme
 {
     Warm,
     Light,
-    Dark
+    Dark,
+    MacBlue,
+    WindowsYellow
 }
 
 public enum FrostedFolderViewMode
@@ -129,6 +131,7 @@ public sealed class FrostedFolderPalette
     public required SKColor BackGradientStart { get; init; }
     public required SKColor BackGradientEnd { get; init; }
     public required SKColor BackBorder { get; init; }
+    public SKColor BackStitchColor { get; init; } = new(120, 120, 115, 36);
 
     public required SKColor FlapGradientStart { get; init; }
     public required SKColor FlapGradientMid { get; init; }
@@ -219,10 +222,68 @@ public sealed class FrostedFolderPalette
         IsDark = true
     };
 
+    public static FrostedFolderPalette MacBlue { get; } = new()
+    {
+        CanvasBackground = Color.Parse("#EEF6FA"),
+        ToolbarBackground = Color.FromArgb(219, 255, 255, 255),
+        ToolbarBorder = Color.FromArgb(22, 16, 108, 158),
+        TextPrimary = Color.Parse("#0F2433"),
+        TextSecondary = Color.Parse("#4D6F85"),
+        ChipBackground = Color.FromArgb(16, 16, 108, 158),
+        ChipActiveBackground = Color.Parse("#1496D4"),
+        ChipActiveText = Colors.White,
+        ActiveRing = Color.FromArgb(56, 20, 150, 212),
+        BackShadowMainRest = new(0, 16, 32, -12, new SKColor(18, 92, 140, 62)),
+        BackShadowContactRest = new(0, 4, 10, -2, new SKColor(18, 92, 140, 26)),
+        BackShadowMainHover = new(0, 26, 46, -14, new SKColor(18, 92, 140, 78)),
+        BackShadowContactHover = new(0, 8, 18, -4, new SKColor(18, 92, 140, 38)),
+        BackGradientStart = new SKColor(126, 224, 253, 232),
+        BackGradientEnd = new SKColor(58, 186, 240, 212),
+        BackBorder = new SKColor(220, 248, 255, 225),
+        BackStitchColor = new SKColor(16, 108, 158, 54),
+        FlapGradientStart = new SKColor(198, 242, 255, 206),
+        FlapGradientMid = new SKColor(116, 216, 252, 162),
+        FlapGradientMidOffset = 0.52f,
+        FlapGradientEnd = new SKColor(72, 196, 245, 138),
+        FlapLabelColor = new SKColor(12, 82, 124, 128),
+        FlapRimColor = new SKColor(232, 250, 255, 206),
+        IsDark = false
+    };
+
+    public static FrostedFolderPalette WindowsYellow { get; } = new()
+    {
+        CanvasBackground = Color.Parse("#FAF6EB"),
+        ToolbarBackground = Color.FromArgb(219, 255, 255, 255),
+        ToolbarBorder = Color.FromArgb(22, 148, 92, 10),
+        TextPrimary = Color.Parse("#2B2110"),
+        TextSecondary = Color.Parse("#7C653D"),
+        ChipBackground = Color.FromArgb(16, 148, 92, 10),
+        ChipActiveBackground = Color.Parse("#D69618"),
+        ChipActiveText = Colors.White,
+        ActiveRing = Color.FromArgb(56, 214, 150, 24),
+        BackShadowMainRest = new(0, 16, 32, -12, new SKColor(120, 74, 12, 62)),
+        BackShadowContactRest = new(0, 4, 10, -2, new SKColor(120, 74, 12, 26)),
+        BackShadowMainHover = new(0, 26, 46, -14, new SKColor(120, 74, 12, 78)),
+        BackShadowContactHover = new(0, 8, 18, -4, new SKColor(120, 74, 12, 38)),
+        BackGradientStart = new SKColor(255, 232, 142, 235),
+        BackGradientEnd = new SKColor(244, 188, 52, 216),
+        BackBorder = new SKColor(255, 248, 214, 228),
+        BackStitchColor = new SKColor(148, 92, 10, 56),
+        FlapGradientStart = new SKColor(255, 244, 196, 208),
+        FlapGradientMid = new SKColor(252, 214, 96, 164),
+        FlapGradientMidOffset = 0.52f,
+        FlapGradientEnd = new SKColor(242, 182, 42, 140),
+        FlapLabelColor = new SKColor(112, 68, 8, 130),
+        FlapRimColor = new SKColor(255, 250, 224, 208),
+        IsDark = false
+    };
+
     public static FrostedFolderPalette ForTheme(FrostedFolderTheme theme) => theme switch
     {
         FrostedFolderTheme.Light => Light,
         FrostedFolderTheme.Dark => Dark,
+        FrostedFolderTheme.MacBlue => MacBlue,
+        FrostedFolderTheme.WindowsYellow => WindowsYellow,
         _ => Warm
     };
 }

@@ -26,7 +26,7 @@ public sealed class MenuTwoToneIconsTests
     [Fact]
     public void EveryRegisteredIconParsesWithinOpticalArtboard()
     {
-        Assert.Equal(15, MenuTwoToneIcons.Paths.Count);
+        Assert.Equal(16, MenuTwoToneIcons.Paths.Count);
         foreach (var (key, paths) in MenuTwoToneIcons.Paths)
         {
             Assert.False(string.IsNullOrWhiteSpace(paths.Primary));
@@ -53,7 +53,8 @@ public sealed class MenuTwoToneIconsTests
             MenuIcons.Extract,
             MenuIcons.NewFolder,
             MenuIcons.CopyPath,
-            MenuIcons.Pin
+            MenuIcons.Pin,
+            AppIcons.PuzzlePiece
         ];
 
         foreach (var icon in shared)

@@ -415,51 +415,57 @@ public partial class GitWorkspaceView : UserControl, ITabOpener, IDisposable, IW
 
     private void OnCommitInputKeyDown(object? sender, KeyEventArgs e)
     {
+        var shortcuts = Services.Impl.ShortcutService.Resolve();
+        if (shortcuts.Matches(Services.ShortcutIds.GitCommit, e))
+        {
+            e.Handled = true;
+            ViewModel.CommitCommand.Execute(null);
+            return;
+        }
         if (e.Key != Key.Enter) return;
         var modifiers = e.KeyModifiers;
-        if ((modifiers & (KeyModifiers.Meta | KeyModifiers.Control)) == 0) return;
+        if ((modifiers & (KeyModifiers.Meta | KeyModifiers.Control)) == 0 || (modifiers & KeyModifiers.Shift) == 0) return;
         e.Handled = true;
-        if ((modifiers & KeyModifiers.Shift) != 0) ViewModel.CommitAndPushCommand.Execute(null);
-        else ViewModel.CommitCommand.Execute(null);
+        ViewModel.CommitAndPushCommand.Execute(null);
     }
 
     private async void OnViewKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Handled) return;
-        var command = (e.KeyModifiers & (KeyModifiers.Meta | KeyModifiers.Control)) != 0;
-        var shift = (e.KeyModifiers & KeyModifiers.Shift) != 0;
+        var shortcuts = Services.Impl.ShortcutService.Resolve();
+        if (shortcuts.IsRecording) return;
         var textInput = IsTextInput(e.Source);
-        if (command && e.Key == Key.D1)
+        if (shortcuts.Matches(Services.ShortcutIds.GitChanges, e))
         {
             e.Handled = true;
             ViewModel.ShowChangesCommand.Execute(null);
         }
-        else if (command && e.Key == Key.D2)
+        else if (shortcuts.Matches(Services.ShortcutIds.GitHistory, e))
         {
             e.Handled = true;
             ViewModel.ShowHistoryCommand.Execute(null);
         }
-        else if (command && shift && e.Key == Key.P)
+        else if (shortcuts.Matches(Services.ShortcutIds.GitPull, e))
         {
             e.Handled = true;
             await ViewModel.PullCommand.ExecuteAsync(null);
         }
-        else if (command && shift && e.Key == Key.U)
+        else if (shortcuts.Matches(Services.ShortcutIds.GitPush, e))
         {
             e.Handled = true;
             await ViewModel.PushCommand.ExecuteAsync(null);
         }
-        else if (command && shift && e.Key == Key.R)
+        else if (shortcuts.Matches(Services.ShortcutIds.GitReload, e))
         {
             e.Handled = true;
             await ViewModel.ReloadCommand.ExecuteAsync(null);
         }
-        else if (command && !shift && e.Key == Key.R)
+        else if (shortcuts.Matches(Services.ShortcutIds.GitRefresh, e))
         {
             e.Handled = true;
             await ViewModel.RefreshCurrentRepositoryCommand.ExecuteAsync(null);
         }
-        else if (!command && e.Key == Key.Space && !textInput && ViewModel.IsChangesTab && ViewModel.SelectedChange is { IsConflicted: false } change)
+        else if (!textInput && shortcuts.Matches(Services.ShortcutIds.GitStage, e) && ViewModel.IsChangesTab && ViewModel.SelectedChange is { IsConflicted: false } change)
         {
             e.Handled = true;
             if (change.Staged) await ViewModel.UnstageCommand.ExecuteAsync(change);

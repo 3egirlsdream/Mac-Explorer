@@ -4,58 +4,35 @@ using Avalonia.Controls;
 using Avalonia.Controls.Chrome;
 using Avalonia.Input;
 using Avalonia.Layout;
-using Avalonia.Markup.Xaml.Styling;
 using Avalonia.Media;
-using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using MacExplorer.Controls;
 using MacExplorer.Controls.PluginUi;
 using MacExplorer.PluginSdk;
-using MacExplorer.Services;
 using MacExplorer.Services.Impl;
 using MacExplorer.Services.Plugins;
 
 namespace MacExplorer.Views.Dialogs;
 
 /// <summary>
-/// Interactive Server-Driven Declarative Panel Dialog for Wasm plugins.
-/// Uses DialogWindow's native TitleBarContent for title/subtitle/actions, supports infinite scroll auto-load,
-/// and preserves scroll position across incremental refreshes.
+/// Thin DialogWindow wrapper rendering legacy dual-pane <see cref="PluginPanelSchema"/> through
+/// the unified A2UI v2 engine (`split_pane` + `repeat` + adaptive thumbnails + scroll `load_more`).
+/// Preserves scroll position, auto-load guards, FormModal, Completed/Result, and HOST-BUG-03 FileName fidelity.
 /// </summary>
 public sealed class PluginPanelDialog : DialogWindow
 {
     private readonly PluginSession _session;
     private readonly PluginInvocation _invocation;
     private readonly CancellationTokenSource _lifetime;
-
+    private readonly PluginSurfaceView _surfaceView;
     private readonly TextBlock _titleText = new() { Classes = { "dialog-window-title" } };
     private readonly TextBlock _subtitleText = new() { Classes = { "settings-description" }, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly StackPanel _headerActions = new() { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-    private readonly Grid _panesHost = new() { ColumnSpacing = 14 };
-    private readonly ProgressBar _progressBar = new() { Minimum = 0, Maximum = 100, Height = 3, IsIndeterminate = true, IsVisible = false };
-    private readonly TextBlock _statusText = new() { Classes = { "settings-description" }, TextWrapping = TextWrapping.Wrap };
-    private readonly TextBlock _hintText = new() { Classes = { "settings-description" }, FontSize = 11, Opacity = 0.7, TextWrapping = TextWrapping.Wrap };
-    private readonly StackPanel _footerPanel;
 
-    private const int ThumbnailDecodeEdge = 128;
-    private const int MaxThumbnailCacheEntries = 512;
-    private const long MaxThumbnailCacheBytes = 32L * 1024 * 1024;
-    private readonly PluginBitmapCache _thumbnailCache =
-        new(MaxThumbnailCacheBytes, MaxThumbnailCacheEntries, shareGlobalBudget: true);
-    private readonly SemaphoreSlim _thumbnailLoadGate = new(2, 2);
-    private readonly List<PluginVisualImage> _thumbnailVisuals = [];
-    private readonly List<CancellationTokenSource> _thumbnailLoads = [];
-    private ScrollViewer? _leftScroll;
-    private ScrollViewer? _rightScroll;
-    private double _savedLeftScrollY;
-    private double _savedRightScrollY;
     private PluginPanelSchema _current;
     private bool _busy;
-    private bool _autoLoadTriggered;
     private bool _autoLoadBlockedAtBottom;
-    private bool _restoringScroll;
     private bool _closed;
-    private int _thumbnailGeneration;
 
     public PluginPanelDialog(PluginSession session, PluginInvocation invocation, PluginPanelSchema initial, CancellationToken token)
     {
@@ -64,10 +41,12 @@ public sealed class PluginPanelDialog : DialogWindow
         _current = initial;
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
 
+        var surface = PluginPanelSurfaceAdapter.BuildSurface(initial, session.Manifest.Name);
+
         Resources["TitleBarBackgroundBrush"] = Brushes.Transparent;
-        Title = string.IsNullOrWhiteSpace(initial.Title) ? session.Manifest.Name : initial.Title;
-        Width = Math.Clamp(initial.Width > 0 ? initial.Width : 900, 520, 1180);
-        Height = Math.Clamp(initial.Height > 0 ? initial.Height : 620, 420, 820);
+        Title = surface.Title;
+        Width = surface.Width;
+        Height = surface.Height;
         MinWidth = 520;
         MinHeight = 420;
         CanResize = true;
@@ -76,7 +55,10 @@ public sealed class PluginPanelDialog : DialogWindow
 
         Styles.Add(new DialogSettingsStyles());
 
-        // Place title, subtitle and header action buttons right inside the transparent TitleBar row.
+        _titleText.Text = Title;
+        _subtitleText.Text = string.IsNullOrWhiteSpace(initial.Subtitle) ? "" : "·  " + initial.Subtitle;
+        _subtitleText.IsVisible = !string.IsNullOrWhiteSpace(initial.Subtitle);
+
         var titleBarGrid = new Grid
         {
             ColumnDefinitions = new ColumnDefinitions("*,Auto"),
@@ -102,395 +84,100 @@ public sealed class PluginPanelDialog : DialogWindow
         titleBarGrid.Children.Add(_headerActions);
         TitleBarContent = titleBarGrid;
 
-        _footerPanel = new StackPanel
-        {
-            Spacing = 4,
-            Margin = new Thickness(0, 10, 0, 0),
-            Children = { _progressBar, _statusText, _hintText }
-        };
+        _surfaceView = PluginSurfaceView.CreateLocal(
+            surface,
+            HandlePanelEventAsync,
+            path => _session.ResolveUiImagePath(path),
+            _lifetime.Token,
+            allowNetworkImages: _session.AllowsNetworkImages);
 
-        var root = new Grid
+        Content = new Border
         {
-            RowDefinitions = new RowDefinitions("*,Auto"),
-            Margin = new Thickness(16, 12, 16, 14)
+            Padding = new Thickness(16, 12, 16, 14),
+            Child = _surfaceView
         };
-        Grid.SetRow(_panesHost, 0);
-        Grid.SetRow(_footerPanel, 1);
-        root.Children.Add(_panesHost);
-        root.Children.Add(_footerPanel);
-        Content = root;
 
         Closed += (_, _) =>
         {
             _closed = true;
             _lifetime.Cancel();
-            CancelThumbnailLoads();
-            ReleaseThumbnailVisuals();
-            _thumbnailCache.Dispose();
+            _surfaceView.Dispose();
             _lifetime.Dispose();
         };
 
-        ApplySchema(initial, preserveScroll: false);
+        RebuildHeaderActions(initial.HeaderActions);
+        if (initial.FormModal != null && !string.IsNullOrWhiteSpace(initial.FormModalSubmitActionId))
+            _ = OpenFormModalAsync(initial.FormModal, initial.FormModalSubmitActionId);
     }
 
-    private void ApplySchema(PluginPanelSchema schema, bool preserveScroll, bool blockAutoLoadAtBottom = false)
+    private void RebuildHeaderActions(PluginUiAction[]? actions)
     {
-        if (preserveScroll)
-        {
-            if (_leftScroll != null) _savedLeftScrollY = _leftScroll.Offset.Y;
-            if (_rightScroll != null) _savedRightScrollY = _rightScroll.Offset.Y;
-        }
-        else
-        {
-            _savedLeftScrollY = 0;
-            _savedRightScrollY = 0;
-        }
-
-        _current = schema;
-        _autoLoadTriggered = false;
-        _autoLoadBlockedAtBottom = preserveScroll && blockAutoLoadAtBottom;
-
-        Title = string.IsNullOrWhiteSpace(schema.Title) ? _session.Manifest.Name : schema.Title;
-        _titleText.Text = Title;
-        _subtitleText.Text = string.IsNullOrWhiteSpace(schema.Subtitle) ? "" : "·  " + schema.Subtitle;
-        _subtitleText.IsVisible = !string.IsNullOrWhiteSpace(schema.Subtitle);
-
-        _statusText.Text = schema.StatusText ?? "";
-        _statusText.IsVisible = !string.IsNullOrWhiteSpace(schema.StatusText);
-        _hintText.Text = schema.FooterHint ?? "";
-        _hintText.IsVisible = !string.IsNullOrWhiteSpace(schema.FooterHint);
-        UpdateFooterVisibility();
-
         _headerActions.Children.Clear();
-        foreach (var act in schema.HeaderActions ?? [])
+        foreach (var act in actions ?? [])
         {
-            var btn = CreateActionButton(act, compact: true);
+            var btn = new AppButton
+            {
+                Content = act.Label,
+                IsEnabled = act.Enabled && !_busy
+            };
+            var style = (act.Style ?? "secondary").ToLowerInvariant();
+            btn.Classes.Add(style is "primary" or "ghost" ? style : "secondary");
+            btn.Classes.Add("compact");
             WindowDecorationProperties.SetElementRole(btn, WindowDecorationsElementRole.User);
+            var captured = act;
+            btn.Click += (_, _) => _ = DispatchActionAsync(captured.Id, captured.Payload, null, null, preserveScroll: true);
             _headerActions.Children.Add(btn);
         }
-
-        _thumbnailGeneration++;
-        CancelThumbnailLoads();
-        ReleaseThumbnailVisuals();
-        _panesHost.Children.Clear();
-        _panesHost.ColumnDefinitions.Clear();
-        _leftScroll = null;
-        _rightScroll = null;
-
-        if (schema.LeftPane != null && schema.RightPane != null)
-        {
-            _panesHost.ColumnDefinitions.Add(new ColumnDefinition(1.25, GridUnitType.Star) { MinWidth = 340 });
-            _panesHost.ColumnDefinitions.Add(new ColumnDefinition(1.0, GridUnitType.Star) { MinWidth = 260 });
-            var (left, leftScroll) = BuildPane(schema.LeftPane);
-            var (right, rightScroll) = BuildPane(schema.RightPane);
-            _leftScroll = leftScroll;
-            _rightScroll = rightScroll;
-            Grid.SetColumn(left, 0);
-            Grid.SetColumn(right, 1);
-            _panesHost.Children.Add(left);
-            _panesHost.Children.Add(right);
-        }
-        else if (schema.LeftPane != null || schema.RightPane != null)
-        {
-            _panesHost.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
-            var (only, onlyScroll) = BuildPane((schema.LeftPane ?? schema.RightPane)!);
-            _leftScroll = onlyScroll;
-            _panesHost.Children.Add(only);
-        }
-
-        if (preserveScroll)
-        {
-            var restoreLeft = _savedLeftScrollY;
-            var restoreRight = _savedRightScrollY;
-            Dispatcher.UIThread.Post(() =>
-            {
-                _restoringScroll = true;
-                try
-                {
-                    if (_leftScroll != null && restoreLeft > 0)
-                    {
-                        var maxLeft = Math.Max(0, _leftScroll.Extent.Height - _leftScroll.Viewport.Height);
-                        _leftScroll.Offset = new Vector(_leftScroll.Offset.X, Math.Min(restoreLeft, maxLeft));
-                    }
-                    if (_rightScroll != null && restoreRight > 0)
-                    {
-                        var maxRight = Math.Max(0, _rightScroll.Extent.Height - _rightScroll.Viewport.Height);
-                        _rightScroll.Offset = new Vector(_rightScroll.Offset.X, Math.Min(restoreRight, maxRight));
-                    }
-                }
-                finally
-                {
-                    _restoringScroll = false;
-                }
-            }, DispatcherPriority.Loaded);
-        }
-
-        if (schema.Completed && schema.Result != null)
-        {
-            Close(schema.Result);
-            return;
-        }
-
-        if (schema.FormModal != null && !string.IsNullOrWhiteSpace(schema.FormModalSubmitActionId))
-        {
-            _ = OpenFormModalAsync(schema.FormModal, schema.FormModalSubmitActionId);
-        }
     }
 
-    private (Control Control, ScrollViewer Scroll) BuildPane(PluginPanelPane pane)
+    private Task HandlePanelEventAsync(string actionId, string? nodeId, string eventType, Dictionary<string, JsonElement>? payload)
     {
-        var outer = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*"), RowSpacing = 8 };
-        outer.Children.Add(new TextBlock
+        if (actionId.StartsWith(PluginPanelSurfaceAdapter.LeftSearchActionPrefix, StringComparison.Ordinal))
         {
-            Text = pane.Title,
-            Classes = { "settings-section-title" },
-            Margin = new Thickness(4, 0, 0, 0)
-        });
-
-        if (!string.IsNullOrWhiteSpace(pane.SearchActionId))
-        {
-            var searchGrid = new Grid
-            {
-                ColumnDefinitions = new ColumnDefinitions("*,Auto"),
-                ColumnSpacing = 8,
-                Margin = new Thickness(0, 0, 4, 2)
-            };
-            var input = new TextBox
-            {
-                PlaceholderText = pane.SearchPlaceholder ?? LocalizationText.Get("搜索…"),
-                Text = pane.SearchQuery ?? "",
-                Height = 30,
-                VerticalContentAlignment = VerticalAlignment.Center
-            };
-            var searchBtn = new AppButton
-            {
-                Content = LocalizationText.Get("搜索"),
-                Classes = { "secondary", "compact" },
-                IsEnabled = !_busy
-            };
-            var actionId = pane.SearchActionId;
-            searchBtn.Click += (_, _) => _ = DispatchActionAsync(actionId, null, input.Text, null, preserveScroll: false);
-            input.KeyDown += (_, e) => { if (e.Key == Key.Enter) _ = DispatchActionAsync(actionId, null, input.Text, null, preserveScroll: false); };
-            Grid.SetColumn(input, 0);
-            Grid.SetColumn(searchBtn, 1);
-            searchGrid.Children.Add(input);
-            searchGrid.Children.Add(searchBtn);
-            Grid.SetRow(searchGrid, 1);
-            outer.Children.Add(searchGrid);
+            var realAction = actionId[PluginPanelSurfaceAdapter.LeftSearchActionPrefix.Length..];
+            var query = _surfaceView.DataModel.Get("__panel_left_query")?.GetString() ?? "";
+            return DispatchActionAsync(realAction, null, query, null, preserveScroll: false);
         }
-
-        var itemsStack = new StackPanel { Spacing = 0, Margin = new Thickness(4, 2, 10, 4) };
-        if (pane.Items is not { Length: > 0 })
+        if (actionId.StartsWith(PluginPanelSurfaceAdapter.RightSearchActionPrefix, StringComparison.Ordinal))
         {
-            if (!string.IsNullOrWhiteSpace(pane.EmptyText))
-            {
-                itemsStack.Children.Add(new TextBlock
-                {
-                    Text = pane.EmptyText,
-                    Classes = { "settings-description" },
-                    TextWrapping = TextWrapping.Wrap,
-                    Margin = new Thickness(8, 12)
-                });
-            }
+            var realAction = actionId[PluginPanelSurfaceAdapter.RightSearchActionPrefix.Length..];
+            var query = _surfaceView.DataModel.Get("__panel_right_query")?.GetString() ?? "";
+            return DispatchActionAsync(realAction, null, query, null, preserveScroll: false);
         }
-        else
+        if (actionId.StartsWith(PluginPanelSurfaceAdapter.LoadMoreActionPrefix, StringComparison.Ordinal))
         {
-            for (int i = 0; i < pane.Items.Length; i++)
-                itemsStack.Children.Add(BuildCard(pane.Items[i], showDivider: i < pane.Items.Length - 1));
+            var side = actionId[PluginPanelSurfaceAdapter.LoadMoreActionPrefix.Length..];
+            var pane = side == "right" ? _current.RightPane : _current.LeftPane;
+            if (pane?.FooterAction is { Enabled: true } fa)
+                return DispatchActionAsync(fa.Id, fa.Payload, null, null, preserveScroll: true, isAutoLoad: true);
+            return Task.CompletedTask;
         }
-
-        if (pane.FooterAction != null)
+        if (actionId.StartsWith(PluginPanelSurfaceAdapter.CardActionPrefix, StringComparison.Ordinal))
         {
-            var footerBtn = new AppButton
-            {
-                Content = _autoLoadBlockedAtBottom
-                    ? (string.IsNullOrWhiteSpace(pane.FooterAction.Label) ? LocalizationText.Get("重试") : pane.FooterAction.Label)
-                    : LocalizationText.Get("继续滚动自动加载更多…"),
-                Classes = { "ghost", "compact" },
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(0, 4, 0, 2),
-                IsEnabled = pane.FooterAction.Enabled && !_busy
-            };
-            var fa = pane.FooterAction;
-            footerBtn.Click += (_, _) => _ = DispatchActionAsync(fa.Id, fa.Payload, null, null, preserveScroll: true, isAutoLoad: true);
-            itemsStack.Children.Add(footerBtn);
+            var which = actionId[PluginPanelSurfaceAdapter.CardActionPrefix.Length..];
+            var itemId = payload != null && payload.TryGetValue("itemId", out var idEl) ? idEl.GetString() : null;
+            var card = FindCardById(itemId);
+            var act = which == "secondary" ? card?.SecondaryAction : card?.PrimaryAction;
+            if (act is { Enabled: true })
+                return DispatchActionAsync(act.Id, act.Payload, null, null, preserveScroll: true);
+            return Task.CompletedTask;
         }
-
-        var scroll = new ScrollViewer
-        {
-            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
-            Content = itemsStack
-        };
-
-        if (pane.FooterAction is { } footerAction)
-        {
-            scroll.ScrollChanged += (_, e) =>
-            {
-                if (_restoringScroll || _busy || _lifetime.IsCancellationRequested) return;
-                if (scroll.Extent.Height <= scroll.Viewport.Height + 1) return;
-                double remaining = scroll.Extent.Height - (scroll.Offset.Y + scroll.Viewport.Height);
-                if (remaining > 140)
-                {
-                    _autoLoadTriggered = false;
-                    _autoLoadBlockedAtBottom = false;
-                    return;
-                }
-                if (_autoLoadTriggered || _autoLoadBlockedAtBottom) return;
-                if (e.OffsetDelta.Y <= 0) return;
-                if (remaining <= 96)
-                {
-                    _autoLoadTriggered = true;
-                    _ = DispatchActionAsync(footerAction.Id, footerAction.Payload, null, null, preserveScroll: true, isAutoLoad: true);
-                }
-            };
-        }
-
-        var cardContainer = new Border
-        {
-            Classes = { "settings-group" },
-            Padding = new Thickness(4, 4, 2, 4),
-            Margin = new Thickness(0, 0, 0, 4),
-            Child = scroll
-        };
-        Grid.SetRow(cardContainer, 2);
-        outer.Children.Add(cardContainer);
-        return (outer, scroll);
+        return DispatchActionAsync(actionId, payload, null, null, preserveScroll: true);
     }
 
-    private Control BuildCard(PluginPanelCard card, bool showDivider)
+    private PluginPanelCard? FindCardById(string? id)
     {
-        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 10 };
-
-        if (!string.IsNullOrWhiteSpace(card.ImagePath))
-        {
-            var resolved = _session.ResolveUiImagePath(card.ImagePath);
-            if (resolved != null)
-            {
-                var thumb = new Border
-                {
-                    Width = 44,
-                    Height = 44,
-                    CornerRadius = new CornerRadius(8),
-                    ClipToBounds = true,
-                    VerticalAlignment = VerticalAlignment.Center
-                };
-                var visual = new PluginVisualImage
-                {
-                    Stretch = Stretch.UniformToFill
-                };
-                thumb.Child = visual;
-                _thumbnailVisuals.Add(visual);
-
-                void UpdateThumbnailShape()
-                {
-                    if (visual.Source is not Bitmap bmp || bmp.PixelSize.Height <= 0) return;
-                    var ratio = (double)bmp.PixelSize.Width / bmp.PixelSize.Height;
-                    var isSquare = ratio >= 0.85 && ratio <= 1.15;
-                    thumb.Width = isSquare ? 44 : 64;
-                    thumb.Height = isSquare ? 44 : 48;
-                    visual.Stretch = isSquare ? Stretch.Uniform : Stretch.UniformToFill;
-                }
-
-                var key = ThumbnailCacheKey(resolved);
-                if (_thumbnailCache.TryBind(visual, key))
-                {
-                    UpdateThumbnailShape();
-                }
-                else
-                {
-                    _ = LoadThumbnailAsync(visual, resolved, key, _thumbnailGeneration, UpdateThumbnailShape);
-                }
-
-                Grid.SetColumn(thumb, 0);
-                row.Children.Add(thumb);
-            }
-        }
-
-        var textStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center, ClipToBounds = true };
-        var titleRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 6 };
-        var titleBlock = new TextBlock
-        {
-            Text = card.Title,
-            Classes = { "settings-label" },
-            FontWeight = FontWeight.Medium,
-            TextWrapping = TextWrapping.NoWrap,
-            TextTrimming = TextTrimming.CharacterEllipsis
-        };
-        Grid.SetColumn(titleBlock, 0);
-        titleRow.Children.Add(titleBlock);
-        if (!string.IsNullOrWhiteSpace(card.Badge))
-        {
-            var badgeBlock = new TextBlock
-            {
-                Text = card.Badge,
-                Classes = { "settings-description" },
-                FontSize = 11,
-                MaxWidth = 88,
-                TextWrapping = TextWrapping.NoWrap,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            Grid.SetColumn(badgeBlock, 1);
-            titleRow.Children.Add(badgeBlock);
-        }
-        textStack.Children.Add(titleRow);
-        if (!string.IsNullOrWhiteSpace(card.Subtitle))
-        {
-            textStack.Children.Add(new TextBlock
-            {
-                Text = card.Subtitle,
-                Classes = { "settings-description" },
-                TextWrapping = TextWrapping.Wrap,
-                MaxLines = 2
-            });
-        }
-        Grid.SetColumn(textStack, 1);
-        row.Children.Add(textStack);
-
-        var actions = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 6,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        if (card.SecondaryAction != null) actions.Children.Add(CreateActionButton(card.SecondaryAction, compact: true));
-        if (card.PrimaryAction != null) actions.Children.Add(CreateActionButton(card.PrimaryAction, compact: true));
-        Grid.SetColumn(actions, 2);
-        row.Children.Add(actions);
-
-        var border = new Border
-        {
-            Padding = new Thickness(10, 10),
-            Classes = { "settings-row" },
-            Child = row
-        };
-        if (showDivider) border.Classes.Add("settings-divider-row");
-        return border;
-    }
-
-    private AppButton CreateActionButton(PluginUiAction action, bool compact)
-    {
-        var btn = new AppButton
-        {
-            Content = action.Label,
-            IsEnabled = action.Enabled && !_busy
-        };
-        var style = (action.Style ?? "secondary").ToLowerInvariant();
-        btn.Classes.Add(style is "primary" or "ghost" ? style : "secondary");
-        if (compact) btn.Classes.Add("compact");
-        btn.Click += (_, _) => _ = DispatchActionAsync(action.Id, action.Payload, null, null, preserveScroll: true);
-        return btn;
+        if (string.IsNullOrEmpty(id)) return null;
+        return _current.LeftPane?.Items?.FirstOrDefault(c => string.Equals(c.Id, id, StringComparison.Ordinal))
+            ?? _current.RightPane?.Items?.FirstOrDefault(c => string.Equals(c.Id, id, StringComparison.Ordinal));
     }
 
     private async Task OpenFormModalAsync(PluginFormSchema formSchema, string submitActionId)
     {
         var dialog = new PluginFormDialog(formSchema);
         var values = await dialog.ShowDialog<Dictionary<string, JsonElement>?>(this);
-        if (values != null)
-        {
+        if (values != null && !_closed)
             await DispatchActionAsync(submitActionId, null, null, values, preserveScroll: true);
-        }
     }
 
     private async Task DispatchActionAsync(
@@ -501,8 +188,14 @@ public sealed class PluginPanelDialog : DialogWindow
         bool preserveScroll,
         bool isAutoLoad = false)
     {
-        if (_busy || _lifetime.IsCancellationRequested) return;
+        if (_busy || _closed || _lifetime.IsCancellationRequested) return;
+        if (isAutoLoad && _autoLoadBlockedAtBottom) return;
+
         int prevLeftCount = _current.LeftPane?.Items?.Length ?? 0;
+        int prevRightCount = _current.RightPane?.Items?.Length ?? 0;
+        double savedLeftY = GetScrollY("__panel_left_scroll");
+        double savedRightY = GetScrollY("__panel_right_scroll");
+
         SetBusy(true, LocalizationText.Get("正在加载…"));
         try
         {
@@ -516,12 +209,17 @@ public sealed class PluginPanelDialog : DialogWindow
             };
             var timeout = TimeSpan.FromSeconds(120 + 30 * Math.Max(0, _invocation.Files.Length - 1));
             var next = await _session.InvokeUiActionAsync(req, timeout, _lifetime.Token);
+            if (_closed) return;
+
             int newLeftCount = next.LeftPane?.Items?.Length ?? 0;
-            bool blockAtBottom = isAutoLoad && newLeftCount <= prevLeftCount;
+            int newRightCount = next.RightPane?.Items?.Length ?? 0;
+            _autoLoadBlockedAtBottom = isAutoLoad && newLeftCount <= prevLeftCount && newRightCount <= prevRightCount;
+
             Dispatcher.UIThread.Post(() =>
             {
+                if (_closed) return;
                 SetBusy(false, null);
-                ApplySchema(next, preserveScroll, blockAutoLoadAtBottom: blockAtBottom);
+                ApplySchema(next, preserveScroll, savedLeftY, savedRightY);
             });
         }
         catch (OperationCanceledException)
@@ -542,84 +240,65 @@ public sealed class PluginPanelDialog : DialogWindow
         }
     }
 
+    private void ApplySchema(PluginPanelSchema next, bool preserveScroll, double savedLeftY, double savedRightY)
+    {
+        _current = next;
+        Title = string.IsNullOrWhiteSpace(next.Title) ? _session.Manifest.Name : next.Title;
+        _titleText.Text = Title;
+        _subtitleText.Text = string.IsNullOrWhiteSpace(next.Subtitle) ? "" : "·  " + next.Subtitle;
+        _subtitleText.IsVisible = !string.IsNullOrWhiteSpace(next.Subtitle);
+        RebuildHeaderActions(next.HeaderActions);
+
+        var dmPatch = PluginPanelSurfaceAdapter.BuildDataModel(next, busy: false);
+        _surfaceView.DataModel.ApplyPatch(dmPatch);
+
+        if (preserveScroll)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                RestoreScrollY("__panel_left_scroll", savedLeftY);
+                RestoreScrollY("__panel_right_scroll", savedRightY);
+            }, DispatcherPriority.Loaded);
+        }
+        else
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                RestoreScrollY("__panel_left_scroll", 0);
+                RestoreScrollY("__panel_right_scroll", 0);
+            }, DispatcherPriority.Loaded);
+        }
+
+        if (next.Completed && next.Result != null)
+        {
+            Close(next.Result);
+            return;
+        }
+
+        if (next.FormModal != null && !string.IsNullOrWhiteSpace(next.FormModalSubmitActionId))
+            _ = OpenFormModalAsync(next.FormModal, next.FormModalSubmitActionId);
+    }
+
+    private double GetScrollY(string scrollNodeId)
+        => _surfaceView.Renderer?.Registry.TryGet(scrollNodeId, out var entry) == true && entry?.Control is ScrollViewer sv
+            ? sv.Offset.Y
+            : 0;
+
+    private void RestoreScrollY(string scrollNodeId, double y)
+    {
+        if (_surfaceView.Renderer?.Registry.TryGet(scrollNodeId, out var entry) == true && entry?.Control is ScrollViewer sv)
+        {
+            var maxY = Math.Max(0, sv.Extent.Height - sv.Viewport.Height);
+            sv.Offset = new Vector(sv.Offset.X, Math.Clamp(y, 0, maxY));
+        }
+    }
+
     private void SetBusy(bool busy, string? status)
     {
         _busy = busy;
-        _progressBar.IsVisible = busy;
+        _surfaceView.DataModel.TrySetBool("__panel_busy", busy);
         if (status != null)
-        {
-            _statusText.Text = status;
-            _statusText.IsVisible = true;
-        }
-        UpdateFooterVisibility();
-    }
-
-    private void UpdateFooterVisibility()
-    {
-        _footerPanel.IsVisible = _progressBar.IsVisible || _statusText.IsVisible || _hintText.IsVisible;
-    }
-
-    private async Task LoadThumbnailAsync(
-        PluginVisualImage visual,
-        string resolved,
-        string key,
-        int generation,
-        Action updateShape)
-    {
-        if (_closed || generation != _thumbnailGeneration) return;
-        var cts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
-        _thumbnailLoads.Add(cts);
-        bool entered = false;
-        try
-        {
-            await _thumbnailLoadGate.WaitAsync(cts.Token);
-            entered = true;
-            var bytes = await BoundedImageDecoder.ReadSourceAsync(resolved, cts.Token);
-            if (bytes == null) return;
-            var bmp = await Task.Run(
-                () => BoundedImageDecoder.Decode(bytes, ThumbnailDecodeEdge, cts.Token),
-                cts.Token);
-            if (bmp == null) return;
-            if (_closed || generation != _thumbnailGeneration || cts.IsCancellationRequested)
-            {
-                bmp.Dispose();
-                return;
-            }
-            if (_thumbnailCache.BindOrAdd(visual, key, bmp))
-                updateShape();
-        }
-        catch (OperationCanceledException) { }
-        catch { }
-        finally
-        {
-            if (entered) _thumbnailLoadGate.Release();
-            _thumbnailLoads.Remove(cts);
-            cts.Dispose();
-        }
-    }
-
-    private static string ThumbnailCacheKey(string path)
-    {
-        try
-        {
-            var info = new FileInfo(path);
-            return $"{path}|{info.Length}|{info.LastWriteTimeUtc.Ticks}";
-        }
-        catch { return path; }
-    }
-
-    private void ReleaseThumbnailVisuals()
-    {
-        foreach (var visual in _thumbnailVisuals)
-            _thumbnailCache.ClearVisual(visual);
-        _thumbnailVisuals.Clear();
-    }
-
-    private void CancelThumbnailLoads()
-    {
-        foreach (var cts in _thumbnailLoads.ToArray())
-        {
-            try { cts.Cancel(); } catch { }
-        }
+            _surfaceView.DataModel.TrySetString("__panel_status", status);
+        RebuildHeaderActions(_current.HeaderActions);
     }
 }

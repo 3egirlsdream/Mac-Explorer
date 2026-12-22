@@ -236,13 +236,22 @@ public class FileSystemEntry : INotifyPropertyChanged
             : IconKey;
         return new(iconKey, extension, IsDirectory, cachedPath);
     }
-    public string ModifiedText => (LastModified.Kind == DateTimeKind.Utc ? LastModified.ToLocalTime() : LastModified)
-        .ToString("g", Services.Impl.LocalizationService.Current?.Culture
-            ?? System.Globalization.CultureInfo.GetCultureInfo("zh-CN"));
+    public string ModifiedText => FormatDate(LastModified);
+    public string CreatedText => FormatDate(Created);
+    public string ExtensionText => IsFolder
+        ? string.Empty
+        : (Extension.Length == 0 ? Path.GetExtension(Name) : Extension).TrimStart('.');
+
+    private static string FormatDate(DateTime value)
+        => value == default
+            ? string.Empty
+            : (value.Kind == DateTimeKind.Utc ? value.ToLocalTime() : value)
+                .ToString("g", Services.Impl.LocalizationService.Current?.Culture
+                    ?? System.Globalization.CultureInfo.GetCultureInfo("zh-CN"));
 
     public void RefreshLocalizedText()
     {
-        foreach (var property in new[] { nameof(ModifiedText), nameof(FormattedSize), nameof(KindText), nameof(VirtualCountText) })
+        foreach (var property in new[] { nameof(ModifiedText), nameof(CreatedText), nameof(ExtensionText), nameof(FormattedSize), nameof(KindText), nameof(VirtualCountText) })
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(property));
     }
 

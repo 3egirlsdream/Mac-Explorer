@@ -59,9 +59,9 @@ public sealed class FileListViewModelFolderCoverViewModelTests : FileListViewMod
                     var firstList = firstView.FindControl<FastFileList>("FastList")!;
                     var secondList = secondView.FindControl<FastFileList>("FastList")!;
                     Assert.False(first.ShowFolderPhotoCovers);
-                    Assert.False(firstList.FolderCoversEnabled);
-                    Assert.Equal(Models.FolderPhotoCoverStyle.Default, first.PhotoCoverStyle);
-                    Assert.Equal(Models.FolderPhotoCoverStyle.Default, firstList.FolderIconStyle);
+                    Assert.True(firstList.FolderCoversEnabled);
+                    Assert.Equal(FolderPhotoCoverStyles.DefaultForPlatform, first.PhotoCoverStyle);
+                    Assert.Equal(FolderPhotoCoverStyles.DefaultForPlatform, firstList.FolderIconStyle);
                     Assert.Null(settings.Get<string?>(FolderPhotoCoverStyles.SettingKey, null));
                     var changed = new List<string?>();
                     first.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
@@ -73,6 +73,7 @@ public sealed class FileListViewModelFolderCoverViewModelTests : FileListViewMod
                     Assert.Equal(Models.FolderPhotoCoverStyle.Frosted, firstList.FolderIconStyle);
                     Assert.Equal(firstList.FolderIconStyle, secondList.FolderIconStyle);
                     Assert.False(first.ShowFolderPhotoCovers);
+                    Assert.False(firstList.FolderCoversEnabled);
 
                     settings.Set(FolderPhotoCoverStyles.SettingKey, "skeuomorphic");
                     Dispatcher.UIThread.RunJobs();

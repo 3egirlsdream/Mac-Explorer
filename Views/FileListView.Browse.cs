@@ -33,11 +33,10 @@ public partial class FileListView
             if (e.Key == Key.Q) return false;
             e.Handled = true;
         }
-        else if (e.Key is Key.Space or Key.Enter)
+        else if (e.Key == Key.Enter && Shortcuts.GetBindings(ShortcutIds.Open).Any(b => b.Key == Key.Enter && b.Modifiers == KeyModifiers.None)
+            && ViewModel.SelectedEntries.Count >= 1)
         {
-            if (e.Key == Key.Enter && ViewModel.SelectedEntries.Count >= 1)
-                _ = ViewModel.OpenEntriesAsync(ViewModel.SelectedEntries.ToList());
-            else _ = ViewModel.QuickLookSelectedAsync();
+            _ = ViewModel.OpenEntriesAsync(ViewModel.SelectedEntries.ToList());
             e.Handled = true;
         }
         else if (e.Key is Key.Delete or Key.Back or Key.F2) e.Handled = true;

@@ -477,7 +477,7 @@ public partial class FileListViewModel
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
         var entry = await _fileService.GetEntryAsync(path);
         if (entry != null)
-            await OpenEntryAsync(entry);
+            await RevealFileAsync(entry);
     }
 
     internal void RefreshSidebarComputedVisibilityProperties()

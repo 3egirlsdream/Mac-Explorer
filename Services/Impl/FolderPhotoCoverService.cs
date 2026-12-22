@@ -33,8 +33,8 @@ internal sealed class FolderPhotoCoverService(IThumbnailService thumbnails)
         await CoverGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (style == FolderPhotoCoverStyle.Portfolio)
-                return await CreatePortfolioAsync(folderPath, pixels, cancellationToken).ConfigureAwait(false);
+            if (FolderPhotoCoverStyles.IsPortfolio(style))
+                return await CreatePortfolioAsync(folderPath, pixels, style, cancellationToken).ConfigureAwait(false);
             var paths = SelectPhotoPaths(folderPath, thumbnails.IsImageFile, cancellationToken);
             if (paths.Length == 0) return null;
 
@@ -74,11 +74,16 @@ internal sealed class FolderPhotoCoverService(IThumbnailService thumbnails)
     }
 
     /// <summary>Portfolio covers render the shared cards; empty folders return null and keep the plain icon.</summary>
-    private async Task<ThumbnailResult?> CreatePortfolioAsync(string folderPath, int pixels, CancellationToken token)
+    private async Task<ThumbnailResult?> CreatePortfolioAsync(string folderPath, int pixels, FolderPhotoCoverStyle style,
+        CancellationToken token)
     {
         var cards = await LoadPortfolioCardsAsync(folderPath, pixels, token).ConfigureAwait(false);
         if (cards is not { Count: > 0 }) return null;
-        try { return new ThumbnailResult(Controls.FrostedFolderControl.RenderIconPng(pixels, cards, token), folderPath); }
+        try
+        {
+            return new ThumbnailResult(Controls.FrostedFolderControl.RenderIconPng(pixels, cards, token,
+                theme: FolderPhotoCoverStyles.ToFrostedTheme(style)), folderPath);
+        }
         finally { foreach (var card in cards) card.Image?.Dispose(); }
     }
 
@@ -301,15 +306,22 @@ internal sealed class FolderPhotoCoverService(IThumbnailService thumbnails)
         {
             FolderPhotoCoverStyle.Frosted => FrostedFolderRenderer.RenderPng(photos[0], photos.Count > 1 ? photos[1] : null, pixels, token: token),
             FolderPhotoCoverStyle.Skeuomorphic => SkeuomorphicFolderRenderer.RenderPng(pixels, photos, token),
-            FolderPhotoCoverStyle.Portfolio => ComposePortfolio(photos, pixels, token),
+            FolderPhotoCoverStyle.Portfolio or
+            FolderPhotoCoverStyle.PortfolioMacBlue or
+            FolderPhotoCoverStyle.PortfolioWindowsYellow => ComposePortfolio(photos, pixels, style, token),
             _ => Compose(photos, pixels)
         };
     }
 
-    private static byte[] ComposePortfolio(IReadOnlyList<SKBitmap> photos, int pixels, CancellationToken token)
+    private static byte[] ComposePortfolio(IReadOnlyList<SKBitmap> photos, int pixels, FolderPhotoCoverStyle style,
+        CancellationToken token)
     {
         var cards = photos.Take(3).Select(photo => new Controls.FrostedFolderCard { Image = SKImage.FromBitmap(photo) }).ToArray();
-        try { return Controls.FrostedFolderControl.RenderIconPng(pixels, cards, token); }
+        try
+        {
+            return Controls.FrostedFolderControl.RenderIconPng(pixels, cards, token,
+                theme: FolderPhotoCoverStyles.ToFrostedTheme(style));
+        }
         finally { foreach (var card in cards) card.Image?.Dispose(); }
     }
 

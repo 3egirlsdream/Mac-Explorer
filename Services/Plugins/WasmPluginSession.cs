@@ -213,6 +213,91 @@ internal sealed class WasmPluginSession : IAsyncDisposable
         finally { _invokeLock.Release(); }
     }
 
+    public async Task<PluginSurfaceV2Schema> InvokeOpenSurfaceV2Async(
+        string surfaceId,
+        PluginInvocation invocation,
+        Dictionary<string, JsonElement>? initialPayload,
+        string[]? transientAuthorizedRoots,
+        TimeSpan timeout,
+        CancellationToken token)
+    {
+        await _invokeLock.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            await EnsureInitializedAsync(token).ConfigureAwait(false);
+            _dispatcher?.SetTransientAuthorizedRoots(transientAuthorizedRoots);
+            try
+            {
+                var req = new PluginSurfaceV2EventRequest
+                {
+                    SurfaceVersion = _descriptor.Manifest.ApiVersion >= 4 ? PluginProtocol.A2UiVersion : 1,
+                    Invocation = RewriteInvocationForGuest(invocation),
+                    SurfaceId = surfaceId,
+                    ActionId = "open_surface",
+                    EventType = "open",
+                    Payload = initialPayload
+                };
+                var payload = JsonSerializer.SerializeToElement(req, PluginJsonContext.Default.PluginSurfaceV2EventRequest);
+                var resultEl = await InvokeActionAsync("open_surface", payload, timeout, token).ConfigureAwait(false);
+                if (resultEl is not { ValueKind: JsonValueKind.Object })
+                    throw new InvalidDataException("插件未返回有效的声明式界面。");
+                if (IsSurfaceV2Payload(resultEl.Value))
+                {
+                    return resultEl.Value.Deserialize(PluginJsonContext.Default.PluginSurfaceV2Schema)
+                        ?? throw new InvalidDataException("无法解析插件声明式界面。");
+                }
+                var v1 = resultEl.Value.Deserialize(PluginJsonContext.Default.PluginSurfaceSchema)
+                    ?? throw new InvalidDataException("无法解析插件声明式界面。");
+                return SurfaceV1ToV2Adapter.ConvertSchema(v1);
+            }
+            finally { _dispatcher?.SetTransientAuthorizedRoots(null); }
+        }
+        finally { _invokeLock.Release(); }
+    }
+
+    public async Task<PluginSurfaceV2Update> InvokeSurfaceEventV2Async(
+        PluginSurfaceV2EventRequest eventRequest,
+        string[]? transientAuthorizedRoots,
+        TimeSpan timeout,
+        CancellationToken token)
+    {
+        await _invokeLock.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            await EnsureInitializedAsync(token).ConfigureAwait(false);
+            _dispatcher?.SetTransientAuthorizedRoots(transientAuthorizedRoots);
+            try
+            {
+                var mapped = eventRequest with { Invocation = RewriteInvocationForGuest(eventRequest.Invocation) };
+                var payload = JsonSerializer.SerializeToElement(mapped, PluginJsonContext.Default.PluginSurfaceV2EventRequest);
+                var resultEl = await InvokeActionAsync("surface_event", payload, timeout, token).ConfigureAwait(false);
+                if (resultEl is not { ValueKind: JsonValueKind.Object })
+                    return new PluginSurfaceV2Update();
+                PluginSurfaceV2Update update;
+                if (IsSurfaceV2Payload(resultEl.Value))
+                {
+                    update = resultEl.Value.Deserialize(PluginJsonContext.Default.PluginSurfaceV2Update)
+                        ?? new PluginSurfaceV2Update();
+                }
+                else
+                {
+                    var v1 = resultEl.Value.Deserialize(PluginJsonContext.Default.PluginSurfaceUpdate)
+                        ?? new PluginSurfaceUpdate();
+                    update = SurfaceV1ToV2Adapter.ConvertUpdate(v1);
+                }
+                if (update.Result != null)
+                    update = update with { Result = await FinalizeResultForHostAsync(update.Result, token).ConfigureAwait(false) };
+                return update;
+            }
+            finally { _dispatcher?.SetTransientAuthorizedRoots(null); }
+        }
+        finally { _invokeLock.Release(); }
+    }
+
+    private static bool IsSurfaceV2Payload(JsonElement el)
+        => el.TryGetProperty("a2UiVersion", out var v) && v.ValueKind == JsonValueKind.Number && v.GetInt32() >= 2
+           || (el.TryGetProperty("a2uiVersion", out var v2) && v2.ValueKind == JsonValueKind.Number && v2.GetInt32() >= 2);
+
     public async Task<PluginSurfaceUpdate> InvokeSurfaceEventAsync(
         PluginSurfaceEventRequest eventRequest,
         string[]? transientAuthorizedRoots,
@@ -489,7 +574,8 @@ internal sealed class WasmPluginSession : IAsyncDisposable
         {
             var real = Path.GetFullPath(f.Path);
             var vp = _realToVirtualInput.TryGetValue(real, out var mapped) ? mapped : f.Path;
-            return new PluginFile(vp, f.Source, f.IsDirectory);
+            var name = !string.IsNullOrEmpty(f.FileName) ? f.FileName : Path.GetFileName(real);
+            return new PluginFile(vp, f.Source, f.IsDirectory) { FileName = name, VirtualPath = vp };
         }).ToArray();
         return invocation with { Files = guestFiles, WorkDirectory = "/work" };
     }

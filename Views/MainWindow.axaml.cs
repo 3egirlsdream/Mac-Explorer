@@ -621,8 +621,12 @@ public partial class MainWindow : AppWindow
         }
 
         if (e.Handled || Shortcuts.IsRecording) return;
-        var isGlobalSearchCloseShortcut = IsGlobalSearchOpen && Shortcuts.Matches(ShortcutIds.GlobalSearch, e);
-        if (!isGlobalSearchCloseShortcut && IsInsideTextInput(e.Source as Visual)
+        var textInputFocused = IsInsideTextInput(e.Source as Visual);
+        var isBareTextKey = IsBareTextKey(e);
+        var isGlobalSearchCloseShortcut = IsGlobalSearchOpen
+            && !(textInputFocused && isBareTextKey)
+            && Shortcuts.Matches(ShortcutIds.GlobalSearch, e);
+        if (!isGlobalSearchCloseShortcut && textInputFocused
             && Services.Impl.ShortcutService.IsTextEditingGesture(e)) return;
         if (_homeFolderTransition != null)
         {
@@ -697,9 +701,8 @@ public partial class MainWindow : AppWindow
         if (MarkdownPreviewView.OwnsCopyGesture(e))
             return;
 
-        if (e.Key == Key.Space
-            && e.KeyModifiers == KeyModifiers.None
-            && !IsInsideTextInput(e.Source as Visual)
+        if (Shortcuts.Matches(ShortcutIds.Preview, e)
+            && !textInputFocused
             && ActiveWorkspace?.IsFileListVisible == true
             && _vm?.FileList.SelectedEntries.Count == 1)
         {
@@ -708,7 +711,9 @@ public partial class MainWindow : AppWindow
             return;
         }
 
-        if (Shortcuts.Matches(ShortcutIds.PageSearch, e))
+        var allowWindowShortcut = !(textInputFocused && isBareTextKey);
+
+        if (allowWindowShortcut && Shortcuts.Matches(ShortcutIds.PageSearch, e))
         {
             e.Handled = true;
             ActiveWorkspace?.TogglePageSearch();
@@ -729,7 +734,7 @@ public partial class MainWindow : AppWindow
         }
 
         // Conventional shortcuts for global quick search.
-        if (Shortcuts.Matches(ShortcutIds.GlobalSearch, e))
+        if (allowWindowShortcut && Shortcuts.Matches(ShortcutIds.GlobalSearch, e))
         {
             e.Handled = true;
             OpenGlobalSearch();
@@ -738,14 +743,14 @@ public partial class MainWindow : AppWindow
 
         // Finder/browser tab shortcuts. Handle these before the file list so
         // ⌘W closes the current tab instead of the whole window when possible.
-        if (Shortcuts.Matches(ShortcutIds.NewTab, e))
+        if (allowWindowShortcut && Shortcuts.Matches(ShortcutIds.NewTab, e))
         {
             e.Handled = true;
             _ = AddTabAsync();
             return;
         }
 
-        if (Shortcuts.Matches(ShortcutIds.CloseTab, e) && _vm?.SelectedTab != null)
+        if (allowWindowShortcut && Shortcuts.Matches(ShortcutIds.CloseTab, e) && _vm?.SelectedTab != null)
         {
             e.Handled = true;
             if (_vm.Tabs.Count == 1)
@@ -755,7 +760,7 @@ public partial class MainWindow : AppWindow
             return;
         }
 
-        if (_vm != null && (Shortcuts.Matches(ShortcutIds.NextTab, e) || Shortcuts.Matches(ShortcutIds.PreviousTab, e)))
+        if (allowWindowShortcut && _vm != null && (Shortcuts.Matches(ShortcutIds.NextTab, e) || Shortcuts.Matches(ShortcutIds.PreviousTab, e)))
         {
             e.Handled = true;
             _vm.SelectRelativeTab(Shortcuts.Matches(ShortcutIds.PreviousTab, e) ? -1 : 1);
@@ -763,21 +768,21 @@ public partial class MainWindow : AppWindow
         }
 
         // ⌘Z: undo last file operation
-        if (!IsInsideTextInput(e.Source as Visual) && Shortcuts.Matches(ShortcutIds.Undo, e))
+        if (!textInputFocused && Shortcuts.Matches(ShortcutIds.Undo, e))
         {
             e.Handled = true;
             _ = UndoLastOperationAsync();
             return;
         }
 
-        if (Shortcuts.Matches(ShortcutIds.PathInput, e))
+        if (allowWindowShortcut && Shortcuts.Matches(ShortcutIds.PathInput, e))
         {
             e.Handled = true;
             ActiveWorkspace?.FocusPathInput();
             return;
         }
 
-        if (Shortcuts.Matches(ShortcutIds.GitWorkspace, e))
+        if (allowWindowShortcut && Shortcuts.Matches(ShortcutIds.GitWorkspace, e))
         {
             e.Handled = true;
             _ = ActiveWorkspace?.OpenGitWorkspaceAsync();
@@ -786,6 +791,11 @@ public partial class MainWindow : AppWindow
 
         ActiveWorkspace?.TryHandleFileShortcut(e);
     }
+
+    private static bool IsBareTextKey(KeyEventArgs e)
+        => (e.KeyModifiers & (KeyModifiers.Meta | KeyModifiers.Control | KeyModifiers.Alt)) == 0
+           && e.Key is not (>= Key.F1 and <= Key.F12 or Key.Tab or Key.Escape or Key.Up or Key.Down
+               or Key.Left or Key.Right or Key.Home or Key.End or Key.PageUp or Key.PageDown);
 
     public IDisposable BlockModalParentInteraction()
     {

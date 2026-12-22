@@ -74,10 +74,27 @@ public partial class App : Application
         Services.GetRequiredService<IInteractionStyleService>().Initialize();
         Services.GetRequiredService<ITypographyService>().Initialize();
         Services.GetRequiredService<FolderIconStyleService>();
+        SyncFileNameTruncationMode(Services.GetRequiredService<ISettingsService>());
+        Services.GetRequiredService<ISettingsService>().SettingChanged += OnGlobalDisplaySettingChanged;
         RegisterOmniboxProviders();
 
         // Catch UI-thread exceptions so a single handler error never crashes the app.
         Dispatcher.UIThread.UnhandledException += OnDispatcherUnhandledException;
+    }
+
+    private static void SyncFileNameTruncationMode(ISettingsService settings)
+    {
+        var raw = settings.Get(Controls.FileNameText.SettingKey);
+        Controls.FileNameText.Mode = Enum.TryParse<Controls.FileNameTruncationMode>(raw, ignoreCase: true, out var parsed)
+            && Enum.IsDefined(parsed)
+            ? parsed
+            : Controls.FileNameTruncationMode.Middle;
+    }
+
+    private static void OnGlobalDisplaySettingChanged(string key)
+    {
+        if (key == Controls.FileNameText.SettingKey && Services.GetService<ISettingsService>() is { } settings)
+            SyncFileNameTruncationMode(settings);
     }
 
     private void ApplyWindowsPlatformFontStacks()
@@ -246,6 +263,8 @@ public partial class App : Application
                 Services.GetRequiredService<FileDeliveryController>().Dispose();
                 Services.GetRequiredService<BackgroundThemeService>().Dispose();
                 Services.GetRequiredService<FolderIconStyleService>().Dispose();
+                if (Services.GetService<ISettingsService>() is { } appSettings)
+                    appSettings.SettingChanged -= OnGlobalDisplaySettingChanged;
                 Services.GetService<StartupSnapshotService>()?.Dispose();
                 DirectoryAccess.Current.Dispose();
                 System.Threading.Interlocked.Exchange(ref _memoryDiagnostics, null)?.Dispose();
@@ -345,6 +364,16 @@ public partial class App : Application
         {
             var smokeWindow = mainWindow;
             DispatcherTimer.RunOnce(() => _ = Tools.Testing.GroupPresetsSmoke.RunAsync(smokeWindow), TimeSpan.FromSeconds(1));
+        }
+        if (RuntimePaths.TestRoot != null && Environment.GetEnvironmentVariable("MACEXPLORER_FEEDBACK_SMOKE") == "1" && mainWindow != null)
+        {
+            var smokeWindow = mainWindow;
+            DispatcherTimer.RunOnce(() => _ = Tools.Testing.FeedbackOptimizationSmoke.RunAsync(smokeWindow), TimeSpan.FromSeconds(1));
+        }
+        if (RuntimePaths.TestRoot != null && Environment.GetEnvironmentVariable("MACEXPLORER_SHORTCUT_MATRIX") == "1" && mainWindow != null)
+        {
+            var smokeWindow = mainWindow;
+            DispatcherTimer.RunOnce(() => _ = Tools.Testing.ShortcutMatrixSmoke.RunAsync(smokeWindow), TimeSpan.FromSeconds(1));
         }
         if (Tools.Testing.FolderTabRestoreSmoke.Phase != null && mainWindow != null)
         {

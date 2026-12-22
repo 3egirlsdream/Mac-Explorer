@@ -28,6 +28,9 @@ public partial class SettingsView
             SyncDirectoryDefaultPills("dir-default-order", defaults.SortAscending ? "Ascending" : "Descending");
             SyncDirectoryDefaultPills("dir-default-priority", defaults.SortPriority.ToString());
             SyncDirectoryDefaultPills("dir-default-group", defaults.GroupField.ToString());
+            var truncation = ReadFileNameTruncationMode();
+            SyncDirectoryDefaultPills("file-name-truncation", truncation.ToString());
+            UpdateFileNameTruncationHint(truncation);
 
             var showGridOptions = defaults.ViewMode == ViewMode.Grid;
             DefaultGridLayoutRow.IsVisible = showGridOptions;
@@ -50,7 +53,9 @@ public partial class SettingsView
 
     private void OnDirectoryDefaultsSettingChanged(string key)
     {
-        if (_disposed || _syncingDirectoryDefaultsUi || !DirectoryDefaultsSettings.IsSettingKey(key) || !IsPageLoaded("display"))
+        if (_disposed || _syncingDirectoryDefaultsUi
+            || (!DirectoryDefaultsSettings.IsSettingKey(key) && key != Controls.FileNameText.SettingKey)
+            || !IsPageLoaded("display"))
             return;
 
         if (Dispatcher.UIThread.CheckAccess())
@@ -127,6 +132,31 @@ public partial class SettingsView
         if (_initializing || _syncingDirectoryDefaultsUi || sender is not Button { Tag: string raw }) return;
         if (!Enum.TryParse<GroupField>(raw, out var group)) return;
         DirectoryDefaultsSettings.SetGroupField(_settingsService, group);
+        LoadDirectoryDefaultsSettings();
+    }
+
+    private Controls.FileNameTruncationMode ReadFileNameTruncationMode()
+    {
+        var raw = _settingsService.Get(Controls.FileNameText.SettingKey);
+        return Enum.TryParse<Controls.FileNameTruncationMode>(raw, ignoreCase: true, out var parsed)
+            && Enum.IsDefined(parsed)
+            ? parsed
+            : Controls.FileNameTruncationMode.Middle;
+    }
+
+    private void UpdateFileNameTruncationHint(Controls.FileNameTruncationMode mode)
+    {
+        FileNameTruncationPreview.Text = mode == Controls.FileNameTruncationMode.End
+            ? Services.Impl.LocalizationText.Get("示例：2026年项目总结报告_第一季度…")
+            : Services.Impl.LocalizationText.Get("示例：2026年项目总结报告…终稿v2.docx");
+    }
+
+    private void OnFileNameTruncationClicked(object? sender, RoutedEventArgs e)
+    {
+        if (_initializing || _syncingDirectoryDefaultsUi || sender is not Button { Tag: string raw }) return;
+        if (!Enum.TryParse<Controls.FileNameTruncationMode>(raw, out var mode)) return;
+        _settingsService.Set(Controls.FileNameText.SettingKey, mode.ToString());
+        Controls.FileNameText.Mode = mode;
         LoadDirectoryDefaultsSettings();
     }
 }

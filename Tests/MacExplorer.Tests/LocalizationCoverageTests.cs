@@ -59,12 +59,14 @@ public sealed class LocalizationCoverageTests
             Assert.DoesNotMatch("[\\u4e00-\\u9fff]", definition.DisplayGroup);
             Assert.DoesNotMatch("[\\u4e00-\\u9fff]", definition.DisplayContext ?? "");
         }
-        Assert.False(service.TrySet(ShortcutIds.Copy, new(Avalonia.Input.Key.C, Avalonia.Input.KeyModifiers.None), out var error));
-        Assert.Equal("The shortcut must include Cmd", error);
+        Assert.True(service.TrySet(ShortcutIds.Copy, new(Avalonia.Input.Key.C, Avalonia.Input.KeyModifiers.None), out var error));
+        Assert.Null(error);
+        Assert.False(service.TrySet(ShortcutIds.Copy, new(Avalonia.Input.Key.Q, Avalonia.Input.KeyModifiers.Meta), out error));
+        Assert.Equal("Already used by system shortcut “Quit application”", error);
         language.SetLanguage(AppLanguage.ChineseSimplified);
         Assert.Equal("复制文件", service.Definitions.Single(d => d.Id == ShortcutIds.Copy).DisplayName);
-        Assert.False(service.TrySet(ShortcutIds.Copy, new(Avalonia.Input.Key.C, Avalonia.Input.KeyModifiers.None), out error));
-        Assert.Equal("组合必须包含 Cmd", error);
+        Assert.False(service.TrySet(ShortcutIds.Copy, new(Avalonia.Input.Key.Q, Avalonia.Input.KeyModifiers.Meta), out error));
+        Assert.Equal("已被系统保留快捷键“退出应用”占用", error);
     }
 }
 

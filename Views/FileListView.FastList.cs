@@ -63,7 +63,12 @@ public partial class FileListView
     {
         list.AddHandler(KeyDownEvent, (_, e) =>
         {
-            _typeAheadShortcut = (e.KeyModifiers & (KeyModifiers.Meta | KeyModifiers.Control | KeyModifiers.Alt)) != 0;
+            var hasModifier = (e.KeyModifiers & (KeyModifiers.Meta | KeyModifiers.Control | KeyModifiers.Alt)) != 0;
+            var matchesUnmodifiedShortcut = !hasModifier && Shortcuts.Definitions.Any(d =>
+                d.IsEditable && (d.Scope & ShortcutScope.Browser) != 0
+                && d.Id is not (ShortcutIds.Rename or ShortcutIds.Open or ShortcutIds.Preview or ShortcutIds.Delete or ShortcutIds.UpKey)
+                && Shortcuts.Matches(d.Id, e));
+            _typeAheadShortcut = hasModifier || matchesUnmodifiedShortcut;
             if (_typeAheadShortcut || e.Key is Key.Up or Key.Down or Key.Left or Key.Right or Key.Home or Key.End
                 or Key.PageUp or Key.PageDown or Key.Escape or Key.Enter or Key.Space)
                 _typeAhead.Reset();

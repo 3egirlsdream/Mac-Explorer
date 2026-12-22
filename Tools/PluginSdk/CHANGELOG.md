@@ -1,5 +1,19 @@
 # 版本记录
 
+## 3.1.0
+
+- **API v4 / A2UI v2 契约补全**：
+  - `PluginMenuInvokeResult` 新增 `openSurfaceV2`（宿主优先使用 `openSurfaceV2`，兼容回退 `openSurface`），动态右键菜单可直接打开完整 A2UI v2 弹窗或页签。
+  - 修正表达式安全引擎文档为实际实现的 **14** 个纯函数（`min`/`max`/`clamp`/`round`/`floor`/`ceil`/`abs`/`len`/`upper`/`lower`/`trim`/`coalesce`/`concat`/`string`）。
+- **Rust Guest SDK v4.1.0（`macexplorer_plugin_sdk`）**：
+  - 补齐 `ui_v2::*` 全部 **47** 项强类型构造器（新增 `zoom_viewport`、`compare_slider`、`diff_viewer`、`commit_input`），并提供 `canvas_tile`、`table_column`、`local_button`、`text_bind`、`image_path`、`image_url`、`chip_bound`、`expander_bound` 及完整 `PluginUiStyle` / 属性链式修饰方法。
+  - 新增 `validate_surface_v2` 本地静态校验器与协议常量（`A2UI_V2_COMPONENTS`、`A2UI_V2_BINDING_OPS`、`A2UI_V2_LOCAL_ACTION_OPS`、`A2UI_V2_PATCH_OPS`、`A2UI_V2_CANVAS_FEATURES`、`EXPR_ALLOWED_FUNCTIONS`），可直接在 `cargo test` 拦截组件名拼写、重复节点 ID、`localOn`/快捷键操作、表达式白名单与画布 `tile` 非对象错误。
+  - 补齐 `PluginSurfaceV2Schema`、`PluginSurfaceShortcut`、`PluginLocalAction`、`PluginUiAction`、`PluginConfirmModal` 与 `SurfaceV2Patch` 链式构建器；`PluginSurfaceV2EventRequest` 兼容 `a2UiVersion` 别名并补充 `payload_f64` / `payload_i64` / `payload_array` / `data_i64` / `data_array` / `data_strings` / `form_*` 辅助方法。
+  - 新增类型化 Host API 封装（`canvas_render_typed`、`canvas_measure_text_typed`、`image_convert_typed`、`pdf_op_typed`、`document_op_typed`、`media_convert_typed`、`http_download_with_timeout`、`process_spawn_with_options`）。
+  - `mock_host::with_mock` 支持安全嵌套保存/恢复，新增 `mock_host::with_recording_mock` 与 `mock_host::default_capabilities_json()`。
+- **打包工具 `mexplug-pack` 体验升级**：新增 `--help`/`-h`、`--version`/`-V`、`--check <dir>` 干跑校验模式，以及精确到字段名、当前值与合法范围的中文错误提示。
+- **文档与元信息全面同步**：`sdk.json` 升级至 `apiVersion: 4` / `a2UiVersion: 2` / `minWasmApiVersion: 3` / `minimumHostVersionApiV4: "2.0.45"`；`API.md` 完整记录 47 项组件、画布 `tile` 对象与 `blendMode`/`anchor`/`rotation` 协议、14 函数表达式语法、动态主题画刷与阴影键、`PluginHostAction` 行为、`localOn` / `patchNodes` / `PluginSurfaceV2Update` 执行顺序与完整 API v4 示例。
+
 ## 2.3.0
 
 - **跨平台路径 Host API（`path.*`，无需额外权限）**：新增纯计算、零 I/O 的 `path.info`、`path.join`、`path.relative`、`path.equals`，由宿主统一通过 `PlatformPath` / `System.IO.Path` 计算真实磁盘路径并返回平台标识（`windows` / `osx` / `linux`）、大小写敏感性及正斜杠相对路径，同时保持 `/work`、`/data`、`/in/...` 虚拟沙盒路径严格使用 POSIX `/`。

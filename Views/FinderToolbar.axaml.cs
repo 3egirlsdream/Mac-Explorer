@@ -65,6 +65,8 @@ public partial class FinderToolbar : UserControl
     private ToggleButton? _showModifiedColumn;
     private ToggleButton? _showSizeColumn;
     private ToggleButton? _showTypeColumn;
+    private ToggleButton? _showCreatedColumn;
+    private ToggleButton? _showExtensionColumn;
     private Button? _tagsOverflowButton;
     private Button? _manageCollectionsButton;
     private Button? _batchRenameButton;
@@ -144,6 +146,8 @@ public partial class FinderToolbar : UserControl
         _showModifiedColumn = MoreDropdown.FindContentControl<ToggleButton>("ShowModifiedColumn");
         _showSizeColumn = MoreDropdown.FindContentControl<ToggleButton>("ShowSizeColumn");
         _showTypeColumn = MoreDropdown.FindContentControl<ToggleButton>("ShowTypeColumn");
+        _showCreatedColumn = MoreDropdown.FindContentControl<ToggleButton>("ShowCreatedColumn");
+        _showExtensionColumn = MoreDropdown.FindContentControl<ToggleButton>("ShowExtensionColumn");
         _tagsOverflowButton = MoreDropdown.FindContentControl<Button>("TagsOverflowButton");
         _manageCollectionsButton = MoreDropdown.FindContentControl<Button>("ManageCollectionsButton");
         _batchRenameButton = MoreDropdown.FindContentControl<Button>("BatchRenameButton");
@@ -166,6 +170,8 @@ public partial class FinderToolbar : UserControl
         MutableOverlayNameScope.Register(this, "ShowModifiedColumn", _showModifiedColumn);
         MutableOverlayNameScope.Register(this, "ShowSizeColumn", _showSizeColumn);
         MutableOverlayNameScope.Register(this, "ShowTypeColumn", _showTypeColumn);
+        MutableOverlayNameScope.Register(this, "ShowCreatedColumn", _showCreatedColumn);
+        MutableOverlayNameScope.Register(this, "ShowExtensionColumn", _showExtensionColumn);
         MutableOverlayNameScope.Register(this, "TagsOverflowButton", _tagsOverflowButton);
         MutableOverlayNameScope.Register(this, "ManageCollectionsButton", _manageCollectionsButton);
         MutableOverlayNameScope.Register(this, "BatchRenameButton", _batchRenameButton);
@@ -537,10 +543,12 @@ public partial class FinderToolbar : UserControl
             return;
         var showColumns = ViewModel is { ViewMode: ViewMode.List or ViewMode.Tree };
         if (_columnsSection != null) _columnsSection.IsVisible = showColumns;
-        var hidden = (_columnLayoutService ?? ViewModel?.ColumnLayoutService)?.HiddenColumns ?? FileListColumns.None;
-        if (_showModifiedColumn != null) _showModifiedColumn.IsChecked = (hidden & FileListColumns.Modified) == 0;
-        if (_showSizeColumn != null) _showSizeColumn.IsChecked = (hidden & FileListColumns.Size) == 0;
-        if (_showTypeColumn != null) _showTypeColumn.IsChecked = (hidden & FileListColumns.Type) == 0;
+        var visible = (_columnLayoutService ?? ViewModel?.ColumnLayoutService)?.VisibleColumns ?? FileListColumns.DefaultVisible;
+        if (_showModifiedColumn != null) _showModifiedColumn.IsChecked = (visible & FileListColumns.Modified) != 0;
+        if (_showSizeColumn != null) _showSizeColumn.IsChecked = (visible & FileListColumns.Size) != 0;
+        if (_showTypeColumn != null) _showTypeColumn.IsChecked = (visible & FileListColumns.Type) != 0;
+        if (_showCreatedColumn != null) _showCreatedColumn.IsChecked = (visible & FileListColumns.Created) != 0;
+        if (_showExtensionColumn != null) _showExtensionColumn.IsChecked = (visible & FileListColumns.Extension) != 0;
     }
 
     private void SyncInfoToggle()
