@@ -205,6 +205,10 @@ public sealed record PluginPreviewContribution
     /// <summary>Lowercase single extensions with leading dot (e.g. [".dwg", ".epub"]).</summary>
     public string[] Extensions { get; init; } = [];
     public int Priority { get; init; }
+    /// <summary>Optional preview mode: "image" (default, stateless preview-v1), "surface" (interactive A2UI v2 via open_surface), or "both".</summary>
+    public string Mode { get; init; } = "image";
+    /// <summary>When true and Mode allows surface, InfoPanel may mount a compact interactive surface via open_surface (payload.mode = "compact").</summary>
+    public bool SupportsCompactSurface { get; init; }
 }
 
 public sealed record PluginContributions

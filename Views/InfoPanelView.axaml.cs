@@ -40,6 +40,7 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
     private readonly PreviewSessionCoordinator _previewCoordinator = new();
     private INativeEmbeddedPreviewView? _nativePreviewView;
     private PluginPagedPreviewView? _pluginPreview;
+    private PluginSurfaceView? _pluginSurfacePreview;
     private string? _missingPreviewExtension;
     private MainWindow? _hostMainWindow;
     private AppWindow? _hostAppWindow;
@@ -894,6 +895,56 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
                 return true;
             }
 
+            // Use interactive compact/full surface when declared (compact in InfoPanel rail, full when expanded).
+            if (provider.SupportsSurface && (_isPreviewExpanded || provider.SupportsCompactSurface))
+            {
+                var mode = _isPreviewExpanded ? "full" : "compact";
+                var isDark = ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark;
+                PluginSurfaceView? surfaceView;
+                try
+                {
+                    surfaceView = await PreviewPluginProviderRegistry.TryOpenInteractiveSurfaceAsync(
+                        provider,
+                        pluginManager,
+                        path,
+                        Guid.NewGuid().ToString("N"),
+                        mode,
+                        isDark,
+                        vpW,
+                        vpH,
+                        scaling,
+                        culture,
+                        cancellationToken);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    return true;
+                }
+                if (!IsPreviewRequestCurrent(activationGeneration, requestGeneration, selectionIdentity, cancellationToken))
+                {
+                    surfaceView?.Dispose();
+                    return true;
+                }
+                if (surfaceView != null)
+                {
+                    ClearNativePreview();
+                    _pluginSurfacePreview = surfaceView;
+                    PreviewSurface.Children.Add(surfaceView);
+                    PreviewPlaceholder.IsVisible = false;
+                    PreviewFileIcon.IsVisible = false;
+                    PreviewImage.IsVisible = false;
+                    PreviewText.IsVisible = false;
+                    PreviewFeedback.IsVisible = false;
+                    FindPreviewPluginButton.IsVisible = false;
+                    return true;
+                }
+                if (!provider.SupportsImage)
+                    continue;
+            }
+
+            if (!provider.SupportsImage)
+                continue;
+
             var docKey = PreviewDiskCache.ComputeDocumentKey(
                 provider.PluginId,
                 provider.PluginVersion,
@@ -973,6 +1024,13 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
 
     private void ClearNativePreview()
     {
+        if (_pluginSurfacePreview != null)
+        {
+            var sv = _pluginSurfacePreview;
+            _pluginSurfacePreview = null;
+            PreviewSurface.Children.Remove(sv);
+            sv.Dispose();
+        }
         if (_pluginPreview != null)
         {
             var pv = _pluginPreview;

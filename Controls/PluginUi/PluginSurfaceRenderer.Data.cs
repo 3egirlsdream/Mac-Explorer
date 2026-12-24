@@ -1,12 +1,14 @@
 using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Shapes;
 using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Styling;
 using MacExplorer.Controls;
 using MacExplorer.PluginSdk;
 
@@ -171,7 +173,7 @@ public sealed partial class PluginSurfaceRenderer
     private Control BuildTable(PluginUiV2Node node, PluginRenderScope scope, PluginBindingScope? bindingScope)
     {
         var columns = ParseTableColumns(node);
-        if (columns.Count == 0)
+        if (columns.Count == 0 && !TryGetBinding(node, "columns", out _))
             return new TextBlock { Text = GetString(node, "emptyText", ""), Classes = { "settings-description" } };
 
         string? sortKeyBound = GetBindingPath(node, "sortKey");
@@ -181,9 +183,21 @@ public sealed partial class PluginSurfaceRenderer
         string sortDir = sortDirBound != null ? (_model.Get(sortDirBound, bindingScope)?.GetString() ?? "asc") : GetString(node, "sortDirection", "asc");
         string selectedId = selectedBound != null ? (_model.Get(selectedBound, bindingScope)?.GetString() ?? "") : GetString(node, "selectedId", "");
 
+        string variant = GetString(node, "variant", "");
+        bool isExcel = string.Equals(variant, "excel", StringComparison.OrdinalIgnoreCase);
+        bool selectableText = GetBool(node, "selectableText", isExcel);
+        bool allowHScroll = string.Equals(GetString(node, "horizontalScroll", isExcel ? "auto" : "disabled"), "auto", StringComparison.OrdinalIgnoreCase);
+
+        if (TryGetBinding(node, "columns", out var initColsBind) && initColsBind != null
+            && _model.EvaluateV2Element(initColsBind, bindingScope) is { ValueKind: JsonValueKind.Array } initColsArr)
+        {
+            columns = ParseTableColumnsFromElement(initColsArr);
+        }
+
         var colDefs = new ColumnDefinitions(string.Join(",", columns.Select(c => c.WidthSpec)));
-        var headerGrid = new Grid { ColumnDefinitions = colDefs, Margin = new Thickness(8, 0) };
+        var headerGrid = new Grid { ColumnDefinitions = colDefs, Margin = isExcel ? new Thickness(0) : new Thickness(8, 0) };
         var sortIndicators = new Dictionary<string, TextBlock>(StringComparer.Ordinal);
+        var headerScopes = new List<PluginRenderScope>();
 
         void UpdateSortIndicators()
         {
@@ -191,67 +205,94 @@ public sealed partial class PluginSurfaceRenderer
                 tb.Text = string.Equals(k, sortKey, StringComparison.Ordinal) ? (sortDir == "desc" ? "↓" : "↑") : "";
         }
 
-        for (int i = 0; i < columns.Count; i++)
+        void RebuildHeader()
         {
-            var col = columns[i];
-            var titleTb = new TextBlock
-            {
-                Text = col.Title,
-                FontSize = 11.5,
-                FontWeight = FontWeight.SemiBold,
-                VerticalAlignment = VerticalAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis
-            };
-            scope.Add(titleTb.Bind(TextBlock.ForegroundProperty, titleTb.GetResourceObservable("TextMutedBrush")));
+            foreach (var hs in headerScopes) hs.Dispose();
+            headerScopes.Clear();
+            sortIndicators.Clear();
+            headerGrid.Children.Clear();
+            colDefs = new ColumnDefinitions(columns.Count == 0 ? "*" : string.Join(",", columns.Select(c => c.WidthSpec)));
+            headerGrid.ColumnDefinitions = colDefs;
 
-            Control headerCell = titleTb;
-            if (col.Sortable)
+            for (int i = 0; i < columns.Count; i++)
             {
-                var arrow = new TextBlock { FontSize = 10, VerticalAlignment = VerticalAlignment.Center };
-                scope.Add(arrow.Bind(TextBlock.ForegroundProperty, arrow.GetResourceObservable("AccentBrush")));
-                sortIndicators[col.Key] = arrow;
-                var btn = new AppButton
+                var col = columns[i];
+                var hScope = scope.CreateChild();
+                headerScopes.Add(hScope);
+                var titleTb = new TextBlock
                 {
-                    Classes = { "ghost", "compact" },
-                    HorizontalAlignment = ParseHAlign(col.Align),
-                    Padding = new Thickness(2, 0),
-                    Height = 26,
-                    MinHeight = 26,
-                    Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { titleTb, arrow } }
+                    Text = col.Title,
+                    FontSize = 11.5,
+                    FontWeight = FontWeight.SemiBold,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    TextTrimming = TextTrimming.CharacterEllipsis
                 };
-                var capturedKey = col.Key;
-                btn.Click += (_, _) =>
+                hScope.Add(titleTb.Bind(TextBlock.ForegroundProperty, titleTb.GetResourceObservable("TextMutedBrush")));
+
+                Control headerCell = titleTb;
+                if (col.Sortable)
                 {
-                    string nextDir = string.Equals(sortKey, capturedKey, StringComparison.Ordinal) && sortDir == "asc" ? "desc" : "asc";
-                    sortKey = capturedKey;
-                    sortDir = nextDir;
-                    if (sortKeyBound != null) _model.TrySetString(sortKeyBound, sortKey);
-                    if (sortDirBound != null) _model.TrySetString(sortDirBound, sortDir);
-                    UpdateSortIndicators();
-                    var extra = new Dictionary<string, JsonElement>(StringComparer.Ordinal)
+                    var arrow = new TextBlock { FontSize = 10, VerticalAlignment = VerticalAlignment.Center };
+                    hScope.Add(arrow.Bind(TextBlock.ForegroundProperty, arrow.GetResourceObservable("AccentBrush")));
+                    sortIndicators[col.Key] = arrow;
+                    var btn = new AppButton
                     {
-                        ["sortColumn"] = JsonSerializer.SerializeToElement(sortKey, PluginJsonContext.Default.String),
-                        ["sortDirection"] = JsonSerializer.SerializeToElement(sortDir, PluginJsonContext.Default.String)
+                        Classes = { "ghost", "compact" },
+                        HorizontalAlignment = isExcel ? HorizontalAlignment.Stretch : ParseHAlign(col.Align),
+                        HorizontalContentAlignment = isExcel ? HorizontalAlignment.Center : ParseHAlign(col.Align),
+                        Padding = new Thickness(isExcel ? 6 : 2, 0),
+                        Height = 26,
+                        MinHeight = 26,
+                        Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { titleTb, arrow } }
                     };
-                    FireEvent(node, "sort", extraPayload: extra, bindingScope: bindingScope);
-                };
-                headerCell = btn;
+                    var capturedKey = col.Key;
+                    btn.Click += (_, _) =>
+                    {
+                        string nextDir = string.Equals(sortKey, capturedKey, StringComparison.Ordinal) && sortDir == "asc" ? "desc" : "asc";
+                        sortKey = capturedKey;
+                        sortDir = nextDir;
+                        if (sortKeyBound != null) _model.TrySetString(sortKeyBound, sortKey);
+                        if (sortDirBound != null) _model.TrySetString(sortDirBound, sortDir);
+                        UpdateSortIndicators();
+                        var extra = new Dictionary<string, JsonElement>(StringComparer.Ordinal)
+                        {
+                            ["sortColumn"] = JsonSerializer.SerializeToElement(sortKey, PluginJsonContext.Default.String),
+                            ["sortDirection"] = JsonSerializer.SerializeToElement(sortDir, PluginJsonContext.Default.String)
+                        };
+                        FireEvent(node, "sort", extraPayload: extra, bindingScope: bindingScope);
+                    };
+                    headerCell = btn;
+                }
+                else
+                {
+                    titleTb.HorizontalAlignment = isExcel ? HorizontalAlignment.Center : ParseHAlign(col.Align);
+                }
+                if (isExcel)
+                {
+                    var hdrBorder = new Border
+                    {
+                        BorderThickness = new Thickness(i == 0 ? 0 : 1, 0, 0, 0),
+                        Padding = new Thickness(4, 0),
+                        Child = headerCell
+                    };
+                    hScope.Add(hdrBorder.Bind(Border.BorderBrushProperty, hdrBorder.GetResourceObservable("WorkspaceDividerBrush")));
+                    headerCell = hdrBorder;
+                }
+                Grid.SetColumn(headerCell, i);
+                headerGrid.Children.Add(headerCell);
             }
-            else
-            {
-                titleTb.HorizontalAlignment = ParseHAlign(col.Align);
-            }
-            Grid.SetColumn(headerCell, i);
-            headerGrid.Children.Add(headerCell);
+            UpdateSortIndicators();
         }
-        UpdateSortIndicators();
+        RebuildHeader();
 
         var headerBar = new Border
         {
-            Height = 30,
+            Height = isExcel ? 28 : 30,
             BorderThickness = new Thickness(0, 0, 0, 1),
             Child = headerGrid
         };
+        if (isExcel)
+            scope.Add(headerBar.Bind(Border.BackgroundProperty, headerBar.GetResourceObservable("SurfaceMutedBrush")));
         scope.Add(headerBar.Bind(Border.BorderBrushProperty, headerBar.GetResourceObservable("WorkspaceDividerBrush")));
 
         var listBox = new ListBox
@@ -260,7 +301,27 @@ public sealed partial class PluginSurfaceRenderer
             BorderThickness = new Thickness(0),
             Padding = new Thickness(0)
         };
+        if (isExcel)
+        {
+            var zeroPad = new Avalonia.Styling.Style(x => x.OfType<ListBoxItem>());
+            zeroPad.Setters.Add(new Avalonia.Styling.Setter(ListBoxItem.PaddingProperty, new Thickness(0)));
+            zeroPad.Setters.Add(new Avalonia.Styling.Setter(ListBoxItem.MarginProperty, new Thickness(0)));
+            zeroPad.Setters.Add(new Avalonia.Styling.Setter(ListBoxItem.MinHeightProperty, 0.0));
+            zeroPad.Setters.Add(new Avalonia.Styling.Setter(ListBoxItem.CornerRadiusProperty, new CornerRadius(0)));
+            zeroPad.Setters.Add(new Avalonia.Styling.Setter(ListBoxItem.BackgroundProperty, Brushes.Transparent));
+            listBox.Styles.Add(zeroPad);
+            var excelHover = new Avalonia.Styling.Style(x => x.OfType<ListBoxItem>().Class(":pointerover"));
+            excelHover.Setters.Add(new Avalonia.Styling.Setter(ListBoxItem.BackgroundProperty, Brushes.Transparent));
+            listBox.Styles.Add(excelHover);
+            var excelSel = new Avalonia.Styling.Style(x => x.OfType<ListBoxItem>().Class(":selected"));
+            excelSel.Setters.Add(new Avalonia.Styling.Setter(ListBoxItem.BackgroundProperty, Brushes.Transparent));
+            listBox.Styles.Add(excelSel);
+            var excelSelCp = new Avalonia.Styling.Style(x => x.OfType<ListBoxItem>().Class(":selected").Template().OfType<ContentPresenter>());
+            excelSelCp.Setters.Add(new Avalonia.Styling.Setter(ContentPresenter.BackgroundProperty, Brushes.Transparent));
+            listBox.Styles.Add(excelSelCp);
+        }
         ScrollViewer.SetHorizontalScrollBarVisibility(listBox, ScrollBarVisibility.Disabled);
+        ScrollViewer.SetVerticalScrollBarVisibility(listBox, ScrollBarVisibility.Auto);
         var activeRowScopes = new List<PluginRenderScope>();
 
         JsonElement? GetRowsElement()
@@ -307,28 +368,67 @@ public sealed partial class PluginSurfaceRenderer
                 activeRowScopes.Add(rowScope);
                 var dataScope = new PluginBindingScope(rowEl, r, rows.Count, bindingScope, rowId);
 
-                var rowGrid = new Grid { ColumnDefinitions = new ColumnDefinitions(colDefs.ToString()), Margin = new Thickness(8, 4), MinHeight = 28 };
+                var rowGrid = new Grid
+                {
+                    ColumnDefinitions = new ColumnDefinitions(colDefs.ToString()),
+                    Margin = isExcel ? new Thickness(0) : new Thickness(8, 4),
+                    MinHeight = isExcel ? 26 : 28
+                };
+                bool isFirstHeaderDataRow = isExcel && r == 0 && GetBool(node, "highlightFirstRow", true);
                 for (int c = 0; c < columns.Count; c++)
                 {
                     var col = columns[c];
                     Control cellCtrl;
-                    if (col.CellTemplate != null)
+                    if (col.CellTemplate != null && !selectableText)
                     {
                         cellCtrl = RenderNode(col.CellTemplate, rowScope, dataScope, rowGrid);
                     }
                     else
                     {
                         var val = rowEl.TryGetProperty(col.Key, out var ve) ? (ve.ValueKind == JsonValueKind.String ? ve.GetString() ?? "" : ve.ToString()) : "";
-                        var tb = new TextBlock
-                        {
-                            Text = val,
-                            FontSize = 12,
-                            TextTrimming = TextTrimming.CharacterEllipsis,
-                            VerticalAlignment = VerticalAlignment.Center,
-                            HorizontalAlignment = ParseHAlign(col.Align)
-                        };
-                        rowScope.Add(tb.Bind(TextBlock.ForegroundProperty, tb.GetResourceObservable("TextPrimaryBrush")));
+                        bool isRowNumCol = isExcel && c == 0 && col.Key == "_row";
+                        TextBlock tb = selectableText && !isRowNumCol
+                            ? new SelectableTextBlock
+                            {
+                                Text = val,
+                                FontSize = 12,
+                                FontWeight = isFirstHeaderDataRow ? FontWeight.SemiBold : FontWeight.Normal,
+                                TextWrapping = TextWrapping.NoWrap,
+                                TextTrimming = TextTrimming.CharacterEllipsis,
+                                VerticalAlignment = VerticalAlignment.Center,
+                                HorizontalAlignment = ParseHAlign(isFirstHeaderDataRow ? "left" : col.Align),
+                                Margin = isExcel ? new Thickness(8, 0) : new Thickness(0)
+                            }
+                            : new TextBlock
+                            {
+                                Text = val,
+                                FontSize = isRowNumCol ? 11 : 12,
+                                FontWeight = isFirstHeaderDataRow ? FontWeight.SemiBold : FontWeight.Normal,
+                                TextTrimming = TextTrimming.CharacterEllipsis,
+                                VerticalAlignment = VerticalAlignment.Center,
+                                HorizontalAlignment = ParseHAlign(isRowNumCol ? "center" : col.Align),
+                                Margin = isExcel ? new Thickness(isRowNumCol ? 4 : 8, 0) : new Thickness(0)
+                            };
+                        rowScope.Add(tb.Bind(TextBlock.ForegroundProperty, tb.GetResourceObservable(isRowNumCol ? "TextMutedBrush" : "TextPrimaryBrush")));
+                        if (!string.IsNullOrEmpty(val))
+                            ToolTip.SetTip(tb, val);
                         cellCtrl = tb;
+                    }
+                    if (isExcel)
+                    {
+                        bool isRowNumCol = c == 0 && col.Key == "_row";
+                        var cellBorder = new Border
+                        {
+                            BorderThickness = new Thickness(c == 0 ? 0 : 1, 0, 0, 1),
+                            MinHeight = 26,
+                            Child = cellCtrl
+                        };
+                        rowScope.Add(cellBorder.Bind(Border.BorderBrushProperty, cellBorder.GetResourceObservable("WorkspaceDividerBrush")));
+                        if (isRowNumCol)
+                            rowScope.Add(cellBorder.Bind(Border.BackgroundProperty, cellBorder.GetResourceObservable("SurfaceMutedBrush")));
+                        else if (isFirstHeaderDataRow)
+                            rowScope.Add(cellBorder.Bind(Border.BackgroundProperty, cellBorder.GetResourceObservable("InteractionSelectedBrush")));
+                        cellCtrl = cellBorder;
                     }
                     Grid.SetColumn(cellCtrl, c);
                     rowGrid.Children.Add(cellCtrl);
@@ -359,11 +459,27 @@ public sealed partial class PluginSurfaceRenderer
 
         scope.Add(new DisposableAction(() =>
         {
+            foreach (var hs in headerScopes) hs.Dispose();
+            headerScopes.Clear();
             foreach (var rs in activeRowScopes) rs.Dispose();
             activeRowScopes.Clear();
         }));
 
         RebuildRows();
+        if (TryGetBinding(node, "columns", out var colsBind) && colsBind != null)
+        {
+            SubscribeBinding(colsBind, scope, () =>
+            {
+                if (_model.EvaluateV2Element(colsBind, bindingScope) is { ValueKind: JsonValueKind.Array } arr)
+                {
+                    columns = ParseTableColumnsFromElement(arr);
+                    sortKey = "";
+                    sortDir = "asc";
+                    RebuildHeader();
+                    RebuildRows();
+                }
+            });
+        }
         if (TryGetBinding(node, "items", out var ib) && ib != null) SubscribeBinding(ib, scope, RebuildRows);
         if (sortKeyBound != null) scope.Add(_model.Subscribe(sortKeyBound, el => { sortKey = el?.GetString() ?? ""; RunOnUi(() => { UpdateSortIndicators(); RebuildRows(); }); }));
         if (sortDirBound != null) scope.Add(_model.Subscribe(sortDirBound, el => { sortDir = el?.GetString() ?? "asc"; RunOnUi(() => { UpdateSortIndicators(); RebuildRows(); }); }));
@@ -374,20 +490,53 @@ public sealed partial class PluginSurfaceRenderer
         tableGrid.Children.Add(headerBar);
         tableGrid.Children.Add(listBox);
 
+        Control bodyControl = tableGrid;
+        if (allowHScroll)
+        {
+            var hScroll = new ScrollViewer
+            {
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Content = tableGrid
+            };
+            hScroll.SizeChanged += (_, e) =>
+            {
+                if (e.NewSize.Width > 0)
+                    tableGrid.MinWidth = e.NewSize.Width;
+            };
+            bodyControl = hScroll;
+        }
+
+        if (isExcel)
+        {
+            var excelWrap = new Border
+            {
+                ClipToBounds = true,
+                Child = bodyControl
+            };
+            scope.Add(excelWrap.Bind(Border.BackgroundProperty, excelWrap.GetResourceObservable("WorkspaceContentBrush")));
+            return excelWrap;
+        }
+
         var wrapper = new Border
         {
             Classes = { "settings-group" },
             ClipToBounds = true,
-            Child = tableGrid
+            Child = bodyControl
         };
         return wrapper;
     }
 
     private static List<TableColumnSpec> ParseTableColumns(PluginUiV2Node node)
     {
-        var result = new List<TableColumnSpec>();
         if (node.Props == null || !node.Props.TryGetValue("columns", out var el) || el.ValueKind != JsonValueKind.Array)
-            return result;
+            return new List<TableColumnSpec>();
+        return ParseTableColumnsFromElement(el);
+    }
+
+    private static List<TableColumnSpec> ParseTableColumnsFromElement(JsonElement el)
+    {
+        var result = new List<TableColumnSpec>();
         foreach (var col in el.EnumerateArray())
         {
             if (col.ValueKind != JsonValueKind.Object) continue;
@@ -730,6 +879,7 @@ public sealed partial class PluginSurfaceRenderer
         var template = node.Template!;
         string keyField = GetString(node, "keyField", "id");
         string? selectedKey = GetBindingPath(node, "selectedId");
+        bool selectable = GetBool(node, "selectable", true);
         var listBox = new ListBox
         {
             Background = Brushes.Transparent,
@@ -737,6 +887,27 @@ public sealed partial class PluginSurfaceRenderer
             Padding = ParseThickness(node, "padding", default),
             ItemsPanel = new FuncTemplate<Panel?>(() => new VirtualizingStackPanel())
         };
+        if (!selectable)
+        {
+            var plainItem = new Avalonia.Styling.Style(x => x.OfType<ListBoxItem>());
+            plainItem.Setters.Add(new Avalonia.Styling.Setter(ListBoxItem.PaddingProperty, new Thickness(0)));
+            plainItem.Setters.Add(new Avalonia.Styling.Setter(ListBoxItem.MarginProperty, new Thickness(0)));
+            plainItem.Setters.Add(new Avalonia.Styling.Setter(ListBoxItem.BackgroundProperty, Brushes.Transparent));
+            plainItem.Setters.Add(new Avalonia.Styling.Setter(ListBoxItem.FocusableProperty, false));
+            listBox.Styles.Add(plainItem);
+            var noHoverItem = new Avalonia.Styling.Style(x => x.OfType<ListBoxItem>().Class(":pointerover"));
+            noHoverItem.Setters.Add(new Avalonia.Styling.Setter(ListBoxItem.BackgroundProperty, Brushes.Transparent));
+            listBox.Styles.Add(noHoverItem);
+            var noSelItem = new Avalonia.Styling.Style(x => x.OfType<ListBoxItem>().Class(":selected"));
+            noSelItem.Setters.Add(new Avalonia.Styling.Setter(ListBoxItem.BackgroundProperty, Brushes.Transparent));
+            listBox.Styles.Add(noSelItem);
+            var noHover = new Avalonia.Styling.Style(x => x.OfType<ListBoxItem>().Class(":pointerover").Template().OfType<ContentPresenter>());
+            noHover.Setters.Add(new Avalonia.Styling.Setter(ContentPresenter.BackgroundProperty, Brushes.Transparent));
+            listBox.Styles.Add(noHover);
+            var noSel = new Avalonia.Styling.Style(x => x.OfType<ListBoxItem>().Class(":selected").Template().OfType<ContentPresenter>());
+            noSel.Setters.Add(new Avalonia.Styling.Setter(ContentPresenter.BackgroundProperty, Brushes.Transparent));
+            listBox.Styles.Add(noSel);
+        }
         ScrollViewer.SetHorizontalScrollBarVisibility(listBox, ScrollBarVisibility.Disabled);
 
         int count = 0;
@@ -762,15 +933,18 @@ public sealed partial class PluginSurfaceRenderer
             listBox.ItemsSource = list;
         }
 
-        listBox.SelectionChanged += (_, _) =>
+        if (selectable)
         {
-            if (listBox.SelectedItem is not JsonElement el) return;
-            var id = el.ValueKind == JsonValueKind.Object ? (GetJsonString(el, keyField) ?? "") : "";
-            if (selectedKey != null) _model.TrySetString(selectedKey, id);
-            FireEvent(node, "select", JsonSerializer.SerializeToElement(id, PluginJsonContext.Default.String),
-                new Dictionary<string, JsonElement> { ["itemId"] = JsonSerializer.SerializeToElement(id, PluginJsonContext.Default.String) },
-                bindingScope);
-        };
+            listBox.SelectionChanged += (_, _) =>
+            {
+                if (listBox.SelectedItem is not JsonElement el) return;
+                var id = el.ValueKind == JsonValueKind.Object ? (GetJsonString(el, keyField) ?? "") : "";
+                if (selectedKey != null) _model.TrySetString(selectedKey, id);
+                FireEvent(node, "select", JsonSerializer.SerializeToElement(id, PluginJsonContext.Default.String),
+                    new Dictionary<string, JsonElement> { ["itemId"] = JsonSerializer.SerializeToElement(id, PluginJsonContext.Default.String) },
+                    bindingScope);
+            };
+        }
 
         RefreshItems();
         if (TryGetBinding(node, "items", out var ib) && ib != null) SubscribeBinding(ib, scope, RefreshItems);

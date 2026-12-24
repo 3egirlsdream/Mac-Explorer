@@ -97,12 +97,12 @@ internal sealed class PluginPagedPreviewView : UserControl, IDisposable
             RenderTransformOrigin = new RelativePoint(0.5, 0.5, RelativeUnit.Relative),
             RenderTransform = _rotateTransform
         };
-        RenderOptions.SetBitmapInterpolationMode(_pageImage, BitmapInterpolationMode.MediumQuality);
+        RenderOptions.SetBitmapInterpolationMode(_pageImage, BitmapInterpolationMode.HighQuality);
 
         _imageScroll = new ScrollViewer
         {
-            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
-            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
             Content = _pageImage
         };
 
@@ -298,12 +298,16 @@ internal sealed class PluginPagedPreviewView : UserControl, IDisposable
     {
         if (Math.Abs(_zoomFactor - 1.0) < 0.01)
         {
+            _imageScroll.HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled;
+            _imageScroll.VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled;
             _pageImage.ClearValue(WidthProperty);
             _pageImage.ClearValue(HeightProperty);
             _pageImage.Stretch = Stretch.Uniform;
         }
         else if (Bounds.Width > 0 && Bounds.Height > 0)
         {
+            _imageScroll.HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto;
+            _imageScroll.VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto;
             _pageImage.Width = Math.Max(120, Bounds.Width * _zoomFactor);
             _pageImage.ClearValue(HeightProperty);
             _pageImage.Stretch = Stretch.Uniform;

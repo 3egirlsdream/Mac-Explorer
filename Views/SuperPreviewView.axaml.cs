@@ -49,6 +49,7 @@ public partial class SuperPreviewView : UserControl
     private readonly bool _isGalleryPreview;
     private readonly PreviewSessionCoordinator _previewCoordinator = new();
     private PluginPagedPreviewView? _pluginPreview;
+    private PluginSurfaceView? _pluginSurfacePreview;
     private string? _missingPreviewExtension;
     private int _galleryRotationDegrees;
     private bool _galleryShowCheckerboard;
@@ -810,6 +811,56 @@ public partial class SuperPreviewView : UserControl
                 return true;
             }
 
+            // Prefer rich interactive A2UI v2 surface in SuperPreview (full text selection, MS Word pages, Excel sheet tabs).
+            if (provider.SupportsSurface)
+            {
+                var mode = _isCompactPreview && !_isGalleryPreview && provider.SupportsCompactSurface ? "compact" : "full";
+                var isDark = ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark;
+                PluginSurfaceView? surfaceView;
+                try
+                {
+                    surfaceView = await PreviewPluginProviderRegistry.TryOpenInteractiveSurfaceAsync(
+                        provider,
+                        pluginManager,
+                        previewPath,
+                        Guid.NewGuid().ToString("N"),
+                        mode,
+                        isDark,
+                        vpW,
+                        vpH,
+                        scaling,
+                        culture,
+                        token);
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                {
+                    return true;
+                }
+                if (version != _operationVersion || token.IsCancellationRequested || !IsVisible)
+                {
+                    surfaceView?.Dispose();
+                    return true;
+                }
+                if (surfaceView != null)
+                {
+                    ClearPluginPreview();
+                    _pluginSurfacePreview = surfaceView;
+                    PreviewHost.Children.Add(surfaceView);
+                    PreviewPlaceholder.IsVisible = false;
+                    FindPreviewPluginButton.IsVisible = false;
+                    PreviewImage.IsVisible = false;
+                    PreviewTextScroll.IsVisible = false;
+                    FolderSummary.IsVisible = false;
+                    UpdatePreviewToolbar();
+                    return true;
+                }
+                if (!provider.SupportsImage)
+                    continue;
+            }
+
+            if (!provider.SupportsImage)
+                continue;
+
             var docKey = PreviewDiskCache.ComputeDocumentKey(
                 provider.PluginId,
                 provider.PluginVersion,
@@ -891,6 +942,13 @@ public partial class SuperPreviewView : UserControl
 
     private void ClearPluginPreview()
     {
+        if (_pluginSurfacePreview != null)
+        {
+            var sv = _pluginSurfacePreview;
+            _pluginSurfacePreview = null;
+            PreviewHost.Children.Remove(sv);
+            sv.Dispose();
+        }
         if (_pluginPreview == null) return;
         var view = _pluginPreview;
         _pluginPreview = null;

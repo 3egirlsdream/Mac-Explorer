@@ -210,6 +210,9 @@ try
                     throw new InvalidDataException("contributions.previews 项无效或存在重复 id。");
                 if (p.Priority is < -100 or > 100)
                     throw new InvalidDataException($"contributions.previews[{p.Id}].priority 必须在 -100–100 之间（当前 {p.Priority}）。");
+                var pMode = string.IsNullOrWhiteSpace(p.Mode) ? "image" : p.Mode.Trim();
+                if (pMode is not ("image" or "surface" or "both"))
+                    throw new InvalidDataException($"contributions.previews[{p.Id}].mode 无效（当前 \"{p.Mode}\"），支持：image / surface / both。");
                 if (p.Extensions is not { Length: >= 1 and <= 32 })
                     throw new InvalidDataException($"contributions.previews[{p.Id}].extensions 必须包含 1–32 项单扩展名。");
                 foreach (var ext in p.Extensions)

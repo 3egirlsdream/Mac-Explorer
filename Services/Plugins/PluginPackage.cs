@@ -137,6 +137,9 @@ internal static class PluginPackage
                     throw new InvalidDataException("预览提供者声明无效或存在重复标识。");
                 if (preview.Priority is < -100 or > 100)
                     throw new InvalidDataException("预览提供者 priority 必须在 -100 到 100 之间。");
+                var previewMode = string.IsNullOrWhiteSpace(preview.Mode) ? "image" : preview.Mode.Trim();
+                if (previewMode is not ("image" or "surface" or "both"))
+                    throw new InvalidDataException($"预览提供者 mode 无效：{preview.Mode}（支持 image / surface / both）。");
                 if (preview.Extensions is not { Length: >= 1 and <= 32 })
                     throw new InvalidDataException("预览提供者 extensions 必须包含 1–32 个单扩展名。");
                 foreach (var ext in preview.Extensions)

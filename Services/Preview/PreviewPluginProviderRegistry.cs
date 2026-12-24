@@ -12,7 +12,13 @@ internal sealed record PreviewPluginProvider(
     string ProviderId,
     int Priority,
     long MaxFileBytes,
-    string[] Extensions);
+    string[] Extensions,
+    string Mode = "image",
+    bool SupportsCompactSurface = false)
+{
+    public bool SupportsSurface => Mode is "surface" or "both";
+    public bool SupportsImage => Mode is "" or "image" or "both";
+}
 
 /// <summary>
 /// Resolves enabled WASM preview plugin providers by single extension (via <see cref="Path.GetExtension"/>)
@@ -91,6 +97,9 @@ internal sealed class PreviewPluginProviderRegistry : IPreviewPluginProviderChan
                     .OrderBy(x => x, StringComparer.Ordinal)
                     .ToArray();
                 if (normalizedExts.Length == 0) continue;
+                var mode = string.IsNullOrWhiteSpace(p.Mode) ? "image" : p.Mode.Trim().ToLowerInvariant();
+                if (mode is not ("image" or "surface" or "both"))
+                    mode = "image";
                 list.Add(new PreviewPluginProvider(
                     plugin.Manifest.Id,
                     plugin.Manifest.Version,
@@ -98,7 +107,9 @@ internal sealed class PreviewPluginProviderRegistry : IPreviewPluginProviderChan
                     p.Id,
                     p.Priority,
                     maxBytes,
-                    normalizedExts));
+                    normalizedExts,
+                    mode,
+                    mode is "surface" or "both" && p.SupportsCompactSurface));
             }
         }
 
@@ -123,6 +134,71 @@ internal sealed class PreviewPluginProviderRegistry : IPreviewPluginProviderChan
             ProvidersChanged?.Invoke();
     }
 
+    internal static async Task<MacExplorer.Views.PluginSurfaceView?> TryOpenInteractiveSurfaceAsync(
+        PreviewPluginProvider provider,
+        PluginManager pluginManager,
+        string previewPath,
+        string sessionId,
+        string mode,
+        bool isDarkTheme,
+        int viewportWidthPx,
+        int viewportHeightPx,
+        double scaleFactor,
+        string culture,
+        CancellationToken token)
+    {
+        PluginSession? session = null;
+        try
+        {
+            var files = new[] { new PluginFile(previewPath) };
+            session = await pluginManager.OpenSurfaceSessionAsync(provider.PluginId, files, token);
+            var inv = new PluginInvocation(sessionId, provider.ProviderId, files, session.WorkDirectory)
+            {
+                Culture = culture
+            };
+            var payload = new Dictionary<string, System.Text.Json.JsonElement>(StringComparer.Ordinal)
+            {
+                ["mode"] = System.Text.Json.JsonSerializer.SerializeToElement(mode, PluginJsonContext.Default.String),
+                ["theme"] = System.Text.Json.JsonSerializer.SerializeToElement(isDarkTheme ? "dark" : "light", PluginJsonContext.Default.String),
+                ["viewportWidthPx"] = System.Text.Json.JsonSerializer.SerializeToElement(viewportWidthPx, PluginJsonContext.Default.Int32),
+                ["viewportHeightPx"] = System.Text.Json.JsonSerializer.SerializeToElement(viewportHeightPx, PluginJsonContext.Default.Int32),
+                ["scaleFactor"] = System.Text.Json.JsonSerializer.SerializeToElement(scaleFactor, PluginJsonContext.Default.Double),
+            };
+            var schema = await session.OpenSurfaceV2Async(
+                provider.ProviderId,
+                inv,
+                payload,
+                transientAuthorizedRoots: null,
+                PreviewLimits.PluginOpenTimeout,
+                token);
+            if (token.IsCancellationRequested)
+            {
+                await session.DisposeAsync();
+                return null;
+            }
+            var surfaceView = new MacExplorer.Views.PluginSurfaceView(
+                session,
+                inv,
+                schema,
+                ownsSession: true,
+                showEmbeddedHeader: false,
+                token);
+            session = null;
+            return surfaceView;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            if (session != null) await session.DisposeAsync();
+            throw;
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceWarning($"Preview plugin surface open failed ({provider.PluginId}/{provider.ProviderId}): {ex.Message}");
+            if (session != null) await session.DisposeAsync();
+            return null;
+        }
+    }
+
     private static string BuildSignature(PreviewPluginProvider[] providers)
     {
         var sb = new StringBuilder(256);
@@ -133,6 +209,8 @@ internal sealed class PreviewPluginProviderRegistry : IPreviewPluginProviderChan
               .Append(p.ProviderId).Append('|')
               .Append(p.Priority).Append('|')
               .Append(p.MaxFileBytes).Append('|')
+              .Append(p.Mode).Append('|')
+              .Append(p.SupportsCompactSurface ? '1' : '0').Append('|')
               .Append(string.Join(',', p.Extensions))
               .Append(';');
         }

@@ -1,5 +1,12 @@
 # 更新日志
 
+## [2.0.50] - 2026-12-25
+
+1. 重构预览插件交互协议：`PluginPreviewContribution` 新增 `mode`（`image`／`surface`／`both`）与 `supportsCompactSurface` 字段，清单与打包校验同步适配；预览插件支持仅在超级预览（完整版）与右侧信息面板（简版）生效，不再占用文件右键菜单。
+2. 升级 `SuperPreviewView` 与 `InfoPanelView`：优先打开声明式交互预览（A2UI v2），在未支持或打开失败时平滑回退 `preview-v1` 分页图片预览。
+3. 修复 `PluginPagedPreviewView` 在 100% 缩放下出现多余滚动条与画面裁切问题，并将位图缩放插值提升至 `HighQuality`。
+4. 增强 `PluginSurfaceRenderer` 的 `table` 与虚拟化 `list` 组件：表格新增 `variant: "excel"` 传统细网格样式、动态 `columns` 绑定（切换工作表同步更新列结构）、`selectableText` 单元格文字选中与按需横向滚动；虚拟化列表新增 `selectable: false` 供 Word 分页纸张滚动使用。
+
 ## [2.0.49] - 2026-12-24
 
 1. 修复 Windows PDF 预览跨线程构造异常与永久卡在「正在生成预览...」问题：优先并仅使用内置 WinRT `Windows.Data.Pdf`（纯 Avalonia 位图渲染），不再启动或回退 `prevhost.exe`，彻底避免混合 DPI 缩放异常与弹出菜单遮挡；失败时按正常无预览格式处理并保留「查找预览插件」入口。
