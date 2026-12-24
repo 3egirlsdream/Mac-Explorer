@@ -74,6 +74,7 @@ public partial class FinderToolbar : UserControl
     private PathIcon? _connectServerChevron;
 
     public bool IsAnyDropdownOpen => NewDropdown.IsOpen || SortDropdown.IsOpen || MoreDropdown.IsOpen || ToolbarTags.IsDropdownOpen;
+    public event Action? DropdownStateChanged;
 
     // Callback to open settings dialog via MainWindow
     public Action? OpenSettingsCallback { get; set; }
@@ -98,6 +99,7 @@ public partial class FinderToolbar : UserControl
                 InvalidateMeasure();
         };
         ToolbarTags.Opening += CloseDropdowns;
+        ToolbarTags.DropdownStateChanged += OnToolbarTagsDropdownStateChanged;
         ToolbarTags.ManageTagsRequested += () => _ = OpenCollectionManagerAsync();
         ToolbarTags.RenameTagRequested += tag => _ = OpenCollectionManagerAsync(target: tag, startRename: true);
         ToolbarTags.CreateChildRequested += tag => _ = OpenCollectionManagerAsync(startCreate: true, createParent: tag);
@@ -951,7 +953,10 @@ public partial class FinderToolbar : UserControl
             if (MoreBtn.IsFocused)
                 FocusInitialMorePanelControl();
         }
+        DropdownStateChanged?.Invoke();
     }
+
+    private void OnToolbarTagsDropdownStateChanged() => DropdownStateChanged?.Invoke();
 
     private void FocusInitialMorePanelControl()
     {

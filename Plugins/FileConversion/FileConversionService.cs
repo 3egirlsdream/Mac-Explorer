@@ -12,6 +12,22 @@ namespace MacExplorer.Services.Impl;
 
 public sealed class FileConversionService
 {
+    public delegate Task<string[]> PlatformPdfToImagesDelegate(
+        string pdfPath,
+        string pagesDir,
+        string ext,
+        int dpi,
+        string pageRange,
+        double quality01,
+        Action<double>? onProgress,
+        CancellationToken token);
+
+    /// <summary>
+    /// Optional zero-dependency platform renderer (e.g. WinRT Windows.Data.Pdf on Windows)
+    /// used when the macOS Swift helper binary is unavailable.
+    /// </summary>
+    public static PlatformPdfToImagesDelegate? PlatformPdfToImages { get; set; }
+
     private readonly string _helperPath;
     private readonly TimeSpan _timeout;
     private readonly Action<ProcessStartInfo>? _configureHelper;
@@ -39,16 +55,29 @@ public sealed class FileConversionService
     {
         if (!Path.IsPathFullyQualified(path) || Directory.Exists(path)) return [];
         var ext = Path.GetExtension(path).ToLowerInvariant();
+        var winNoHelper = UseSkiaFallback(HasNativeHelper);
         if (ImageConversionEngine.IsImageExtension(ext))
         {
-            return [
-                FileConversionFormat.Png, FileConversionFormat.Jpg, FileConversionFormat.Webp,
-                FileConversionFormat.Heic, FileConversionFormat.Tiff, FileConversionFormat.Ico,
-                FileConversionFormat.Icns, FileConversionFormat.ImagesToPdf
-            ];
+            return winNoHelper
+                ? [
+                    FileConversionFormat.Png, FileConversionFormat.Jpg, FileConversionFormat.Webp,
+                    FileConversionFormat.Tiff, FileConversionFormat.Ico, FileConversionFormat.Icns,
+                    FileConversionFormat.ImagesToPdf
+                ]
+                : [
+                    FileConversionFormat.Png, FileConversionFormat.Jpg, FileConversionFormat.Webp,
+                    FileConversionFormat.Heic, FileConversionFormat.Tiff, FileConversionFormat.Ico,
+                    FileConversionFormat.Icns, FileConversionFormat.ImagesToPdf
+                ];
         }
         if (ext == ".pdf")
         {
+            if (winNoHelper)
+            {
+                return PlatformPdfToImages != null
+                    ? [FileConversionFormat.PdfToPng, FileConversionFormat.PdfToJpg]
+                    : [];
+            }
             return [
                 FileConversionFormat.PdfToPng, FileConversionFormat.PdfToJpg,
                 FileConversionFormat.PdfToTxt, FileConversionFormat.PdfToMarkdown,
@@ -57,13 +86,14 @@ public sealed class FileConversionService
         }
         if (MediaConversionEngine.IsVideoExtension(ext))
         {
+            if (winNoHelper) return [];
             return [
                 FileConversionFormat.Mp4, FileConversionFormat.M4a, FileConversionFormat.Wav,
                 FileConversionFormat.Gif, FileConversionFormat.VideoFramePng
             ];
         }
         if (MediaConversionEngine.IsAudioExtension(ext))
-            return [FileConversionFormat.M4a, FileConversionFormat.Wav];
+            return winNoHelper ? [] : [FileConversionFormat.M4a, FileConversionFormat.Wav];
         if (ext == ".xlsx")
             return [FileConversionFormat.Csv, FileConversionFormat.Tsv, FileConversionFormat.Json];
         if (ext is ".csv" or ".tsv")
@@ -75,11 +105,13 @@ public sealed class FileConversionService
         if (ext == ".xml")
             return [FileConversionFormat.Json, FileConversionFormat.Yaml, FileConversionFormat.Docx, FileConversionFormat.Pdf, FileConversionFormat.Utf8];
         if (ext == ".docx")
-            return [FileConversionFormat.Pdf, FileConversionFormat.Markdown, FileConversionFormat.Txt];
+            return winNoHelper
+                ? [FileConversionFormat.Markdown, FileConversionFormat.Txt]
+                : [FileConversionFormat.Pdf, FileConversionFormat.Markdown, FileConversionFormat.Txt];
         if (ext == ".doc")
-            return [FileConversionFormat.Pdf, FileConversionFormat.Docx, FileConversionFormat.Txt];
+            return winNoHelper ? [] : [FileConversionFormat.Pdf, FileConversionFormat.Docx, FileConversionFormat.Txt];
         if (DocumentConversionEngine.IsRichDocumentExtension(ext))
-            return [FileConversionFormat.Pdf, FileConversionFormat.Docx, FileConversionFormat.Txt];
+            return winNoHelper ? [] : [FileConversionFormat.Pdf, FileConversionFormat.Docx, FileConversionFormat.Txt];
         if (ext is ".md" or ".markdown")
             return [FileConversionFormat.Docx, FileConversionFormat.Pdf, FileConversionFormat.Html, FileConversionFormat.Utf8];
         if (TextFileTypes.IsText(path))
@@ -221,6 +253,8 @@ public sealed class FileConversionService
                     if (sourceExtension is not (".md" or ".markdown")) text = WrapLiteralText(text);
                     var document = new MarkdownConversionDocument(text, request.SourcePath, work, warnings, cancellationToken);
                     if (request.Format == FileConversionFormat.Docx) document.WriteDocx(temporaryOutput);
+                    else if (UseSkiaFallback(HasNativeHelper))
+                        await WindowsPdfConversionEngine.TextToPdfAsync(text, sourceExtension is ".md" or ".markdown", temporaryOutput, cancellationToken);
                     else
                     {
                         var html = Path.Combine(work, "document.html");
@@ -312,7 +346,12 @@ public sealed class FileConversionService
         CancellationToken cancellationToken,
         Action<double>? onProgress)
     {
-        if (!File.Exists(_helperPath)) throw new FileNotFoundException(ConversionLocalization.Get("缺少内置转换组件，请重新安装应用。"), _helperPath);
+        if (!File.Exists(_helperPath))
+        {
+            if (OperatingSystem.IsWindows())
+                throw new PlatformNotSupportedException(ConversionLocalization.Get("当前 Windows 版本暂不支持此转换操作。"));
+            throw new FileNotFoundException(ConversionLocalization.Get("缺少内置转换组件，请重新安装应用。"), _helperPath);
+        }
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(_timeout);
         var info = new ProcessStartInfo(_helperPath) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };

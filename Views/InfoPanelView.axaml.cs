@@ -840,38 +840,6 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
         if (!IsPreviewRequestCurrent(activationGeneration, requestGeneration, selectionIdentity, cancellationToken))
             return;
 
-#if WINDOWS
-        if (OperatingSystem.IsWindows() && PreviewFileClassifier.IsPdf(extension))
-        {
-            var pdfFallback = await Platforms.Windows.Services.WindowsEmbeddedPreviewService.TryCreatePdfFallbackAsync(
-                BuildNativePreviewRequest(entry, path, extension, hostKind), cancellationToken);
-            if (!IsPreviewRequestCurrent(activationGeneration, requestGeneration, selectionIdentity, cancellationToken))
-            {
-                pdfFallback?.Dispose();
-                return;
-            }
-            if (pdfFallback != null)
-            {
-                if (pdfFallback.InitialOutcome is { Kind: PreviewOutcomeKind.BuiltInTerminalError } terminal)
-                {
-                    pdfFallback.Dispose();
-                    ShowFileIcon(LocalizationService.Current?.Get(terminal.MessageKey ?? "ui.preview-pdf-locked")
-                        ?? terminal.FallbackMessage ?? "此 PDF 已加密，请解锁后预览", canRetry: false);
-                    return;
-                }
-                ClearNativePreview();
-                _nativePreviewView = pdfFallback;
-                PreviewSurface.Children.Add(pdfFallback.View);
-                PreviewPlaceholder.IsVisible = false;
-                PreviewFileIcon.IsVisible = false;
-                PreviewImage.IsVisible = false;
-                PreviewText.IsVisible = false;
-                UpdateNativePreviewOcclusion();
-                return;
-            }
-        }
-#endif
-
         var requestedPixels = _isPreviewExpanded ? 1800 : 900;
         if (await TryAttachPluginPreviewAsync(entry, path, extension, activationGeneration, requestGeneration, selectionIdentity, cancellationToken))
             return;

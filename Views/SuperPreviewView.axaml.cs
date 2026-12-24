@@ -538,37 +538,6 @@ public partial class SuperPreviewView : UserControl
         if (version != _operationVersion || token.IsCancellationRequested || !IsVisible)
             return;
 
-#if WINDOWS
-        if (OperatingSystem.IsWindows() && PreviewFileClassifier.IsPdf(extension))
-        {
-            var pdfFallback = await Platforms.Windows.Services.WindowsEmbeddedPreviewService.TryCreatePdfFallbackAsync(
-                BuildNativeRequest(previewPath, entry, extension, navigationKeys: false, squareCorners: true), token);
-            if (version != _operationVersion || token.IsCancellationRequested || !IsVisible)
-            {
-                pdfFallback?.Dispose();
-                return;
-            }
-            if (pdfFallback != null)
-            {
-                if (pdfFallback.InitialOutcome is { Kind: PreviewOutcomeKind.BuiltInTerminalError } terminal)
-                {
-                    pdfFallback.Dispose();
-                    ShowPlaceholder(LocalizationService.Current?.Get(terminal.MessageKey ?? "ui.preview-pdf-locked")
-                        ?? terminal.FallbackMessage ?? "此 PDF 已加密，请解锁后预览");
-                    return;
-                }
-                _documentPreview = pdfFallback;
-                PreviewHost.Children.Add(pdfFallback.View);
-                PreviewPlaceholder.IsVisible = false;
-                PreviewImage.IsVisible = false;
-                PreviewTextScroll.IsVisible = false;
-                FolderSummary.IsVisible = false;
-                UpdatePreviewToolbar();
-                return;
-            }
-        }
-#endif
-
         if (await TryShowPluginPreviewAsync(previewPath, entry, extension, token, version))
             return;
 

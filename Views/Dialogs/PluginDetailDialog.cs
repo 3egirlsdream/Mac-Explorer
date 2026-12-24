@@ -52,12 +52,16 @@ public sealed class PluginDetailDialog : DialogWindow
         _likeCount = item.LikeCount;
 
         var m = item.Manifest;
+        Resources["TitleBarBackgroundBrush"] = Brushes.Transparent;
         Title = m.Name;
+        TitleBarContent = new TextBlock { Text = Title, Classes = { "dialog-window-title", "centered" } };
+        ToolTip.SetTip(TitleBarContent, Title);
         Width = 560;
         MinWidth = 420;
         MaxHeight = 680;
         SizeToContent = SizeToContent.Height;
         CanResize = false;
+        ShowTitleBarDivider = true;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
         Styles.Add(new DialogSettingsStyles());

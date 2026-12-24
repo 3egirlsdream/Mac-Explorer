@@ -38,6 +38,7 @@ public sealed class TagToolbar : UserControl
     internal Func<Action, TimeSpan, IDisposable> ScheduleHover { get; set; } = (action, delay) => DispatcherTimer.RunOnce(action, delay);
     private IReadOnlyList<FileTagNode> _hidden = [];
     public event Action? Opening;
+    public event Action? DropdownStateChanged;
     public event Action? ManageTagsRequested;
     public event Action<FileTag>? RenameTagRequested;
     public event Action<FileTag>? CreateChildRequested;
@@ -199,8 +200,14 @@ public sealed class TagToolbar : UserControl
         menu.Items.Add(new Separator());
         foreach (var node in nodes) menu.Items.Add(CreateMenuItem(node));
         _menu = menu; _menuTarget = target;
-        menu.Closed += (_, _) => { if (ReferenceEquals(_menu, menu)) { _menu = null; _menuTarget = null; } };
+        menu.Closed += (_, _) =>
+        {
+            if (!ReferenceEquals(_menu, menu)) return;
+            _menu = null; _menuTarget = null;
+            DropdownStateChanged?.Invoke();
+        };
         menu.Open(target);
+        DropdownStateChanged?.Invoke();
     }
 
     private MenuItem CreateMenuItem(FileTagNode node)
@@ -274,9 +281,11 @@ public sealed class TagToolbar : UserControl
         {
             if (!ReferenceEquals(_menu, menu)) return;
             _menu = null; _menuTarget = null; _actionsOpen = false;
+            DropdownStateChanged?.Invoke();
         };
         // A submenu's popup is already closed; anchor to the live toolbar, at the pointer.
         menu.Open(this);
+        DropdownStateChanged?.Invoke();
     }
 
     private async Task NavigateAsync(FileTag tag)
@@ -294,7 +303,11 @@ public sealed class TagToolbar : UserControl
         CancelHover();
         _actionsOpen = false;
         var menu = _menu; _menu = null; _menuTarget = null;
-        menu?.Close();
+        if (menu != null)
+        {
+            menu.Close();
+            DropdownStateChanged?.Invoke();
+        }
     }
     public bool ContainsSource(Visual? source) => IsInside(source, this) || IsInside(source, _menu)
         || source is StyledElement element && element.GetLogicalAncestors().Any(parent => ReferenceEquals(parent, _menu));

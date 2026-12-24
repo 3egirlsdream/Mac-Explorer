@@ -91,6 +91,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
     public event Action<ExplorerTabViewModel>? WorkspaceActivated;
     internal event Action<ExplorerWorkspaceView>? TaskPanelRequested;
     internal event Action<bool>? SingleSidebarOpenChanged;
+    internal event Action? ToolbarPopupStateChanged;
     internal AppButton StatusTaskButton => TaskButton;
     internal AnimatedProgressBar StatusTaskProgressBar => TaskProgressBar;
 
@@ -190,6 +191,8 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         _searchClearButton = scope.Find<AppButton>("SearchClearButton");
         _toolbarSurface = scope.Find<Border>("ToolbarSurface");
         _toolbarControl = scope.Find<FinderToolbar>("ToolbarControl");
+        if (_toolbarControl != null)
+            _toolbarControl.DropdownStateChanged += OnToolbarDropdownStateChanged;
 
         MutableOverlayNameScope.Register(this, "NavigationRow", _navigationRow);
         MutableOverlayNameScope.Register(this, "BreadcrumbControl", _breadcrumbControl);
@@ -1213,6 +1216,8 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
 
     public bool HasOpenToolbarPopup => _toolbarControl?.IsAnyDropdownOpen == true;
 
+    private void OnToolbarDropdownStateChanged() => ToolbarPopupStateChanged?.Invoke();
+
     public void ToggleToolbarMenu(ToolbarMenuKind kind)
     {
         if (_tab?.FileList.IsCustomWorkspacePage == true) return;
@@ -1679,7 +1684,11 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
             _tab.FileList.SettingsTargetRequested -= OnSettingsTargetRequested;
             _tab.FileList.PluginSurfaceLaunchRequested -= OnPluginSurfaceLaunchRequested;
         }
-        _toolbarControl?.CloseDropdowns();
+        if (_toolbarControl != null)
+        {
+            _toolbarControl.DropdownStateChanged -= OnToolbarDropdownStateChanged;
+            _toolbarControl.CloseDropdowns();
+        }
         _breadcrumbControl?.CloseTransientUi();
         _fileListView?.DismissContextMenu();
         _fileListView = null;

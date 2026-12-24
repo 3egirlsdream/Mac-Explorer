@@ -12,6 +12,8 @@ public sealed class WindowsPlatformModule : IPlatformServicesModule
 {
     public void RegisterPlatformServices(IServiceCollection services)
     {
+        MacExplorer.Services.Impl.FileConversionService.PlatformPdfToImages =
+            MacExplorer.Platforms.Windows.Native.WindowsPdfPreviewNative.RenderPdfToImageFilesAsync;
         services.AddSingleton<WindowsFileService>();
         services.AddKeyedSingleton<IFileService>("local", (sp, _) => sp.GetRequiredService<WindowsFileService>());
         services.AddSingleton<IApplicationLauncherService, WindowsApplicationLauncherService>();

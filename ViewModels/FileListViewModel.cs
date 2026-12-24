@@ -4218,7 +4218,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
                 return;
             }
             await _fileOps.PasteImageAsync(targetPath, image,
-                msg => { if (IsTargetVisible()) StatusText = msg; },
+                msg => { if (IsTargetVisible()) SetStatusText(msg); },
                 async createdName =>
                 {
                     var refreshHere = IsTargetVisible();
@@ -4354,7 +4354,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     {
         if (IsBrowseOnly) throw new InvalidOperationException("只读窗格不能修改文件。");
         await _fileOps.DeleteSelectedAsync(entries, _navigation.CurrentPath,
-            msg => StatusText = msg, this);
+            SetStatusText, this);
         ScrollBehaviorAfterLoad = ScrollMode.PreservePosition;
         await RefreshAsync();
         RefreshLocationStatus();
@@ -4388,7 +4388,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     public async Task<FileOperationResult> MoveEntryCheckedDetailedAsync(FileSystemEntry source, FileSystemEntry targetFolder)
     {
         if (IsBrowseOnly) throw new InvalidOperationException("只读窗格不能修改文件。");
-        var result = await _fileOps.MoveEntryDetailedAsync(source, targetFolder, msg => StatusText = msg);
+        var result = await _fileOps.MoveEntryDetailedAsync(source, targetFolder, SetStatusText);
         ScrollBehaviorAfterLoad = ScrollMode.PreservePosition;
         await LoadDirectoryContentsAsync(forceRefresh: true);
         if (result.Warnings.Count > 0) StatusText = MacExplorer.Services.Impl.LocalizationText.Get("已移动到 {0}；{1}", string.Join("、", result.CompletedPaths), string.Join("；", result.Warnings));
@@ -4421,7 +4421,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             await _fileOps.MoveEntriesAsync(
                 entries,
                 targetFolder,
-                msg => StatusText = msg
+                SetStatusText
             );
             ScrollBehaviorAfterLoad = ScrollMode.PreservePosition;
             await LoadDirectoryContentsAsync(forceRefresh: true);
@@ -4500,7 +4500,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         {
             var oldPath = entry.FullPath;
             var wasPinned = entry.IsDirectory && await _fileOps.IsFolderPinnedAsync(oldPath);
-            await _fileOps.RenameEntryAsync(entry, newName, IsAiView, msg => StatusText = msg);
+            await _fileOps.RenameEntryAsync(entry, newName, IsAiView, SetStatusText);
 
             if (entry.IsDirectory)
                 _navigation.RecordDirectoryRename(oldPath, Path.Combine(Path.GetDirectoryName(oldPath) ?? "", newName));
@@ -4607,7 +4607,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             _fileTagService,
             _directoryChangeNotifier,
             async () => await RefreshAsync(),
-            msg => StatusText = msg
+            SetStatusText
         );
     }
 
@@ -4624,6 +4624,14 @@ public partial class FileListViewModel : ObservableObject, IDisposable
                 : null;
             return await dialog.ShowDialogAsync(_topLevelWindow);
         });
+    }
+
+    private void SetStatusText(string message)
+    {
+        if (Application.Current is not null && !Dispatcher.UIThread.CheckAccess())
+            Dispatcher.UIThread.Post(() => StatusText = message);
+        else
+            StatusText = message;
     }
 
     private static async Task<T> RunOnUiThreadAsync<T>(Func<Task<T>> action)

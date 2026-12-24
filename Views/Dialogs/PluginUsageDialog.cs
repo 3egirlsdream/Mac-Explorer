@@ -23,12 +23,16 @@ public sealed class PluginUsageDialog : DialogWindow
             : manifest.Name;
         var summary = PluginUsageGuide.Build(manifest, groupedInExtensions);
 
+        Resources["TitleBarBackgroundBrush"] = Brushes.Transparent;
         Title = LocalizationText.Get("plugins.usage.dialog_title", displayName);
+        TitleBarContent = new TextBlock { Text = Title, Classes = { "dialog-window-title", "centered" } };
+        ToolTip.SetTip(TitleBarContent, Title);
         Width = 480;
         MinWidth = 380;
         MaxHeight = 560;
         SizeToContent = SizeToContent.Height;
         CanResize = false;
+        ShowTitleBarDivider = true;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
         Styles.Add(new DialogSettingsStyles());

@@ -115,6 +115,113 @@ public sealed class WindowsMilestone2Tests
     }
 
     [Fact]
+    public void LocalFileMoveRemovesReadOnlySourceFileOnWindows()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        var tempDir = Path.Combine(Path.GetTempPath(), "MExplorer_M2_MoveRo_" + Guid.NewGuid().ToString("N"));
+        var destDir = Path.Combine(tempDir, "dest");
+        Directory.CreateDirectory(tempDir);
+        Directory.CreateDirectory(destDir);
+        try
+        {
+            var source = Path.Combine(tempDir, "wechat-readonly.zip");
+            var destination = Path.Combine(destDir, "wechat-readonly.zip");
+            var payload = Encoding.UTF8.GetBytes("archive-payload-测试");
+            File.WriteAllBytes(source, payload);
+            File.SetAttributes(source, FileAttributes.ReadOnly | FileAttributes.Archive);
+
+            LocalFileMove.Move([source], destDir, progress: null, TestContext.Current.CancellationToken);
+
+            Assert.False(File.Exists(source));
+            Assert.True(File.Exists(destination));
+            Assert.Equal(payload, File.ReadAllBytes(destination));
+        }
+        finally
+        {
+            ForceDeleteDirectory(tempDir);
+        }
+    }
+
+    [Fact]
+    public async Task WindowsPdfConversionGeneratesValidPdfAndGatesUnsupportedFormats()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        var tempDir = Path.Combine(Path.GetTempPath(), "MExplorer_M2_WinPdf_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        var prevHook = MacExplorer.Services.Impl.FileConversionService.PlatformPdfToImages;
+        try
+        {
+            var svc = new MacExplorer.Services.Impl.FileConversionService();
+
+            // Unsupported media / legacy rich documents hidden on Windows without native helper.
+            var mp4 = Path.Combine(tempDir, "clip.mp4");
+            File.WriteAllBytes(mp4, [0, 0, 0, 24]);
+            Assert.Empty(svc.GetAvailableFormats(mp4));
+            var rtf = Path.Combine(tempDir, "legacy.rtf");
+            File.WriteAllText(rtf, "{\\rtf1 hello}");
+            Assert.Empty(svc.GetAvailableFormats(rtf));
+
+            // Without PlatformPdfToImages hook, pdf-to-image targets are hidden.
+            MacExplorer.Services.Impl.FileConversionService.PlatformPdfToImages = null;
+            var pdfPath = Path.Combine(tempDir, "sample.pdf");
+            File.WriteAllText(pdfPath, "%PDF-1.4\n");
+            Assert.Empty(svc.GetAvailableFormats(pdfPath));
+
+            // With PlatformPdfToImages hook registered, PdfToPng/PdfToJpg are exposed.
+            MacExplorer.Services.Impl.FileConversionService.PlatformPdfToImages =
+                (_, _, _, _, _, _, _, _) => Task.FromResult(Array.Empty<string>());
+            var pdfFormats = svc.GetAvailableFormats(pdfPath);
+            Assert.Contains(MacExplorer.Services.FileConversionFormat.PdfToPng, pdfFormats);
+            Assert.Contains(MacExplorer.Services.FileConversionFormat.PdfToJpg, pdfFormats);
+            Assert.DoesNotContain(MacExplorer.Services.FileConversionFormat.PdfCompress, pdfFormats);
+
+            // Text / Markdown -> PDF works with zero extra dependencies (SkiaSharp).
+            var md = Path.Combine(tempDir, "note.md");
+            File.WriteAllText(md, "# 中文标题 Title\n\n这是 Windows 轻量化 PDF 测试。\n\n- 列表项一\n- Item two\n", Encoding.UTF8);
+            var textOut = Path.Combine(tempDir, "out-text");
+            var textRes = await svc.ConvertAsync(
+                new MacExplorer.Services.FileConversionRequest(md, MacExplorer.Services.FileConversionFormat.Pdf),
+                textOut, TestContext.Current.CancellationToken);
+            Assert.True(File.Exists(textRes.OutputPath));
+            var textPdfBytes = File.ReadAllBytes(textRes.OutputPath);
+            Assert.StartsWith("%PDF-", Encoding.ASCII.GetString(textPdfBytes, 0, Math.Min(5, textPdfBytes.Length)));
+            Assert.True(textPdfBytes.Length > 500);
+
+            // Images -> PDF works with zero extra dependencies (SkiaSharp).
+            var img1 = Path.Combine(tempDir, "a.png");
+            var img2 = Path.Combine(tempDir, "b.png");
+            using (var bmp = new SkiaSharp.SKBitmap(64, 48))
+            {
+                bmp.Erase(SkiaSharp.SKColors.CornflowerBlue);
+                using var image = SkiaSharp.SKImage.FromBitmap(bmp);
+                using var data = image.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+                File.WriteAllBytes(img1, data.ToArray());
+                File.WriteAllBytes(img2, data.ToArray());
+            }
+            var imgOut = Path.Combine(tempDir, "out-img");
+            var imgRes = await svc.ConvertAsync(
+                new MacExplorer.Services.FileConversionRequest(img1, MacExplorer.Services.FileConversionFormat.ImagesToPdf)
+                {
+                    SourcePaths = [img1, img2]
+                },
+                imgOut, TestContext.Current.CancellationToken);
+            Assert.True(File.Exists(imgRes.OutputPath));
+            var imgPdfBytes = File.ReadAllBytes(imgRes.OutputPath);
+            Assert.StartsWith("%PDF-", Encoding.ASCII.GetString(imgPdfBytes, 0, Math.Min(5, imgPdfBytes.Length)));
+            Assert.True(imgPdfBytes.Length > 500);
+        }
+        finally
+        {
+            MacExplorer.Services.Impl.FileConversionService.PlatformPdfToImages = prevHook;
+            ForceDeleteDirectory(tempDir);
+        }
+    }
+
+    [Fact]
     public async Task GitServicesWorkWithWindowsGitAndChinesePaths()
     {
         if (!OperatingSystem.IsWindows())

@@ -1,5 +1,13 @@
 # 更新日志
 
+## [2.0.49] - 2026-12-24
+
+1. 修复 Windows PDF 预览跨线程构造异常与永久卡在「正在生成预览...」问题：优先并仅使用内置 WinRT `Windows.Data.Pdf`（纯 Avalonia 位图渲染），不再启动或回退 `prevhost.exe`，彻底避免混合 DPI 缩放异常与弹出菜单遮挡；失败时按正常无预览格式处理并保留「查找预览插件」入口。
+2. 修复非 PDF `prevhost.exe` 预览遮挡工具栏下拉菜单与窗格布局弹层的问题：补齐 `TagToolbar`、`FinderToolbar`、`ExplorerWorkspaceView` 与 `MainWindow` 的弹层状态联动隐藏。
+3. 修复 Windows 拖入文件（如微信压缩包）后台报错时触发跨线程异常覆盖真实错误的问题：`StatusText`、`UpdateEmptyState`、`UpdateToolbar` 统一切回 UI 线程，并在移动完成后删除只读源文件前清除 `ReadOnly` 属性。
+4. 新增零依赖 Windows 轻量化 PDF / 图文转换后端：复用已有 `SkiaSharp` 与 `Windows.Data.Pdf` 支持 `图片 → PDF`、`PDF → PNG／JPG`（含 `PDF 防泄密满屏水印` 插件）及 `TXT／Markdown → PDF`（含中文系统字体回退）；在 Windows 无原生助手时隐藏暂不支持的音视频与富文本格式并返回清晰平台提示。
+5. 修复 `PluginUsageDialog` 与 `PluginDetailDialog` 弹窗标题栏缺失标题文字和分隔线的问题；为已安装插件「卸载」操作补充 `ConfirmDialog` 危险样式二次确认（默认保留本地配置数据）。
+
 ## [2.0.48] - 2026-12-22
 
 1. 重构统一文件预览管线：超级预览、信息面板、画廊、分栏内嵌预览与正文命中共享文件分类、原生视图和生命周期管理；macOS 内嵌 PDF／Office／视频预览，Windows 使用独立进程 Shell 预览处理程序并内置 WinRT `Windows.Data.Pdf` 回退，移除 Windows QuickLook 可选组件依赖。

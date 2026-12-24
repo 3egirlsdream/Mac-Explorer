@@ -202,7 +202,11 @@ public partial class FileDeliveryWindow : AppWindow
     {
         if (e.PropertyName == nameof(FileListViewModel.SidebarTags)) RebuildTabs();
         if (e.PropertyName is nameof(FileListViewModel.CurrentPath) or nameof(FileListViewModel.StatusText)
-            or nameof(FileListViewModel.CanGoBack) or nameof(FileListViewModel.CanGoForward) or nameof(FileListViewModel.ViewMode)) UpdateToolbar();
+            or nameof(FileListViewModel.CanGoBack) or nameof(FileListViewModel.CanGoForward) or nameof(FileListViewModel.ViewMode))
+        {
+            if (Dispatcher.UIThread.CheckAccess()) UpdateToolbar();
+            else Dispatcher.UIThread.Post(UpdateToolbar);
+        }
     }
 
     private void UpdateToolbar()

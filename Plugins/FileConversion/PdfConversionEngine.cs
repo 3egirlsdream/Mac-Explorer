@@ -35,9 +35,16 @@ internal static class PdfConversionEngine
                 }
                 var layout = options?.PdfPageLayout?.ToLowerInvariant() == "a4" ? "a4" : "fit-image";
                 var tempPdf = Path.Combine(work, "merged-images.pdf");
-                var args = new List<string> { "images-to-pdf", tempPdf, layout };
-                args.AddRange(prepared);
-                await service.RunHelperAsync(args, token, onProgress);
+                if (FileConversionService.UseSkiaFallback(service.HasNativeHelper))
+                {
+                    await WindowsPdfConversionEngine.ImagesToPdfAsync(prepared, tempPdf, layout, onProgress, token);
+                }
+                else
+                {
+                    var args = new List<string> { "images-to-pdf", tempPdf, layout };
+                    args.AddRange(prepared);
+                    await service.RunHelperAsync(args, token, onProgress);
+                }
                 var finalPath = Path.Combine(outputDirectory, "result.pdf");
                 File.Move(tempPdf, finalPath, true);
                 return new FileConversionResult(finalPath, warnings.Distinct().ToArray());
@@ -83,13 +90,21 @@ internal static class PdfConversionEngine
                 var quality = Math.Clamp(options?.Quality ?? 90, 10, 100);
                 var qualityArg = (quality / 100.0).ToString("0.###", CultureInfo.InvariantCulture);
                 var pagesDir = Path.Combine(work, "pages");
-                var stdout = await service.RunHelperAsync(
-                    ["pdf-to-images", request.SourcePath, pagesDir, ext, dpi.ToString(CultureInfo.InvariantCulture), range, qualityArg],
-                    token, onProgress);
-                var pageNames = stdout.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
-                    .Select(s => s.Trim())
-                    .Where(s => s.Length > 0)
-                    .ToArray();
+                string[] pageNames;
+                if (FileConversionService.UseSkiaFallback(service.HasNativeHelper) && FileConversionService.PlatformPdfToImages is { } renderer)
+                {
+                    pageNames = await renderer(request.SourcePath, pagesDir, ext, dpi, range, quality / 100.0, onProgress, token);
+                }
+                else
+                {
+                    var stdout = await service.RunHelperAsync(
+                        ["pdf-to-images", request.SourcePath, pagesDir, ext, dpi.ToString(CultureInfo.InvariantCulture), range, qualityArg],
+                        token, onProgress);
+                    pageNames = stdout.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+                        .Select(s => s.Trim())
+                        .Where(s => s.Length > 0)
+                        .ToArray();
+                }
                 if (pageNames.Length == 0)
                     throw new IOException(ConversionLocalization.Get("转换未生成有效文件。"));
                 var useSubfolder = options?.OutputToSubfolder ?? (pageNames.Length > 1);

@@ -1833,7 +1833,20 @@ public partial class SettingsView
         if (!plugin.IsBuiltIn)
         {
             var uninstall = new AppButton { Content = LocalizationText.Get("卸载"), Classes = { "ghost", "compact" } };
-            uninstall.Click += async (_, _) => await RunPluginActionAsync(() => plugins.UninstallAsync(pluginId, clearData: false));
+            uninstall.Click += async (_, _) =>
+            {
+                if (TopLevel.GetTopLevel(this) is Window owner)
+                {
+                    var confirm = new ConfirmDialog(
+                        LocalizationText.Get("卸载插件"),
+                        LocalizationText.Get("确定要卸载「{0}」吗？插件的本地配置数据会保留。", displayName),
+                        LocalizationText.Get("卸载"),
+                        LocalizationText.Get("取消"),
+                        isDanger: true);
+                    if (!await confirm.ShowDialog<bool>(owner)) return;
+                }
+                await RunPluginActionAsync(() => plugins.UninstallAsync(pluginId, clearData: false));
+            };
             actionRow.Children.Add(uninstall);
         }
     }

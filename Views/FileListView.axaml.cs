@@ -514,7 +514,10 @@ public partial class FileListView : UserControl
             or nameof(FileListViewModel.IsWakingFromHibernation)
             or nameof(FileListViewModel.ReadErrorMessage)
             or nameof(FileListViewModel.SearchQuery) or nameof(FileListViewModel.SearchScopePath) or nameof(FileListViewModel.IsSearchMode) or nameof(FileListViewModel.StatusText))
-            UpdateEmptyState();
+        {
+            if (Dispatcher.UIThread.CheckAccess()) UpdateEmptyState();
+            else Dispatcher.UIThread.Post(UpdateEmptyState);
+        }
 
         if (e.PropertyName is nameof(FileListViewModel.IsLoading) or nameof(FileListViewModel.IsDirectoryLoading))
         {

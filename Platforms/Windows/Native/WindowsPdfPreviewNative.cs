@@ -9,7 +9,9 @@ using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using MacExplorer.Controls;
 using MacExplorer.Services;
+using MacExplorer.Services.Impl;
 using MacExplorer.Services.Preview;
+using SkiaSharp;
 
 namespace MacExplorer.Platforms.Windows.Native;
 
@@ -135,6 +137,12 @@ internal static unsafe class WindowsPdfPreviewNative
         }
 
         public byte[]? RenderPagePng(uint pageIndex, int maxEdgePx, CancellationToken token)
+            => RenderPagePngInternal(pageIndex, maxEdgePx, dpi: 0, token);
+
+        public byte[]? RenderPagePngByDpi(uint pageIndex, int dpi, CancellationToken token)
+            => RenderPagePngInternal(pageIndex, maxEdgePx: 0, dpi: Math.Clamp(dpi, 72, 400), token);
+
+        private byte[]? RenderPagePngInternal(uint pageIndex, int maxEdgePx, int dpi, CancellationToken token)
         {
             lock (_gate)
             {
@@ -152,15 +160,25 @@ internal static unsafe class WindowsPdfPreviewNative
                     if (((delegate* unmanaged[Stdcall]<IntPtr, uint, IntPtr*, int>)VTable(_pdfDocument)[6])(_pdfDocument, pageIndex, &page) < 0 || page == IntPtr.Zero)
                         return null;
 
-                    // IPdfPage::get_Size = slot 10
+                    // IPdfPage::get_Size = slot 10 (WinRT DIPs at 96 DPI)
                     WinRtSize size = default;
                     ((delegate* unmanaged[Stdcall]<IntPtr, WinRtSize*, int>)VTable(page)[10])(page, &size);
                     var maxSide = Math.Max(size.Width, size.Height);
-                    var clampEdge = Math.Clamp(maxEdgePx, 256, BoundedImageDecoder.MaxOutputEdge);
                     uint dstW = 0, dstH = 0;
                     if (maxSide > 0)
                     {
-                        var scale = clampEdge / maxSide;
+                        double scale;
+                        if (dpi > 0)
+                        {
+                            scale = dpi / 96.0;
+                            if (maxSide * scale > 4096) scale = 4096.0 / maxSide;
+                            if (maxSide * scale < 256) scale = 256.0 / maxSide;
+                        }
+                        else
+                        {
+                            var clampEdge = Math.Clamp(maxEdgePx, 256, BoundedImageDecoder.MaxOutputEdge);
+                            scale = clampEdge / maxSide;
+                        }
                         dstW = (uint)Math.Max(1, Math.Round(size.Width * scale));
                         dstH = (uint)Math.Max(1, Math.Round(size.Height * scale));
                     }
@@ -234,6 +252,97 @@ internal static unsafe class WindowsPdfPreviewNative
             if (shouldFreeUnused)
                 CoFreeUnusedLibraries();
         }
+    }
+
+    internal static Task<string[]> RenderPdfToImageFilesAsync(
+        string pdfPath,
+        string pagesDir,
+        string ext,
+        int dpi,
+        string pageRange,
+        double quality01,
+        Action<double>? onProgress,
+        CancellationToken token)
+    {
+        return Task.Run(() =>
+        {
+            using var session = PdfSession.TryOpen(pdfPath, token, out var locked);
+            if (locked)
+                throw new InvalidOperationException(LocalizationText.Get("PDF 已加密，无法转换为图片。"));
+            if (session == null)
+                throw new InvalidDataException(LocalizationText.Get("无法打开 PDF 文件。"));
+
+            var pages = ParsePdfPageRange(pageRange, (int)session.PageCount);
+            if (pages.Count == 0)
+                throw new ArgumentException(LocalizationText.Get("无效的页码范围。"), nameof(pageRange));
+
+            Directory.CreateDirectory(pagesDir);
+            var isJpeg = string.Equals(ext, "jpg", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(ext, "jpeg", StringComparison.OrdinalIgnoreCase);
+            var jpegQuality = Math.Clamp((int)Math.Round(quality01 * 100.0), 10, 100);
+            var width = Math.Max(3, session.PageCount.ToString().Length);
+            var names = new List<string>(pages.Count);
+
+            for (var i = 0; i < pages.Count; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                var pageIndex = (uint)(pages[i] - 1);
+                var pngBytes = session.RenderPagePngByDpi(pageIndex, dpi, token)
+                    ?? throw new IOException(LocalizationText.Get("转换未生成有效文件。"));
+
+                var fileName = $"page-{pages[i].ToString().PadLeft(width, '0')}.{(isJpeg ? "jpg" : "png")}";
+                var outPath = Path.Combine(pagesDir, fileName);
+                if (isJpeg)
+                {
+                    using var bitmap = SKBitmap.Decode(pngBytes)
+                        ?? throw new IOException(LocalizationText.Get("转换未生成有效文件。"));
+                    using var image = SKImage.FromBitmap(bitmap);
+                    using var encoded = image.Encode(SKEncodedImageFormat.Jpeg, jpegQuality)
+                        ?? throw new IOException(LocalizationText.Get("转换未生成有效文件。"));
+                    using var fs = File.Create(outPath);
+                    encoded.SaveTo(fs);
+                }
+                else
+                {
+                    File.WriteAllBytes(outPath, pngBytes);
+                }
+
+                names.Add(fileName);
+                onProgress?.Invoke((i + 1) * 100.0 / pages.Count);
+            }
+
+            return names.ToArray();
+        }, token);
+    }
+
+    internal static List<int> ParsePdfPageRange(string? spec, int pageCount)
+    {
+        var result = new List<int>();
+        if (pageCount <= 0) return result;
+        if (string.IsNullOrWhiteSpace(spec) || string.Equals(spec.Trim(), "all", StringComparison.OrdinalIgnoreCase))
+        {
+            for (var p = 1; p <= pageCount; p++) result.Add(p);
+            return result;
+        }
+
+        var seen = new HashSet<int>();
+        foreach (var raw in spec.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var dash = raw.IndexOf('-');
+            if (dash >= 0)
+            {
+                if (!int.TryParse(raw[..dash].Trim(), out var start) || !int.TryParse(raw[(dash + 1)..].Trim(), out var end))
+                    continue;
+                if (start > end) (start, end) = (end, start);
+                for (var p = Math.Max(1, start); p <= Math.Min(pageCount, end); p++)
+                    if (seen.Add(p)) result.Add(p);
+            }
+            else if (int.TryParse(raw, out var single) && single >= 1 && single <= pageCount && seen.Add(single))
+            {
+                result.Add(single);
+            }
+        }
+        return result;
     }
 
     internal sealed class WindowsPdfPreviewView : UserControl, INativeEmbeddedPreviewView

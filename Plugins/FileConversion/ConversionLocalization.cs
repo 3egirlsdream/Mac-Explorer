@@ -62,6 +62,10 @@ internal static class ConversionLocalization
         ["工作簿包含 {0} 个工作表，本次仅导出了首个工作表「{1}」。"] = "The workbook has {0} worksheets; only the first worksheet \"{1}\" was exported.",
         ["无效的 XML 文件。"] = "Invalid XML file.",
         ["视频超过时长上限，GIF 仅截取前 {0} 秒。"] = "The video exceeds the duration limit; the GIF includes only the first {0} seconds.",
+        ["当前 Windows 版本暂不支持此转换操作。"] = "This conversion is not supported on Windows yet.",
+        ["PDF 已加密，无法转换为图片。"] = "The PDF is encrypted and cannot be converted to images.",
+        ["无法打开 PDF 文件。"] = "Unable to open the PDF file.",
+        ["无效的页码范围。"] = "Invalid page range.",
     };
 
     private static class FrenchCatalog
@@ -125,6 +129,10 @@ internal static class ConversionLocalization
             ["工作簿包含 {0} 个工作表，本次仅导出了首个工作表「{1}」。"] = "Le classeur contient {0} feuilles ; seule la première feuille « {1} » a été exportée.",
             ["无效的 XML 文件。"] = "Fichier XML non valide.",
             ["视频超过时长上限，GIF 仅截取前 {0} 秒。"] = "La vidéo dépasse la limite de durée ; le GIF ne contient que les {0} premières secondes.",
+            ["当前 Windows 版本暂不支持此转换操作。"] = "Cette conversion n’est pas encore prise en charge sous Windows.",
+            ["PDF 已加密，无法转换为图片。"] = "Le PDF est chiffré et ne peut pas être converti en images.",
+            ["无法打开 PDF 文件。"] = "Impossible d’ouvrir le fichier PDF.",
+            ["无效的页码范围。"] = "Plage de pages non valide.",
         };
     }
 
@@ -189,6 +197,10 @@ internal static class ConversionLocalization
             ["工作簿包含 {0} 个工作表，本次仅导出了首个工作表「{1}」。"] = "活頁簿包含 {0} 個工作表，本次僅導出了首個工作表「{1}」。",
             ["无效的 XML 文件。"] = "無效的 XML 檔案。",
             ["视频超过时长上限，GIF 仅截取前 {0} 秒。"] = "視訊超過時長上限，GIF 僅擷取前 {0} 秒。",
+            ["当前 Windows 版本暂不支持此转换操作。"] = "目前 Windows 版本暫不支持此轉換操作。",
+            ["PDF 已加密，无法转换为图片。"] = "PDF 已加密，無法轉換為圖片。",
+            ["无法打开 PDF 文件。"] = "無法打開 PDF 檔案。",
+            ["无效的页码范围。"] = "無效的頁碼範圍。",
         };
     }
 

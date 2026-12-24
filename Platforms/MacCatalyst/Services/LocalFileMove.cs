@@ -59,7 +59,16 @@ internal static class LocalFileMove
                 // leaves the complete destination in place; there is no rollback.
                 if (attributes.HasFlag(FileAttributes.Directory))
                     Directory.Delete(source, recursive: !attributes.HasFlag(FileAttributes.ReparsePoint));
-                else File.Delete(source);
+                else
+                {
+                    if (OperatingSystem.IsWindows() && attributes.HasFlag(FileAttributes.ReadOnly)
+                        && !attributes.HasFlag(FileAttributes.ReparsePoint))
+                    {
+                        var writable = attributes & ~FileAttributes.ReadOnly;
+                        File.SetAttributes(source, writable == 0 ? FileAttributes.Normal : writable);
+                    }
+                    File.Delete(source);
+                }
                 progress?.Report(new FileOperationProgress
                 {
                     Percentage = (index + 1) * 100d / sources.Length,

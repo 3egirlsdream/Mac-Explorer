@@ -246,6 +246,54 @@ public sealed class PreviewPlatformAndPluginTests
         Assert.Contains("\"file\"", json, StringComparison.Ordinal);
     }
 
+#if WINDOWS
+    [Fact]
+    public async Task WindowsEmbeddedPreviewServiceReturnsNullForInvalidPdfWithoutFallingBackToPrevhost()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        var dir = CreateTempDir("invalid-pdf");
+        try
+        {
+            var path = Path.Combine(dir, "broken.pdf");
+            File.WriteAllText(path, "not-a-valid-pdf-document");
+            var entry = new FileSystemEntry
+            {
+                FullPath = path,
+                Name = "broken.pdf",
+                Extension = ".pdf",
+                Size = new FileInfo(path).Length
+            };
+            var request = new PreviewRequest(
+                entry,
+                path,
+                ".pdf",
+                PreviewHostKind.InfoPanel,
+                NavigationKeysEnabled: false,
+                MaxPixels: 900,
+                IsDarkTheme: false,
+                RenderScaling: 1.0,
+                TargetWidthPx: 320,
+                TargetHeightPx: 240,
+                OwnerTopLevel: null,
+                SquareCorners: false);
+            var service = new MacExplorer.Platforms.Windows.Services.WindowsEmbeddedPreviewService();
+
+            // Run on a background thread pool thread to ensure no prevhost NativeControlHost is constructed.
+            var view = await Task.Run(
+                () => service.TryCreateAsync(request, TestContext.Current.CancellationToken),
+                TestContext.Current.CancellationToken);
+
+            Assert.Null(view);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+#endif
+
     private static string CreateTempDir(string prefix)
     {
         var path = Path.Combine(Path.GetTempPath(), $"fkf-{prefix}-{Guid.NewGuid():N}");

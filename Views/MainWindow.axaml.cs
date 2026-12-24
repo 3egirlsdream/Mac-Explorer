@@ -114,7 +114,7 @@ public partial class MainWindow : AppWindow
     private bool IsTaskOverlayOpen => _taskPanelMotion?.TargetOpen ?? (_taskOverlayView?.OverlayPanel.IsVisible == true);
     private bool IsPaneLayoutPopupOpen => _paneLayoutPopup?.IsOpen == true;
     internal bool IsInfoPanelPreviewOccluded =>
-        IsModalInteractionBlocked || IsUpgradeOpen || IsSuperPreviewOpen || IsMarkdownEditorOpen || IsTaskOverlayOpen || IsGlobalSearchOpen || _windowOccluded;
+        IsModalInteractionBlocked || IsUpgradeOpen || IsSuperPreviewOpen || IsMarkdownEditorOpen || IsTaskOverlayOpen || IsGlobalSearchOpen || IsPaneLayoutPopupOpen || ActiveWorkspace?.HasOpenToolbarPopup == true || _windowOccluded;
     internal event Action? InfoPanelPreviewOcclusionChanged;
     internal void NotifyInfoPanelPreviewOcclusionChanged() => InfoPanelPreviewOcclusionChanged?.Invoke();
 
@@ -173,7 +173,12 @@ public partial class MainWindow : AppWindow
         popup.Placement = _isVerticalTabsEnabled
             ? PlacementMode.RightEdgeAlignedBottom
             : GetHorizontalWindowActionPlacement(OperatingSystem.IsWindows());
-        popup.Closed += (_, _) => _verticalTabBarControl?.CollapseHoverIfPointerOutside();
+        popup.Opened += (_, _) => NotifyInfoPanelPreviewOcclusionChanged();
+        popup.Closed += (_, _) =>
+        {
+            _verticalTabBarControl?.CollapseHoverIfPointerOutside();
+            NotifyInfoPanelPreviewOcclusionChanged();
+        };
 
         _paneLayoutPopupView = view;
         AttachLazyHost(PaneLayoutPopupHost, view);
@@ -2339,6 +2344,7 @@ public partial class MainWindow : AppWindow
                     workspace.WorkspaceActivated += OnWorkspaceActivated;
                     workspace.TaskPanelRequested += OnWorkspaceTaskPanelRequested;
                     workspace.SingleSidebarOpenChanged += OnWorkspaceSingleSidebarOpenChanged;
+                    workspace.ToolbarPopupStateChanged += NotifyInfoPanelPreviewOcclusionChanged;
                     _paneSlots.Add(workspace);
                     PaneLayoutRoot.Children.Add(workspace);
                 }
@@ -2519,6 +2525,7 @@ public partial class MainWindow : AppWindow
         workspace.WorkspaceActivated -= OnWorkspaceActivated;
         workspace.TaskPanelRequested -= OnWorkspaceTaskPanelRequested;
         workspace.SingleSidebarOpenChanged -= OnWorkspaceSingleSidebarOpenChanged;
+        workspace.ToolbarPopupStateChanged -= NotifyInfoPanelPreviewOcclusionChanged;
         if (ReferenceEquals(_taskPanelAnchorWorkspace, workspace))
             _taskPanelAnchorWorkspace = null;
         var task = DetachWorkspaceCoreAsync(workspace, reason, previewReleaseTimeoutMs);
