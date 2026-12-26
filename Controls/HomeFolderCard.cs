@@ -14,6 +14,8 @@ namespace MacExplorer.Controls;
 /// <summary>A bounded icon grid with an overflow-only final expand cell and a keyboard-accessible resize grip.</summary>
 public sealed class HomeFolderCard : UserControl, IDisposable
 {
+    private static readonly MacExplorer.Converters.FileEntryToIconConverter OverflowIconConverter = new();
+    private static readonly string[] OverflowMosaicExtensions = [".png", ".pdf", ".zip", ".txt"];
     private readonly Border _surface;
     private readonly UniformGrid _grid;
     private readonly TextBlock _count;
@@ -191,13 +193,12 @@ public sealed class HomeFolderCard : UserControl, IDisposable
         if (HasOverflow)
         {
             var mosaic = new UniformGrid { Columns = 2, Rows = 2, Width = 48, Height = 48, HorizontalAlignment = HorizontalAlignment.Center };
-            var converter = new MacExplorer.Converters.FileEntryToIconConverter();
-            foreach (var extension in new[] { ".png", ".pdf", ".zip", ".txt" })
+            foreach (var extension in OverflowMosaicExtensions)
             {
                 var sample = new FileSystemEntry { Name = "preview" + extension, Extension = extension,
                     IconKey = MacExplorer.Services.Impl.FileIconResolver.ResolveIconKey(extension) };
                 mosaic.Children.Add(new Image { Width = 22, Height = 22,
-                    Source = converter.Convert(sample, typeof(IImage), 40, System.Globalization.CultureInfo.InvariantCulture) as IImage });
+                    Source = OverflowIconConverter.Convert(sample, typeof(IImage), 40, System.Globalization.CultureInfo.InvariantCulture) as IImage });
             }
             mosaic.VerticalAlignment = VerticalAlignment.Center;
             var expandContent = MacExplorer.Views.HomeItemActions.CreateGridContent(mosaic,

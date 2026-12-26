@@ -413,10 +413,12 @@ internal sealed class PluginPagedPreviewView : UserControl, IDisposable
         try
         {
             // 1. Check persistent disk cache first (zero worker launch on cache hit).
-            if (!force && _diskCache.TryGetPageBytes(_provider.PluginId, diskKey, _resolvedPath, out var diskBytes) && diskBytes != null)
+            if (!force)
             {
-                var decoded = await Task.Run(() => BoundedImageDecoder.Decode(diskBytes, Math.Max(qw, qh), CancellationToken.None))
-                    .WaitAsync(PreviewLimits.ImageDecodeTimeout);
+                var decoded = await PreviewImageLoader.LoadCachedAsync(
+                    () => _diskCache.GetPagePath(_provider.PluginId, diskKey, _resolvedPath),
+                    Math.Max(qw, qh), CancellationToken.None);
+                if (_disposed) { decoded?.Dispose(); return; }
                 if (decoded != null)
                 {
                     ApplyRenderedBitmap(seq, memKey, pageIndex, decoded);
@@ -450,17 +452,11 @@ internal sealed class PluginPagedPreviewView : UserControl, IDisposable
                     _sessionId,
                     result.Path,
                     Math.Max(qw, qh),
-                    CancellationToken.None).ConfigureAwait(false);
+                    CancellationToken.None,
+                    data => _diskCache.PutPage(_provider.PluginId, diskKey, _resolvedPath, data)).ConfigureAwait(false);
             });
 
-            if (_disposed)
-            {
-                loaded.Bitmap.Dispose();
-                return;
-            }
-
-            _diskCache.PutPageBytes(_provider.PluginId, diskKey, _resolvedPath, loaded.EncodedBytes);
-            ApplyRenderedBitmap(seq, memKey, pageIndex, loaded.Bitmap);
+            ApplyRenderedBitmap(seq, memKey, pageIndex, loaded);
         }
         catch (Exception ex)
         {

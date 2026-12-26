@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Media;
+using Avalonia.Media.Immutable;
 using Avalonia.Media.Imaging;
 using Avalonia.Media.TextFormatting;
 using Avalonia.Styling;
@@ -10,18 +11,18 @@ namespace MacExplorer.Controls;
 /// <summary>Compact grid and equal-height waterfall card painting, matching Watermark.Win's photo wall styling.</summary>
 public sealed partial class FastFileList
 {
-    private static readonly IBrush CardLightMatte = new SolidColorBrush(Color.Parse("#F2F3F6"));
-    private static readonly IBrush CardDarkMatte = new SolidColorBrush(Color.Parse("#23252A"));
-    private static readonly IBrush CardTypeBadgeFill = new SolidColorBrush(Color.FromArgb(164, 15, 18, 24));
-    private static readonly IBrush CardSelectedTint = new SolidColorBrush(Color.FromArgb(24, 36, 99, 212));
-    private static readonly Pen CardLightHairlinePen = new(new SolidColorBrush(Color.FromArgb(22, 15, 23, 42)), 1);
-    private static readonly Pen CardDarkHairlinePen = new(new SolidColorBrush(Color.FromArgb(36, 255, 255, 255)), 1);
-    private static readonly Pen CardHoverPen = new(new SolidColorBrush(Color.FromArgb(120, 36, 99, 212)), 1.5);
-    private static readonly Pen CardSelectedPen = new(new SolidColorBrush(Color.Parse("#2463D4")), 2);
-    private static readonly Pen CardSelectedInnerPen = new(new SolidColorBrush(Color.FromArgb(148, 255, 255, 255)), 1);
+    private static readonly IBrush CardLightMatte = new ImmutableSolidColorBrush(Color.Parse("#F2F3F6"));
+    private static readonly IBrush CardDarkMatte = new ImmutableSolidColorBrush(Color.Parse("#23252A"));
+    private static readonly IBrush CardTypeBadgeFill = new ImmutableSolidColorBrush(Color.FromArgb(164, 15, 18, 24));
+    private static readonly IBrush CardSelectedTint = new ImmutableSolidColorBrush(Color.FromArgb(24, 36, 99, 212));
+    private static readonly ImmutablePen CardLightHairlinePen = new(new ImmutableSolidColorBrush(Color.FromArgb(22, 15, 23, 42)), 1);
+    private static readonly ImmutablePen CardDarkHairlinePen = new(new ImmutableSolidColorBrush(Color.FromArgb(36, 255, 255, 255)), 1);
+    private static readonly ImmutablePen CardHoverPen = new(new ImmutableSolidColorBrush(Color.FromArgb(120, 36, 99, 212)), 1.5);
+    private static readonly ImmutablePen CardSelectedPen = new(new ImmutableSolidColorBrush(Color.Parse("#2463D4")), 2);
+    private static readonly ImmutablePen CardSelectedInnerPen = new(new ImmutableSolidColorBrush(Color.FromArgb(148, 255, 255, 255)), 1);
     private static readonly BoxShadows CardHoverShadow = BoxShadows.Parse("0 3 10 -2 #1F0F172A, 0 1 3 0 #140F172A");
     private static readonly BoxShadows CardSelectedShadow = BoxShadows.Parse("0 3 12 -2 #362463D4, 0 1 4 0 #1E2463D4");
-    private static readonly IBrush CardNameGradient = new LinearGradientBrush
+    private static readonly IBrush CardNameGradient = new ImmutableLinearGradientBrush(new LinearGradientBrush
     {
         StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
         EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative),
@@ -31,7 +32,7 @@ public sealed partial class FastFileList
             new GradientStop(Color.FromArgb(115, 0, 0, 0), 0.45),
             new GradientStop(Color.FromArgb(196, 0, 0, 0), 1)
         }
-    };
+    });
 
     private readonly record struct CardTextKey(string Text, int Width, double Size, bool LightInk, FontWeight Weight);
 
@@ -109,7 +110,7 @@ public sealed partial class FastFileList
     }
 
     private void RenderCardGridEntry(DrawingContext context, int index)
-        => RenderCardGridEntryAt(context, index, CardBounds(index), drawShadow: !_isSizing, chromeAlpha: 1.0, drawText: true);
+        => RenderCardGridEntryAt(context, index, CardBounds(index), drawShadow: !_isSizing && !_isScrolling, chromeAlpha: 1.0, drawText: true);
 
     private void RenderCardGridEntryAt(DrawingContext context, int index, Rect card, bool drawShadow, double chromeAlpha, bool drawText = true)
     {
@@ -251,12 +252,7 @@ public sealed partial class FastFileList
                 {
                     const double badgeSize = 16;
                     var badgeRect = new Rect(card.Right - badgeSize - 6, card.Y + 6, badgeSize, badgeSize);
-                    var colorKey = entry.StatusBadgeColor;
-                    if (!GitBadgeBrushes.TryGetValue(colorKey, out var badgeBrush))
-                    {
-                        try { badgeBrush = Brush.Parse(colorKey); } catch { badgeBrush = Brush.Parse("#E2B714"); }
-                        GitBadgeBrushes[colorKey] = badgeBrush;
-                    }
+                    var badgeBrush = ResolveGitBadgeBrush(entry.StatusBadgeColor);
                     context.DrawRectangle(badgeBrush, GitBadgePenGrid,
                         badgeRect.Deflate(0.75), (badgeSize - 1.5) / 2, (badgeSize - 1.5) / 2);
                     var badgeText = entry.StatusBadgeText;
@@ -283,8 +279,8 @@ public sealed partial class FastFileList
             context.DrawRectangle(null, pen, new RoundedRect(card.Deflate(0.5), radius));
         }
 
-        if (drawShadow && HasKeyboardFocus(entry) && FocusRing != null)
-            context.DrawRectangle(null, new Pen(FocusRing, 2), new RoundedRect(card.Deflate(0.5), radius));
+        if (drawShadow && HasKeyboardFocus(entry) && GetFocusPen(2) is { } focusPen)
+            context.DrawRectangle(null, focusPen, new RoundedRect(card.Deflate(0.5), radius));
     }
 
     private void RenderCardSkeleton(DrawingContext context)

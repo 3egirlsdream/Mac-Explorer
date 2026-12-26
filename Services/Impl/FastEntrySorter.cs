@@ -51,8 +51,7 @@ internal static class FastEntrySorter
 
         var result = new FileSystemEntry[count];
         SortRangeStable(primary, 0, primary.Count, result, sortField, ascending, ct);
-        var secondSorted = SortRangeStable(secondary, 0, secondary.Count, null, sortField, ascending, ct);
-        Array.Copy(secondSorted, 0, result, primary.Count, secondSorted.Length);
+        SortRangeStable(secondary, primary.Count, secondary.Count, result, sortField, ascending, ct);
         return result;
     }
 
@@ -76,7 +75,7 @@ internal static class FastEntrySorter
         switch (sortField)
         {
             case SortField.Size:
-                SortNumericKeys(items, count, output, offset, static e => e.Size, ascending, ct);
+                SortNumericKeys(items, count, output, offset, static e => e.SizeSortKey, ascending, ct);
                 break;
             case SortField.Modified:
                 SortNumericKeys(items, count, output, offset, static e => e.LastModified.ToUniversalTime().Ticks, ascending, ct);

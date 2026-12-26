@@ -450,19 +450,33 @@ public sealed partial class PluginSurfaceRenderer : IDisposable
         if (style?.Padding != null) border.Padding = ParseThicknessString(style.Padding, border.Padding);
         if (style?.CornerRadius is { } cr) border.CornerRadius = new CornerRadius(Math.Clamp(cr, 0, 999));
 
+        IDisposable? bgSub = null;
+        IDisposable? borderSub = null;
+        scope.Add(new DisposableAction(() =>
+        {
+            bgSub?.Dispose();
+            bgSub = null;
+            borderSub?.Dispose();
+            borderSub = null;
+        }));
+
         void SetBg(string? bgVal)
         {
             if (string.IsNullOrWhiteSpace(bgVal)) return;
+            bgSub?.Dispose();
+            bgSub = null;
             if (TryParseBrush(bgVal, out var brush)) border.Background = brush;
-            else scope.Add(border.Bind(Border.BackgroundProperty, border.GetResourceObservable(bgVal)));
+            else bgSub = border.Bind(Border.BackgroundProperty, border.GetResourceObservable(bgVal));
         }
 
         void SetBorder(string? colorVal, double? widthVal)
         {
             if (widthVal is >= 0) border.BorderThickness = new Thickness(Math.Clamp(widthVal.Value, 0, 24));
             if (string.IsNullOrWhiteSpace(colorVal)) return;
+            borderSub?.Dispose();
+            borderSub = null;
             if (TryParseBrush(colorVal, out var brush)) border.BorderBrush = brush;
-            else scope.Add(border.Bind(Border.BorderBrushProperty, border.GetResourceObservable(colorVal)));
+            else borderSub = border.Bind(Border.BorderBrushProperty, border.GetResourceObservable(colorVal));
         }
 
         SetBg(style?.Background ?? GetString(node, "background"));
@@ -510,7 +524,7 @@ public sealed partial class PluginSurfaceRenderer : IDisposable
 
         if (TryGetAction(node, eventName, out var actionId))
         {
-            var payload = ExtractPayload(node);
+            var payload = ExtractPayload(node, bindingScope);
             if (extraPayload != null)
             {
                 payload ??= new Dictionary<string, JsonElement>(StringComparer.Ordinal);
@@ -627,13 +641,68 @@ public sealed partial class PluginSurfaceRenderer : IDisposable
         return false;
     }
 
-    private static Dictionary<string, JsonElement>? ExtractPayload(PluginUiV2Node node)
+    private Dictionary<string, JsonElement>? ExtractPayload(
+        PluginUiV2Node node,
+        PluginBindingScope? bindingScope)
     {
         if (node.Props == null || !node.Props.TryGetValue("payload", out var el) || el.ValueKind != JsonValueKind.Object)
             return null;
         var dict = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
-        foreach (var p in el.EnumerateObject()) dict[p.Name] = p.Value.Clone();
-        return dict;
+        foreach (var p in el.EnumerateObject())
+        {
+            if (ResolveEventPayloadValue(p.Value, bindingScope) is { } resolved)
+                dict[p.Name] = resolved;
+        }
+        return dict.Count > 0 ? dict : null;
+    }
+
+    private JsonElement? ResolveEventPayloadValue(
+        JsonElement el,
+        PluginBindingScope? bindingScope)
+    {
+        if (el.ValueKind == JsonValueKind.Object)
+        {
+            if (el.TryGetProperty("$bind", out var bindEl) && bindEl.ValueKind == JsonValueKind.String)
+                return _model.Get(bindEl.GetString()!, bindingScope)?.Clone();
+
+            if (el.TryGetProperty("$expr", out var exprEl) && exprEl.ValueKind == JsonValueKind.String &&
+                PluginSafeExpression.TryCompile(exprEl.GetString(), out var compiled) && compiled != null)
+                return compiled.Evaluate(p => _model.Get(p, bindingScope))?.Clone();
+
+            using var ms = new MemoryStream();
+            using (var writer = new Utf8JsonWriter(ms))
+            {
+                writer.WriteStartObject();
+                foreach (var prop in el.EnumerateObject())
+                {
+                    if (ResolveEventPayloadValue(prop.Value, bindingScope) is not { } resolved) continue;
+                    writer.WritePropertyName(prop.Name);
+                    resolved.WriteTo(writer);
+                }
+                writer.WriteEndObject();
+            }
+            using var document = JsonDocument.Parse(ms.ToArray());
+            return document.RootElement.Clone();
+        }
+
+        if (el.ValueKind == JsonValueKind.Array)
+        {
+            using var ms = new MemoryStream();
+            using (var writer = new Utf8JsonWriter(ms))
+            {
+                writer.WriteStartArray();
+                foreach (var item in el.EnumerateArray())
+                {
+                    if (ResolveEventPayloadValue(item, bindingScope) is { } resolved)
+                        resolved.WriteTo(writer);
+                }
+                writer.WriteEndArray();
+            }
+            using var document = JsonDocument.Parse(ms.ToArray());
+            return document.RootElement.Clone();
+        }
+
+        return el.Clone();
     }
 
     private static string GetString(PluginUiV2Node node, string key, string fallback = "")
@@ -825,7 +894,13 @@ public sealed partial class PluginSurfaceRenderer : IDisposable
     private static bool TryParseBrush(string? value, out IBrush brush)
     {
         brush = Brushes.Transparent;
-        if (string.IsNullOrWhiteSpace(value) || !value.StartsWith('#')) return false;
+        if (string.IsNullOrWhiteSpace(value)) return false;
+        if (string.Equals(value.Trim(), "transparent", StringComparison.OrdinalIgnoreCase))
+        {
+            brush = Brushes.Transparent;
+            return true;
+        }
+        if (!value.StartsWith('#')) return false;
         try { brush = Brush.Parse(value); return true; }
         catch { return false; }
     }

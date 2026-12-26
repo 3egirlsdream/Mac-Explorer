@@ -215,6 +215,15 @@ public static class OmniboxService
     {
         var value = input.Trim();
         var path = NormalizePath(value);
+        // Never allow bare \\host UNC input to fall through into SearchAsync and trigger a full-drive index scan.
+        if (SmbAddress.TryParseUncHost(path, out var uncHost))
+        {
+            if (OperatingSystem.IsWindows())
+                await viewModel.NavigateToAsync(SmbAddress.NormalizeUncHostPath(uncHost));
+            else
+                viewModel.StatusText = LocalizationText.Get("network.unc_host_macos_hint", uncHost);
+            return;
+        }
         if (IsNavigablePath(path))
             await NavigateToPathAsync(viewModel, value);
         else
@@ -224,7 +233,10 @@ public static class OmniboxService
     // ── Static helpers used by ExecuteAsync / ExecuteInputAsync ──
 
     internal static bool IsNavigablePath(string path)
-        => Directory.Exists(path) || File.Exists(path) || VirtualPath.IsRemotePath(path);
+        => Directory.Exists(path)
+           || File.Exists(path)
+           || VirtualPath.IsRemotePath(path)
+           || (OperatingSystem.IsWindows() && SmbAddress.TryParseUncHost(path, out _));
 
     internal static string NormalizePath(string value)
     {
@@ -260,6 +272,12 @@ public static class OmniboxService
         if (VirtualPath.IsRemotePath(path))
         {
             await viewModel.NavigateToAsync(path);
+            return;
+        }
+
+        if (OperatingSystem.IsWindows() && SmbAddress.TryParseUncHost(path, out var uncHost))
+        {
+            await viewModel.NavigateToAsync(SmbAddress.NormalizeUncHostPath(uncHost));
             return;
         }
 

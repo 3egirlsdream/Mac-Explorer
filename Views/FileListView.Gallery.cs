@@ -429,7 +429,7 @@ public partial class FileListView
     private HomeFileImage CreateGalleryImage(FileSystemEntry entry, double size = FileThumbnailSizing.StripSize)
     {
         var image = new HomeFileImage(entry, size,
-            ViewModel!.GetListThumbnailAsync, _galleryThumbnails ??= new HomeThumbnailCache());
+            ViewModel!.GetListThumbnailAsync, _galleryThumbnails ??= new HomeThumbnailCache(), ViewModel.GetListThumbnailCachePathAsync);
         image.Classes.Add("gallery-thumbnail");
         return image;
     }
@@ -1034,7 +1034,10 @@ public partial class FileListView
         if (scan.Count == 0) return;
         try
         {
-            var sizeResult = await DirectorySizeCalculator.CalculateAsync(entry.FullPath, token);
+            var folderSizes = App.Services?.GetService<IFolderSizeService>();
+            var sizeResult = folderSizes != null
+                ? await folderSizes.CalculateImmediateAsync(entry.FullPath, token)
+                : await DirectorySizeCalculator.CalculateAsync(entry.FullPath, token);
             if (token.IsCancellationRequested || !IsGalleryVisible || _gallery == null || !ReferenceEquals(_galleryEntry, entry))
                 return;
             var formattedSize = FileSystemEntry.FormatSize(sizeResult.Bytes, isDirectory: false);

@@ -4,6 +4,7 @@ using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Threading;
 using MacExplorer.Models;
+using MacExplorer.Services;
 using MacExplorer.Services.Impl;
 using Xunit;
 
@@ -32,9 +33,8 @@ public sealed class GlobalSearchPathViewModelTests : FileListViewModelTestBase
             var viewModel = fixture.Model.FileList;
             var window = fixture.Window;
             var overlay = window.EnsureGlobalSearchOverlayForTesting().FindControl<Border>("GlobalSearchOverlay")!;
-            var input = window.FindControl<TextBox>("GlobalSearchBox")!;
-            var results = window.FindControl<ListBox>("GlobalSearchResults")!;
-            var suggestions = Assert.IsAssignableFrom<ICollection<OmniboxSuggestion>>(results.ItemsSource);
+            var input = window.EnsureGlobalSearchOverlayForTesting().SearchBox;
+            var results = window.EnsureGlobalSearchOverlayForTesting().Results;
             window.KeyPress(Key.K, RawInputModifiers.Meta, PhysicalKey.K, null);
             Dispatcher.UIThread.RunJobs();
             Assert.True(overlay.IsVisible);
@@ -42,19 +42,19 @@ public sealed class GlobalSearchPathViewModelTests : FileListViewModelTestBase
             var staleExecuted = false;
             if (state == "stale")
             {
-                suggestions.Add(new OmniboxSuggestion(OmniboxSuggestionKind.Command, "Old", "", "old", "", "",
-                    ExecuteAction: () => { staleExecuted = true; return Task.CompletedTask; }));
+                window.ReplaceGlobalSearchResults([new OmniboxSuggestion(OmniboxSuggestionKind.Command, "Old", "", "old", "", "",
+                    ExecuteAction: () => { staleExecuted = true; return Task.CompletedTask; })]);
                 results.SelectedIndex = 0;
             }
 
             input.Text = fileUri ? new Uri(path).AbsoluteUri : path;
-            Dispatcher.UIThread.RunJobs();
-            Assert.Empty(suggestions);
+            // For stale results press Enter before Avalonia posts TextChanged.
+            if (state != "stale") Dispatcher.UIThread.RunJobs();
             if (state == "ready")
             {
                 var paths = await new PathOmniboxProvider().GetSuggestionsAsync(viewModel, input.Text,
                     TestContext.Current.CancellationToken);
-                suggestions.Add(Assert.Single(paths));
+                window.ReplaceGlobalSearchResults([Assert.Single(paths)]);
                 results.SelectedIndex = 0;
             }
 
@@ -82,8 +82,8 @@ public sealed class GlobalSearchPathViewModelTests : FileListViewModelTestBase
         await using var fixture = await TabCacheFixture.CreateAsync(entries: 0);
         var window = fixture.Window;
         var overlay = window.EnsureGlobalSearchOverlayForTesting().FindControl<Border>("GlobalSearchOverlay")!;
-        var input = window.FindControl<TextBox>("GlobalSearchBox")!;
-        var results = window.FindControl<ListBox>("GlobalSearchResults")!;
+        var input = window.EnsureGlobalSearchOverlayForTesting().SearchBox;
+        var results = window.EnsureGlobalSearchOverlayForTesting().Results;
         window.KeyPress(Key.K, RawInputModifiers.Meta, PhysicalKey.K, null);
         Dispatcher.UIThread.RunJobs();
         input.Text = "ordinary query";
@@ -92,13 +92,54 @@ public sealed class GlobalSearchPathViewModelTests : FileListViewModelTestBase
         Assert.True(overlay.IsVisible);
 
         var executed = false;
-        var suggestions = Assert.IsAssignableFrom<ICollection<OmniboxSuggestion>>(results.ItemsSource);
-        suggestions.Add(new OmniboxSuggestion(OmniboxSuggestionKind.Command, "Match", "", "match", "", "",
-            ExecuteAction: () => { executed = true; return Task.CompletedTask; }));
+        window.ReplaceGlobalSearchResults([new OmniboxSuggestion(OmniboxSuggestionKind.Command, "Match", "", "match", "", "",
+            ExecuteAction: () => { executed = true; return Task.CompletedTask; })]);
         results.SelectedIndex = 0;
         window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
         Assert.True(executed);
         Assert.False(overlay.IsVisible);
+    }
+
+    private sealed class DeferredSuggestions(Task gate, Action<string> execute) : IOmniboxProvider
+    {
+        public string Name => "deferred";
+        public int Priority => 20;
+        public async Task<IReadOnlyList<OmniboxSuggestion>> GetSuggestionsAsync(
+            MacExplorer.ViewModels.FileListViewModel viewModel, string input, CancellationToken cancellationToken)
+        {
+            await gate.WaitAsync(cancellationToken);
+            return [new(OmniboxSuggestionKind.Command, input, "", input, "", "",
+                ExecuteAction: () => { execute(input); return Task.CompletedTask; })];
+        }
+    }
+
+    [AvaloniaFact(Explicit = true)]
+    public async Task EnterDuringDebounceWaitsForLatestResults()
+    {
+        using var theme = new FastListTestTheme();
+        await using var fixture = await TabCacheFixture.CreateAsync(entries: 0);
+        var window = fixture.Window;
+        var executed = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var original = OmniboxService.Providers.ToArray();
+        try
+        {
+            OmniboxService.ClearProviders();
+            OmniboxService.RegisterProvider(new DeferredSuggestions(gate.Task, value => executed.TrySetResult(value)));
+            var (input, _, _) = ShowGlobalSearchResult(window, new(OmniboxSuggestionKind.Command, "old", "", "old", "", "",
+                ExecuteAction: () => { executed.TrySetResult("old"); return Task.CompletedTask; }));
+            input.Text = "new";
+            window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            Dispatcher.UIThread.RunJobs();
+            Assert.False(executed.Task.IsCompleted);
+            gate.SetResult();
+            Assert.Equal("new", await executed.Task.WaitAsync(TimeSpan.FromSeconds(3)));
+        }
+        finally
+        {
+            OmniboxService.ClearProviders();
+            foreach (var provider in original) OmniboxService.RegisterProvider(provider);
+        }
     }
 
     [AvaloniaFact(Explicit = true)]
@@ -108,7 +149,7 @@ public sealed class GlobalSearchPathViewModelTests : FileListViewModelTestBase
         await using var fixture = await TabCacheFixture.CreateAsync(entries: 0);
         var window = fixture.Window;
         var overlay = window.EnsureGlobalSearchOverlayForTesting().FindControl<Border>("GlobalSearchOverlay")!;
-        var input = window.FindControl<TextBox>("GlobalSearchBox")!;
+        var input = window.EnsureGlobalSearchOverlayForTesting().SearchBox;
         window.Focus();
         window.KeyPress(Key.D, RawInputModifiers.None, PhysicalKey.D, null);
         window.KeyPress(Key.D, RawInputModifiers.None, PhysicalKey.D, null);

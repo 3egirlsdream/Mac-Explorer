@@ -107,8 +107,7 @@
                                      DoubleTapped="OnItemDoubleTapped">
                                 <ListBox.ItemTemplate>
                                     <DataTemplate x:DataType="models:FileSystemEntry">
-                                        <Border Padding="9,7">
-                                            <Grid ColumnDefinitions="30,*,Auto" ColumnSpacing="8">
+                                        <Grid Margin="9,7" ColumnDefinitions="30,*,Auto" ColumnSpacing="8">
                                                 <Image Grid.Column="0" Width="26" Height="26" Stretch="Uniform"
                                                        Source="{Binding ., Converter={StaticResource FileIconConverter}, ConverterParameter=32}"
                                                        Loaded="OnPreviewEntryImageLoaded"/>
@@ -122,7 +121,6 @@
                                                           Width="10" Height="10" VerticalAlignment="Center"
                                                           IsVisible="{Binding IsDirectory}" Foreground="{DynamicResource TextMutedBrush}"/>
                                             </Grid>
-                                        </Border>
                                     </DataTemplate>
                                 </ListBox.ItemTemplate>
                             </ListBox>

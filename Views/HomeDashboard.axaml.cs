@@ -48,7 +48,6 @@ public partial class HomeDashboard : UserControl
     private string? _renderedTagPillsSignature;
     private string? _renderedCollectionsSignature;
 
-    private CancellationTokenSource? _refreshCancellation;
     private CancellationTokenSource? _disksCancellation;
     private CancellationTokenSource? _workspacesCancellation;
     private CancellationTokenSource? _inboxCancellation;
@@ -62,6 +61,7 @@ public partial class HomeDashboard : UserControl
     private string _activeTagKey = AllTagKey;
     private int _collectionVisibleLimit = CollectionPageSize;
     private bool _attached;
+    private bool _connected;
 
     private bool _storageDirty = true;
     private bool _workspacesDirty = true;
@@ -94,10 +94,32 @@ public partial class HomeDashboard : UserControl
 
     private void Connect()
     {
-        Disconnect();
-        _navigation = DataContext as FileListViewModel;
+        var next = DataContext as FileListViewModel;
         var services = App.Services;
-        if (_navigation == null || services == null) return;
+        if (next == null || services == null)
+        {
+            Disconnect();
+            return;
+        }
+
+        if (_connected)
+        {
+            if (ReferenceEquals(_navigation, next))
+                return;
+            if (_navigation != null)
+                _navigation.PropertyChanged -= OnNavigationChanged;
+            _navigation = next;
+            _navigation.PropertyChanged += OnNavigationChanged;
+            _actions?.UpdateNavigation(_navigation);
+            if (_navigation.IsHomePage)
+                _ = RefreshDirtyAsync();
+            else
+                CancelLoads();
+            return;
+        }
+
+        Disconnect();
+        _navigation = next;
         _tags = services.GetService<IFileTagService>();
         _workspace = services.GetService<HomeWorkspaceService>();
         _settings = services.GetService<ISettingsService>();
@@ -111,8 +133,10 @@ public partial class HomeDashboard : UserControl
         {
             StatusMessage.Text = LocalizationText.Get("工作台服务尚未初始化。");
             StatusMessage.IsVisible = true;
+            _navigation = null;
             return;
         }
+        _connected = true;
         _actions = new(this, _navigation, files, _tags, _workspace, runner, SetStatus);
         _language = LocalizationService.Current;
         if (_language != null) _language.LanguageChanged += OnLanguageChanged;
@@ -139,6 +163,7 @@ public partial class HomeDashboard : UserControl
 
     private void Disconnect()
     {
+        _connected = false;
         if (_language != null) _language.LanguageChanged -= OnLanguageChanged;
         _language = null;
         if (_navigation != null) _navigation.PropertyChanged -= OnNavigationChanged;
@@ -195,7 +220,6 @@ public partial class HomeDashboard : UserControl
 
     private void CancelLoads()
     {
-        Cancel(ref _refreshCancellation);
         Cancel(ref _disksCancellation);
         Cancel(ref _workspacesCancellation);
         Cancel(ref _inboxCancellation);
@@ -209,6 +233,15 @@ public partial class HomeDashboard : UserControl
         cts?.Cancel();
         cts?.Dispose();
         cts = null;
+    }
+
+    private static void ClearIfCurrent(ref CancellationTokenSource? field, CancellationTokenSource current)
+    {
+        if (ReferenceEquals(field, current))
+        {
+            field = null;
+            current.Dispose();
+        }
     }
 
     private void OnLanguageChanged()
@@ -525,17 +558,14 @@ public partial class HomeDashboard : UserControl
     {
         if (!_attached || _navigation?.IsHomePage != true) return;
         var now = DateTime.UtcNow;
-        var needStorage = _prefs.ShowStorage && (_storageDirty || now - _lastStorageLoadedUtc > PeriodicRefreshInterval);
-        var needWorkspaces = _prefs.ShowWorkspaces && _workspacesDirty;
-        var needInbox = _prefs.ShowInbox && (_inboxDirty || now - _lastInboxLoadedUtc > PeriodicRefreshInterval);
-        var needCollections = _prefs.ShowCollections && _collectionsDirty;
+        var needStorage = _prefs.ShowStorage && _disksCancellation == null && (_storageDirty || now - _lastStorageLoadedUtc > PeriodicRefreshInterval);
+        var needWorkspaces = _prefs.ShowWorkspaces && _workspacesCancellation == null && _workspacesDirty;
+        var needInbox = _prefs.ShowInbox && _inboxCancellation == null && (_inboxDirty || now - _lastInboxLoadedUtc > PeriodicRefreshInterval);
+        var needCollections = _prefs.ShowCollections && _collectionsCancellation == null && _collectionsDirty;
 
         if (!needStorage && !needWorkspaces && !needInbox && !needCollections)
             return;
 
-        Cancel(ref _refreshCancellation);
-        _refreshCancellation = new CancellationTokenSource();
-        var token = _refreshCancellation.Token;
         SetStatus("");
         try
         {
@@ -560,8 +590,9 @@ public partial class HomeDashboard : UserControl
             return;
         }
         Cancel(ref _disksCancellation);
-        _disksCancellation = new CancellationTokenSource();
-        var token = _disksCancellation.Token;
+        var cts = new CancellationTokenSource();
+        _disksCancellation = cts;
+        var token = cts.Token;
         try
         {
             // Render fast local disks first so sleeping network drives never hold back the storage strip.
@@ -581,6 +612,7 @@ public partial class HomeDashboard : UserControl
         }
         catch (OperationCanceledException) { }
         catch { StorageSection.IsVisible = false; }
+        finally { ClearIfCurrent(ref _disksCancellation, cts); }
     }
 
     private void ApplyDisks(IReadOnlyList<DiskInfo> disks)
@@ -871,8 +903,9 @@ public partial class HomeDashboard : UserControl
         if (!_attached || _navigation?.IsHomePage != true || _workspace == null || _actions == null || !_prefs.ShowWorkspaces)
             return;
         Cancel(ref _workspacesCancellation);
-        _workspacesCancellation = new CancellationTokenSource();
-        var token = _workspacesCancellation.Token;
+        var cts = new CancellationTokenSource();
+        _workspacesCancellation = cts;
+        var token = cts.Token;
         var actions = _actions;
         var homeDir = _navigation.HomeDirectory;
         try
@@ -931,6 +964,7 @@ public partial class HomeDashboard : UserControl
             StartupProfiler.Mark("home_workspaces_ready", once: true);
         }
         catch (OperationCanceledException) { }
+        finally { ClearIfCurrent(ref _workspacesCancellation, cts); }
     }
 
     private void RenderPresetsIfChanged(TabGroupPreset[] presets, int columns)
@@ -1154,8 +1188,9 @@ public partial class HomeDashboard : UserControl
         if (!_attached || _navigation?.IsHomePage != true || _workspace == null || _actions == null || !_prefs.ShowInbox)
             return;
         Cancel(ref _inboxCancellation);
-        _inboxCancellation = new CancellationTokenSource();
-        var token = _inboxCancellation.Token;
+        var cts = new CancellationTokenSource();
+        _inboxCancellation = cts;
+        var token = cts.Token;
         var actions = _actions;
         var homeDir = _navigation.HomeDirectory;
         try
@@ -1190,6 +1225,7 @@ public partial class HomeDashboard : UserControl
             StartupProfiler.Mark("home_inbox_ready", once: true);
         }
         catch (OperationCanceledException) { }
+        finally { ClearIfCurrent(ref _inboxCancellation, cts); }
     }
 
     private void RenderInboxIfChanged(
@@ -1269,8 +1305,9 @@ public partial class HomeDashboard : UserControl
         if (!_attached || _navigation?.IsHomePage != true || _tags == null || _actions == null || !_prefs.ShowCollections)
             return;
         Cancel(ref _collectionsCancellation);
-        _collectionsCancellation = new CancellationTokenSource();
-        var token = _collectionsCancellation.Token;
+        var cts = new CancellationTokenSource();
+        _collectionsCancellation = cts;
+        var token = cts.Token;
         var tagsService = _tags;
         try
         {
@@ -1331,6 +1368,7 @@ public partial class HomeDashboard : UserControl
             if (!token.IsCancellationRequested)
                 SetStatus(LocalizationText.Get("读取收藏夹失败：") + ex.Message);
         }
+        finally { ClearIfCurrent(ref _collectionsCancellation, cts); }
     }
 
     private (IReadOnlyList<FileTag> tags, Dictionary<string, IReadOnlyList<string>> tagPaths, Dictionary<string, List<FileTag>> pathTags, string[] allUnique)

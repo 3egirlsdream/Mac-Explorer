@@ -158,51 +158,47 @@ internal sealed class PreviewDiskCache
         return Path.Combine(_root, safe[..16]);
     }
 
-    public bool TryGetPageBytes(string pluginId, string pageKey, string sourcePath, out byte[]? bytes)
+    internal string? GetPagePath(string pluginId, string pageKey, string sourcePath)
     {
-        bytes = null;
-        if (IsTemporaryArchivePath(sourcePath)) return false;
+        if (IsTemporaryArchivePath(sourcePath)) return null;
         var filePath = Path.Combine(PluginDirectory(pluginId), $"page-{pageKey}.bin");
         lock (_gate)
         {
             try
             {
                 var info = new FileInfo(filePath);
-                if (!info.Exists) return false;
-                if (DateTime.UtcNow - info.LastWriteTimeUtc > _ttl)
+                if (!info.Exists) return null;
+                if (DateTime.UtcNow - info.LastWriteTimeUtc > _ttl ||
+                    info.Length <= 0 || info.Length > PreviewLimits.MaxEncodedImageBytes)
                 {
                     TryDelete(filePath);
-                    return false;
+                    return null;
                 }
-                bytes = File.ReadAllBytes(filePath);
                 try { File.SetLastWriteTimeUtc(filePath, DateTime.UtcNow); } catch { }
-                return bytes.Length > 0;
+                return filePath;
             }
-            catch
-            {
-                bytes = null;
-                return false;
-            }
+            catch { return null; }
         }
     }
 
-    public void PutPageBytes(string pluginId, string pageKey, string sourcePath, byte[] bytes)
+    internal void PutPage(string pluginId, string pageKey, string sourcePath, SkiaSharp.SKData data)
     {
-        if (IsTemporaryArchivePath(sourcePath) || bytes.Length == 0 || bytes.Length > PreviewLimits.MaxEncodedImageBytes)
+        if (IsTemporaryArchivePath(sourcePath) || data.Size <= 0 || data.Size > PreviewLimits.MaxEncodedImageBytes)
             return;
         var dir = PluginDirectory(pluginId);
         var target = Path.Combine(dir, $"page-{pageKey}.bin");
+        var tmp = target + ".tmp-" + Guid.NewGuid().ToString("N");
         lock (_gate)
         {
             try
             {
                 Directory.CreateDirectory(dir);
-                var tmp = target + ".tmp-" + Guid.NewGuid().ToString("N");
-                File.WriteAllBytes(tmp, bytes);
+                using (var output = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    data.SaveTo(output);
                 File.Move(tmp, target, overwrite: true);
                 EvictIfNeededLocked();
             }
-            catch { }
+            catch { TryDelete(tmp); }
         }
     }
 

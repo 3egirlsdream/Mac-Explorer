@@ -196,8 +196,11 @@ public partial class BreadcrumbBar : UserControl
         e.Handled = true;
         var suggestion = _pathSuggestionList?.SelectedItem as OmniboxSuggestion;
         var explicitApplication = ApplicationOpenCommandService.TryParse(input.Text, out _);
-        if ((explicitApplication || suggestion?.Kind == OmniboxSuggestionKind.Application
-                || (suggestion == null && !OmniboxService.IsNavigablePath(OmniboxService.NormalizePath(input.Text.Trim()))))
+        var normalizedInput = OmniboxService.NormalizePath(input.Text.Trim());
+        var isUncHostInput = SmbAddress.TryParseUncHost(normalizedInput, out _);
+        if (!isUncHostInput
+            && (explicitApplication || suggestion?.Kind == OmniboxSuggestionKind.Application
+                || (suggestion == null && !OmniboxService.IsNavigablePath(normalizedInput)))
             && await ExecuteApplicationInputAsync(input,
                 explicitApplication || suggestion?.Kind == OmniboxSuggestionKind.Application))
         {
@@ -205,9 +208,18 @@ public partial class BreadcrumbBar : UserControl
             return;
         }
 
-        if (suggestion == null && !OmniboxService.IsNavigablePath(OmniboxService.NormalizePath(input.Text.Trim())))
+        if (!isUncHostInput && suggestion == null && !OmniboxService.IsNavigablePath(normalizedInput))
             suggestion = (_pathSuggestionList?.ItemsSource as IEnumerable<OmniboxSuggestion>)?.FirstOrDefault();
-        if (suggestion != null)
+        if (isUncHostInput && ViewModel != null)
+        {
+            CloseSuggestions();
+            await OmniboxService.ExecuteInputAsync(ViewModel, input.Text);
+            if (input == HomePathInput)
+                HomePathInput.Text = string.Empty;
+            else
+                EndPathEditing();
+        }
+        else if (suggestion != null)
             await ExecuteSuggestionAsync(suggestion);
         else if (ViewModel != null)
         {
@@ -759,6 +771,7 @@ public partial class BreadcrumbBar : UserControl
         if (VirtualPath.IsHomePath(path)
             || VirtualPath.IsRemotePath(path)
             || ArchivePathHelper.IsArchivePath(path)
+            || (OperatingSystem.IsWindows() && SmbAddress.TryParseUncHost(path, out _))
             || Directory.Exists(path))
             await ViewModel.NavigateToAsync(path);
     }

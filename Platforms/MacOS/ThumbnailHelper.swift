@@ -113,7 +113,17 @@ QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { represent
     defer { semaphore.signal() }
     guard error == nil,
           let image = representation?.cgImage else {
-        if let error { fputs("\(error.localizedDescription)\n", stderr) }
+        if let error {
+            let nsError = error as NSError
+            if nsError.domain == QLThumbnailErrorDomain,
+               let code = QLThumbnailError.Code(rawValue: nsError.code),
+               code == .generationFailed || code == .noCachedThumbnail || code == .noCloudThumbnail || code == .requestInvalid {
+                // Missing Quick Look generator / thumbnail is expected for many text and source files.
+                exitCode = 4
+                return
+            }
+            fputs("\(error.localizedDescription)\n", stderr)
+        }
         return
     }
 

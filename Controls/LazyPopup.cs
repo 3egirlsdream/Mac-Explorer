@@ -51,6 +51,8 @@ public class LazyPopup : Popup
 /// <summary>Replaces a completed XAML NameScope with an open Avalonia NameScope when lazy controls materialize.</summary>
 internal static class MutableOverlayNameScope
 {
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Control, Dictionary<string, WeakReference<object>>> DynamicNames = new();
+
     public static void Register(Control owner, string name, object? element)
     {
         if (element == null || string.IsNullOrEmpty(name))
@@ -59,35 +61,88 @@ internal static class MutableOverlayNameScope
         var current = NameScope.GetNameScope(owner);
         if (current is null or { IsCompleted: true })
         {
-            var replacement = new NameScope();
-            if (current != null)
-            {
-                void CopyNames(Control? root)
-                {
-                    if (root == null) return;
-                    foreach (var named in root.GetSelfAndLogicalDescendants().OfType<INamed>())
-                    {
-                        if (!string.IsNullOrEmpty(named.Name)
-                            && ReferenceEquals(current.Find(named.Name), named)
-                            && replacement.Find(named.Name) == null)
-                        {
-                            replacement.Register(named.Name, named);
-                        }
-                    }
-                }
-                CopyNames(owner);
-                if (owner is AppWindow appWindow)
-                {
-                    CopyNames(appWindow.TitleBarContent);
-                    CopyNames(appWindow.TitleBarBackgroundContent);
-                    CopyNames(appWindow.BackgroundContent);
-                }
-            }
-            NameScope.SetNameScope(owner, replacement);
-            current = replacement;
+            current = RebuildScope(owner, current, excludedName: null);
+            NameScope.SetNameScope(owner, current);
         }
 
-        if (current.Find(name) == null)
+        var map = DynamicNames.GetOrCreateValue(owner);
+        map[name] = new WeakReference<object>(element);
+        var existing = current.Find(name);
+        if (existing == null)
+        {
             current.Register(name, element);
+        }
+        else if (!ReferenceEquals(existing, element))
+        {
+            current = RebuildScope(owner, current, excludedName: name);
+            current.Register(name, element);
+            NameScope.SetNameScope(owner, current);
+        }
+    }
+
+    public static void Unregister(Control owner, string name)
+    {
+        if (string.IsNullOrEmpty(name))
+            return;
+
+        if (DynamicNames.TryGetValue(owner, out var map))
+            map.Remove(name);
+
+        var current = NameScope.GetNameScope(owner);
+        if (current == null || current.Find(name) == null)
+            return;
+
+        NameScope.SetNameScope(owner, RebuildScope(owner, current, excludedName: name));
+    }
+
+    private static NameScope RebuildScope(Control owner, INameScope? previous, string? excludedName)
+    {
+        var replacement = new NameScope();
+        if (previous != null)
+        {
+            void CopyNames(Control? root)
+            {
+                if (root == null) return;
+                foreach (var named in root.GetSelfAndLogicalDescendants().OfType<INamed>())
+                {
+                    if (!string.IsNullOrEmpty(named.Name)
+                        && !string.Equals(named.Name, excludedName, StringComparison.Ordinal)
+                        && ReferenceEquals(previous.Find(named.Name), named)
+                        && replacement.Find(named.Name) == null)
+                    {
+                        replacement.Register(named.Name, named);
+                    }
+                }
+            }
+            CopyNames(owner);
+            if (owner is AppWindow appWindow)
+            {
+                CopyNames(appWindow.TitleBarContent);
+                CopyNames(appWindow.TitleBarBackgroundContent);
+                CopyNames(appWindow.BackgroundContent);
+            }
+        }
+        if (DynamicNames.TryGetValue(owner, out var map))
+        {
+            List<string>? deadKeys = null;
+            foreach (var (key, weak) in map)
+            {
+                if (!weak.TryGetTarget(out var target))
+                {
+                    (deadKeys ??= []).Add(key);
+                    continue;
+                }
+                if (string.Equals(key, excludedName, StringComparison.Ordinal))
+                    continue;
+                if (replacement.Find(key) == null)
+                    replacement.Register(key, target);
+            }
+            if (deadKeys != null)
+            {
+                foreach (var key in deadKeys)
+                    map.Remove(key);
+            }
+        }
+        return replacement;
     }
 }

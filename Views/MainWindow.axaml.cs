@@ -89,10 +89,24 @@ public partial class MainWindow : AppWindow
     // Global quick-search state. The backing providers query the app-wide file index
     // and never start a new recursive scan while the user is typing.
     private GlobalSearchOverlayView? _globalSearchView;
-    private readonly ObservableCollection<OmniboxSuggestion> _globalSearchSuggestions = [];
+    private long _globalQueryVersion;
+    private long _globalResultsVersion;
+    private string _globalQueryText = "";
+    private Task _globalQueryTask = Task.CompletedTask;
+    private bool IsCurrentGlobalResult(OmniboxSuggestion suggestion)
+        => IsGlobalSearchOpen && _globalQueryVersion == _globalResultsVersion
+           && string.Equals(GlobalSearchBox.Text?.Trim() ?? "", _globalQueryText, StringComparison.Ordinal)
+           && _globalSearchSuggestions.Any(item => ReferenceEquals(item, suggestion));
+
+    private IReadOnlyList<OmniboxSuggestion> _globalSearchSuggestions = [];
     private CancellationTokenSource? _globalSearchCts;
+    private CancellationTokenSource? _globalSearchPreviewCts;
+    private string? _globalSearchPreviewPath;
+    private bool _suppressGlobalSearchPreview;
     private SuperPreviewView? _globalSearchPreview;
     private IDisposable? _globalSearchDismissGhost;
+    private IDisposable? _globalSearchMemoryLease;
+    private Services.Search.MxiFileIndexStore? _observedMxiStore;
 
     // Task overlay panel opens only on an explicit user action.
     private TaskOverlayPanelView? _taskOverlayView;
@@ -103,6 +117,7 @@ public partial class MainWindow : AppWindow
     private static readonly TaskProgressSummary EmptyTaskSummary = TaskProgressSummary.FromTasks([]);
 
     private SuperPreviewView? _superPreviewControl;
+    private bool _suppressSpaceKeyUp;
     private PaneLayoutPopupView? _paneLayoutPopupView;
     private Popup? _paneLayoutPopup => _paneLayoutPopupView?.PopupControl;
 
@@ -149,14 +164,31 @@ public partial class MainWindow : AppWindow
             IsVisible = false
         };
         preview.RequestClose += OnSuperPreviewClosed;
-        preview.PropertyChanged += (_, e) =>
-        {
-            if (e.Property == IsVisibleProperty) NotifyInfoPanelPreviewOcclusionChanged();
-        };
+        preview.PropertyChanged += OnSuperPreviewPropertyChanged;
         _superPreviewControl = preview;
         AttachLazyHost(SuperPreviewHost, preview);
         RegisterHostNames(("SuperPreviewControl", preview));
         return preview;
+    }
+
+    private void OnSuperPreviewPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property == IsVisibleProperty) NotifyInfoPanelPreviewOcclusionChanged();
+    }
+
+    private void ReleaseSuperPreviewControl()
+    {
+        var preview = _superPreviewControl;
+        if (preview == null) return;
+        _superPreviewControl = null;
+        preview.RequestClose -= OnSuperPreviewClosed;
+        preview.PropertyChanged -= OnSuperPreviewPropertyChanged;
+        preview.PasswordPrompt = null;
+        preview.ExtractToNamedFolder = null;
+        preview.AttachFileListContext(null);
+        preview.ReleaseDiagnosticLifetime();
+        SuperPreviewHost.Content = null;
+        MutableOverlayNameScope.Unregister(this, "SuperPreviewControl");
     }
 
     private Popup EnsurePaneLayoutPopup()
@@ -231,6 +263,12 @@ public partial class MainWindow : AppWindow
         view.ResultsSelectionChanged += OnGlobalSearchSelectionChanged;
         view.ResultDoubleTapped += OnGlobalSearchResultDoubleTapped;
         view.LocateResultRequested += OnLocateGlobalSearchResult;
+        view.OpenFullPreviewRequested += OnOpenGlobalSearchFullPreview;
+        view.BackendBadgeClicked += (_, _) =>
+        {
+            CloseGlobalSearch();
+            _ = OpenSettingsPageAsync("search");
+        };
 
         _globalSearchView = view;
         AttachLazyHost(GlobalSearchHost, view);
@@ -242,6 +280,8 @@ public partial class MainWindow : AppWindow
             ("GlobalSearchBox", view.SearchBox),
             ("GlobalSearchEmptyHint", view.EmptyHint),
             ("GlobalSearchResults", view.Results),
+            ("GlobalSearchPreviewPanel", view.PreviewPanel),
+            ("GlobalSearchPreviewHeader", view.PreviewHeader),
             ("GlobalSearchPreviewHost", view.PreviewHost),
             ("GlobalSearchResultCount", view.ResultCount));
         return view;
@@ -411,10 +451,18 @@ public partial class MainWindow : AppWindow
         AddHandler(PointerPressedEvent, OnWindowPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
         AddHandler(PointerWheelChangedEvent, OnWindowPointerWheelChanged, RoutingStrategies.Tunnel, handledEventsToo: true);
         AddHandler(KeyDownEvent, OnWindowKeyDown, RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(KeyUpEvent, OnWindowKeyUp, RoutingStrategies.Tunnel, handledEventsToo: true);
 
         Activated += (_, _) =>
         {
             RestoreVisibleGraphicsIfNeeded();
+            if (IsSuperPreviewOpen)
+            {
+                if (FocusManager?.GetFocusedElement() is not Control { IsEffectivelyVisible: true } previewFocus
+                    || !IsInsideVisual(previewFocus, _superPreviewControl))
+                    _superPreviewControl?.Focus();
+                return;
+            }
             if (_restoreFileListOnActivation || FocusManager?.GetFocusedElement() is not Control { IsEffectivelyVisible: true } focused
                 || ReferenceEquals(focused, this))
                 RequestFileListFocus();
@@ -620,6 +668,15 @@ public partial class MainWindow : AppWindow
         return false;
     }
 
+    private void OnWindowKeyUp(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Space && _suppressSpaceKeyUp)
+        {
+            _suppressSpaceKeyUp = false;
+            e.Handled = true;
+        }
+    }
+
     private void OnWindowKeyDown(object? sender, KeyEventArgs e)
     {
         MemoryPressureRelief.Current.NotifyUserActivity();
@@ -701,11 +758,19 @@ public partial class MainWindow : AppWindow
             return;
         }
 
-        // Space opens the in-window super preview for the active pane. The
-        // preview owns the rest of the keyboard interaction until it closes,
-        // so normal file commands cannot leak through the overlay.
+        // Space strictly toggles the preview window when not editing text,
+        // even if a toolbar button or child control currently holds focus.
         if (IsSuperPreviewOpen)
+        {
+            if (e.Key == Key.Space && e.KeyModifiers == KeyModifiers.None && !textInputFocused)
+            {
+                _suppressSpaceKeyUp = true;
+                e.Handled = true;
+                if (!_superPreviewControl!.TryCloseMindMapSheetPicker())
+                    _superPreviewControl.Close();
+            }
             return;
+        }
 
         if (ActiveWorkspace?.HasOpenToolbarPopup == true)
             return;
@@ -719,6 +784,7 @@ public partial class MainWindow : AppWindow
             && ActiveWorkspace?.IsFileListVisible == true
             && _vm?.FileList.SelectedEntries.Count == 1)
         {
+            _suppressSpaceKeyUp = true;
             e.Handled = true;
             _ = OpenSuperPreviewAsync(_vm.FileList.SelectedEntries[0]);
             return;
@@ -1285,6 +1351,9 @@ public partial class MainWindow : AppWindow
         if (_shutdownStarted)
             return;
         _shutdownStarted = true;
+        _globalSearchMemoryLease?.Dispose();
+        _globalSearchMemoryLease = null;
+        DetachGlobalSearchProgress();
         // Ask before entering the existing shutdown finally block, which always closes the window.
         if (!await CloseMarkdownEditorForShutdownAsync())
         {
@@ -1453,11 +1522,7 @@ public partial class MainWindow : AppWindow
         if (_superPreviewControl != null)
         {
             _superPreviewControl.Close();
-            _superPreviewControl.RequestClose -= OnSuperPreviewClosed;
-            ClearSuperPreviewContext();
-            _superPreviewControl.ReleaseDiagnosticLifetime();
-            SuperPreviewHost.Content = null;
-            _superPreviewControl = null;
+            ReleaseSuperPreviewControl();
         }
         _taskManager.TasksChanged -= OnTasksChanged;
         if (_taskLocalization != null)
@@ -1509,7 +1574,7 @@ public partial class MainWindow : AppWindow
     {
         if (IsSuperPreviewOpen)
             return;
-        ClearSuperPreviewContext();
+        ReleaseSuperPreviewControl();
         RequestFileListFocus();
     }
 
@@ -2709,12 +2774,22 @@ public partial class MainWindow : AppWindow
             _changingGlobalSearchScope = false;
         }
         UpdateGlobalSearchCustomFolderButton();
+        _globalSearchMemoryLease?.Dispose();
+        _globalSearchMemoryLease = App.Services?.GetService<Services.Search.SearchMemoryCoordinator>()
+            ?.AcquireSession(GetGlobalSearchPrewarmRoots(), prewarm: true);
+        AttachGlobalSearchProgress();
+        _globalQueryText = "";
         GlobalSearchBox.Text = string.Empty;
-        _globalSearchSuggestions.Clear();
+        _globalSearchView?.SetHighlightQuery(null);
+        SetGlobalSearchSuggestions([]);
         GlobalSearchResults.IsVisible = false;
+        _globalSearchView?.SetHasActiveResults(false);
         GlobalSearchEmptyHint.IsVisible = true;
         CloseGlobalSearchPreview();
         GlobalSearchResultCount.Text = MacExplorer.Services.Impl.LocalizationText.Get("范围：{0}", GetGlobalSearchScopeDisplay());
+        UpdateGlobalSearchBackendBadge();
+        if (OperatingSystem.IsWindows() && App.Services?.GetService<Services.Search.ISearchBackendStatusProvider>() is { } status)
+            _ = RefreshGlobalSearchBadgeAsync(status);
         Dispatcher.UIThread.Post(() =>
         {
             if (!_shutdownStarted && IsGlobalSearchOpen) GlobalSearchBox.Focus();
@@ -2723,6 +2798,7 @@ public partial class MainWindow : AppWindow
 
     private void CloseGlobalSearch()
     {
+        _globalQueryVersion++;
         if (_globalSearchView == null)
         {
             _globalSearchCts?.Cancel();
@@ -2736,6 +2812,12 @@ public partial class MainWindow : AppWindow
         _globalSearchCts?.Dispose();
         _globalSearchCts = null;
         CloseGlobalSearchPreview();
+        if (_globalSearchPreview != null)
+        {
+            GlobalSearchPreviewHost.Content = null;
+            _globalSearchPreview.ReleaseDiagnosticLifetime();
+            _globalSearchPreview = null;
+        }
         if (wasVisible)
         {
             _globalSearchDismissGhost?.Dispose();
@@ -2743,15 +2825,26 @@ public partial class MainWindow : AppWindow
         }
         GlobalSearchOverlay.IsVisible = false;
         NotifyInfoPanelPreviewOcclusionChanged();
-        _globalSearchSuggestions.Clear();
-        GlobalSearchResults.SelectedIndex = -1;
+        _globalSearchView?.SetHighlightQuery(null);
+        _globalSearchView?.SetHasActiveResults(false);
+        SetGlobalSearchSuggestions([]);
+        _globalSearchMemoryLease?.Dispose();
+        _globalSearchMemoryLease = null;
+        DetachGlobalSearchProgress();
         if (wasVisible) RequestFileListFocus();
     }
 
     private void OnGlobalSearchTextChanged(object? sender, TextChangedEventArgs e)
-        => _ = RefreshGlobalSearchAsync();
+    {
+        // Enter may already have started this query before the posted TextChanged event.
+        if (!string.Equals(GlobalSearchBox.Text?.Trim() ?? "", _globalQueryText, StringComparison.Ordinal))
+            _ = RefreshGlobalSearchAsync();
+    }
 
-    private async Task RefreshGlobalSearchAsync()
+    private Task RefreshGlobalSearchAsync()
+        => _globalQueryTask = RunGlobalSearchAsync(++_globalQueryVersion);
+
+    private async Task RunGlobalSearchAsync(long version)
     {
         if (_shutdownStarted || !IsGlobalSearchOpen || _vm?.FileList == null)
             return;
@@ -2760,49 +2853,63 @@ public partial class MainWindow : AppWindow
         _globalSearchCts?.Dispose();
         _globalSearchCts = new CancellationTokenSource();
         var cancellationToken = _globalSearchCts.Token;
-        var query = GlobalSearchBox.Text?.Trim() ?? string.Empty;
-        CloseGlobalSearchPreview();
-        _globalSearchSuggestions.Clear();
-        GlobalSearchResults.SelectedIndex = -1;
+        var query = _globalQueryText = GlobalSearchBox.Text?.Trim() ?? string.Empty;
 
         if (query.Length == 0)
         {
+            _globalSearchView?.SetHighlightQuery(null);
+            CloseGlobalSearchPreview();
+            SetGlobalSearchSuggestions([]);
             GlobalSearchResults.IsVisible = false;
+            _globalSearchView?.SetHasActiveResults(false);
             GlobalSearchEmptyHint.Text = MacExplorer.Services.Impl.LocalizationText.Get("输入内容即可搜索已索引的本地文件、常用位置和最近位置");
             GlobalSearchEmptyHint.IsVisible = true;
             GlobalSearchResultCount.Text = MacExplorer.Services.Impl.LocalizationText.Get("范围：{0}", GetGlobalSearchScopeDisplay());
+            UpdateGlobalSearchBackendBadge();
             return;
         }
 
-        GlobalSearchEmptyHint.Text = MacExplorer.Services.Impl.LocalizationText.Get("正在搜索…");
-        GlobalSearchEmptyHint.IsVisible = true;
-        GlobalSearchResults.IsVisible = false;
+        // Keep existing results visible while typing/debouncing to prevent layout reflow,
+        // highlight rebuilds on dying rows, and preview teardown flicker on every keystroke.
+        if (_globalSearchSuggestions.Count == 0)
+        {
+            GlobalSearchEmptyHint.Text = FormatGlobalSearchBusyHint();
+            GlobalSearchEmptyHint.IsVisible = true;
+            GlobalSearchResults.IsVisible = false;
+        }
+        if (App.Services?.GetService<Services.Search.MxiFileIndexStore>() is { IsBuildingAny: true } activeMxi)
+        {
+            var (_, scanned, _) = activeMxi.GetBuildProgress();
+            GlobalSearchResultCount.Text = MacExplorer.Services.Impl.LocalizationText.Get("search.building.count", scanned.ToString("N0"));
+        }
 
         try
         {
             // Fast providers (exact paths, commands) respond immediately with zero
-            // debounce; only slow index queries wait a short composition debounce.
+            // debounce; only slow index queries wait a typing/IME composition debounce.
             await foreach (var suggestions in OmniboxService.GetSuggestionsProgressiveAsync(
-                _vm.FileList, query, cancellationToken, TimeSpan.FromMilliseconds(75)))
+                _vm.FileList, query, cancellationToken, TimeSpan.FromMilliseconds(180)))
             {
                 if (cancellationToken.IsCancellationRequested || _shutdownStarted || !IsGlobalSearchOpen)
                     return;
 
-                _globalSearchSuggestions.Clear();
-                foreach (var suggestion in suggestions.Take(40))
-                    _globalSearchSuggestions.Add(suggestion);
-
-                GlobalSearchResults.SelectedIndex = _globalSearchSuggestions.Count > 0 ? 0 : -1;
-                GlobalSearchResults.IsVisible = _globalSearchSuggestions.Count > 0;
-                GlobalSearchEmptyHint.IsVisible = _globalSearchSuggestions.Count == 0;
-                if (_globalSearchSuggestions.Count == 0)
+                var nextItems = suggestions.Take(40).ToArray();
+                if (version != _globalQueryVersion) return;
+                _globalSearchView?.SetHighlightQuery(query);
+                ReplaceGlobalSearchResults(nextItems);
+                GlobalSearchEmptyHint.IsVisible = nextItems.Length == 0;
+                if (nextItems.Length == 0)
+                {
+                    CloseGlobalSearchPreview();
                     GlobalSearchEmptyHint.Text = MacExplorer.Services.Impl.LocalizationText.Get("没有找到匹配项");
+                }
+
                 var indexingSuffix = IsActiveGlobalSearchIndexing()
                     ? " · " + MacExplorer.Services.Impl.LocalizationText.Get("search.indexing-updating")
                     : string.Empty;
-                GlobalSearchResultCount.Text = _globalSearchSuggestions.Count == 0
+                GlobalSearchResultCount.Text = nextItems.Length == 0
                     ? MacExplorer.Services.Impl.LocalizationText.Get("可换用更短的文件名或路径片段") + indexingSuffix
-                    : MacExplorer.Services.Impl.LocalizationText.Get("找到 {0} 项（范围：{1}）", _globalSearchSuggestions.Count, GetGlobalSearchScopeDisplay()) + indexingSuffix;
+                    : MacExplorer.Services.Impl.LocalizationText.Get("找到 {0} 项（范围：{1}）", nextItems.Length, GetGlobalSearchScopeDisplay()) + indexingSuffix;
             }
         }
         catch (OperationCanceledException)
@@ -2813,13 +2920,48 @@ public partial class MainWindow : AppWindow
         {
             if (!cancellationToken.IsCancellationRequested)
             {
-                _globalSearchSuggestions.Clear();
+                CloseGlobalSearchPreview();
+                SetGlobalSearchSuggestions([]);
                 GlobalSearchResults.IsVisible = false;
                 GlobalSearchEmptyHint.Text = MacExplorer.Services.Impl.LocalizationText.Get("搜索暂时不可用");
                 GlobalSearchEmptyHint.IsVisible = true;
                 GlobalSearchResultCount.Text = MacExplorer.Services.Impl.LocalizationText.Get("请稍后重试");
             }
         }
+    }
+
+    private async Task RefreshGlobalSearchBadgeAsync(Services.Search.ISearchBackendStatusProvider status)
+    {
+        try { await Task.Run(() => status.Resolve()); }
+        catch { return; }
+        if (!_shutdownStarted && IsGlobalSearchOpen) UpdateGlobalSearchBackendBadge();
+    }
+
+    private void UpdateGlobalSearchBackendBadge()
+    {
+        if (_globalSearchView == null) return;
+        var provider = App.Services?.GetService<MacExplorer.Services.Search.ISearchBackendStatusProvider>();
+        var info = provider?.Current;
+        if (info == null)
+        {
+            _globalSearchView.BackendBadge.IsVisible = false;
+            return;
+        }
+        _globalSearchView.BackendBadge.IsVisible = true;
+        _globalSearchView.BackendLabel.Text = info.IsFallback
+            ? MacExplorer.Services.Impl.LocalizationText.Get("search.scope.backend_fallback", info.ShortLabel)
+            : info.ShortLabel;
+        var tip = info.FallbackReason ?? info.Detail ?? info.DisplayName;
+        ToolTip.SetTip(_globalSearchView.BackendBadge, tip);
+        var brushKey = info.Kind switch
+        {
+            MacExplorer.Services.Search.SearchBackendKind.Everything => "SuccessBrush",
+            MacExplorer.Services.Search.SearchBackendKind.NtfsMftUsn => "SuccessBrush",
+            MacExplorer.Services.Search.SearchBackendKind.BuiltInSqlite when info.IsFallback => "WarningBrush",
+            _ => "TextMutedBrush"
+        };
+        if (this.TryFindResource(brushKey, ActualThemeVariant, out var res) && res is Avalonia.Media.IBrush brush)
+            _globalSearchView.BackendDot.Background = brush;
     }
 
     private async void OnGlobalSearchKeyDown(object? sender, KeyEventArgs e)
@@ -2850,6 +2992,11 @@ public partial class MainWindow : AppWindow
         if (_vm?.FileList == null)
             return;
 
+        if (!string.Equals(GlobalSearchBox.Text?.Trim() ?? "", _globalQueryText, StringComparison.Ordinal))
+            _ = RefreshGlobalSearchAsync();
+        var version = _globalQueryVersion;
+        if (_globalResultsVersion != version || _globalSearchSuggestions.Count == 0) await _globalQueryTask;
+        if (version != _globalQueryVersion || !IsGlobalSearchOpen || _globalResultsVersion != version) return;
         var suggestion = GlobalSearchResults.SelectedItem as OmniboxSuggestion
                          ?? _globalSearchSuggestions.FirstOrDefault();
         if (suggestion != null)
@@ -2995,8 +3142,84 @@ public partial class MainWindow : AppWindow
         _ => MacExplorer.Services.Impl.LocalizationText.Get(OperatingSystem.IsWindows() ? "ui.662.windows" : "ui.662")
     };
 
+    private IReadOnlyList<string> GetGlobalSearchPrewarmRoots()
+    {
+        if (_vm?.FileList == null)
+            return [];
+        return _globalSearchScopeService.Scope switch
+        {
+            GlobalSearchScope.CurrentFolder => [_vm.FileList.CurrentPath],
+            GlobalSearchScope.UserFolder => [_vm.FileList.HomeDirectory],
+            GlobalSearchScope.CustomFolders => _globalSearchScopeService.CustomFolders,
+            _ => App.Services?.GetService<Services.Search.ISearchBackendStatusProvider>()?.Current.Kind
+                 is Services.Search.SearchBackendKind.Everything or Services.Search.SearchBackendKind.NtfsMftUsn
+                ? [Path.GetPathRoot(_vm.FileList.CurrentPath) ?? Path.DirectorySeparatorChar.ToString()]
+                : RuntimePaths.StartupIndexRoots
+        };
+    }
+
+    private void AttachGlobalSearchProgress()
+    {
+        var store = App.Services?.GetService<Services.Search.MxiFileIndexStore>();
+        if (store == null || ReferenceEquals(_observedMxiStore, store))
+            return;
+        DetachGlobalSearchProgress();
+        _observedMxiStore = store;
+        store.ProgressChanged += OnMxiBuildProgressChanged;
+    }
+
+    private void DetachGlobalSearchProgress()
+    {
+        if (_observedMxiStore == null) return;
+        _observedMxiStore.ProgressChanged -= OnMxiBuildProgressChanged;
+        _observedMxiStore = null;
+    }
+
+    private void OnMxiBuildProgressChanged()
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (_shutdownStarted || !IsGlobalSearchOpen || _observedMxiStore == null)
+                return;
+            var (busy, scanned, currentPath) = _observedMxiStore.GetBuildProgress();
+            if (busy <= 0)
+                return;
+            if (!GlobalSearchResults.IsVisible)
+            {
+                var folder = string.IsNullOrEmpty(currentPath)
+                    ? string.Empty
+                    : (Path.GetFileName(currentPath) is { Length: > 0 } name ? name : currentPath);
+                GlobalSearchEmptyHint.Text = folder.Length > 0
+                    ? MacExplorer.Services.Impl.LocalizationText.Get("search.building.hint_item", scanned.ToString("N0"), folder)
+                    : MacExplorer.Services.Impl.LocalizationText.Get("search.building.hint", scanned.ToString("N0"));
+                GlobalSearchEmptyHint.IsVisible = true;
+            }
+            GlobalSearchResultCount.Text = MacExplorer.Services.Impl.LocalizationText.Get("search.building.count", scanned.ToString("N0"));
+        });
+    }
+
+    private string FormatGlobalSearchBusyHint()
+    {
+        var store = App.Services?.GetService<Services.Search.MxiFileIndexStore>();
+        if (store is { IsBuildingAny: true })
+        {
+            var (_, scanned, currentPath) = store.GetBuildProgress();
+            var folder = string.IsNullOrEmpty(currentPath)
+                ? string.Empty
+                : (Path.GetFileName(currentPath) is { Length: > 0 } name ? name : currentPath);
+            return folder.Length > 0
+                ? MacExplorer.Services.Impl.LocalizationText.Get("search.building.hint_item", scanned.ToString("N0"), folder)
+                : MacExplorer.Services.Impl.LocalizationText.Get("search.building.hint", scanned.ToString("N0"));
+        }
+        return MacExplorer.Services.Impl.LocalizationText.Get("正在搜索…");
+    }
+
     private bool IsActiveGlobalSearchIndexing()
     {
+        if (App.Services?.GetService<Services.Search.MxiFileIndexStore>() is { IsBuildingAny: true })
+            return true;
+        if (!App.IsSearchIndexerInitialized)
+            return false;
         var indexer = App.Services?.GetService<Services.Search.SearchIndexer>();
         if (indexer == null || _vm?.FileList == null)
             return false;
@@ -3024,21 +3247,94 @@ public partial class MainWindow : AppWindow
         return false;
     }
 
+    internal void ReplaceGlobalSearchResults(IReadOnlyList<OmniboxSuggestion> items)
+    {
+        _globalResultsVersion = _globalQueryVersion;
+        SetGlobalSearchSuggestions(items);
+        GlobalSearchResults.IsVisible = items.Count > 0;
+        _globalSearchView?.SetHasActiveResults(items.Count > 0);
+        GlobalSearchEmptyHint.IsVisible = items.Count == 0;
+        ScheduleGlobalSearchPreview(GlobalSearchResults.SelectedItem as OmniboxSuggestion);
+    }
+
+    private void SetGlobalSearchSuggestions(IReadOnlyList<OmniboxSuggestion> items)
+    {
+        _suppressGlobalSearchPreview = true;
+        try
+        {
+            _globalSearchSuggestions = items;
+            if (_globalSearchView != null)
+            {
+                GlobalSearchResults.ItemsSource = items;
+                GlobalSearchResults.SelectedIndex = items.Count > 0 ? 0 : -1;
+            }
+        }
+        finally
+        {
+            _suppressGlobalSearchPreview = false;
+        }
+    }
+
     private void OnGlobalSearchSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
-        if (!ReferenceEquals(e.Source, GlobalSearchResults))
+        if (_suppressGlobalSearchPreview || !ReferenceEquals(e.Source, GlobalSearchResults))
+            return;
+        ScheduleGlobalSearchPreview(GlobalSearchResults.SelectedItem as OmniboxSuggestion);
+    }
+
+    private void ScheduleGlobalSearchPreview(OmniboxSuggestion? suggestion)
+    {
+        _globalSearchPreviewCts?.Cancel();
+        _globalSearchPreviewCts?.Dispose();
+        _globalSearchPreviewCts = null;
+
+        if (!GlobalSearchOverlay.IsVisible
+            || suggestion == null || !IsCurrentGlobalResult(suggestion)
+            || GetGlobalSearchPreviewEntry(suggestion) is not { } entry)
+        {
+            CloseGlobalSearchPreview();
+            return;
+        }
+
+        if (string.Equals(_globalSearchPreviewPath, entry.FullPath, StringComparison.Ordinal))
             return;
 
-        CloseGlobalSearchPreview();
-        if (!GlobalSearchOverlay.IsVisible
-            || GlobalSearchResults.SelectedItem is not OmniboxSuggestion suggestion
+        var cts = new CancellationTokenSource();
+        _globalSearchPreviewCts = cts;
+        _ = OpenGlobalSearchPreviewDebouncedAsync(entry, cts.Token);
+    }
+
+    private async Task OpenGlobalSearchPreviewDebouncedAsync(FileSystemEntry entry, CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(140, token);
+            if (token.IsCancellationRequested || _shutdownStarted || !GlobalSearchOverlay.IsVisible)
+                return;
+            if (string.Equals(_globalSearchPreviewPath, entry.FullPath, StringComparison.Ordinal))
+                return;
+
+            _globalSearchPreviewPath = entry.FullPath;
+            _globalSearchPreview ??= new SuperPreviewView(isCompactPreview: true);
+            _globalSearchView?.UpdatePreviewHeader(entry);
+            GlobalSearchPreviewHost.Content = _globalSearchPreview;
+            ViewMotion.AnimateEnter(GlobalSearchPreviewHost, fromOpacity: 0.25, durationMs: 130);
+            await _globalSearchPreview.OpenAsync(entry);
+        }
+        catch (OperationCanceledException)
+        {
+            // Superseded by newer keystroke or selection change.
+        }
+    }
+
+    private void OnOpenGlobalSearchFullPreview(object? sender, RoutedEventArgs e)
+    {
+        if (GlobalSearchResults.SelectedItem is not OmniboxSuggestion suggestion || !IsCurrentGlobalResult(suggestion)
             || GetGlobalSearchPreviewEntry(suggestion) is not { } entry)
             return;
 
-        _globalSearchPreview ??= new SuperPreviewView(isCompactPreview: true);
-        GlobalSearchPreviewHost.Content = _globalSearchPreview;
-        ViewMotion.AnimateEnter(GlobalSearchPreviewHost, fromOpacity: 0.25, durationMs: 130);
-        _ = _globalSearchPreview.OpenAsync(entry);
+        CloseGlobalSearch();
+        _ = OpenSuperPreviewAsync(entry);
     }
 
     private static FileSystemEntry? GetGlobalSearchPreviewEntry(OmniboxSuggestion suggestion)
@@ -3063,13 +3359,18 @@ public partial class MainWindow : AppWindow
 
     private void CloseGlobalSearchPreview()
     {
+        _globalSearchPreviewCts?.Cancel();
+        _globalSearchPreviewCts?.Dispose();
+        _globalSearchPreviewCts = null;
+        _globalSearchPreviewPath = null;
+        _globalSearchView?.UpdatePreviewHeader(null);
         _globalSearchPreview?.Close();
     }
 
     private async void OnLocateGlobalSearchResult(object? sender, RoutedEventArgs e)
     {
         e.Handled = true;
-        if ((sender as Control)?.DataContext is not OmniboxSuggestion { CanLocate: true } suggestion
+        if ((sender as Control)?.DataContext is not OmniboxSuggestion { CanLocate: true } suggestion || !IsCurrentGlobalResult(suggestion)
             || _vm?.FileList == null)
             return;
 
@@ -3098,7 +3399,7 @@ public partial class MainWindow : AppWindow
 
     private async Task OpenGlobalSearchSuggestionAsync(OmniboxSuggestion suggestion)
     {
-        if (_vm?.FileList == null)
+        if (_vm?.FileList == null || !IsCurrentGlobalResult(suggestion))
             return;
 
         CloseGlobalSearch();

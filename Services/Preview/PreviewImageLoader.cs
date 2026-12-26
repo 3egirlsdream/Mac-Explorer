@@ -1,5 +1,6 @@
 using Avalonia.Media.Imaging;
 using MacExplorer.Platforms.Abstractions;
+using SkiaSharp;
 
 namespace MacExplorer.Services.Preview;
 
@@ -11,57 +12,104 @@ namespace MacExplorer.Services.Preview;
 /// </summary>
 internal static class PreviewImageLoader
 {
-    internal sealed record LoadedPreviewImage(Bitmap Bitmap, byte[] EncodedBytes);
-
-    internal static async Task<LoadedPreviewImage> LoadContainedAsync(
+    internal static async Task<Bitmap> LoadContainedAsync(
         string workDirectory,
         string sessionId,
         string? returnedVirtualPath,
         int maxPixels,
-        CancellationToken token)
+        CancellationToken token,
+        Action<SKData>? cachePage = null)
     {
         var fullPath = ResolveContainedOutputPath(workDirectory, sessionId, returnedVirtualPath);
         EnsureNoReparsePointSegments(
             Path.GetFullPath(Path.Combine(workDirectory, "preview", sessionId)),
             fullPath);
 
-        byte[] bytes;
+        // The decode task owns the data even if the caller times out. Never reopen
+        // a plugin-controlled path to populate the cache after validating its pixels.
+        var data = ReadOutput(fullPath, token);
+        return await DecodeAsync(ct =>
+        {
+            using (data)
+            {
+                var bitmap = BoundedImageDecoder.DecodeNative(data,
+                    Math.Clamp(maxPixels, 64, BoundedImageDecoder.MaxOutputEdge), ct)
+                    ?? throw new InvalidDataException("预览输出图片无法解码或超出像素限制。");
+                try
+                {
+                    ct.ThrowIfCancellationRequested();
+                    cachePage?.Invoke(data);
+                    return bitmap;
+                }
+                catch
+                {
+                    bitmap.Dispose();
+                    throw;
+                }
+            }
+        }, token).ConfigureAwait(false) ?? throw new InvalidDataException("预览输出图片无法解码。");
+    }
+
+    private static SKData ReadOutput(string fullPath, CancellationToken token)
+    {
         try
         {
-            await using var stream = new FileStream(
-                fullPath,
-                FileMode.Open,
-                FileAccess.Read,
-                FileShare.Read,
-                bufferSize: 64 * 1024,
-                FileOptions.Asynchronous | FileOptions.SequentialScan);
-
-            if (stream.Length <= 0)
-                throw new InvalidDataException("预览输出图片为空。");
-            if (stream.Length > PreviewLimits.MaxEncodedImageBytes)
+            token.ThrowIfCancellationRequested();
+            using var stream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read,
+                64 * 1024, FileOptions.SequentialScan);
+            var length = stream.Length;
+            if (length <= 0) throw new InvalidDataException("预览输出图片为空。");
+            if (length > PreviewLimits.MaxEncodedImageBytes)
                 throw new InvalidDataException("预览输出图片超过 32 MiB 限制。");
-
-            using var memory = new MemoryStream((int)Math.Min(stream.Length, PreviewLimits.MaxEncodedImageBytes));
-            var buffer = new byte[64 * 1024];
-            int read;
-            while ((read = await stream.ReadAsync(buffer.AsMemory(), token).ConfigureAwait(false)) > 0)
+            var data = SKData.Create(stream, (int)length);
+            try
             {
-                if (memory.Length + read > PreviewLimits.MaxEncodedImageBytes)
-                    throw new InvalidDataException("预览输出图片超过 32 MiB 限制。");
-                memory.Write(buffer, 0, read);
+                if (data == null || data.Size != length || stream.Length != length)
+                    throw new InvalidDataException("预览生成期间文件大小发生变化。");
+                return data;
             }
-            bytes = memory.ToArray();
+            catch { data?.Dispose(); throw; }
         }
-        finally
+        finally { TryDeleteTempFile(fullPath); }
+    }
+
+    internal static Task<Bitmap?> LoadCachedAsync(Func<string?> getPath, int maxPixels, CancellationToken token)
+        => DecodeAsync(ct =>
         {
-            TryDeleteTempFile(fullPath);
+            ct.ThrowIfCancellationRequested();
+            var path = getPath();
+            if (path == null) return null;
+            try { return BoundedImageDecoder.DecodeBitmapFromFile(path, maxPixels, ct); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+        }, token);
+
+    private static async Task<Bitmap?> DecodeAsync(Func<CancellationToken, Bitmap?> work, CancellationToken token)
+    {
+        var decode = CancellationTokenSource.CreateLinkedTokenSource(token);
+        // Always enter work so that captured native buffers are released on early cancellation.
+        var task = Task.Run(() => work(decode.Token), CancellationToken.None);
+        try
+        {
+            var result = await task.WaitAsync(PreviewLimits.ImageDecodeTimeout, token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            decode.Dispose();
+            return result;
         }
-
-        var decodeTask = Task.Run(() => BoundedImageDecoder.Decode(bytes, Math.Clamp(maxPixels, 64, BoundedImageDecoder.MaxOutputEdge), token), token);
-        var bitmap = await decodeTask.WaitAsync(PreviewLimits.ImageDecodeTimeout, token).ConfigureAwait(false)
-            ?? throw new InvalidDataException("预览输出图片无法解码或超出像素限制。");
-
-        return new LoadedPreviewImage(bitmap, bytes);
+        catch
+        {
+            decode.Cancel();
+            // The task can complete between timeout and cleanup. Always observe it.
+            _ = task.ContinueWith(static (completed, state) =>
+            {
+                try
+                {
+                    if (completed.IsCompletedSuccessfully) completed.Result?.Dispose();
+                    else _ = completed.Exception;
+                }
+                finally { ((CancellationTokenSource)state!).Dispose(); }
+            }, decode, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            throw;
+        }
     }
 
     internal static string ResolveContainedOutputPath(string workDirectory, string sessionId, string? returnedVirtualPath)

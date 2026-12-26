@@ -1,4 +1,5 @@
 using MacExplorer.Models;
+using MacExplorer.Services.Search;
 using MacExplorer.ViewModels;
 using AppIcons = MacExplorer.Assets.Icons;
 
@@ -11,14 +12,17 @@ public class SearchOmniboxProvider : IOmniboxProvider
     private readonly IGlobalSearchScopeService? _scopeService;
     private readonly ISearchService? _searchService;
     private readonly IGlobalSearchService? _globalSearchService;
+    private readonly ISearchBackendStatusProvider? _backendStatus;
 
     public SearchOmniboxProvider(
         IGlobalSearchScopeService? scopeService = null,
-        ISearchService? searchService = null)
+        ISearchService? searchService = null,
+        ISearchBackendStatusProvider? backendStatus = null)
     {
         _scopeService = scopeService;
         _searchService = searchService;
         _globalSearchService = searchService as IGlobalSearchService;
+        _backendStatus = backendStatus;
     }
 
     public string Name => "Search";
@@ -63,6 +67,13 @@ public class SearchOmniboxProvider : IOmniboxProvider
         CancellationToken cancellationToken)
     {
         var scope = _scopeService?.Scope ?? GlobalSearchScope.ThisMac;
+        if (scope == GlobalSearchScope.ThisMac)
+        {
+            var fastActive = _backendStatus?.Current.Kind is SearchBackendKind.Everything or SearchBackendKind.NtfsMftUsn;
+            if (!fastActive)
+                return await SearchRootsAsync(RuntimePaths.StartupIndexRoots, query, cancellationToken);
+        }
+
         var root = scope switch
         {
             GlobalSearchScope.CurrentFolder => viewModel.CurrentPath,
@@ -94,8 +105,16 @@ public class SearchOmniboxProvider : IOmniboxProvider
         string query,
         CancellationToken cancellationToken)
     {
-        var results = new List<FileSystemEntry>(MaxSearchSuggestions);
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var parsed = SearchQuery.Parse(query);
+        var exact = string.Join(" ", parsed.NameTerms);
+        var seen = new HashSet<string>(Platforms.Abstractions.PlatformPath.Comparer);
+        var best = new SortedSet<(int Rank, string Name, FileSystemEntry Entry)>(
+            Comparer<(int Rank, string Name, FileSystemEntry Entry)>.Create((x, y) =>
+            {
+                var order = x.Rank.CompareTo(y.Rank);
+                if (order == 0) order = string.CompareOrdinal(x.Name, y.Name);
+                return order != 0 ? order : string.CompareOrdinal(x.Entry.FullPath, y.Entry.FullPath);
+            }));
         var searchService = _searchService
             ?? throw new InvalidOperationException("Search service is unavailable.");
 
@@ -110,12 +129,18 @@ public class SearchOmniboxProvider : IOmniboxProvider
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!seen.Add(entry.FullPath)) continue;
-                results.Add(entry);
-                if (results.Count >= MaxSearchSuggestions)
-                    return results;
+                var key = SearchQuery.Fold(entry.Name);
+                var rank = entry.ContentHit ? 4 : parsed.NameRank(key, exact);
+                best.Add((rank, key, entry));
+                if (best.Count > MaxSearchSuggestions)
+                {
+                    var last = best.Max;
+                    best.Remove(last);
+                    seen.Remove(last.Entry.FullPath);
+                }
             }
         }
 
-        return results;
+        return best.Select(hit => hit.Entry).ToArray();
     }
 }

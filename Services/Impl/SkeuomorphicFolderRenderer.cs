@@ -13,6 +13,15 @@ internal static class SkeuomorphicFolderRenderer
     internal static byte[] RenderPng(int pixels, IReadOnlyList<SKBitmap>? photos = null,
         CancellationToken token = default, bool cacheMaterials = true)
     {
+        using var image = RenderImage(pixels, photos, token, cacheMaterials);
+        using var data = image.Encode(SKEncodedImageFormat.Png, 100);
+        token.ThrowIfCancellationRequested();
+        return data.ToArray();
+    }
+
+    internal static SKImage RenderImage(int pixels, IReadOnlyList<SKBitmap>? photos = null,
+        CancellationToken token = default, bool cacheMaterials = true)
+    {
         token.ThrowIfCancellationRequested();
         pixels = Math.Clamp(pixels, 16, 1024);
         using var surface = SKSurface.Create(new SKImageInfo(pixels, pixels));
@@ -71,10 +80,7 @@ internal static class SkeuomorphicFolderRenderer
         canvas.Restore();
 
         token.ThrowIfCancellationRequested();
-        using var image = surface.Snapshot();
-        using var png = image.Encode(SKEncodedImageFormat.Png, 100);
-        token.ThrowIfCancellationRequested();
-        return png.ToArray();
+        return surface.Snapshot();
     }
 
     private static SKImage LoadPaperGrain()

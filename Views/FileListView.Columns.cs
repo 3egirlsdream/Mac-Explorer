@@ -59,7 +59,8 @@ public partial class FileListView
     {
         view.CanExpandEntry = entry => ViewModel?.CanExpandColumnEntry(entry) ?? false;
         view.Images.ThumbnailProvider = ViewModel == null ? null : ViewModel.GetColumnThumbnailAsync;
-        view.FolderCoverProvider = ViewModel == null ? null : ViewModel.GetFolderPhotoCoverAsync;
+        view.Images.ThumbnailPathProvider = ViewModel == null ? null : ViewModel.GetColumnThumbnailCachePathAsync;
+        view.Images.FolderBitmapProvider = ViewModel == null ? null : ViewModel.GetFolderPhotoBitmapAsync;
         view.PortfolioCardsProvider = ViewModel == null ? null : ViewModel.GetPortfolioCardsAsync;
         view.FolderIconStyle = ViewModel?.PhotoCoverStyle ?? FolderPhotoCoverStyle.Default;
 

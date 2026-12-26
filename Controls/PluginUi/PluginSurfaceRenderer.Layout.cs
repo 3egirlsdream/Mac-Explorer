@@ -215,9 +215,11 @@ public sealed partial class PluginSurfaceRenderer
         if (TryGetAction(node, "click", out _) || (node.LocalOn != null && node.LocalOn.ContainsKey("click")))
         {
             border.Cursor = new Cursor(StandardCursorType.Hand);
+            border.Background ??= Brushes.Transparent;
             border.PointerPressed += (_, e) =>
             {
-                if (!e.GetCurrentPoint(border).Properties.IsLeftButtonPressed) return;
+                if (e.Handled || !e.GetCurrentPoint(border).Properties.IsLeftButtonPressed) return;
+                e.Handled = true;
                 FireEvent(node, "click", bindingScope: bindingScope);
             };
         }
@@ -371,11 +373,7 @@ public sealed partial class PluginSurfaceRenderer
             var btn = new AppButton
             {
                 Classes = { "settings-pill-item" },
-                Content = btnContent,
-                Height = 26,
-                MinHeight = 26,
-                CornerRadius = new CornerRadius(6.5),
-                Padding = new Thickness(12, 0)
+                Content = btnContent
             };
             var captured = tabId;
             btn.Click += (_, _) =>
@@ -459,7 +457,6 @@ public sealed partial class PluginSurfaceRenderer
             Classes = { "ghost", "compact" },
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Left,
-            Padding = new Thickness(4, 2),
             Content = new StackPanel
             {
                 Orientation = Orientation.Horizontal,

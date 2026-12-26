@@ -25,7 +25,7 @@ internal static class Program
     internal static void RecordDiagnostic(string name, object data)
     {
         if (MacExplorer.Services.MemoryDiagnostics.IsEnabled)
-            MacExplorer.Services.MemoryDiagnostics.Record(name, data, JsonSerializerOptions.Default.GetTypeInfo(data.GetType()));
+            MacExplorer.Services.MemoryDiagnostics.Record(name, BenchJson.ToElement(data), BenchJsonContext.Default.JsonElement);
     }
 
     [STAThread]
@@ -87,8 +87,8 @@ internal static class Program
             rssMiB = process.WorkingSet64 / 1048576.0, managedMiB = GC.GetTotalMemory(false) / 1048576.0,
             committedMiB = gc.TotalCommittedBytes / 1048576.0, heapMiB = gc.HeapSizeBytes / 1048576.0 };
         Samples.Add(sample);
-        Console.WriteLine(JsonSerializer.Serialize(sample));
-        File.WriteAllText(Path.Combine(Output, "samples.json"), JsonSerializer.Serialize(Samples, new JsonSerializerOptions { WriteIndented = true }));
+        Console.WriteLine(BenchJson.Serialize(sample));
+        File.WriteAllText(Path.Combine(Output, "samples.json"), BenchJson.Serialize(Samples, indented: true));
     }
 
     private static async Task RunAsync()
@@ -156,14 +156,14 @@ internal static class Program
             Console.WriteLine("READY FOR HEAP SNAPSHOT");
             await Task.Delay(quick ? 100 : 60000);
             Sample(quick ? "idle-quick" : "idle-60s", false); Sample(quick ? "idle-quick-gc" : "idle-60s-gc");
-            File.WriteAllText(Path.Combine(Output, "verification.json"), JsonSerializer.Serialize(new
+            File.WriteAllText(Path.Combine(Output, "verification.json"), BenchJson.Serialize(new
             {
                 version = typeof(MacExplorer.App).Assembly.GetName().Version?.ToString(), quick,
                 closedTabs = tabs.Count, retainedTabs = tabs.Count(r => r.IsAlive),
                 closedSettings = settings.Count, retainedSettings = settings.Count(r => r.IsAlive),
                 retainedPayloads = payloads.Count(r => r.IsAlive), taskSummaries = manager.Tasks.Count, axNodes,
                 closedTabGrowthMiB = (closedTabBytes[^1] - closedTabBytes[0]) / 1048576.0
-            }, new JsonSerializerOptions { WriteIndented = true }));
+            }, indented: true));
             GC.KeepAlive(manager);
             lifetime.Shutdown();
         }
@@ -267,8 +267,24 @@ internal static class Program
     internal static IntPtr RetainNativeWindow(Window window)
     {
         var platform = typeof(TopLevel).GetProperty("PlatformImpl", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!.GetValue(window)!;
-        var native = platform.GetType().GetField("_native", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(platform)!;
-        var pointer = (IntPtr)native.GetType().GetProperty("NativePointer")!.GetValue(native)!;
+        FieldInfo? field = null;
+        for (var t = platform.GetType(); t != null && field == null; t = t.BaseType)
+            field = t.GetField("_native", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+        var native = field?.GetValue(platform)
+            ?? throw new InvalidOperationException($"Missing _native field on {platform.GetType().FullName}");
+        PropertyInfo? prop = null;
+        for (var t = native.GetType(); t != null && prop == null; t = t.BaseType)
+            prop = t.GetProperty("NativePointer", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+        if (prop == null)
+        {
+            foreach (var iface in native.GetType().GetInterfaces())
+            {
+                prop = iface.GetProperty("NativePointer", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                if (prop != null) break;
+            }
+        }
+        var pointer = (IntPtr)(prop?.GetValue(native)
+            ?? throw new InvalidOperationException($"Missing NativePointer property on {native.GetType().FullName}"));
         var call = Marshal.GetDelegateForFunctionPointer<NativeReferenceCall>(Marshal.ReadIntPtr(Marshal.ReadIntPtr(pointer), IntPtr.Size));
         call(pointer);
         return pointer;

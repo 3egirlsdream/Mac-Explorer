@@ -1,4 +1,7 @@
 using SkiaSharp;
+using Avalonia;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
 using MacExplorer.Models;
 
 namespace MacExplorer.Services.Impl;
@@ -7,27 +10,58 @@ namespace MacExplorer.Services.Impl;
 internal sealed class FolderPhotoCoverService(IThumbnailService thumbnails)
 {
     private const int PortfolioCardCacheLimit = 32;
+    private const long MaxPortfolioCacheBytes = 8L * 1024 * 1024;
+    private const long MaxPortfolioCardBytes = 2L * 1024 * 1024;
     private static readonly SemaphoreSlim CoverGate = new(3);
     private static readonly Lazy<SKImage> FolderArtwork = new(LoadFolderArtwork);
     private readonly object _portfolioCacheSync = new();
     private readonly Dictionary<PortfolioCacheKey, LinkedListNode<CachedPortfolioEntry>> _portfolioCache = [];
     private readonly LinkedList<CachedPortfolioEntry> _portfolioCacheLru = new();
+    private long _portfolioCacheBytes;
+    private int _cacheGeneration;
 
     private readonly record struct PortfolioCacheKey(string FolderPath, int Pixels, long LastWriteTicks);
-    private readonly record struct CachedPortfolioCard(byte[] PngBytes, bool FitImage);
-    private sealed record CachedPortfolioEntry(PortfolioCacheKey Key, CachedPortfolioCard[] Cards);
+    private readonly record struct CachedPortfolioCard(SKBitmap Pixels, bool FitImage);
+    private sealed record CachedPortfolioEntry(PortfolioCacheKey Key, CachedPortfolioCard[] Cards, long Bytes);
 
     internal void ClearPortfolioCache()
     {
         lock (_portfolioCacheSync)
         {
+            _cacheGeneration++;
+            foreach (var entry in _portfolioCacheLru) DisposeCards(entry.Cards);
             _portfolioCache.Clear();
             _portfolioCacheLru.Clear();
+            _portfolioCacheBytes = 0;
         }
     }
 
     public async Task<ThumbnailResult?> CreateAsync(string folderPath, int pixels, CancellationToken cancellationToken,
         FolderPhotoCoverStyle style = FolderPhotoCoverStyle.Default)
+    {
+        using var image = await CreateImageAsync(folderPath, pixels, cancellationToken, style).ConfigureAwait(false);
+        if (image == null) return null;
+        using var png = image.Encode(SKEncodedImageFormat.Png, 100);
+        return new ThumbnailResult(png.ToArray(), folderPath);
+    }
+
+    internal async Task<Bitmap?> CreateBitmapAsync(string folderPath, int pixels, CancellationToken token,
+        FolderPhotoCoverStyle style)
+    {
+        using var image = await CreateImageAsync(folderPath, pixels, token, style).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        return image == null ? null : CopyCover(image);
+    }
+
+    internal static Bitmap CopyCover(SKImage image)
+    {
+        using var pixels = image.PeekPixels() ?? throw new InvalidOperationException("Expected raster cover.");
+        return new Bitmap(pixels.ColorType == SKColorType.Rgba8888 ? PixelFormat.Rgba8888 : PixelFormat.Bgra8888,
+            AlphaFormat.Premul, pixels.GetPixels(), new PixelSize(image.Width, image.Height), new Vector(96, 96), pixels.RowBytes);
+    }
+
+    private async Task<SKImage?> CreateImageAsync(string folderPath, int pixels, CancellationToken cancellationToken,
+        FolderPhotoCoverStyle style)
     {
         if (!Path.IsPathFullyQualified(folderPath) || !DirectoryAccess.Current.CanAccess(folderPath)) return null;
         await CoverGate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -46,9 +80,7 @@ internal sealed class FolderPhotoCoverService(IThumbnailService thumbnails)
                     cancellationToken.ThrowIfCancellationRequested();
                     try
                     {
-                        var result = await thumbnails.GetThumbnailResultAsync(path, pixels, cancellationToken).ConfigureAwait(false);
-                        if (result?.Bytes is not { Length: > 0 } bytes) continue;
-                        var bitmap = BoundedImageDecoder.DecodeSkia(bytes, pixels, cancellationToken);
+                        var bitmap = await DecodeThumbnailSkiaAsync(thumbnails, path, pixels, cancellationToken).ConfigureAwait(false);
                         if (bitmap != null) photos.Add(bitmap);
                         if (style == FolderPhotoCoverStyle.Frosted && photos.Count == 2) break;
                     }
@@ -59,7 +91,7 @@ internal sealed class FolderPhotoCoverService(IThumbnailService thumbnails)
                 }
                 if (photos.Count == 0) return null;
                 cancellationToken.ThrowIfCancellationRequested();
-                return new ThumbnailResult(ComposeStyle(photos, pixels, style, cancellationToken), folderPath);
+                return ComposeImage(photos, pixels, style, cancellationToken);
             }
             finally
             {
@@ -74,15 +106,15 @@ internal sealed class FolderPhotoCoverService(IThumbnailService thumbnails)
     }
 
     /// <summary>Portfolio covers render the shared cards; empty folders return null and keep the plain icon.</summary>
-    private async Task<ThumbnailResult?> CreatePortfolioAsync(string folderPath, int pixels, FolderPhotoCoverStyle style,
+    private async Task<SKImage?> CreatePortfolioAsync(string folderPath, int pixels, FolderPhotoCoverStyle style,
         CancellationToken token)
     {
         var cards = await LoadPortfolioCardsAsync(folderPath, pixels, token).ConfigureAwait(false);
         if (cards is not { Count: > 0 }) return null;
         try
         {
-            return new ThumbnailResult(Controls.FrostedFolderControl.RenderIconPng(pixels, cards, token,
-                theme: FolderPhotoCoverStyles.ToFrostedTheme(style)), folderPath);
+            return Controls.FrostedFolderControl.RenderIconImage(pixels, cards, token,
+                theme: FolderPhotoCoverStyles.ToFrostedTheme(style));
         }
         finally { foreach (var card in cards) card.Image?.Dispose(); }
     }
@@ -107,6 +139,7 @@ internal sealed class FolderPhotoCoverService(IThumbnailService thumbnails)
         try { lastWriteTicks = Directory.GetLastWriteTimeUtc(folderPath).Ticks; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
 
+        var generation = Volatile.Read(ref _cacheGeneration);
         var cacheKey = new PortfolioCacheKey(folderPath, pixels, lastWriteTicks);
         if (TryGetCachedPortfolioCards(cacheKey) is { } cachedCards)
             return cachedCards;
@@ -121,7 +154,7 @@ internal sealed class FolderPhotoCoverService(IThumbnailService thumbnails)
 
         if (paths.Length == 0)
         {
-            StoreCachedPortfolioCards(cacheKey, []);
+            StoreCachedPortfolioCards(cacheKey, [], generation);
             return [];
         }
 
@@ -139,21 +172,26 @@ internal sealed class FolderPhotoCoverService(IThumbnailService thumbnails)
         catch
         {
             foreach (var task in loadTasks)
-                if (task.IsCompletedSuccessfully) task.Result?.Card.Image?.Dispose();
+                if (task.IsCompletedSuccessfully && task.Result is { } item)
+                {
+                    item.Card.Image?.Dispose();
+                    item.Cached.Pixels.Dispose();
+                }
             throw;
         }
 
         var cards = new List<Controls.FrostedFolderCard>(loaded.Length);
         var cachedEntries = new List<CachedPortfolioCard>(loaded.Length);
-        var cacheable = true;
+
         foreach (var item in loaded)
         {
             if (item is not var (card, cached)) continue;
             cards.Add(card);
-            if (cached.PngBytes.Length > 0) cachedEntries.Add(cached);
-            else cacheable = false;
+            cachedEntries.Add(cached);
         }
-        if (cacheable) StoreCachedPortfolioCards(cacheKey, cachedEntries.ToArray());
+        // Unavailable thumbnails are transient, unlike a genuinely empty directory.
+        if (cachedEntries.Count != 0)
+            StoreCachedPortfolioCards(cacheKey, cachedEntries.ToArray(), generation);
         return cards;
     }
 
@@ -164,74 +202,115 @@ internal sealed class FolderPhotoCoverService(IThumbnailService thumbnails)
         SKBitmap? bitmap = null;
         try
         {
-            var result = await thumbnails.GetThumbnailResultAsync(path, pixels, token).ConfigureAwait(false);
-            if (result?.Bytes is { Length: > 0 } bytes) bitmap = BoundedImageDecoder.DecodeSkia(bytes, pixels, token);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
-        {
-            // Unreadable files fall back to their type icon instead of hiding the card.
-        }
-        if (bitmap != null)
-        {
-            using (bitmap)
+            try
             {
-                var image = SKImage.FromBitmap(bitmap);
-                using var encoded = image.Encode(SKEncodedImageFormat.Png, 90);
-                return (new Controls.FrostedFolderCard { Image = image, FitImage = false },
-                    new CachedPortfolioCard(encoded?.ToArray() ?? [], false));
+                bitmap = await DecodeThumbnailSkiaAsync(thumbnails, path, pixels, token).ConfigureAwait(false);
             }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                // An unreadable document still gets its type icon.
+            }
+            var fallback = bitmap == null;
+            if (fallback)
+            {
+                if (hasPhotos) return null;
+                bitmap = BoundedImageDecoder.DecodeSkia(RenderFileTypeIconPng(path, pixels), 256, token);
+            }
+            if (bitmap == null) return null;
+            token.ThrowIfCancellationRequested();
+            // Immutable pixels are shared by the cache and the live SKImage. Eviction
+            // drops only the cache reference, and never invalidates a displayed card.
+            bitmap.SetImmutable();
+            var image = SKImage.FromBitmap(bitmap);
+            if (image == null) return null;
+            var cached = new CachedPortfolioCard(bitmap, fallback);
+            bitmap = null;
+            return (new Controls.FrostedFolderCard { Image = image, FitImage = fallback }, cached);
         }
-        if (hasPhotos) return null;
-        var iconPng = RenderFileTypeIconPng(path, pixels);
-        var iconImage = iconPng is { Length: > 0 } ? SKImage.FromEncodedData(iconPng) : null;
-        if (iconImage == null) return null;
-        return (new Controls.FrostedFolderCard { Image = iconImage, FitImage = true },
-            new CachedPortfolioCard(iconPng!, true));
+        finally { bitmap?.Dispose(); }
+    }
+
+    private static async Task<SKBitmap?> DecodeThumbnailSkiaAsync(
+        IThumbnailService thumbnails, string path, int pixels, CancellationToken token)
+    {
+        return await BoundedImageDecoder.LoadThumbnailAsync<SKBitmap>(
+            () => thumbnails.GetThumbnailCachePathAsync(path, pixels, token),
+            async () => (await thumbnails.GetThumbnailResultAsync(path, pixels, token).ConfigureAwait(false))?.Bytes,
+            pixels, token, BoundedImageDecoder.DecodeCachedSkia, BoundedImageDecoder.DecodeSkia).ConfigureAwait(false);
     }
 
     private IReadOnlyList<Controls.FrostedFolderCard>? TryGetCachedPortfolioCards(PortfolioCacheKey key)
     {
-        CachedPortfolioCard[]? snapshot = null;
+        // Retain each immutable pixel buffer before a competing eviction can run.
         lock (_portfolioCacheSync)
         {
-            if (_portfolioCache.TryGetValue(key, out var node))
+            if (!_portfolioCache.TryGetValue(key, out var node)) return null;
+            _portfolioCacheLru.Remove(node);
+            _portfolioCacheLru.AddFirst(node);
+            var cards = new List<Controls.FrostedFolderCard>(node.Value.Cards.Length);
+            try
             {
-                _portfolioCacheLru.Remove(node);
-                _portfolioCacheLru.AddFirst(node);
-                snapshot = node.Value.Cards;
+                foreach (var item in node.Value.Cards)
+                {
+                    var image = SKImage.FromBitmap(item.Pixels);
+                    if (image == null) return null;
+                    cards.Add(new Controls.FrostedFolderCard { Image = image, FitImage = item.FitImage });
+                }
+                return cards;
+            }
+            finally
+            {
+                if (cards.Count != node.Value.Cards.Length)
+                {
+                    foreach (var created in cards) created.Image?.Dispose();
+                    RemovePortfolioEntry(node);
+                }
             }
         }
-        if (snapshot == null) return null;
-        if (snapshot.Length == 0) return [];
-        var cards = new List<Controls.FrostedFolderCard>(snapshot.Length);
-        foreach (var item in snapshot)
-        {
-            var image = SKImage.FromEncodedData(item.PngBytes);
-            if (image == null)
-            {
-                foreach (var created in cards) created.Image?.Dispose();
-                return null;
-            }
-            cards.Add(new Controls.FrostedFolderCard { Image = image, FitImage = item.FitImage });
-        }
-        return cards;
     }
 
-    private void StoreCachedPortfolioCards(PortfolioCacheKey key, CachedPortfolioCard[] cards)
+    private static void DisposeCards(CachedPortfolioCard[] cards)
     {
+        foreach (var card in cards) card.Pixels.Dispose();
+    }
+
+    private void RemovePortfolioEntry(LinkedListNode<CachedPortfolioEntry> node)
+    {
+        _portfolioCache.Remove(node.Value.Key);
+        _portfolioCacheLru.Remove(node);
+        _portfolioCacheBytes -= node.Value.Bytes;
+        DisposeCards(node.Value.Cards);
+    }
+
+    private void StoreCachedPortfolioCards(PortfolioCacheKey key, CachedPortfolioCard[] cards, int generation)
+    {
+        long entryBytes = 0;
+        foreach (var card in cards)
+        {
+            var bytes = (long)card.Pixels.RowBytes * card.Pixels.Height;
+            if (bytes <= 0 || bytes > MaxPortfolioCardBytes)
+            {
+                DisposeCards(cards);
+                return;
+            }
+            entryBytes += bytes;
+        }
+
         lock (_portfolioCacheSync)
         {
-            if (_portfolioCache.TryGetValue(key, out var existing))
+            if (generation != _cacheGeneration || entryBytes > MaxPortfolioCacheBytes)
             {
-                _portfolioCacheLru.Remove(existing);
-                _portfolioCache.Remove(key);
+                DisposeCards(cards);
+                return;
             }
-            var node = _portfolioCacheLru.AddFirst(new CachedPortfolioEntry(key, cards));
+            if (_portfolioCache.TryGetValue(key, out var existing)) RemovePortfolioEntry(existing);
+            var node = _portfolioCacheLru.AddFirst(new CachedPortfolioEntry(key, cards, entryBytes));
             _portfolioCache[key] = node;
-            while (_portfolioCache.Count > PortfolioCardCacheLimit && _portfolioCacheLru.Last is { } oldest)
+            _portfolioCacheBytes += entryBytes;
+            while ((_portfolioCache.Count > PortfolioCardCacheLimit || _portfolioCacheBytes > MaxPortfolioCacheBytes)
+                && _portfolioCacheLru.Last is { } oldest)
             {
-                _portfolioCache.Remove(oldest.Value.Key);
-                _portfolioCacheLru.RemoveLast();
+                RemovePortfolioEntry(oldest);
             }
         }
     }
@@ -300,12 +379,20 @@ internal sealed class FolderPhotoCoverService(IThumbnailService thumbnails)
     internal static byte[] ComposeStyle(IReadOnlyList<SKBitmap> photos, int pixels, FolderPhotoCoverStyle style,
         CancellationToken token = default)
     {
+        using var image = ComposeImage(photos, pixels, style, token);
+        using var png = image.Encode(SKEncodedImageFormat.Png, 100);
+        return png.ToArray();
+    }
+
+    private static SKImage ComposeImage(IReadOnlyList<SKBitmap> photos, int pixels, FolderPhotoCoverStyle style,
+        CancellationToken token)
+    {
         token.ThrowIfCancellationRequested();
         pixels = Math.Clamp(pixels, 32, 256);
         return style switch
         {
-            FolderPhotoCoverStyle.Frosted => FrostedFolderRenderer.RenderPng(photos[0], photos.Count > 1 ? photos[1] : null, pixels, token: token),
-            FolderPhotoCoverStyle.Skeuomorphic => SkeuomorphicFolderRenderer.RenderPng(pixels, photos, token),
+            FolderPhotoCoverStyle.Frosted => FrostedFolderRenderer.RenderImage(photos[0], photos.Count > 1 ? photos[1] : null, pixels, token: token),
+            FolderPhotoCoverStyle.Skeuomorphic => SkeuomorphicFolderRenderer.RenderImage(pixels, photos, token),
             FolderPhotoCoverStyle.Portfolio or
             FolderPhotoCoverStyle.PortfolioMacBlue or
             FolderPhotoCoverStyle.PortfolioWindowsYellow => ComposePortfolio(photos, pixels, style, token),
@@ -313,19 +400,19 @@ internal sealed class FolderPhotoCoverService(IThumbnailService thumbnails)
         };
     }
 
-    private static byte[] ComposePortfolio(IReadOnlyList<SKBitmap> photos, int pixels, FolderPhotoCoverStyle style,
+    private static SKImage ComposePortfolio(IReadOnlyList<SKBitmap> photos, int pixels, FolderPhotoCoverStyle style,
         CancellationToken token)
     {
         var cards = photos.Take(3).Select(photo => new Controls.FrostedFolderCard { Image = SKImage.FromBitmap(photo) }).ToArray();
         try
         {
-            return Controls.FrostedFolderControl.RenderIconPng(pixels, cards, token,
+            return Controls.FrostedFolderControl.RenderIconImage(pixels, cards, token,
                 theme: FolderPhotoCoverStyles.ToFrostedTheme(style));
         }
         finally { foreach (var card in cards) card.Image?.Dispose(); }
     }
 
-    private static byte[] Compose(IReadOnlyList<SKBitmap> photos, int pixels)
+    private static SKImage Compose(IReadOnlyList<SKBitmap> photos, int pixels)
     {
         pixels = Math.Clamp(pixels, 32, 256);
         using var surface = SKSurface.Create(new SKImageInfo(pixels, pixels, SKColorType.Bgra8888, SKAlphaType.Premul));
@@ -353,9 +440,7 @@ internal sealed class FolderPhotoCoverService(IThumbnailService thumbnails)
             DrawCard(canvas, photos[0], 28, 29, 20, 35, 0, scale);
         }
 
-        using var snapshot = surface.Snapshot();
-        using var encoded = snapshot.Encode(SKEncodedImageFormat.Png, 90);
-        return encoded.ToArray();
+        return surface.Snapshot();
     }
 
     private static void DrawCard(SKCanvas canvas, SKBitmap photo, float centerX, float centerY,

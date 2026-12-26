@@ -81,7 +81,7 @@ internal sealed class WindowsEmbeddedPreviewService : INativeEmbeddedPreviewServ
                 session?.Dispose();
                 return new LockedPdfPreviewPlaceholder();
             }
-            return new WindowsPdfPreviewNative.WindowsPdfPreviewView(session!, request.MaxPixels);
+            return new WindowsPdfContinuousPreviewView(session!, request.MaxPixels);
         }
 
         if (Dispatcher.UIThread.CheckAccess())

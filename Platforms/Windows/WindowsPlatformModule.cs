@@ -28,6 +28,13 @@ public sealed class WindowsPlatformModule : IPlatformServicesModule
         services.AddSingleton<IDragDropService, MacDragDropBridge>();
         services.AddSingleton<IPinyinInitials, EmbeddedPinyinInitials>();
         services.AddSingleton<ISearchChangeSource, WindowsSearchChangeSource>();
+        services.AddSingleton<MacExplorer.Services.ISmbHostShareService, WindowsSmbHostShareService>();
+        services.AddSingleton<IExternalFilenameIndex, WindowsEverythingClient>();
+        services.AddSingleton<INtfsIndexProvider>(sp => new WindowsNtfsIndexProvider(sp.GetService<IPinyinInitials>()));
+        MacExplorer.Services.Impl.FolderSizeService.PlatformEnterBackgroundMode =
+            MacExplorer.Platforms.Windows.Native.WindowsBackgroundThread.TryEnterBackgroundMode;
+        MacExplorer.Services.Impl.FolderSizeService.PlatformLeaveBackgroundMode =
+            MacExplorer.Platforms.Windows.Native.WindowsBackgroundThread.LeaveBackgroundMode;
         services.AddSingleton<IAirDropService, WindowsAirDropService>();
         services.AddSingleton<IFinderTagQueryService, WindowsFinderTagQueryService>();
         services.AddSingleton<IFileTagStore, WindowsFileTagStore>();

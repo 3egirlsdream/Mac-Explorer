@@ -105,31 +105,63 @@ public sealed class FileNameText : TextBlock
     {
         var full = format(name);
         if (Fits(full, name)) return full;
+        var fullWidth = full.WidthIncludingTrailingWhitespace;
+        var maxWidth = full.MaxWidth;
         full.Dispose();
 
-        var shortened = mode == FileNameTruncationMode.End
+        var ratio = fullWidth > 0 && maxWidth > 0 && double.IsFinite(fullWidth) && double.IsFinite(maxWidth)
+            ? Math.Clamp(maxWidth / fullWidth, 0.05, 0.98)
+            : 0.5;
+        TextLayout? bestLayout = null;
+        string? lastValue = null;
+        var bestText = mode == FileNameTruncationMode.End
             ? AbbreviateEnd(name, value =>
             {
-                using var layout = format(value);
-                return Fits(layout, value);
-            })
+                lastValue = value;
+                var layout = format(value);
+                if (Fits(layout, value))
+                {
+                    bestLayout?.Dispose();
+                    bestLayout = layout;
+                    return true;
+                }
+                layout.Dispose();
+                return false;
+            }, ratio)
             : Abbreviate(name, value =>
             {
-                using var layout = format(value);
-                return Fits(layout, value);
-            });
-        return format(shortened);
+                lastValue = value;
+                var layout = format(value);
+                if (Fits(layout, value))
+                {
+                    bestLayout?.Dispose();
+                    bestLayout = layout;
+                    return true;
+                }
+                layout.Dispose();
+                return false;
+            }, ratio);
+        if (bestLayout != null && string.Equals(lastValue, bestText, StringComparison.Ordinal))
+            return bestLayout;
+        bestLayout?.Dispose();
+        return format(bestText);
     }
 
     internal static string AbbreviateEnd(string name, Func<string, bool> fits)
+        => AbbreviateEnd(name, fits, 0.5);
+
+    private static string AbbreviateEnd(string name, Func<string, bool> fits, double initialRatio)
     {
         var boundaries = StringInfo.ParseCombiningCharacters(name);
         var low = 0;
         var high = boundaries.Length - 1;
+        var firstPivot = Math.Clamp((int)Math.Round(boundaries.Length * initialRatio), low, high);
+        var hasPivot = true;
         var result = "…";
         while (low <= high)
         {
-            var retained = (low + high) / 2;
+            var retained = hasPivot ? firstPivot : (low + high) / 2;
+            hasPivot = false;
             var candidate = retained == 0 ? "…" : name[..boundaries[retained]] + "…";
             if (fits(candidate))
             {
@@ -142,17 +174,27 @@ public sealed class FileNameText : TextBlock
     }
 
     internal static string Abbreviate(string name, Func<string, bool> fits)
+        => Abbreviate(name, fits, 0.5);
+
+    private static string Abbreviate(string name, Func<string, bool> fits, double initialRatio)
     {
         var boundaries = StringInfo.ParseCombiningCharacters(name);
         var extensionStart = name.LastIndexOf('.');
-        var extensionLength = extensionStart > 0
-            ? boundaries.Count(index => index >= extensionStart) : 0;
+        var extensionLength = 0;
+        if (extensionStart > 0)
+        {
+            for (var i = boundaries.Length - 1; i >= 0 && boundaries[i] >= extensionStart; i--)
+                extensionLength++;
+        }
         var low = extensionLength;
         var high = boundaries.Length - 1;
+        var firstPivot = Math.Clamp((int)Math.Round(boundaries.Length * initialRatio), low, high);
+        var hasPivot = true;
         var result = Candidate(low);
         while (low <= high)
         {
-            var retained = (low + high) / 2;
+            var retained = hasPivot ? firstPivot : (low + high) / 2;
+            hasPivot = false;
             var candidate = Candidate(retained);
             if (fits(candidate))
             {

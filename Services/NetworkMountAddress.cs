@@ -40,4 +40,7 @@ internal static class NetworkMountAddress
 
     internal static string LocationWithin(RemoteServerInfo server, string mountPath) => server.ServiceType == RemoteServiceType.Smb
         ? SmbAddress.FromServer(server).LocationWithin(mountPath) : mountPath;
+
+    internal static bool IsSmbHostOnly(RemoteServerInfo? server)
+        => server is { ServiceType: RemoteServiceType.Smb } && string.IsNullOrWhiteSpace(server.ShareName);
 }

@@ -21,7 +21,7 @@ public sealed class HomeItemActions : IDisposable
     private readonly MacExplorer.Controls.HomeThumbnailCache _thumbnails;
     private readonly bool _ownsThumbnails;
     private readonly Control _owner;
-    private readonly FileListViewModel _navigation;
+    private volatile FileListViewModel _navigation;
     private readonly IFileService _files;
     private readonly IFileTagService _tags;
     private readonly HomeWorkspaceService _workspace;
@@ -39,11 +39,16 @@ public sealed class HomeItemActions : IDisposable
 
     public void Dispose() { if (_ownsThumbnails) _thumbnails.Dispose(); }
 
+    internal void UpdateNavigation(FileListViewModel navigation) => _navigation = navigation;
+
     public HomeItemActions ForOwner(Control owner, Action<string> status)
         => new(owner, _navigation, _files, _tags, _workspace, _runner, status, _thumbnails);
 
     public Control CreateFileIcon(FileSystemEntry entry, double size)
-        => new MacExplorer.Controls.HomeFileImage(entry, size, _navigation.GetListThumbnailAsync, _thumbnails)
+        => new MacExplorer.Controls.HomeFileImage(entry, size,
+            (item, px, ct) => _navigation.GetListThumbnailAsync(item, px, ct),
+            _thumbnails,
+            (item, px, ct) => _navigation.GetListThumbnailCachePathAsync(item, px, ct))
         {
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
@@ -143,7 +148,10 @@ public sealed class HomeItemActions : IDisposable
     {
         var button = new AppButton { DataContext = entry, Classes = { "ghost", compact ? "home-recent-item" : "home-grid-item" },
             Opacity = entry.IsReadable ? 1 : 0.5 };
-        var image = new MacExplorer.Controls.HomeFileImage(entry, compact ? 30 : 48, _navigation.GetListThumbnailAsync, _thumbnails)
+        var image = new MacExplorer.Controls.HomeFileImage(entry, compact ? 30 : 48,
+            (item, px, ct) => _navigation.GetListThumbnailAsync(item, px, ct),
+            _thumbnails,
+            (item, px, ct) => _navigation.GetListThumbnailCachePathAsync(item, px, ct))
         { HorizontalAlignment = HorizontalAlignment.Center };
         var name = AppTypography.BindFontSize(new FileNameText { Text = InterfaceLocationNames.Get(entry.FullPath, _navigation.HomeDirectory) ?? entry.DisplayName,
             VerticalAlignment = VerticalAlignment.Center }, AppTypography.Label);

@@ -245,7 +245,7 @@
                                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                         <StackPanel Spacing="3">
                                             <TextBlock Text="{loc:LocFormat Argument={Binding FileList.SearchQuery}, Text='搜索：{0}'}" FontSize="{DynamicResource FontSizeBody}" TextTrimming="CharacterEllipsis"/>
-                                            <TextBlock Text="{loc:LocFormat Argument={Binding FileList.SearchScopePath}, Text='范围：{0}（包含已索引子文件夹）'}" ToolTip.Tip="{Binding FileList.SearchScopePath}" FontSize="{DynamicResource FontSizeLabel}" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Text="{Binding FileList.SearchScopeSummary}" ToolTip.Tip="{Binding FileList.SearchScopePath}" FontSize="{DynamicResource FontSizeLabel}" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
                                         </StackPanel>
                                         <controls:AppButton Grid.Column="1" Content="{loc:Loc ui.549}" Classes="ghost compact" Click="ClearSearch"/>
                                     </Grid>

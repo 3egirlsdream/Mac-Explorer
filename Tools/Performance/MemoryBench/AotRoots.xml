@@ -1,0 +1,31 @@
+<linker>
+  <assembly fullname="MemoryBench" preserve="all" />
+  <assembly fullname="MacExplorer">
+    <type fullname="MacExplorer.Views.MainWindow">
+      <method name="CloseTabCoreAsync" />
+    </type>
+    <type fullname="MacExplorer.App">
+      <method name="CreateWindow" />
+    </type>
+    <type fullname="MacExplorer.ViewModels.ExplorerTabViewModel">
+      <property name="IsHibernated" />
+    </type>
+  </assembly>
+  <assembly fullname="Avalonia.Base">
+    <type fullname="Avalonia.Media.GlyphTypeface">
+      <field name="_textShaperTypeface" />
+    </type>
+  </assembly>
+  <assembly fullname="Avalonia.Controls">
+    <type fullname="Avalonia.Controls.TopLevel">
+      <property name="PlatformImpl" />
+    </type>
+  </assembly>
+  <assembly fullname="Avalonia.Native">
+    <type fullname="Avalonia.Native.WindowImpl" preserve="all" />
+    <type fullname="Avalonia.Native.WindowBaseImpl" preserve="all" />
+  </assembly>
+  <assembly fullname="MicroCom.Runtime">
+    <type fullname="MicroCom.Runtime.MicroComProxyBase" preserve="all" />
+  </assembly>
+</linker>

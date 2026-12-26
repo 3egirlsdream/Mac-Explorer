@@ -32,6 +32,29 @@ internal sealed class BackgroundThemeArtwork(SKBitmap? texture, Bitmap preview, 
         return new BackgroundThemeArtwork(null, preview, [], darkPreview, isPreviewOnly: true);
     }
 
+    internal static BackgroundThemeArtwork LoadFile(string path, bool previewOnly, CancellationToken token)
+    {
+        if (previewOnly)
+            return new(null, BoundedImageDecoder.DecodeBitmapFromFile(path, 512, token)
+                ?? throw new InvalidDataException(), [], isPreviewOnly: true);
+        var decoded = BoundedImageDecoder.DecodeSkiaFromFile(path, 2048, token) ?? throw new InvalidDataException();
+        try { return new(decoded, CreateThumbnail(decoded), []); }
+        catch { decoded.Dispose(); throw; }
+    }
+
+    internal static BackgroundThemeArtwork Import(Stream source, string path, CancellationToken token)
+    {
+        var decoded = BoundedImageDecoder.DecodeSeekableStream(source, 2048, token) ?? throw new InvalidDataException();
+        try
+        {
+            using var encoded = decoded.Encode(SKEncodedImageFormat.Png, 90) ?? throw new InvalidDataException();
+            token.ThrowIfCancellationRequested();
+            using (var output = File.Create(path)) encoded.SaveTo(output);
+            return new(decoded, CreateThumbnail(decoded), []);
+        }
+        catch { decoded.Dispose(); throw; }
+    }
+
     public static BackgroundThemeArtwork Decode(byte[] bytes, CancellationToken token)
     {
         var decoded = BoundedImageDecoder.DecodeSkia(bytes, 2048, token) ?? throw new InvalidDataException();

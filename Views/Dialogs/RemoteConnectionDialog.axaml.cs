@@ -186,15 +186,13 @@ public partial class RemoteConnectionDialog : DialogWindow
 #if WINDOWS
             if (OperatingSystem.IsWindows() && server.ServiceType == RemoteServiceType.Smb && string.IsNullOrWhiteSpace(server.ShareName))
             {
-                var selectedShare = await ResolveWindowsSmbShareAsync(server, _connectionCancellation.Token);
-                if (selectedShare == null)
-                {
-                    Connected = false;
-                    SetConnectionStatus(LocalizationText.Get("network.cancelled"));
-                    return;
-                }
-                server.ShareName = selectedShare;
-                ShareBox.Text = selectedShare;
+                server.LastConnectedAt = DateTimeOffset.UtcNow;
+                _connectionService.SaveServer(server);
+                NavigationPath = SmbAddress.NormalizeUncHostPath(server.Host);
+                Result = server;
+                Connected = true;
+                Close(server);
+                return;
             }
 #endif
             if (_coordinator != null) NavigationPath = await _coordinator.ConnectAsync(server, _connectionCancellation.Token);
@@ -384,132 +382,5 @@ public partial class RemoteConnectionDialog : DialogWindow
         finally { SetConnecting(false); }
     }
     public string? NavigationPath { get; private set; }
-
-#if WINDOWS
-    private async Task<string?> ResolveWindowsSmbShareAsync(RemoteServerInfo server, CancellationToken ct)
-    {
-        var shares = await Platforms.Windows.Native.WindowsNetworkNative.ListSharesAsync(
-            server.Host, server.Domain, server.Username, server.Password, ct);
-        ct.ThrowIfCancellationRequested();
-
-        if (shares.Count == 0)
-            throw new IOException(LocalizationText.Get("network.windows-smb-no-shares"));
-
-        if (shares.Count == 1)
-            return shares[0].Name;
-
-        var list = new ListBox
-        {
-            ItemsSource = shares.Select(s => string.IsNullOrWhiteSpace(s.Remark) ? s.Name : $"{s.Name}  —  {s.Remark}").ToArray(),
-            SelectedIndex = 0,
-            MinHeight = 120,
-            MaxHeight = 260,
-            Background = Avalonia.Media.Brushes.Transparent
-        };
-
-        string? chosen = null;
-        var picker = new DialogWindow
-        {
-            Title = LocalizationText.Get("network.select-share-title"),
-            Width = 380,
-            SizeToContent = SizeToContent.Height,
-            CanResize = false,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner
-        };
-        picker.Styles.Add(new Avalonia.Markup.Xaml.Styling.StyleInclude(new Uri("avares://MacExplorer/"))
-        {
-            Source = new Uri("avares://MacExplorer/Views/Dialogs/SettingsStyles.axaml")
-        });
-        picker.TitleBarContent = new TextBlock
-        {
-            Text = LocalizationText.Get("network.select-share-title"),
-            Classes = { "dialog-window-title", "centered" }
-        };
-
-        void ConfirmSelection()
-        {
-            if (list.SelectedIndex >= 0 && list.SelectedIndex < shares.Count)
-            {
-                chosen = shares[list.SelectedIndex].Name;
-                picker.Close(chosen);
-            }
-        }
-
-        list.DoubleTapped += (_, _) => ConfirmSelection();
-        list.KeyDown += (_, args) =>
-        {
-            if (args.Key == Avalonia.Input.Key.Enter)
-            {
-                args.Handled = true;
-                ConfirmSelection();
-            }
-        };
-
-        var cancelButton = new AppButton
-        {
-            Content = LocalizationText.Get("ui.094"),
-            Classes = { "secondary", "compact" }
-        };
-        cancelButton.Click += (_, _) => picker.Close(null);
-
-        var okButton = new AppButton
-        {
-            Content = LocalizationText.Get("ui.499"),
-            Classes = { "primary", "compact" }
-        };
-        okButton.Click += (_, _) => ConfirmSelection();
-
-        var footer = new StackPanel
-        {
-            Orientation = Avalonia.Layout.Orientation.Horizontal,
-            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right,
-            Spacing = 8,
-            Children = { cancelButton, okButton }
-        };
-
-        var group = new Border
-        {
-            Classes = { "settings-group" },
-            Padding = new Avalonia.Thickness(4),
-            Child = list
-        };
-
-        var body = new StackPanel
-        {
-            Spacing = 10,
-            Children =
-            {
-                new TextBlock
-                {
-                    Text = LocalizationText.Get("network.select-share-hint", server.Host),
-                    Classes = { "settings-description" },
-                    TextWrapping = Avalonia.Media.TextWrapping.Wrap
-                },
-                group,
-                footer
-            }
-        };
-
-        var surface = new Border
-        {
-            Padding = new Avalonia.Thickness(16, 12, 16, 16),
-            Child = body
-        };
-        surface.Bind(Border.BackgroundProperty, this.GetResourceObservable("DialogContentBrush"));
-        picker.Content = surface;
-        picker.Opened += (_, _) => list.Focus();
-        picker.KeyDown += (_, args) =>
-        {
-            if (args.Key == Avalonia.Input.Key.Escape)
-            {
-                args.Handled = true;
-                picker.Close(null);
-            }
-        };
-
-        using var cancelReg = ct.Register(() => Avalonia.Threading.Dispatcher.UIThread.Post(() => picker.Close(null)));
-        return await picker.ShowDialog<string?>(this);
-    }
-#endif
 
 }

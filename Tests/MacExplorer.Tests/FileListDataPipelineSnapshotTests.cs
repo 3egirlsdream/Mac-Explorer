@@ -95,6 +95,9 @@ public sealed class FileListDataPipelineSnapshotTests
             new FileSystemEntry { FullPath = "/root/a.txt", Name = "a.txt", Extension = ".txt", Size = 1, LastModified = new DateTime(2026, 9, 2) },
             new FileSystemEntry { FullPath = "/root/a", Name = "a", IsDirectory = true, Size = 1, LastModified = new DateTime(2026, 9, 2) }
         };
+        // Folder sizes come from the size service, never the directory metadata length.
+        foreach (var entry in input.Where(e => e.IsFolder))
+            entry.ApplyCachedFolderSize(entry.Size, MacExplorer.Services.FolderSizeState.Cached);
         foreach (var priority in Enum.GetValues<SortPriority>())
         {
             IOrderedEnumerable<FileSystemEntry> ordered = field switch

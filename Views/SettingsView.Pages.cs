@@ -90,6 +90,7 @@ public partial class SettingsView
                         HideDotFoldersToggle.IsChecked = ViewModel.HideDotFolders;
                     }
                     LoadDirectoryDefaultsSettings();
+                    LoadFolderSizeSettings();
                     break;
                 case "sidebar":
                     InitializeSidebarConfigPage();
@@ -98,8 +99,10 @@ public partial class SettingsView
                     LoadFilesSettings();
                     break;
                 case "search":
+                    RefreshSearchBackendStatus();
                     LoadSearchIndexSettings();
                     LoadSearchLocations();
+                    _ = RefreshDatabaseStorageStatusAsync();
                     break;
                 case "integrations":
                     FileDeliveryToggle.IsChecked = _settingsService.Get(FileDeliveryService.EnabledKey, true);

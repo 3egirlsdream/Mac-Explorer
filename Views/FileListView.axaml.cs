@@ -243,6 +243,8 @@ public partial class FileListView : UserControl
         _workspaceVisible = visible;
         FastList.SetWorkspaceVisible(visible);
         _columnsView?.SetWorkspaceVisible(visible);
+        if (visible) ScheduleFolderSizes();
+        else _snapshotOwner?.ReleaseFolderSizeViewport();
     }
 
     internal void ReleaseHiddenCaches()
@@ -312,15 +314,17 @@ public partial class FileListView : UserControl
         base.OnDataContextChanged(e);
         _subscribedViewModel = ViewModel;
         FastList.ThumbnailProvider = _subscribedViewModel == null ? null : _subscribedViewModel.GetListThumbnailAsync;
+        FastList.ThumbnailPathProvider = _subscribedViewModel == null ? null : _subscribedViewModel.GetListThumbnailCachePathAsync;
         FastList.ShowArchiveThumbnails = _subscribedViewModel?.ShowArchiveThumbnails ?? true;
-        FastList.FolderCoverProvider = _subscribedViewModel == null ? null : _subscribedViewModel.GetFolderPhotoCoverAsync;
+        FastList.FolderBitmapProvider = _subscribedViewModel == null ? null : _subscribedViewModel.GetFolderPhotoBitmapAsync;
         FastList.PortfolioCardsProvider = _subscribedViewModel == null ? null : _subscribedViewModel.GetPortfolioCardsAsync;
         if (_columnsView != null)
         {
             _columnsView.SetImageProviders(
                 _subscribedViewModel == null ? null : _subscribedViewModel.GetColumnThumbnailAsync,
-                _subscribedViewModel == null ? null : _subscribedViewModel.GetFolderPhotoCoverAsync,
-                _subscribedViewModel == null ? null : _subscribedViewModel.GetPortfolioCardsAsync);
+                _subscribedViewModel == null ? null : _subscribedViewModel.GetFolderPhotoBitmapAsync,
+                _subscribedViewModel == null ? null : _subscribedViewModel.GetPortfolioCardsAsync,
+                _subscribedViewModel == null ? null : _subscribedViewModel.GetColumnThumbnailCachePathAsync);
         }
         if (_subscribedViewModel != null)
         {
@@ -601,23 +605,15 @@ public partial class FileListView : UserControl
         {
             if (EntryImageCache.TryGet(source, out cachedBitmap)) return cachedBitmap;
 
-            var bitmap = await System.Threading.Tasks.Task.Run(async () =>
+            Bitmap? bitmap;
+            try { bitmap = await BoundedImageDecoder.DecodeSourceAsync(source, 256, cancellationToken); }
+            catch (OperationCanceledException) { throw; }
+            catch { return null; }
+            if (cancellationToken.IsCancellationRequested)
             {
+                bitmap?.Dispose();
                 cancellationToken.ThrowIfCancellationRequested();
-                try
-                {
-                    var bytes = await BoundedImageDecoder.ReadSourceAsync(source, cancellationToken).ConfigureAwait(false);
-                    return bytes == null ? null : BoundedImageDecoder.Decode(bytes, 256, cancellationToken);
-                }
-                catch (OperationCanceledException)
-                {
-                    throw;
-                }
-                catch
-                {
-                    return null;
-                }
-            }, cancellationToken);
+            }
             if (bitmap != null)
                 EntryImageCache.Add(source, bitmap);
             return bitmap;
@@ -2827,15 +2823,20 @@ public partial class FileListView : UserControl
         var nextIsGrid = ViewModel?.ViewMode == ViewMode.Grid;
         if (showFastList && !nextIsGrid) ApplyListColumnWidths();
         var headerWillBeVisible = showFastList && !nextIsGrid;
-        FastList.TopInset = headerWillBeVisible ? 44 : 0;
         FastListHost.Classes.Set("under-frosted-header", headerWillBeVisible);
-        FastList.IsGrid = nextIsGrid;
         FastList.PendingMorphStartOffsetY = 0;
-        FastList.FolderIconStyle = ViewModel?.PhotoCoverStyle ?? Models.FolderPhotoCoverStyle.Default;
-        FastList.FolderCoversEnabled = showFastList && FastList.IsGrid
+        var nextFolderCoversEnabled = showFastList && nextIsGrid
             && (ViewModel?.ShowFolderPhotoCovers == true
                 || (ViewModel != null && Services.Impl.FolderPhotoCoverStyles.IsPortfolio(ViewModel.PhotoCoverStyle)))
             && ViewModel.IsRemoteView == false && ViewModel.IsArchiveView == false;
+        FastList.ApplyViewSettings(
+            nextIsGrid,
+            headerWillBeVisible ? 44 : 0,
+            ViewModel?.GridLayoutStyle ?? Models.GridLayoutStyle.Standard,
+            ViewModel?.GridDensity ?? Models.GridDensity.UltraCompact,
+            ViewModel?.GridThumbnailSize ?? FileThumbnailSizing.DefaultGridSize,
+            ViewModel?.PhotoCoverStyle ?? Models.FolderPhotoCoverStyle.Default,
+            nextFolderCoversEnabled);
         SyncFastListRows();
         UpdateColumnsViewPresentation();
         ApplyThumbnailZoom();
@@ -2875,7 +2876,7 @@ public partial class FileListView : UserControl
             : searchFailed ? ViewModel.StatusText
             : disconnected ? MacExplorer.Services.Impl.LocalizationText.Get("请从侧栏或“连接远程服务器”入口连接")
             : ViewModel.HasFileListFilters ? MacExplorer.Services.Impl.LocalizationText.Get("试试减少筛选条件，或清除筛选查看全部文件。")
-            : ViewModel.IsSearchMode ? MacExplorer.Services.Impl.LocalizationText.Get("“{0}”\n范围：{1}（包含已索引子文件夹）", ViewModel.SearchQuery, ViewModel.SearchScopePath)
+            : ViewModel.IsSearchMode ? $"“{ViewModel.SearchQuery}”\n{ViewModel.SearchScopeSummary}"
             : ViewModel.IsTagView && !ViewModel.IsBrowseOnly ? MacExplorer.Services.Impl.LocalizationText.Get("拖入或粘贴文件以添加标签，原文件位置保持不变。")
             : string.Empty;
         EmptyStateHint.IsVisible = !string.IsNullOrEmpty(EmptyStateHint.Text);

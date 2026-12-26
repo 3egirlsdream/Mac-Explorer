@@ -90,26 +90,30 @@ def main():
     parser.add_argument("--output", type=pathlib.Path, required=True)
     parser.add_argument("--lifetime-kind", choices=("tab", "window", "settings"))
     parser.add_argument("--software-rendering", action="store_true")
+    parser.add_argument("--aot", action="store_true")
     args = parser.parse_args()
     if not 1 <= args.minutes <= 720:
         parser.error("minutes must be between 1 and 720")
     project = pathlib.Path(__file__).resolve().parents[3]
-    source = pathlib.Path(__file__).resolve().parent / "bin/Debug/net10.0/osx-arm64/MemoryBench.app"
+    config_name = "Release" if args.aot else "Debug"
+    source = pathlib.Path(__file__).resolve().parent / f"bin/{config_name}/net10.0/osx-arm64/MemoryBench.app"
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     bundle = output / "MemoryBench.app"
     subprocess.run(["/usr/bin/ditto", str(source), str(bundle)], check=True)
     executable = bundle / "Contents/MacOS/MemoryBench"
+    hash_targets = ("MemoryBench",) if args.aot else ("MemoryBench.dll", "MacExplorer.dll", "MacExplorer.TextShaping.dll")
     config = {"createdUtc": utc(), "requestedMinutes": args.minutes,
               "forcedGc": "controlled-retention-probe" if os.environ.get("MACEXPLORER_MEMORY_RETENTION_PROBE") == "1" else "final-only",
               "lifetimeKind": args.lifetime_kind,
+              "aot": args.aot,
               "dataSource": "real" if os.environ.get("MACEXPLORER_MEMORY_REAL_ROOT") else "generated",
               "previewKind": "pdf" if os.environ.get("MACEXPLORER_MEMORY_PREVIEW_KIND") == "pdf" else "mixed",
               "retentionProbe": os.environ.get("MACEXPLORER_MEMORY_RETENTION_PROBE") == "1",
               "fontTablesPoh": True, "fontTableAllocator": "production",
               "renderer": "software" if args.software_rendering else "default",
               "sha256": {name: hashlib.sha256((executable.parent / name).read_bytes()).hexdigest()
-                         for name in ("MemoryBench.dll", "MacExplorer.dll", "MacExplorer.TextShaping.dll")}}
+                         for name in hash_targets if (executable.parent / name).exists()}}
     (output / "run-config.json").write_text(json.dumps(config, indent=2))
     command = ["bash", str(project / "Tools/Testing/run-isolated.sh"), str(executable), str(output),
                "--soak-minutes=" + str(args.minutes)]
@@ -117,8 +121,13 @@ def main():
         command.append("--lifetime-kind=" + args.lifetime_kind)
     if args.software_rendering:
         command.append("--software-rendering")
-    child = subprocess.Popen(command, cwd=project, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    caffeinate = subprocess.Popen(["/usr/bin/caffeinate", "-i", "-w", str(child.pid)])
+    err_log = (output / "stderr.log").open("w")
+    try:
+        child = subprocess.Popen(command, cwd=project, stdout=subprocess.DEVNULL, stderr=err_log)
+        caffeinate = subprocess.Popen(["/usr/bin/caffeinate", "-i", "-w", str(child.pid)])
+    except Exception:
+        err_log.close()
+        raise
     print(json.dumps({"state": "started", "pid": child.pid, "minutes": args.minutes}), flush=True)
     last_stage = None
     last_heartbeat = time.monotonic()
@@ -172,11 +181,14 @@ def main():
         print(json.dumps({"state": "finished", **result}), flush=True)
         return result["exitCode"] or (1 if monitor_error else 0)
     finally:
-        if child.poll() is None:
-            child.terminate()
-            child.wait(timeout=15)
-        caffeinate.terminate()
-        caffeinate.wait(timeout=5)
+        try:
+            if child.poll() is None:
+                child.terminate()
+                child.wait(timeout=15)
+            caffeinate.terminate()
+            caffeinate.wait(timeout=5)
+        finally:
+            err_log.close()
 
 
 if __name__ == "__main__":

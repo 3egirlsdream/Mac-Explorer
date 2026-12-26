@@ -116,6 +116,21 @@ public sealed class BackgroundThemeTests
     }
 
     [AvaloniaFact(Explicit = true)]
+    public async Task ImportFromCurrentPositionCleansUpTemporaryInput()
+    {
+        using var fixture = new Fixture();
+        using var source = new MemoryStream();
+        source.WriteByte(1);
+        source.Write(Fixture.Png(72, 48));
+        source.Position = 1;
+        await fixture.Service.ImportAsync(source, "offset.png");
+        Assert.True(source.CanRead);
+        Assert.Empty(Directory.GetFiles(fixture.Root, "*.tmp"));
+        using var normalized = SKBitmap.Decode(Path.Combine(fixture.Root, fixture.Service.Options.ImageFile));
+        Assert.Equal(new SKSizeI(72, 48), normalized.Info.Size);
+    }
+
+    [AvaloniaFact(Explicit = true)]
     public async Task ImportIsBoundedAndDurableAndFailedReplacementKeepsThePreviousImage()
     {
         using var fixture = new Fixture();

@@ -194,7 +194,7 @@ public sealed class SuperPreviewLayoutViewModelTests : FileListViewModelTestBase
             Assert.Same(header, actionBar.Parent);
             Assert.True(PopupGlass.GetIsEnabled(glassToolbar));
             var toolbarMaterial = glassToolbar.GetVisualDescendants().OfType<BackdropGlassSurface>().Single();
-            Assert.InRange(toolbarMaterial.SurfaceColor.A, 153, 178);
+            Assert.Equal(dark ? (byte)0xB2 : (byte)0x80, toolbarMaterial.SurfaceColor.A); // FloatingGlassColor
             Assert.IsType<Avalonia.Media.BlurEffect>(toolbarMaterial.BackdropLayer?.BackdropEffect);
             Assert.True(toolbarMaterial.BoxShadow.Count > 0);
             for (var i = 0; i < toolbarMaterial.BoxShadow.Count; i++)
@@ -393,6 +393,13 @@ public sealed class SuperPreviewLayoutViewModelTests : FileListViewModelTestBase
             await WaitForPreviewAsync(() => tree.SelectedPath == first.FullPath);
             preview.Close();
 
+            var closed = preview;
+            preview = fixture.Window.EnsureSuperPreviewForTesting();
+            Assert.NotSame(closed, preview);
+            Assert.False(closed.IsVisible);
+            previous = preview.FindControl<Button>("PreviewPreviousButton")!;
+            next = preview.FindControl<Button>("PreviewNextButton")!;
+            tree = preview.FindControl<FastFileList>("PreviewTree")!;
             await preview.OpenAsync(first, [last, folder, first]);
             RenderIssue11(fixture.Window);
             Assert.False(tree.IsEffectivelyVisible);
@@ -482,10 +489,12 @@ public sealed class SuperPreviewLayoutViewModelTests : FileListViewModelTestBase
             Assert.Equal(2, tree.Rows.Count);
             Assert.Equal(folder.FullPath, tree.SelectedPath);
             preview.Close();
+            preview = fixture.Window.EnsureSuperPreviewForTesting();
             preview.PasswordPrompt = Prompt;
             prompts = 0;
             var entry = new FileSystemEntry { FullPath = ArchivePathHelper.Build(path, "docs/note.txt"), Name = "note.txt" };
             await preview.OpenAsync(entry);
+            tree = preview.FindControl<FastFileList>("PreviewTree")!;
             Assert.Equal(1, prompts);
             Assert.Equal(entry.FullPath, tree.SelectedPath);
             Assert.Equal("encrypted note", preview.FindControl<TextBox>("PreviewText")!.Text);

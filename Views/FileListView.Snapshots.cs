@@ -18,6 +18,7 @@ public partial class FileListView
 
     private void InitializeSnapshotAnchoring()
     {
+        FastList.ViewportChanged += ScheduleFolderSizes;
         AttachedToVisualTree += (_, _) => { _snapshotHooksAttached = true; BindSnapshotOwner(); };
         DetachedFromVisualTree += (_, _) => { _snapshotHooksAttached = false; BindSnapshotOwner(); };
         DataContextChanged += (_, _) => BindSnapshotOwner();
@@ -32,8 +33,11 @@ public partial class FileListView
     {
         if (_snapshotOwner != null)
         {
+            _snapshotOwner.ReleaseFolderSizeViewport();
+            _snapshotOwner.SnapshotApplied -= ScheduleFolderSizes;
             _snapshotOwner.SnapshotApplying -= CaptureSnapshotAnchor;
             _snapshotOwner.SnapshotApplied -= RestoreSnapshotAnchor;
+            _snapshotOwner.FolderSizesRefreshed -= OnFolderSizesRefreshed;
         }
         _snapshotAnchorVersion++;
         _snapshotAnchor = null;
@@ -42,7 +46,22 @@ public partial class FileListView
         {
             _snapshotOwner.SnapshotApplying += CaptureSnapshotAnchor;
             _snapshotOwner.SnapshotApplied += RestoreSnapshotAnchor;
+            _snapshotOwner.FolderSizesRefreshed += OnFolderSizesRefreshed;
+            _snapshotOwner.SnapshotApplied += ScheduleFolderSizes;
+            ScheduleFolderSizes();
         }
+    }
+
+    private void ScheduleFolderSizes()
+    {
+        if (!FastListActive || !_workspaceVisible || _snapshotOwner is not { IsFolderSizeEnabled: true } || !IsEffectivelyVisible) return;
+        var (first, end) = FastList.VisibleRange;
+        _ = _snapshotOwner.RequestFolderSizeViewportAsync(FastList.Rows, first, end);
+    }
+
+    private void OnFolderSizesRefreshed()
+    {
+        FastList.InvalidateVisual();
     }
 
     private void CaptureSnapshotAnchor()

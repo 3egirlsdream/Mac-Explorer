@@ -696,4 +696,464 @@ public sealed class PluginSurfaceV2EngineTests : IDisposable
         Assert.True(directBtn.IsEnabled);
         Assert.True(rebuildBtn.IsEnabled);
     }
+
+    [AvaloniaFact]
+    public void RendererResolvesScopedClickPayloadBindingsAndOmitsUnresolvedFields()
+    {
+        using var theme = new FastListTestTheme();
+        var model = new PluginDataModel(new Dictionary<string, JsonElement>
+        {
+            ["items"] = J(new[]
+            {
+                new { id = "a", index = 3, pageIndex = 7 },
+                new { id = "b", index = 5, pageIndex = 9 }
+            })
+        });
+        (string ActionId, Dictionary<string, JsonElement>? Payload)? received = null;
+        using var renderer = new PluginSurfaceRenderer(model, p => p, (actionId, _, _, payload) =>
+            received = (actionId, payload));
+
+        var tree = new PluginUiV2Node
+        {
+            Id = "root",
+            Type = "column",
+            Children =
+            [
+                new PluginUiV2Node
+                {
+                    Id = "items",
+                    Type = "repeat",
+                    Props = Props(("layout", "column"), ("keyField", "id")),
+                    Bindings = new() { ["items"] = new() { Path = "items" } },
+                    Template = new PluginUiV2Node
+                    {
+                        Id = "item_card",
+                        Type = "box",
+                        On = new() { ["click"] = "select_item" },
+                        Props = Props(
+                            ("cursor", "hand"),
+                            ("payload", new Dictionary<string, object?>
+                            {
+                                ["itemIndex"] = new Dictionary<string, string> { ["$bind"] = "$item.index" },
+                                ["pageIndex"] = new Dictionary<string, string> { ["$expr"] = "$item.pageIndex + 1" },
+                                ["label"] = new Dictionary<string, string> { ["$bind"] = "$item.id" },
+                                ["kind"] = "repeated",
+                                ["nested"] = new Dictionary<string, object?>
+                                {
+                                    ["inner"] = new Dictionary<string, string> { ["$bind"] = "$item.index" },
+                                    ["missing"] = new Dictionary<string, string> { ["$bind"] = "$item.notFound" }
+                                },
+                                ["values"] = new object[]
+                                {
+                                    new Dictionary<string, string> { ["$bind"] = "$item.index" },
+                                    new Dictionary<string, string> { ["$bind"] = "$item.notFound" }
+                                }
+                            })),
+                        Children =
+                        [
+                            new PluginUiV2Node
+                            {
+                                Id = "item_label",
+                                Type = "text",
+                                Bindings = new() { ["text"] = new() { Path = "$item.id" } }
+                            }
+                        ]
+                    }
+                }
+            ]
+        };
+
+        var root = renderer.RenderV2(tree);
+        var window = new Window { Width = 320, Height = 360, Content = root };
+        window.Show();
+        window.UpdateLayout();
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+        var labelB = root.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == "b");
+        var cardB = labelB.GetVisualAncestors().OfType<Border>().First();
+        using var pointer = new Avalonia.Input.Pointer(
+            Avalonia.Input.Pointer.GetNextFreeId(),
+            Avalonia.Input.PointerType.Mouse,
+            true);
+        var point = labelB.TranslatePoint(default, window)!.Value;
+        labelB.RaiseEvent(new Avalonia.Input.PointerPressedEventArgs(
+            labelB,
+            pointer,
+            window,
+            point,
+            0,
+            new Avalonia.Input.PointerPointProperties(
+                Avalonia.Input.RawInputModifiers.LeftMouseButton,
+                Avalonia.Input.PointerUpdateKind.LeftButtonPressed),
+            Avalonia.Input.KeyModifiers.None));
+
+        Assert.NotNull(received);
+        Assert.Equal("select_item", received!.Value.ActionId);
+        var payload = Assert.IsType<Dictionary<string, JsonElement>>(received.Value.Payload);
+        Assert.Equal(5, payload["itemIndex"].GetInt32());
+        Assert.Equal(10, payload["pageIndex"].GetInt32());
+        Assert.Equal("b", payload["label"].GetString());
+        Assert.Equal("repeated", payload["kind"].GetString());
+        Assert.Equal("b", payload["itemId"].GetString());
+        Assert.Equal(5, payload["nested"].GetProperty("inner").GetInt32());
+        Assert.False(payload["nested"].TryGetProperty("missing", out _));
+        Assert.Equal(5, Assert.Single(payload["values"].EnumerateArray()).GetInt32());
+        Assert.True(cardB.IsVisible);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void ExcelTable_OnlyRealizesViewportAndSharesOneMenu()
+    {
+        var model = new PluginDataModel(new Dictionary<string, JsonElement>
+        {
+            ["rows"] = JsonSerializer.SerializeToElement(Enumerable.Range(0, 10000).Select(i => new { id = i.ToString(), value = i }))
+        });
+        using var renderer = new PluginSurfaceRenderer(model, _ => null, (_, _, _, _) => { });
+        var root = renderer.RenderV2(new PluginUiV2Node
+        {
+            Id = "large_sheet", Type = "table",
+            Props = new()
+            {
+                ["variant"] = JsonSerializer.SerializeToElement("excel"),
+                ["columns"] = JsonSerializer.SerializeToElement(new[] { new { key = "value", title = "Value" } })
+            },
+            Bindings = new() { ["items"] = new() { Path = "rows" } }
+        });
+        var window = new Window { Width = 500, Height = 300 };
+        window.Styles.Add(new Avalonia.Themes.Fluent.FluentTheme());
+        window.Content = root;
+        try
+        {
+            window.Show();
+            window.UpdateLayout();
+            var list = Assert.Single(root.GetVisualDescendants().OfType<ListBox>());
+            Assert.Equal(10000, list.ItemCount);
+            Assert.False(list.Items[0] is Control);
+            Assert.Equal(3, list.ContextMenu!.Items.Count);
+            foreach (var index in new[] { 0, 9000, 99 })
+            {
+                list.ScrollIntoView(index);
+                for (var pass = 0; pass < 3; pass++)
+                {
+                    window.UpdateLayout();
+                    Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                }
+                var count = list.GetRealizedContainers().Count();
+                Assert.True(count is > 0 and <= 64, $"Row {index}, realized {count}, bounds {list.Bounds}");
+                Assert.NotNull(list.ContainerFromIndex(index));
+            }
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public void ExcelTable_AlignsHeaderAndRowColumnsExactlyAcrossLongNoWrapCells()
+    {
+        var model = new PluginDataModel(new Dictionary<string, JsonElement>
+        {
+            ["cols"] = JsonDocument.Parse("""
+                [
+                  {"key":"_row","title":"","width":"44","sortable":false,"align":"center"},
+                  {"key":"c0","title":"A","width":"*","sortable":true,"align":"right"},
+                  {"key":"c1","title":"B","width":"*","sortable":true,"align":"left"},
+                  {"key":"c2","title":"C","width":"*","sortable":true,"align":"left"},
+                  {"key":"c3","title":"D","width":"*","sortable":true,"align":"left"},
+                  {"key":"c4","title":"E","width":"*","sortable":true,"align":"left"},
+                  {"key":"c5","title":"F","width":"*","sortable":true,"align":"left"}
+                ]
+                """).RootElement.Clone(),
+            ["rows"] = JsonDocument.Parse("""
+                [
+                  {"id":"r0","_row":"1","c0":"序号","c1":"所属部门","c2":"专利提案","c3":"提交人","c4":"通过","c5":"评价"},
+                  {"id":"r1","_row":"2","c0":"1","c1":"共享平台产品部","c2":"共享平台产品部-一种高效的海量数据下复杂单据检查规则的方案与设备","c3":"邱翔、高巍峰、王健","c4":"是","c5":""},
+                  {"id":"r2","_row":"3","c0":"11","c1":"企业绩效产品部","c2":"企业绩效产品部-一种基于 LLM 的智能问数方法","c3":"胥勇杰","c4":"否","c5":"常规框架方案，未体现具体创新细节，专利技术创新不足"}
+                ]
+                """).RootElement.Clone()
+        });
+
+        using var renderer = new PluginSurfaceRenderer(model, _ => null, (_, _, _, _) => { });
+        var tableNode = new PluginUiV2Node
+        {
+            Id = "sheet_table",
+            Type = "table",
+            Props = new Dictionary<string, JsonElement>
+            {
+                ["variant"] = JsonSerializer.SerializeToElement("excel"),
+                ["selectableText"] = JsonSerializer.SerializeToElement(true),
+                ["horizontalScroll"] = JsonSerializer.SerializeToElement("auto"),
+                ["keyField"] = JsonSerializer.SerializeToElement("id")
+            },
+            Bindings = new Dictionary<string, PluginUiV2Binding>
+            {
+                ["columns"] = new() { Path = "cols" },
+                ["items"] = new() { Path = "rows" }
+            }
+        };
+
+        var root = renderer.RenderV2(tableNode);
+        var window = new Window { Width = 1000, Height = 400 };
+        window.Styles.Add(new Avalonia.Themes.Fluent.FluentTheme());
+        window.Content = root;
+        window.Show();
+        window.UpdateLayout();
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        window.UpdateLayout();
+
+        var grids = root.GetVisualDescendants().OfType<Grid>().Where(g => g.ColumnDefinitions.Count == 7).ToList();
+        Assert.True(grids.Count >= 4, $"Expected header + 3 row grids, found {grids.Count}");
+        var headerWidths = grids[0].ColumnDefinitions.Select(c => c.ActualWidth).ToArray();
+        for (int i = 1; i < grids.Count; i++)
+        {
+            var rowWidths = grids[i].ColumnDefinitions.Select(c => c.ActualWidth).ToArray();
+            for (int c = 0; c < 7; c++)
+                Assert.InRange(Math.Abs(headerWidths[c] - rowWidths[c]), 0.0, 0.5);
+        }
+        Assert.Equal(44.0, headerWidths[0], precision: 1);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void ClickableBox_WithTransparentBackground_IsHitTestableAndSwitchesSelection()
+    {
+        var model = new PluginDataModel(new Dictionary<string, JsonElement>
+        {
+            ["activeSlide"] = JsonSerializer.SerializeToElement(0),
+            ["slides"] = JsonDocument.Parse("""[{"id":"slide:0","index":0},{"id":"slide:1","index":1}]""").RootElement.Clone()
+        });
+
+        string? clickedAction = null;
+        Dictionary<string, JsonElement>? clickedPayload = null;
+        using var renderer = new PluginSurfaceRenderer(model, _ => null, (action, _, _, payload) =>
+        {
+            clickedAction = action;
+            clickedPayload = payload;
+        });
+
+        var tree = new PluginUiV2Node
+        {
+            Id = "rail",
+            Type = "repeat",
+            Props = new Dictionary<string, JsonElement> { ["layout"] = JsonSerializer.SerializeToElement("column"), ["keyField"] = JsonSerializer.SerializeToElement("id") },
+            Bindings = new Dictionary<string, PluginUiV2Binding> { ["items"] = new() { Path = "slides" } },
+            Template = new PluginUiV2Node
+            {
+                Id = "thumb_card",
+                Type = "box",
+                Bindings = new Dictionary<string, PluginUiV2Binding>
+                {
+                    ["background"] = new() { Expr = "$item.index == activeSlide ? 'InteractionSelectedBrush' : 'transparent'" }
+                },
+                On = new Dictionary<string, string> { ["click"] = "ppt_select_slide" },
+                Props = new Dictionary<string, JsonElement>
+                {
+                    ["padding"] = JsonSerializer.SerializeToElement("8"),
+                    ["payload"] = JsonDocument.Parse("""{"slideIndex":{"$bind":"$item.index"}}""").RootElement.Clone()
+                },
+                Children =
+                [
+                    new PluginUiV2Node
+                    {
+                        Id = "thumb_img",
+                        Type = "image",
+                        Props = new Dictionary<string, JsonElement> { ["width"] = JsonSerializer.SerializeToElement(140), ["height"] = JsonSerializer.SerializeToElement(80) }
+                    }
+                ]
+            }
+        };
+
+        var root = renderer.RenderV2(tree);
+        var window = new Window { Width = 300, Height = 300 };
+        window.Styles.Add(new Avalonia.Themes.Fluent.FluentTheme());
+        window.Resources["InteractionSelectedBrush"] = Avalonia.Media.Brushes.LightBlue;
+        window.Content = root;
+        window.Show();
+        window.UpdateLayout();
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+        var cards = root.GetVisualDescendants().OfType<Border>().Where(b => b.Cursor?.ToString() == "Hand").ToList();
+        Assert.Equal(2, cards.Count);
+        Assert.Same(Avalonia.Media.Brushes.Transparent, cards[1].Background);
+
+        var center = cards[1].TranslatePoint(new Point(70, 40), window)!.Value;
+        Avalonia.Headless.HeadlessWindowExtensions.MouseDown(window, center, Avalonia.Input.MouseButton.Left);
+        Avalonia.Headless.HeadlessWindowExtensions.MouseUp(window, center, Avalonia.Input.MouseButton.Left);
+
+        Assert.Equal("ppt_select_slide", clickedAction);
+        Assert.Equal(1, clickedPayload!["slideIndex"].GetInt32());
+
+        model.SetInt("activeSlide", 1);
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        Assert.Same(Avalonia.Media.Brushes.Transparent, cards[0].Background);
+        Assert.NotSame(Avalonia.Media.Brushes.Transparent, cards[1].Background);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void VirtualizedList_ScrollToIdAndScrollSeq_ScrollsToTargetAndRepeats()
+    {
+        var itemsJson = "[" + string.Join(",", Enumerable.Range(0, 12).Select(i => $"{{\"id\":\"sp-{i}\",\"label\":\"Page {i + 1}\"}}")) + "]";
+        var model = new PluginDataModel(new Dictionary<string, JsonElement>
+        {
+            ["pages"] = JsonDocument.Parse(itemsJson).RootElement.Clone(),
+            ["scrollTargetId"] = JsonSerializer.SerializeToElement("sp-0"),
+            ["scrollSeq"] = JsonSerializer.SerializeToElement(0)
+        });
+
+        using var renderer = new PluginSurfaceRenderer(model, _ => null, (_, _, _, _) => { });
+        var listNode = new PluginUiV2Node
+        {
+            Id = "scroll_pages",
+            Type = "list",
+            Props = new Dictionary<string, JsonElement>
+            {
+                ["virtualized"] = JsonSerializer.SerializeToElement(true),
+                ["selectable"] = JsonSerializer.SerializeToElement(false),
+                ["keyField"] = JsonSerializer.SerializeToElement("id")
+            },
+            Bindings = new Dictionary<string, PluginUiV2Binding>
+            {
+                ["items"] = new() { Path = "pages" },
+                ["scrollToId"] = new() { Path = "scrollTargetId" },
+                ["scrollSeq"] = new() { Path = "scrollSeq" }
+            },
+            Template = new PluginUiV2Node
+            {
+                Id = "page_card",
+                Type = "box",
+                Props = new Dictionary<string, JsonElement> { ["height"] = JsonSerializer.SerializeToElement(200) },
+                Children =
+                [
+                    new PluginUiV2Node
+                    {
+                        Id = "page_label",
+                        Type = "text",
+                        Bindings = new Dictionary<string, PluginUiV2Binding> { ["text"] = new() { Path = "$item.label" } }
+                    }
+                ]
+            }
+        };
+
+        var root = renderer.RenderV2(listNode);
+        var window = new Window { Width = 400, Height = 300 };
+        window.Styles.Add(new Avalonia.Themes.Fluent.FluentTheme());
+        window.Content = root;
+        window.Show();
+        window.UpdateLayout();
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+        var sv = root.GetVisualDescendants().OfType<ScrollViewer>().First();
+        Assert.Equal(0.0, sv.Offset.Y, precision: 1);
+
+        model.ApplyPatch(new Dictionary<string, JsonElement>
+        {
+            ["scrollTargetId"] = JsonSerializer.SerializeToElement("sp-5"),
+            ["scrollSeq"] = JsonSerializer.SerializeToElement(1)
+        });
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        window.UpdateLayout();
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        Assert.True(sv.Offset.Y > 800, $"Expected scroll offset near page 6 (1000px), got {sv.Offset.Y}");
+
+        // Scroll away manually and re-trigger the exact same target ID via scrollSeq
+        sv.Offset = new Vector(0, 0);
+        window.UpdateLayout();
+        model.SetInt("scrollSeq", 2);
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        window.UpdateLayout();
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        Assert.True(sv.Offset.Y > 800, $"Expected repeat jump via scrollSeq, got {sv.Offset.Y}");
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void ExcelTable_SupportsColumnResizeDoubleClickAutoFitAndDragSelectAutoCopy()
+    {
+        var model = new PluginDataModel(new Dictionary<string, JsonElement>
+        {
+            ["cols"] = JsonDocument.Parse("""
+                [
+                  {"key":"_row","title":"","width":"44","sortable":false,"align":"center"},
+                  {"key":"c0","title":"A","width":"*","sortable":true,"align":"left"},
+                  {"key":"c1","title":"B","width":"*","sortable":true,"align":"left"}
+                ]
+                """).RootElement.Clone(),
+            ["rows"] = JsonDocument.Parse("""
+                [
+                  {"id":"r0","_row":"1","c0":"部门","c1":"负责人"},
+                  {"id":"r1","_row":"2","c0":"企业绩效产品部超长名称测试","c1":"张三"},
+                  {"id":"r2","_row":"3","c0":"司库产品部","c1":"李四"}
+                ]
+                """).RootElement.Clone()
+        });
+
+        string? copied = null;
+        using var renderer = new PluginSurfaceRenderer(model, _ => null, (_, _, _, _) => { }, onCopyText: t => copied = t);
+        var tableNode = new PluginUiV2Node
+        {
+            Id = "excel_tbl",
+            Type = "table",
+            Props = new Dictionary<string, JsonElement>
+            {
+                ["variant"] = JsonSerializer.SerializeToElement("excel"),
+                ["selectableText"] = JsonSerializer.SerializeToElement(true),
+                ["horizontalScroll"] = JsonSerializer.SerializeToElement("auto"),
+                ["keyField"] = JsonSerializer.SerializeToElement("id")
+            },
+            Bindings = new Dictionary<string, PluginUiV2Binding>
+            {
+                ["columns"] = new() { Path = "cols" },
+                ["items"] = new() { Path = "rows" }
+            }
+        };
+
+        var root = renderer.RenderV2(tableNode);
+        var window = new Window { Width = 600, Height = 300 };
+        window.Styles.Add(new Avalonia.Themes.Fluent.FluentTheme());
+        window.Content = root;
+        window.Show();
+        window.UpdateLayout();
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        window.UpdateLayout();
+
+        var grids = root.GetVisualDescendants().OfType<Grid>().Where(g => g.ColumnDefinitions.Count == 3).ToList();
+        Assert.Equal(4, grids.Count);
+        var headerGrid = grids[0];
+        double initialCol1W = headerGrid.ColumnDefinitions[1].ActualWidth;
+
+        // Drag resize handle on column A wider
+        var handles = headerGrid.GetVisualDescendants().OfType<Border>()
+            .Where(b => b.IsHitTestVisible && b.Cursor?.ToString() == "SizeWestEast").ToList();
+        Assert.Equal(3, handles.Count);
+        var handlePt = handles[1].TranslatePoint(new Point(3, 12), window)!.Value;
+        Avalonia.Headless.HeadlessWindowExtensions.MouseDown(window, handlePt, Avalonia.Input.MouseButton.Left);
+        Avalonia.Headless.HeadlessWindowExtensions.MouseMove(window, handlePt + new Vector(60, 0));
+        Avalonia.Headless.HeadlessWindowExtensions.MouseUp(window, handlePt + new Vector(60, 0), Avalonia.Input.MouseButton.Left);
+        window.UpdateLayout();
+        Assert.True(headerGrid.ColumnDefinitions[1].ActualWidth > initialCol1W + 40,
+            $"Expected resized col width > {initialCol1W + 40}, got {headerGrid.ColumnDefinitions[1].ActualWidth}");
+        Assert.Equal(headerGrid.ColumnDefinitions[1].ActualWidth, grids[1].ColumnDefinitions[1].ActualWidth, precision: 1);
+
+        // Double-click resize handle on column A to auto-fit content width
+        double afterDragW = headerGrid.ColumnDefinitions[1].ActualWidth;
+        var dblPt = handles[1].TranslatePoint(new Point(3, 12), window)!.Value;
+        Avalonia.Headless.HeadlessWindowExtensions.MouseDown(window, dblPt, Avalonia.Input.MouseButton.Left);
+        Avalonia.Headless.HeadlessWindowExtensions.MouseUp(window, dblPt, Avalonia.Input.MouseButton.Left);
+        Avalonia.Headless.HeadlessWindowExtensions.MouseDown(window, dblPt, Avalonia.Input.MouseButton.Left);
+        Avalonia.Headless.HeadlessWindowExtensions.MouseUp(window, dblPt, Avalonia.Input.MouseButton.Left);
+        window.UpdateLayout();
+        Assert.NotEqual(afterDragW, headerGrid.ColumnDefinitions[1].ActualWidth);
+        Assert.Equal(headerGrid.ColumnDefinitions[1].ActualWidth, grids[1].ColumnDefinitions[1].ActualWidth, precision: 1);
+
+        // Drag multi-cell selection across (0,1)->(1,2) and verify auto TSV copy
+        var row0Col1 = grids[1].Children.OfType<Border>().First(b => Grid.GetColumn(b) == 1);
+        var row1Col2 = grids[2].Children.OfType<Border>().First(b => Grid.GetColumn(b) == 2);
+        var pStart = row0Col1.TranslatePoint(new Point(16, 12), window)!.Value;
+        var pEnd = row1Col2.TranslatePoint(new Point(16, 12), window)!.Value;
+        Avalonia.Headless.HeadlessWindowExtensions.MouseDown(window, pStart, Avalonia.Input.MouseButton.Left);
+        Avalonia.Headless.HeadlessWindowExtensions.MouseMove(window, pEnd);
+        Avalonia.Headless.HeadlessWindowExtensions.MouseUp(window, pEnd, Avalonia.Input.MouseButton.Left);
+        Assert.Equal("部门\t负责人\n企业绩效产品部超长名称测试\t张三", copied);
+        window.Close();
+    }
 }

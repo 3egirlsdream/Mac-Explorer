@@ -1,5 +1,9 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
+using MacExplorer.Models;
+using MacExplorer.Serialization;
+using MacExplorer.Services;
 using MacExplorer.Services.Impl;
 using MacExplorer.Services.Search;
 using Microsoft.Data.Sqlite;
@@ -18,8 +22,50 @@ public sealed partial class SearchCatalog
     private bool _hasAiTrigramFts;
     private bool _hasDocFts;
 
-    public SearchCatalog(DatabaseConnectionFactory connections)
+    private readonly IServiceProvider? _services;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _reindex = new();
+    private int _reindexCount;
+
+    private void QueueReindex(string path)
     {
+        if (_services == null) return;
+        if (Interlocked.Increment(ref _reindexCount) > 32)
+        {
+            Interlocked.Decrement(ref _reindexCount);
+            return;
+        }
+        if (!_reindex.TryAdd(path, 0))
+        {
+            Interlocked.Decrement(ref _reindexCount);
+            return;
+        }
+        try
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    if (_services.GetService(typeof(DocumentIndexService)) is DocumentIndexService documents)
+                        await documents.IndexFileAsync(path).ConfigureAwait(false);
+                }
+                catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex.Message); }
+                finally
+                {
+                    if (_reindex.TryRemove(path, out _))
+                        Interlocked.Decrement(ref _reindexCount);
+                }
+            });
+        }
+        catch
+        {
+            if (_reindex.TryRemove(path, out _))
+                Interlocked.Decrement(ref _reindexCount);
+        }
+    }
+
+    public SearchCatalog(DatabaseConnectionFactory connections, IServiceProvider? services = null)
+    {
+        _services = services;
         _connections = connections;
         _initialized = new(() => Task.Run(() =>
         {
@@ -958,6 +1004,300 @@ public sealed partial class SearchCatalog
     }
 
     public static string ScopePredicate(string column) => SqlitePathScope.Match(column);
+
+    /// <summary>
+    /// Searches ONLY SQLite document content/OCR (document_segments_fts) and AI tags (ai_tags_trigram_fts)
+    /// without joining the derived search_entries filename table. Used when the filename layer is served by .mxi.
+    /// </summary>
+    public Task<IReadOnlyList<SearchEntry>> SearchContentAndAiPathsAsync(
+        string root,
+        SearchQuery query,
+        SearchOptions options,
+        int limit,
+        bool includeAiTags,
+        CancellationToken ct = default, IPinyinInitials? pinyin = null,
+        IReadOnlySet<string>? excludedPaths = null) => RunAsync(false, (connection, _) =>
+    {
+        if (query.IsEmpty || limit <= 0 || query.NameTerms.Count == 0)
+            return (IReadOnlyList<SearchEntry>)Array.Empty<SearchEntry>();
+
+        root = SearchPath.Normalize(root);
+        var hasAi = includeAiTags && _hasAiTags && TableHasRows(connection, "ai_tags");
+        var hasDocs = TableHasRows(connection, "document_index");
+        if (!hasAi && !hasDocs)
+            return Array.Empty<SearchEntry>();
+
+        var isRootAll = root == "/";
+        var userLibrary = SearchPath.UserLibrary;
+        var excludeUserLibrary = !string.IsNullOrEmpty(userLibrary)
+                                 && !MxiIndexPolicy.IsWithin(root, userLibrary);
+
+        connection.CreateFunction<string, string, bool>("search_contains",
+            (text, foldedTerm) =>
+            {
+                ct.ThrowIfCancellationRequested();
+                return ContainsFolded(text, foldedTerm);
+            }, isDeterministic: true);
+
+        using var command = connection.CreateCommand();
+        command.CommandTimeout = 8;
+        if (!isRootAll) SqlitePathScope.Bind(command, root);
+        if (excludeUserLibrary)
+        {
+            command.Parameters.AddWithValue("@userLib", userLibrary);
+            command.Parameters.AddWithValue("@userLibPrefix", userLibrary + Path.DirectorySeparatorChar);
+            command.Parameters.AddWithValue("@userLibUpper", userLibrary + (char)(Path.DirectorySeparatorChar + 1));
+        }
+
+        var termParameters = new string[query.NameTerms.Count];
+        var contentTrigrams = new string?[query.NameTerms.Count];
+        var ftsTermIndices = new List<int>(query.NameTerms.Count);
+        var nonFtsTermIndices = new List<int>(query.NameTerms.Count);
+        for (var i = 0; i < query.NameTerms.Count; i++)
+        {
+            var parameter = $"@name{i}";
+            termParameters[i] = parameter;
+            command.Parameters.AddWithValue(parameter, query.NameTerms[i]);
+            var trigram = TryFormatContentTrigram(query.NameTerms[i]);
+            contentTrigrams[i] = trigram;
+            if (trigram != null)
+            {
+                command.Parameters.AddWithValue($"@cfts{i}", trigram);
+                ftsTermIndices.Add(i);
+            }
+            else
+            {
+                nonFtsTermIndices.Add(i);
+            }
+        }
+        if (ftsTermIndices.Count > 0)
+            command.Parameters.AddWithValue("@cftsOr", string.Join(" OR ", ftsTermIndices.Select(i => contentTrigrams[i]!)));
+
+        static string ExcludeLib(string col) =>
+            $"NOT ({col} = @userLib COLLATE BINARY OR ({col} >= @userLibPrefix COLLATE BINARY AND {col} < @userLibUpper COLLATE BINARY))";
+
+        var candLimit = Math.Clamp((long)limit * 4L, 200L, 20_000L);
+        command.Parameters.AddWithValue("@candLimit", candLimit);
+
+        var branches = new List<string>(4);
+        if (hasAi)
+        {
+            if (_hasAiTrigramFts && ftsTermIndices.Count > 0)
+            {
+                var where = new List<string> { "a.rowid IN (SELECT rowid FROM ai_tags_trigram_fts WHERE ai_tags_trigram_fts MATCH @cftsOr)" };
+                if (!isRootAll) where.Add(ScopePredicate("a.file_path"));
+                if (excludeUserLibrary) where.Add(ExcludeLib("a.file_path"));
+                where.Add($"({string.Join(" OR ", ftsTermIndices.Select(i => BuildContentMatchPredicate("a.tag_value", termParameters[i], query.NameTerms[i])))})");
+                branches.Add($"SELECT file_path FROM (SELECT DISTINCT a.file_path FROM ai_tags a WHERE {string.Join(" AND ", where)} LIMIT @candLimit)");
+            }
+            var scanIdx = _hasAiTrigramFts ? nonFtsTermIndices : Enumerable.Range(0, query.NameTerms.Count).ToList();
+            if (scanIdx.Count > 0)
+            {
+                var where = new List<string>();
+                if (!isRootAll) where.Add(ScopePredicate("a.file_path"));
+                if (excludeUserLibrary) where.Add(ExcludeLib("a.file_path"));
+                where.Add($"({string.Join(" OR ", scanIdx.Select(i => BuildContentMatchPredicate("a.tag_value", termParameters[i], query.NameTerms[i])))})");
+                branches.Add($"SELECT file_path FROM (SELECT DISTINCT a.file_path FROM ai_tags a WHERE {string.Join(" AND ", where)} LIMIT @candLimit)");
+            }
+        }
+        if (hasDocs)
+        {
+            if (_hasDocFts && ftsTermIndices.Count > 0)
+            {
+                var where = new List<string>
+                {
+                    "ds.rowid IN (SELECT rowid FROM document_segments_fts WHERE document_segments_fts MATCH @cftsOr)",
+                    "di.status IN ('Ready','Truncated')"
+                };
+                if (!isRootAll) where.Add(ScopePredicate("di.path"));
+                if (excludeUserLibrary) where.Add(ExcludeLib("di.path"));
+                where.Add($"({string.Join(" OR ", ftsTermIndices.Select(i => BuildContentMatchPredicate("ds.text", termParameters[i], query.NameTerms[i])))})");
+                branches.Add($"SELECT file_path FROM (SELECT DISTINCT di.path AS file_path FROM document_segments ds JOIN document_index di ON di.path=ds.path WHERE {string.Join(" AND ", where)} LIMIT @candLimit)");
+            }
+            var scanIdx = _hasDocFts ? nonFtsTermIndices : Enumerable.Range(0, query.NameTerms.Count).ToList();
+            if (scanIdx.Count > 0)
+            {
+                var where = new List<string> { "di.status IN ('Ready','Truncated')" };
+                if (!isRootAll) where.Add(ScopePredicate("di.path"));
+                if (excludeUserLibrary) where.Add(ExcludeLib("di.path"));
+                where.Add($"({string.Join(" OR ", scanIdx.Select(i => BuildContentMatchPredicate("ds.text", termParameters[i], query.NameTerms[i])))})");
+                branches.Add($"SELECT file_path FROM (SELECT DISTINCT di.path AS file_path FROM document_segments ds JOIN document_index di ON di.path=ds.path WHERE {string.Join(" AND ", where)} LIMIT @candLimit)");
+            }
+        }
+
+        if (branches.Count == 0)
+            return Array.Empty<SearchEntry>();
+
+        // FTS is a candidate generator. Each bit indicates which source matched a
+        // particular literal. Only current sources may satisfy a missing name term.
+        var columns = new List<string>();
+        for (int i = 0; i < termParameters.Length; i++)
+        {
+            var doc = hasDocs ? $"EXISTS(SELECT 1 FROM document_segments ds WHERE ds.path=c.file_path AND {BuildContentMatchPredicate("ds.text", termParameters[i], query.NameTerms[i])})" : "0";
+            var ai = hasAi ? $"EXISTS(SELECT 1 FROM ai_tags a WHERE a.file_path=c.file_path AND {BuildContentMatchPredicate("a.tag_value", termParameters[i], query.NameTerms[i])})" : "0";
+            columns.Add($"({doc}) + 2 * ({ai})");
+        }
+        command.CommandText = $"""
+            WITH c AS ({string.Join(" UNION ", branches)})
+            SELECT c.file_path, d.size, d.modified, {(hasAi ? "a.file_modified_at, a.file_size" : "NULL, NULL")},
+                   {string.Join(",", columns)}
+            FROM c LEFT JOIN document_index d ON d.path=c.file_path AND d.status IN ('Ready','Truncated')
+            {(hasAi ? "LEFT JOIN ai_analysis_status a ON a.file_path=c.file_path AND a.analysis_version >= 1" : "")}
+            LIMIT @candLimit
+            """;
+
+        var best = new SortedSet<(SearchEntry Entry, int DocTerm)>(
+            Comparer<(SearchEntry Entry, int DocTerm)>.Create((x, y) =>
+            {
+                var order = string.CompareOrdinal(x.Entry.NameKey, y.Entry.NameKey);
+                return order != 0 ? order : string.CompareOrdinal(x.Entry.Path, y.Entry.Path);
+            }));
+        using (var reader = command.ExecuteReader())
+        while (reader.Read())
+        {
+            ct.ThrowIfCancellationRequested();
+            var path = reader.GetString(0);
+            if (excludedPaths?.Contains(path) == true || !DirectoryAccess.Current.CanAccess(path) ||
+                MxiIndexPolicy.IsExcludedOrInsidePackage(root, path)) continue;
+            var name = Path.GetFileName(path);
+            var extension = Path.GetExtension(name);
+            if (!options.IsVisible(path, name, false, root) ||
+                query.Extensions.Count > 0 && !query.Extensions.Contains(SearchQuery.Fold(extension.TrimStart('.')))) continue;
+            var parent = Path.GetDirectoryName(path) ?? root;
+            var parentKey = SearchQuery.Fold(parent);
+            if (!query.PathTerms.All(t => parentKey.Contains(t, StringComparison.Ordinal))) continue;
+            try
+            {
+                var info = new FileInfo(path);
+                if (!info.Exists) continue;
+                var attrs = info.Attributes;
+                var size = info.Length;
+                var modified = info.LastWriteTimeUtc.Ticks;
+                bool docOk = !reader.IsDBNull(1) && reader.GetInt64(1) == size && reader.GetInt64(2) == modified;
+                bool aiOk = !reader.IsDBNull(3) && reader.GetInt64(3) == info.LastWriteTime.Ticks &&
+                    (reader.IsDBNull(4) || reader.GetInt64(4) == size);
+                if (!docOk && !reader.IsDBNull(1) && (attrs & FileAttributes.ReparsePoint) == 0) QueueReindex(path);
+                if (!docOk && !aiOk) continue;
+
+                var key = SearchQuery.Fold(name);
+                var initials = options.UsePinyin && pinyin != null && !Ascii.IsValid(name)
+                    ? SearchQuery.Fold(pinyin.GetInitials(name)) : "";
+                int docTerm = -1;
+                bool matches = true, content = false;
+                for (int i = 0; i < query.NameTerms.Count; i++)
+                {
+                    var sources = reader.GetInt32(i + 5);
+                    var term = query.NameTerms[i];
+                    if (docOk && (sources & 1) != 0) { if (docTerm < 0) docTerm = i; content = true; }
+                    else if (aiOk && (sources & 2) != 0) content = true;
+                    else if (!key.Contains(term, StringComparison.Ordinal) && !initials.Contains(term, StringComparison.Ordinal))
+                    { matches = false; break; }
+                }
+                if (!matches || !content) continue;
+                best.Add((new SearchEntry(path, name, parent, extension, key, initials, parentKey, size,
+                    false, (attrs & FileAttributes.Hidden) != 0, info.CreationTimeUtc.Ticks, modified,
+                    (attrs & FileAttributes.ReparsePoint) != 0) { ContentHit = true }, docTerm));
+                if (best.Count > limit) best.Remove(best.Max);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+        Dictionary<int, List<string>>? docPathsByTerm = null;
+        foreach (var (entry, docTerm) in best)
+        {
+            if (docTerm < 0) continue;
+            docPathsByTerm ??= new Dictionary<int, List<string>>();
+            if (!docPathsByTerm.TryGetValue(docTerm, out var list))
+                docPathsByTerm[docTerm] = list = new List<string>();
+            list.Add(entry.Path);
+        }
+
+        Dictionary<string, IReadOnlyList<DocumentMatch>>? matchesByPath = null;
+        if (docPathsByTerm != null)
+        {
+            matchesByPath = new Dictionary<string, IReadOnlyList<DocumentMatch>>(StringComparer.Ordinal);
+            foreach (var (docTerm, paths) in docPathsByTerm)
+            {
+                foreach (var (p, matches) in ReadMatchesBatch(connection, paths, query.NameTerms[docTerm], ct))
+                    matchesByPath[p] = matches;
+            }
+        }
+
+        var results = new List<SearchEntry>(best.Count);
+        foreach (var (entry, docTerm) in best)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (docTerm >= 0 && matchesByPath != null && matchesByPath.TryGetValue(entry.Path, out var matches))
+                results.Add(entry with { ContentMatches = matches });
+            else
+                results.Add(entry);
+        }
+        return results;
+    }, ct);
+
+    private static Dictionary<string, IReadOnlyList<DocumentMatch>> ReadMatchesBatch(
+        SqliteConnection connection, IReadOnlyList<string> paths, string query, CancellationToken ct)
+    {
+        var byPath = new Dictionary<string, List<DocumentMatch>>(paths.Count, StringComparer.Ordinal);
+        if (paths.Count == 0) return [];
+        var foldedQuery = query.Length == 0 ? string.Empty : SearchQuery.Fold(query);
+        var invariant = foldedQuery.Length > 0 && IsCaseAndNfcInvariant(foldedQuery);
+        var simpleFold = foldedQuery.Length > 0 && !invariant && IsSimpleFoldTerm(foldedQuery);
+
+        const int chunkSize = 200;
+        for (var offset = 0; offset < paths.Count; offset += chunkSize)
+        {
+            ct.ThrowIfCancellationRequested();
+            var take = Math.Min(chunkSize, paths.Count - offset);
+            using var command = connection.CreateCommand();
+            var paramNames = new string[take];
+            for (var i = 0; i < take; i++)
+            {
+                var pName = $"@p{i}";
+                paramNames[i] = pName;
+                command.Parameters.AddWithValue(pName, paths[offset + i]);
+            }
+            var inClause = string.Join(",", paramNames);
+            if (invariant)
+            {
+                command.CommandText = $"SELECT path, text, location FROM document_segments WHERE path IN ({inClause}) AND instr(text, @q) > 0 ORDER BY path, ordinal";
+                command.Parameters.AddWithValue("@q", foldedQuery);
+            }
+            else if (simpleFold)
+            {
+                command.CommandText = $"SELECT path, text, location FROM document_segments WHERE path IN ({inClause}) AND instr(upper(text), @q) > 0 ORDER BY path, ordinal";
+                command.Parameters.AddWithValue("@q", foldedQuery);
+            }
+            else
+            {
+                command.CommandText = $"SELECT path, text, location FROM document_segments WHERE path IN ({inClause}) ORDER BY path, ordinal";
+            }
+
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                ct.ThrowIfCancellationRequested();
+                var path = reader.GetString(0);
+                if (byPath.TryGetValue(path, out var list) && list.Count >= 20)
+                    continue;
+                var text = reader.GetString(1);
+                if (foldedQuery.Length > 0 && !invariant && !ContainsFolded(text, foldedQuery))
+                    continue;
+                if (list == null)
+                    byPath[path] = list = new List<DocumentMatch>(4);
+                var at = query.Length == 0 ? 0 : text.IndexOf(query, StringComparison.OrdinalIgnoreCase);
+                var start = Math.Max(0, at - 80);
+                var snippet = text.Substring(start, Math.Min(320, text.Length - start));
+                if (start > 0) snippet = "…" + snippet;
+                if (start + 320 < text.Length) snippet += "…";
+                if (JsonSerializer.Deserialize(reader.GetString(2), AppJsonContext.Default.DocumentLocation) is { } location)
+                    list.Add(new(snippet, location));
+            }
+        }
+
+        var result = new Dictionary<string, IReadOnlyList<DocumentMatch>>(byPath.Count, StringComparer.Ordinal);
+        foreach (var (k, v) in byPath) result[k] = v;
+        return result;
+    }
 
     private static SearchEntry ReadEntry(SqliteDataReader reader) => ReadEntry(reader, reader.GetString(2), reader.GetString(6));
 

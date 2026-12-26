@@ -13,7 +13,7 @@
     <AppStoreBundleId Condition="'$(AppStoreBundleId)' == ''">com.thankful.top.macexplorer.store</AppStoreBundleId>
     <AppStoreSubscriptionProductId Condition="'$(DistributionChannel)' == 'AppStore' and '$(AppStoreSubscriptionProductId)' == ''">001</AppStoreSubscriptionProductId>
     <ApplicationId Condition="'$(DistributionChannel)' == 'AppStore'">$(AppStoreBundleId)</ApplicationId>
-    <Version>2.0.50</Version>
+    <Version>2.0.51</Version>
     <MacOSBuildNumber Condition="'$(MacOSBuildNumber)' == ''">$(Version)</MacOSBuildNumber>
     <Nullable>enable</Nullable>
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">$(DefaultRuntimeIdentifier)</RuntimeIdentifier>
@@ -72,6 +72,7 @@
     <Compile Remove="Tools/Design/**/*.cs" />
     <Compile Remove="Tools/GlassDemo/**/*.cs" />
     <Compile Remove="Tools/DemoRecord/**/*.cs" Condition="'$(EnableDemoAutomation)' != 'true'" />
+    <Compile Remove="Tools/WindowsIndexService/**/*.cs" />
     <Compile Remove="ThirdParty/**/*.cs" />
     <Compile Remove="outputs/**/*.cs" />
     <Compile Remove="Platforms/Windows/**/*.cs" Condition="'$(IsWindowsTarget)' != 'true'" />
@@ -84,17 +85,17 @@
     <None Update="ThirdParty/Vex/LICENSE" TargetPath="Markdown/Vex.LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Update="ThirdParty/Vex/NOTICE.md" TargetPath="Markdown/NOTICE.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Update="ThirdParty/Vex/FluentIcons.LICENSE.txt" TargetPath="Markdown/FluentIcons.LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <None Include="ThirdParty/LibRaw/$(RuntimeIdentifier)/libraw.dylib" TargetPath="libraw.dylib" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="$([MSBuild]::IsOSPlatform('osx'))" />
-    <None Include="ThirdParty/LibZip/$(RuntimeIdentifier)/libzip.dylib" TargetPath="libzip.dylib" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="$([MSBuild]::IsOSPlatform('osx'))" />
+    <None Include="ThirdParty/LibRaw/$(RuntimeIdentifier)/libraw.dylib" TargetPath="libraw.dylib" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="'$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx'))" />
+    <None Include="ThirdParty/LibZip/$(RuntimeIdentifier)/libzip.dylib" TargetPath="libzip.dylib" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="'$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx'))" />
     <None Include="ThirdParty/LibRaw/$(RuntimeIdentifier)/libraw.dll" TargetPath="libraw.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="'$(IsWindowsTarget)' == 'true' and Exists('ThirdParty/LibRaw/$(RuntimeIdentifier)/libraw.dll')" />
     <None Include="ThirdParty/LibZip/$(RuntimeIdentifier)/zip.dll" TargetPath="zip.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="'$(IsWindowsTarget)' == 'true' and Exists('ThirdParty/LibZip/$(RuntimeIdentifier)/zip.dll')" />
     <None Update="Plugins/FileConversion/plugin.json" TargetPath="BuiltInConversion/plugin.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <None Include="Plugins/FileConversionWasm/dist/plugin.json" TargetPath="BuiltInPlugins/com.macexplorer.file-conversion/plugin.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="$([MSBuild]::IsOSPlatform('osx')) or Exists('Plugins/FileConversionWasm/dist/plugin.json')" />
-    <None Include="Plugins/FileConversionWasm/dist/file_conversion.wasm" TargetPath="BuiltInPlugins/com.macexplorer.file-conversion/file_conversion.wasm" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="$([MSBuild]::IsOSPlatform('osx')) or Exists('Plugins/FileConversionWasm/dist/file_conversion.wasm')" />
+    <None Include="Plugins/FileConversionWasm/dist/plugin.json" TargetPath="BuiltInPlugins/com.macexplorer.file-conversion/plugin.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="('$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx'))) or Exists('Plugins/FileConversionWasm/dist/plugin.json')" />
+    <None Include="Plugins/FileConversionWasm/dist/file_conversion.wasm" TargetPath="BuiltInPlugins/com.macexplorer.file-conversion/file_conversion.wasm" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="('$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx'))) or Exists('Plugins/FileConversionWasm/dist/file_conversion.wasm')" />
     <None Update="Copilot/Skills/**/SKILL.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
-  <Target Name="VerifyLibRawArchitecture" BeforeTargets="GetCopyToOutputDirectoryItems" Condition="$([MSBuild]::IsOSPlatform('osx'))">
+  <Target Name="VerifyLibRawArchitecture" BeforeTargets="GetCopyToOutputDirectoryItems" Condition="'$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx'))">
     <PropertyGroup>
       <_LibRawArchitecture Condition="'$(RuntimeIdentifier)' == 'osx-arm64'">arm64</_LibRawArchitecture>
       <_LibRawArchitecture Condition="'$(RuntimeIdentifier)' == 'osx-x64'">x86_64</_LibRawArchitecture>
@@ -149,19 +150,19 @@
     </ItemGroup>
   </Target>
 
-  <ItemGroup Condition="'$(PublishAot)' == 'true' and $([MSBuild]::IsOSPlatform('osx'))">
+  <ItemGroup Condition="'$(PublishAot)' == 'true' and '$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx'))">
     <LinkerArg Include="-Wl,-rpath,@executable_path/../Frameworks" />
   </ItemGroup>
 
   <Target Name="CompileStoreStartup"
-          Condition="$([MSBuild]::IsOSPlatform('osx'))"
+          Condition="'$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx'))"
           Inputs="Platforms/MacOS/StoreLauncher.mm;MacExplorer.csproj;Directory.Build.props;$(IntermediateOutputPath)macos-native-options.txt"
           Outputs="$(IntermediateOutputPath)StoreLauncher.o">
     <Exec Command="clang++ -fobjc-arc -arch $(_NativeArchitecture) -mmacosx-version-min=$(MacOSMinimumVersion) -c Platforms/MacOS/StoreLauncher.mm -o '$(IntermediateOutputPath)StoreLauncher.o'" />
   </Target>
   <Target Name="LinkStoreStartup" BeforeTargets="IlcCompile;LinkNative"
           DependsOnTargets="PrepareMacOSNativeOptions;CompileStoreStartup"
-          Condition="'$(DistributionChannel)' == 'AppStore' and '$(PublishAot)' == 'true' and $([MSBuild]::IsOSPlatform('osx'))">
+          Condition="'$(DistributionChannel)' == 'AppStore' and '$(PublishAot)' == 'true' and '$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx'))">
     <ItemGroup>
       <LinkerArg Include="$(IntermediateOutputPath)StoreLauncher.o" />
       <LinkerArg Include="-Wl,-u,_InitializeStoreApplication" />
@@ -176,19 +177,19 @@
   <Target Name="ValidateDemoBuild" BeforeTargets="PrepareForBuild" Condition="'$(EnableDemoAutomation)' == 'true'">
     <Error Condition="'$(DistributionChannel)' != 'Website'" Text="Demo automation is only available in the isolated website build." />
   </Target>
-  <Target Name="BuildMacOSStoreKitBridge" DependsOnTargets="PrepareMacOSNativeOptions" AfterTargets="Build" BeforeTargets="CreateMacOSBundle" Condition="$([MSBuild]::IsOSPlatform('osx')) and '$(DistributionChannel)' == 'AppStore' and '$(SkipMacOSNativeHelpers)' != 'true'" Inputs="Platforms/MacOS/StoreKitBridge.swift;MacExplorer.csproj;Directory.Build.props;$(IntermediateOutputPath)macos-native-options.txt" Outputs="$(OutputPath)libMacExplorerStoreKit.dylib">
+  <Target Name="BuildMacOSStoreKitBridge" DependsOnTargets="PrepareMacOSNativeOptions" AfterTargets="Build" BeforeTargets="CreateMacOSBundle" Condition="'$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx')) and '$(DistributionChannel)' == 'AppStore' and '$(SkipMacOSNativeHelpers)' != 'true'" Inputs="Platforms/MacOS/StoreKitBridge.swift;MacExplorer.csproj;Directory.Build.props;$(IntermediateOutputPath)macos-native-options.txt" Outputs="$(OutputPath)libMacExplorerStoreKit.dylib">
     <Exec Command="xcrun swiftc -parse-as-library -emit-library -O -target '$(_NativeArchitecture)-apple-macosx$(MacOSMinimumVersion)' 'Platforms/MacOS/StoreKitBridge.swift' -framework StoreKit -framework AppKit -Xlinker -install_name -Xlinker '@rpath/libMacExplorerStoreKit.dylib' -o '$(OutputPath)libMacExplorerStoreKit.dylib'" />
   </Target>
-  <Target Name="BuildMacOSImageAnalysisHelper" DependsOnTargets="PrepareMacOSNativeOptions" AfterTargets="Build" BeforeTargets="CreateMacOSBundle" Condition="$([MSBuild]::IsOSPlatform('osx')) and '$(SkipMacOSNativeHelpers)' != 'true'" Inputs="Platforms/MacOS/ImageAnalysisHelper.swift;Platforms/MacOS/ImageAnalysisHelper.plist;Platforms/MacOS/HelperFileAccess.swift;Tools/Distribution/build-helper.sh;MacExplorer.csproj;Directory.Build.props;$(IntermediateOutputPath)macos-native-options.txt" Outputs="$(OutputPath)MacExplorer.ImageAnalysis">
+  <Target Name="BuildMacOSImageAnalysisHelper" DependsOnTargets="PrepareMacOSNativeOptions" AfterTargets="Build" BeforeTargets="CreateMacOSBundle" Condition="'$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx')) and '$(SkipMacOSNativeHelpers)' != 'true'" Inputs="Platforms/MacOS/ImageAnalysisHelper.swift;Platforms/MacOS/ImageAnalysisHelper.plist;Platforms/MacOS/HelperFileAccess.swift;Tools/Distribution/build-helper.sh;MacExplorer.csproj;Directory.Build.props;$(IntermediateOutputPath)macos-native-options.txt" Outputs="$(OutputPath)MacExplorer.ImageAnalysis">
     <Exec Command="bash Tools/Distribution/build-helper.sh 'Platforms/MacOS/ImageAnalysisHelper.swift' '$(OutputPath)MacExplorer.ImageAnalysis' '$(_NativeArchitecture)-apple-macosx$(MacOSMinimumVersion)' -framework Vision -framework CoreLocation -framework PDFKit -framework AppKit -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker 'Platforms/MacOS/ImageAnalysisHelper.plist'" />
   </Target>
 
-  <Target Name="BuildMacOSNativeDragHelper" DependsOnTargets="PrepareMacOSNativeOptions" AfterTargets="Build" BeforeTargets="CreateMacOSBundle" Condition="$([MSBuild]::IsOSPlatform('osx'))" Inputs="Platforms/MacOS/AirDropBridge.mm;Platforms/MacOS/NativeFileDrag.mm;Platforms/MacOS/FileDropBridge.mm;Platforms/MacOS/FileDeliveryStatusItem.mm;Platforms/MacOS/KeyboardMonitor.mm;Platforms/MacOS/FolderIcon.mm;Platforms/MacOS/SandboxAccess.mm;Platforms/MacOS/DocumentPreview.mm;Platforms/MacOS/DocumentPreviewScrollbars.mm;Platforms/MacOS/DocumentPreviewScrollbars.h;Platforms/MacOS/VideoPreview.mm;Platforms/MacOS/NetworkBridge.mm;Platforms/MacOS/DiskInformation.mm;Platforms/MacOS/WindowShadow.mm;Platforms/MacOS/MemoryDiagnostics.mm;MacExplorer.csproj;Directory.Build.props;$(IntermediateOutputPath)macos-native-options.txt" Outputs="$(OutputPath)libMacExplorerNativeDrag.dylib">
+  <Target Name="BuildMacOSNativeDragHelper" DependsOnTargets="PrepareMacOSNativeOptions" AfterTargets="Build" BeforeTargets="CreateMacOSBundle" Condition="'$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx'))" Inputs="Platforms/MacOS/AirDropBridge.mm;Platforms/MacOS/NativeFileDrag.mm;Platforms/MacOS/FileDropBridge.mm;Platforms/MacOS/FileDeliveryStatusItem.mm;Platforms/MacOS/KeyboardMonitor.mm;Platforms/MacOS/FolderIcon.mm;Platforms/MacOS/SandboxAccess.mm;Platforms/MacOS/DocumentPreview.mm;Platforms/MacOS/DocumentPreviewScrollbars.mm;Platforms/MacOS/DocumentPreviewScrollbars.h;Platforms/MacOS/VideoPreview.mm;Platforms/MacOS/NetworkBridge.mm;Platforms/MacOS/DiskInformation.mm;Platforms/MacOS/WindowShadow.mm;Platforms/MacOS/MemoryDiagnostics.mm;MacExplorer.csproj;Directory.Build.props;$(IntermediateOutputPath)macos-native-options.txt" Outputs="$(OutputPath)libMacExplorerNativeDrag.dylib">
     <Exec Command="clang++ -fobjc-arc -dynamiclib -arch $(_NativeArchitecture) -mmacosx-version-min=$(MacOSMinimumVersion) 'Platforms/MacOS/AirDropBridge.mm' 'Platforms/MacOS/NativeFileDrag.mm' 'Platforms/MacOS/FileDropBridge.mm' 'Platforms/MacOS/FileDeliveryStatusItem.mm' 'Platforms/MacOS/KeyboardMonitor.mm' 'Platforms/MacOS/FolderIcon.mm' 'Platforms/MacOS/SandboxAccess.mm' 'Platforms/MacOS/DocumentPreview.mm' 'Platforms/MacOS/DocumentPreviewScrollbars.mm' 'Platforms/MacOS/VideoPreview.mm' 'Platforms/MacOS/NetworkBridge.mm' 'Platforms/MacOS/DiskInformation.mm' 'Platforms/MacOS/WindowShadow.mm' 'Platforms/MacOS/MemoryDiagnostics.mm' -framework DiskArbitration -framework Network -framework NetFS -framework AppKit -framework Foundation -framework Security -framework Quartz -framework WebKit -framework AVKit -framework AVFoundation -framework CoreMedia -framework CoreServices -install_name @rpath/libMacExplorerNativeDrag.dylib -o '$(OutputPath)libMacExplorerNativeDrag.dylib'" />
   </Target>
 
   <Target Name="CopyBuiltInConversionHelper" AfterTargets="Build" BeforeTargets="CreateMacOSBundle"
-          Condition="$([MSBuild]::IsOSPlatform('osx')) and '$(SkipMacOSNativeHelpers)' != 'true'">
+          Condition="'$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx')) and '$(SkipMacOSNativeHelpers)' != 'true'">
     <ItemGroup>
       <_ConversionAssembly Include="@(ReferenceCopyLocalPaths)"
                            Condition="'%(ReferenceCopyLocalPaths.Filename)%(ReferenceCopyLocalPaths.Extension)' == 'MacExplorer.FileConversion.Plugin.dll'" />
@@ -197,15 +198,15 @@
           DestinationFolder="$(OutputPath)" SkipUnchangedFiles="true" />
   </Target>
 
-  <Target Name="BuildMacOSThumbnailHelper" DependsOnTargets="PrepareMacOSNativeOptions" AfterTargets="Build" BeforeTargets="CreateMacOSBundle" Condition="$([MSBuild]::IsOSPlatform('osx')) and '$(SkipMacOSNativeHelpers)' != 'true'" Inputs="Platforms/MacOS/ThumbnailHelper.swift;Platforms/MacOS/HelperFileAccess.swift;Tools/Distribution/build-helper.sh;MacExplorer.csproj;Directory.Build.props;$(IntermediateOutputPath)macos-native-options.txt" Outputs="$(OutputPath)MacExplorer.Thumbnail">
+  <Target Name="BuildMacOSThumbnailHelper" DependsOnTargets="PrepareMacOSNativeOptions" AfterTargets="Build" BeforeTargets="CreateMacOSBundle" Condition="'$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx')) and '$(SkipMacOSNativeHelpers)' != 'true'" Inputs="Platforms/MacOS/ThumbnailHelper.swift;Platforms/MacOS/HelperFileAccess.swift;Tools/Distribution/build-helper.sh;MacExplorer.csproj;Directory.Build.props;$(IntermediateOutputPath)macos-native-options.txt" Outputs="$(OutputPath)MacExplorer.Thumbnail">
     <Exec Command="bash Tools/Distribution/build-helper.sh 'Platforms/MacOS/ThumbnailHelper.swift' '$(OutputPath)MacExplorer.Thumbnail' '$(_NativeArchitecture)-apple-macosx$(MacOSMinimumVersion)' -framework QuickLookThumbnailing -framework ImageIO -framework UniformTypeIdentifiers -framework AVFoundation" />
   </Target>
 
-  <Target Name="BuildBuiltInFileConversionWasm" BeforeTargets="AssignTargetPaths;BuildMacOSPluginWorker" Condition="$([MSBuild]::IsOSPlatform('osx')) and '$(SkipMacOSNativeHelpers)' != 'true'" Inputs="Plugins/FileConversionWasm/Cargo.toml;Plugins/FileConversionWasm/plugin.json;Plugins/FileConversionWasm/src/lib.rs;Plugins/SdkRust/src/lib.rs" Outputs="Plugins/FileConversionWasm/dist/file_conversion.wasm;Plugins/FileConversionWasm/dist/plugin.json">
+  <Target Name="BuildBuiltInFileConversionWasm" BeforeTargets="AssignTargetPaths;BuildMacOSPluginWorker" Condition="'$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx')) and '$(SkipMacOSNativeHelpers)' != 'true'" Inputs="Plugins/FileConversionWasm/Cargo.toml;Plugins/FileConversionWasm/plugin.json;Plugins/FileConversionWasm/src/lib.rs;Plugins/SdkRust/src/lib.rs" Outputs="Plugins/FileConversionWasm/dist/file_conversion.wasm;Plugins/FileConversionWasm/dist/plugin.json">
     <Exec Command="bash Plugins/FileConversionWasm/build.sh" />
   </Target>
 
-  <Target Name="BuildMacOSPluginWorker" DependsOnTargets="PrepareMacOSNativeOptions" AfterTargets="Build" BeforeTargets="CreateMacOSBundle" Condition="$([MSBuild]::IsOSPlatform('osx')) and '$(SkipMacOSNativeHelpers)' != 'true'" Inputs="Platforms/MacOS/PluginWorker/PluginWorker.mm;ThirdParty/WAMR/$(RuntimeIdentifier)/libiwasm.a;ThirdParty/WAMR/include/wasm_export.h;Tools/Distribution/build-plugin-worker.sh;MacExplorer.csproj;Directory.Build.props;$(IntermediateOutputPath)macos-native-options.txt" Outputs="$(OutputPath)MacExplorer.PluginWorker">
+  <Target Name="BuildMacOSPluginWorker" DependsOnTargets="PrepareMacOSNativeOptions" AfterTargets="Build" BeforeTargets="CreateMacOSBundle" Condition="'$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx')) and '$(SkipMacOSNativeHelpers)' != 'true'" Inputs="Platforms/MacOS/PluginWorker/PluginWorker.mm;ThirdParty/WAMR/$(RuntimeIdentifier)/libiwasm.a;ThirdParty/WAMR/include/wasm_export.h;Tools/Distribution/build-plugin-worker.sh;MacExplorer.csproj;Directory.Build.props;$(IntermediateOutputPath)macos-native-options.txt" Outputs="$(OutputPath)MacExplorer.PluginWorker">
     <Exec Command="bash Tools/Distribution/build-plugin-worker.sh '$(_NativeArchitecture)' '$(MacOSMinimumVersion)' '$(OutputPath)MacExplorer.PluginWorker'" />
   </Target>
 
@@ -230,15 +231,15 @@
     </ItemGroup>
   </Target>
 
-  <Target Name="BuildMacOSGitHelper" DependsOnTargets="PrepareMacOSNativeOptions" AfterTargets="Build" BeforeTargets="CreateMacOSBundle" Condition="$([MSBuild]::IsOSPlatform('osx')) and '$(DistributionChannel)' == 'AppStore' and '$(SkipMacOSNativeHelpers)' != 'true'" Inputs="Platforms/MacOS/GitHelper.swift;Platforms/MacOS/HelperFileAccess.swift;Tools/Distribution/build-helper.sh;MacExplorer.csproj;Directory.Build.props;$(IntermediateOutputPath)macos-native-options.txt" Outputs="$(OutputPath)MacExplorer.Git">
+  <Target Name="BuildMacOSGitHelper" DependsOnTargets="PrepareMacOSNativeOptions" AfterTargets="Build" BeforeTargets="CreateMacOSBundle" Condition="'$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx')) and '$(DistributionChannel)' == 'AppStore' and '$(SkipMacOSNativeHelpers)' != 'true'" Inputs="Platforms/MacOS/GitHelper.swift;Platforms/MacOS/HelperFileAccess.swift;Tools/Distribution/build-helper.sh;MacExplorer.csproj;Directory.Build.props;$(IntermediateOutputPath)macos-native-options.txt" Outputs="$(OutputPath)MacExplorer.Git">
     <Exec Command="bash Tools/Distribution/build-helper.sh 'Platforms/MacOS/GitHelper.swift' '$(OutputPath)MacExplorer.Git' '$(_NativeArchitecture)-apple-macosx$(MacOSMinimumVersion)'" />
   </Target>
 
-  <Target Name="CopyMacOSAppIconToOutput" AfterTargets="Build" BeforeTargets="CreateMacOSBundle" Condition="$([MSBuild]::IsOSPlatform('osx'))">
+  <Target Name="CopyMacOSAppIconToOutput" AfterTargets="Build" BeforeTargets="CreateMacOSBundle" Condition="'$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx'))">
     <Copy SourceFiles="$(MSBuildProjectDirectory)/Assets/appicon.icns" DestinationFolder="$(OutputPath)" Condition="Exists('$(MSBuildProjectDirectory)/Assets/appicon.icns')" />
   </Target>
 
-  <Target Name="CreateMacOSBundle" AfterTargets="Publish" Condition="$([MSBuild]::IsOSPlatform('osx')) and '$(SkipMacOSBundle)' != 'true' and '$(PublishAot)' == 'true'">
+  <Target Name="CreateMacOSBundle" AfterTargets="Publish" Condition="'$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx')) and '$(SkipMacOSBundle)' != 'true' and '$(PublishAot)' == 'true'">
     <Error Condition="'$(DistributionChannel)' == 'AppStore' and '$(AppStoreBundleId)' == ''" Text="Set AppStoreBundleId explicitly; website identity is preserved." />
     <PropertyGroup>
       <_AppBundleName Condition="'$(DistributionChannel)' == 'Website'">Mac Explorer.app</_AppBundleName>
@@ -310,7 +311,7 @@
     <Message Text="[macOS] .app bundle ready at: $(_AppBundleDir)" Importance="high" />
   </Target>
 
-  <Target Name="CreateMacOSReleaseDMG" AfterTargets="CreateMacOSBundle" Condition="$([MSBuild]::IsOSPlatform('osx')) and '$(Configuration)' == 'Release' and '$(SkipMacOSReleaseDMG)' != 'true' and '$(DistributionChannel)' == 'Website'">
+  <Target Name="CreateMacOSReleaseDMG" AfterTargets="CreateMacOSBundle" Condition="'$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx')) and '$(Configuration)' == 'Release' and '$(SkipMacOSReleaseDMG)' != 'true' and '$(DistributionChannel)' == 'Website'">
     <PropertyGroup>
       <_ReleaseAppBundle>$(OutputPath)Mac Explorer.app</_ReleaseAppBundle>
       <_ReleaseArchSuffix Condition="'$(RuntimeIdentifier)' == 'osx-x64'">-intel</_ReleaseArchSuffix>

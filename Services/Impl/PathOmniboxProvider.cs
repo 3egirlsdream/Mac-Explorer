@@ -34,6 +34,21 @@ public class PathOmniboxProvider : IOmniboxProvider
     {
         var suggestions = new List<OmniboxSuggestion>();
         var path = NormalizePath(value);
+        if (SmbAddress.TryParseUncHost(path, out var uncHost))
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                var hostPath = SmbAddress.NormalizeUncHostPath(uncHost);
+                suggestions.Add(new OmniboxSuggestion(
+                    OmniboxSuggestionKind.Path,
+                    hostPath,
+                    LocalizationText.Get("network.smb_host_suggestion"),
+                    hostPath,
+                    AppIcons.Network,
+                    "#54A3F7"));
+            }
+            return suggestions;
+        }
         if (IsNavigablePath(path))
             suggestions.Add(CreatePathSuggestion(path));
 
@@ -142,7 +157,8 @@ public class PathOmniboxProvider : IOmniboxProvider
         if (trimmed.StartsWith('/')
             || trimmed.StartsWith('~')
             || trimmed.StartsWith("file:", StringComparison.OrdinalIgnoreCase)
-            || VirtualPath.IsRemotePath(trimmed))
+            || VirtualPath.IsRemotePath(trimmed)
+            || SmbAddress.TryParseUncHost(trimmed, out _))
             return true;
         if (trimmed.Contains(Path.DirectorySeparatorChar) || trimmed.Contains(Path.AltDirectorySeparatorChar))
         {

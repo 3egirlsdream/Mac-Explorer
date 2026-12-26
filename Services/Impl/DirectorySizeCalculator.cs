@@ -1,6 +1,6 @@
 namespace MacExplorer.Services.Impl;
 
-internal readonly record struct DirectorySizeResult(long Bytes, bool IsComplete);
+public readonly record struct DirectorySizeResult(long Bytes, bool IsComplete);
 
 internal static class DirectorySizeCalculator
 {

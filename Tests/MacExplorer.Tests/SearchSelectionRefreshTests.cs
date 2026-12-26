@@ -32,7 +32,7 @@ public sealed class SearchSelectionRefreshViewModelTests : FileListViewModelTest
         using var vm = CreateViewModel(files, sortFilter: new SortFilterViewModel { ViewMode = mode }, searchService: search);
         using var tab = new ExplorerTabViewModel(vm) { IsActive = true };
         using var workspace = new ExplorerWorkspaceView { DataContext = tab };
-        var view = workspace.FindControl<FileListView>("FileListControl")!;
+        var view = workspace.FileListView;
         var list = view.FindControl<FastFileList>("FastList")!;
         var window = new Window { Width = 1280, Height = 800, Content = workspace };
         window.Styles.Add(new FluentTheme());

@@ -1,3 +1,4 @@
+using MacExplorer.Indexing;
 using Microsoft.Data.Sqlite;
 
 namespace MacExplorer.Services.Impl;
@@ -80,26 +81,60 @@ internal static class DatabaseSpaceMaintenance
         command.ExecuteNonQuery();
     }
 
-    internal static DatabaseStorageStatus? Inspect(string path)
+    internal static (DatabaseStorageStatus? Status, long DerivedFilenameCacheCount) InspectWithCacheCount(
+        string path, CancellationToken cancellationToken = default)
     {
-        if (!File.Exists(path)) return null;
+        if (!File.Exists(path) || cancellationToken.IsCancellationRequested)
+            return (null, 0);
         try
         {
             using var connection = Open(path, readOnly: true);
+            using var interruption = cancellationToken.Register(() => SQLitePCL.raw.sqlite3_interrupt(connection.Handle));
+            cancellationToken.ThrowIfCancellationRequested();
             Execute(connection, "PRAGMA busy_timeout=100");
-            var pageSize = Scalar(connection, "PRAGMA page_size");
-            var pageCount = Scalar(connection, "PRAGMA page_count");
-            var freePages = Scalar(connection, "PRAGMA freelist_count");
-            var autoVacuum = (int)Scalar(connection, "PRAGMA auto_vacuum");
-            var dbBytes = FileLength(path);
-            var walBytes = FileLength(path + "-wal");
-            return new DatabaseStorageStatus(dbBytes, walBytes, freePages * pageSize, pageSize, pageCount, freePages, autoVacuum);
+            var status = ReadStorageStatus(connection, path);
+            cancellationToken.ThrowIfCancellationRequested();
+            var cacheCount = SearchSchema.GetDerivedFilenameCacheCount(connection);
+            return (status, cacheCount);
         }
+        catch (SqliteException) when (cancellationToken.IsCancellationRequested) { throw new OperationCanceledException(cancellationToken); }
+        catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
+        {
+            System.Diagnostics.Debug.WriteLine($"Database inspection deferred: {ex.Message}");
+            return (null, 0);
+        }
+    }
+
+    internal static DatabaseStorageStatus? Inspect(string path) => Inspect(path, CancellationToken.None);
+
+    internal static DatabaseStorageStatus? Inspect(string path, CancellationToken cancellationToken)
+    {
+        if (!File.Exists(path) || cancellationToken.IsCancellationRequested) return null;
+        try
+        {
+            using var connection = Open(path, readOnly: true);
+            using var interruption = cancellationToken.Register(() => SQLitePCL.raw.sqlite3_interrupt(connection.Handle));
+            cancellationToken.ThrowIfCancellationRequested();
+            Execute(connection, "PRAGMA busy_timeout=100");
+            return ReadStorageStatus(connection, path);
+        }
+        catch (SqliteException) when (cancellationToken.IsCancellationRequested) { throw new OperationCanceledException(cancellationToken); }
         catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
         {
             System.Diagnostics.Debug.WriteLine($"Database inspection deferred: {ex.Message}");
             return null;
         }
+    }
+
+    private static DatabaseStorageStatus ReadStorageStatus(SqliteConnection connection, string path)
+    {
+        var pageSize = Scalar(connection, "PRAGMA page_size");
+        var pageCount = Scalar(connection, "PRAGMA page_count");
+        var freePages = Scalar(connection, "PRAGMA freelist_count");
+        var autoVacuum = (int)Scalar(connection, "PRAGMA auto_vacuum");
+        var dbBytes = FileLength(path);
+        var walBytes = FileLength(path + "-wal");
+        return new DatabaseStorageStatus(dbBytes, walBytes, freePages * pageSize, pageSize, pageCount, freePages, autoVacuum);
     }
 
     // Strictly bounded exit maintenance: never runs a full-database VACUUM.
@@ -161,12 +196,37 @@ internal static class DatabaseSpaceMaintenance
         }
     }
 
+    internal static long InspectDerivedFilenameCacheCount(string path) => InspectDerivedFilenameCacheCount(path, CancellationToken.None);
+
+    internal static long InspectDerivedFilenameCacheCount(string path, CancellationToken cancellationToken)
+    {
+        if (!File.Exists(path) || cancellationToken.IsCancellationRequested) return 0;
+        try
+        {
+            using var connection = Open(path, readOnly: true);
+            using var interruption = cancellationToken.Register(() => SQLitePCL.raw.sqlite3_interrupt(connection.Handle));
+            cancellationToken.ThrowIfCancellationRequested();
+            Execute(connection, "PRAGMA busy_timeout=100");
+            return SearchSchema.GetDerivedFilenameCacheCount(connection);
+        }
+        catch (SqliteException) when (cancellationToken.IsCancellationRequested) { throw new OperationCanceledException(cancellationToken); }
+        catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
+        {
+            System.Diagnostics.Debug.WriteLine($"Filename cache inspection deferred: {ex.Message}");
+            return 0;
+        }
+    }
+
     internal static Task<DatabaseOptimizationResult> ConvertToIncrementalAsync(string path,
-        IProgress<DatabaseOptimizationProgress>? progress = null, CancellationToken cancellationToken = default)
-        => Task.Run(() => ConvertToIncrementalCore(path, progress, cancellationToken), cancellationToken);
+        IProgress<DatabaseOptimizationProgress>? progress = null,
+        bool clearDerivedFilenameCache = false,
+        CancellationToken cancellationToken = default)
+        => Task.Run(() => ConvertToIncrementalCore(path, progress, clearDerivedFilenameCache, cancellationToken), cancellationToken);
 
     private static DatabaseOptimizationResult ConvertToIncrementalCore(string path,
-        IProgress<DatabaseOptimizationProgress>? progress, CancellationToken cancellationToken)
+        IProgress<DatabaseOptimizationProgress>? progress,
+        bool clearDerivedFilenameCache,
+        CancellationToken cancellationToken)
     {
         if (!File.Exists(path))
             return new DatabaseOptimizationResult(0, 0, 0, true);
@@ -181,13 +241,28 @@ internal static class DatabaseSpaceMaintenance
             Execute(connection, "PRAGMA busy_timeout=5000");
             Configure(connection);
 
-            if (Scalar(connection, "SELECT count(*) FROM pragma_table_info('search_entries') WHERE name='parent_id'") > 0)
+            // Verify disk headroom BEFORE clearing any cache when a full VACUUM conversion is required.
+            var autoVacuum = Scalar(connection, "PRAGMA auto_vacuum");
+            if (autoVacuum != 2)
+            {
+                var pageSize = Scalar(connection, "PRAGMA page_size");
+                var pages = Scalar(connection, "PRAGMA page_count");
+                var required = pages * pageSize * 2 + 64L * 1024 * 1024;
+                if (!HasSufficientFreeSpace(connection.DataSource, required))
+                    throw new IOException(LocalizationText.Get("storage.optimize.insufficient_space"));
+            }
+
+            if (clearDerivedFilenameCache)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                SearchSchema.ClearDerivedFilenameCache(connection);
+            }
+            else if (Scalar(connection, "SELECT count(*) FROM pragma_table_info('search_entries') WHERE name='parent_id'") > 0)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 Execute(connection, "DELETE FROM search_directories WHERE NOT EXISTS (SELECT 1 FROM search_entries WHERE parent_id=search_directories.id)");
             }
 
-            var autoVacuum = Scalar(connection, "PRAGMA auto_vacuum");
             if (autoVacuum == 2)
             {
                 var initialFree = Scalar(connection, "PRAGMA freelist_count");
@@ -208,17 +283,11 @@ internal static class DatabaseSpaceMaintenance
                 }
                 progress?.Report(new(DatabaseOptimizationStage.Finalizing, 90, IsIndeterminate: true));
                 cancellationToken.ThrowIfCancellationRequested();
-                Execute(connection, "PRAGMA wal_checkpoint(TRUNCATE)");
+                if (!Checkpoint(connection, "TRUNCATE"))
+                    System.Diagnostics.Debug.WriteLine("WAL truncate checkpoint reported busy after incremental vacuum.");
             }
             else
             {
-                var pageSize = Scalar(connection, "PRAGMA page_size");
-                var pages = Scalar(connection, "PRAGMA page_count");
-                var required = pages * pageSize * 2 + 64L * 1024 * 1024;
-                var volume = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(connection.DataSource))!);
-                if (volume.AvailableFreeSpace < required)
-                    throw new IOException(LocalizationText.Get("storage.optimize.insufficient_space"));
-
                 progress?.Report(new(DatabaseOptimizationStage.Compacting, 35, IsIndeterminate: true));
                 cancellationToken.ThrowIfCancellationRequested();
                 Execute(connection, "PRAGMA auto_vacuum=INCREMENTAL");
@@ -226,7 +295,8 @@ internal static class DatabaseSpaceMaintenance
 
                 progress?.Report(new(DatabaseOptimizationStage.Finalizing, 85, IsIndeterminate: true));
                 cancellationToken.ThrowIfCancellationRequested();
-                Execute(connection, "PRAGMA wal_checkpoint(TRUNCATE)");
+                if (!Checkpoint(connection, "TRUNCATE"))
+                    System.Diagnostics.Debug.WriteLine("WAL truncate checkpoint reported busy after VACUUM.");
             }
 
             var isIncremental = Scalar(connection, "PRAGMA auto_vacuum") == 2;
@@ -280,11 +350,28 @@ internal static class DatabaseSpaceMaintenance
         if (free == 0 || free * pageSize < minimumFreeBytes || (minimumFreeBytes > 0 && free < pages / 10)) return false;
         // VACUUM is transactional, but needs scratch space. Never sacrifice the
         // original database or its WAL to make room for maintenance.
-        var volume = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(connection.DataSource))!);
-        if (volume.AvailableFreeSpace < pages * pageSize * 2 + 64L * 1024 * 1024) return false;
+        if (!HasSufficientFreeSpace(connection.DataSource, pages * pageSize * 2 + 64L * 1024 * 1024))
+            return false;
         Execute(connection, "VACUUM");
-        Execute(connection, "PRAGMA wal_checkpoint(TRUNCATE)");
-        return true;
+        return Checkpoint(connection, "TRUNCATE");
+    }
+
+    private static bool HasSufficientFreeSpace(string dbPath, long requiredBytes)
+    {
+        try
+        {
+            var fullPath = Path.GetFullPath(dbPath);
+            if (fullPath.StartsWith(@"\\", StringComparison.Ordinal))
+                return true;
+            var root = Path.GetPathRoot(fullPath);
+            if (string.IsNullOrEmpty(root))
+                return true;
+            return new DriveInfo(root).AvailableFreeSpace >= requiredBytes;
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            return true;
+        }
     }
 
     private static bool Checkpoint(SqliteConnection connection, string mode)

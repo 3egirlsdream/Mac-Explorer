@@ -550,12 +550,10 @@ public sealed class PluginVisualImage : Control
         DifferenceComputeGate.Wait(token);
         try
         {
-            var bytesA = BoundedImageDecoder.ReadSourceAsync(pathA, token).GetAwaiter().GetResult();
-            var bytesB = BoundedImageDecoder.ReadSourceAsync(pathB, token).GetAwaiter().GetResult();
-            if (bytesA == null || bytesB == null) return null;
-            using var decodedA = BoundedImageDecoder.DecodeSkia(bytesA, MaxDifferenceEdge, token);
-            using var decodedB = BoundedImageDecoder.DecodeSkia(bytesB, MaxDifferenceEdge, token);
-            if (decodedA == null || decodedB == null) return null;
+            using var decodedA = BoundedImageDecoder.DecodeSkiaSource(pathA, MaxDifferenceEdge, token);
+            if (decodedA == null) return null;
+            using var decodedB = BoundedImageDecoder.DecodeSkiaSource(pathB, MaxDifferenceEdge, token);
+            if (decodedB == null) return null;
             int w = Math.Max(1, Math.Max(decodedA.Width, decodedB.Width));
             int h = Math.Max(1, Math.Max(decodedA.Height, decodedB.Height));
             if (w <= 0 || h <= 0) return null;

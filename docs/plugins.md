@@ -408,6 +408,7 @@ fn handle(action: &str, req_bytes: &[u8]) -> Result<Vec<u8>, String> {
 
 - **快捷键（`shortcuts`）**：`key` 通过 Avalonia `Key` 枚举不区分大小写解析（**注意顶部数字键须写 `"D0"`–`"D9"`，不能写 `"0"`–`"9"`**）；`modifiers` 支持 `Meta`/`Cmd`、`Control`/`Ctrl`、`Alt`/`Option`、`Shift`。触发时先同步执行 `localActions`，再派发 `actionId`（`eventType: "shortcut"`）。
 - **`localOn` 执行顺序**：点击/交互时先同步执行全部 `localActions`（`set`/`toggle`/`clear`/`append`/`remove`/`increment`/`reset`），再检查是否存在非空 `on[eventName]`；**若未配置或为空白字符串则完全跳过 IPC**（可用 `ui_v2::local_button` 构建零 IPC 按钮）。
+- **事件 `payload` 绑定**：`on[eventName]` 对应的 `props.payload` 支持递归使用 `{ "$bind": "$item.index" }` 与 `{ "$expr": "..." }`，派发前按当前节点作用域解析 `$item`、`$index`、`$count`、`$parent`、`$itemId`。无法求值的字段会被省略，不会把占位对象原样发送给插件；重复模板中同时会自动补充 `itemId`，显式静态字段保持不变。
 - **`patchNodes` 语义**：`update` 对 `Props`、`Bindings`、`Style`、`On`、`LocalOn` 做浅合并（若补丁节点 `type` 为空或默认值 `"column"` 则保留原节点 `type`）；`insertChild` 在 `index` 越界时自动追加到末尾。
 - **`PluginSurfaceV2Update` 应用顺序**：
   1. `patchData` / `removeDataKeys`（先删除 `removeDataKeys`，再写入 `patchData`）；

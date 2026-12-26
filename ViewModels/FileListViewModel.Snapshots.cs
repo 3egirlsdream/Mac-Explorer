@@ -16,18 +16,24 @@ public partial class FileListViewModel
     private async Task<IReadOnlyList<FileSystemEntry>> StreamDirectorySnapshotsAsync(
         IFileService service, string path, DirectoryWork work, EntryLoadSelectionState initialSelection, bool restoreInitialSelection)
     {
-        var query = await Dispatcher.UIThread.InvokeAsync(() =>
+        var (query, folderSizeService, eligibleForFolderSizes) = await Dispatcher.UIThread.InvokeAsync(() =>
         {
             EnsureSnapshotWorkIsCurrent(work);
-            return _sortFilter.CaptureQuery();
+            var captured = _sortFilter.CaptureQuery();
+            var eligible = IsFolderSizeEligibleDirectory(path);
+            var sizes = eligible ? ResolveFolderSizeService() : null;
+            return (captured, sizes, eligible);
         });
         // Later batches can contain entries that sort before the first batch.
         // Publish only the complete order so visible rows never jump on entry.
         var pipeline = new FileListDataPipeline(publishIntermediateSnapshots: false);
+        var snapshots = query.SortField == SortField.Size && folderSizeService is { IsEnabled: true }
+            ? pipeline.LoadAsync(HydrateFolderSizeBatchesAsync(service, path, folderSizeService, work.Token), query, work.Token)
+            : pipeline.LoadAsync(service, path, query, work.Token);
         IReadOnlyList<FileSystemEntry> raw = Array.Empty<FileSystemEntry>();
         FileListSnapshot? lastApplied = null;
         var hasPublished = false;
-        await foreach (var received in pipeline.LoadAsync(service, path, query, work.Token))
+        await foreach (var received in snapshots)
         {
             var candidate = received;
             // A user can change sort/filter while a snapshot is in flight. Re-project
@@ -37,7 +43,14 @@ public partial class FileListViewModel
                 EnsureSnapshotWorkIsCurrent(work);
                 var currentQuery = await Dispatcher.UIThread.InvokeAsync(() => _sortFilter.CaptureQuery());
                 if (candidate.Query != currentQuery)
-                    candidate = await Task.Run(() => FileListDataPipeline.Reproject(received, currentQuery, work.Token), work.Token);
+                {
+                    candidate = await Task.Run(() =>
+                    {
+                        if (currentQuery.SortField == SortField.Size && eligibleForFolderSizes && folderSizeService is { IsEnabled: true })
+                            HydrateAndApplyFolderSizesOffThread(folderSizeService, received.RawEntries, work.Token);
+                        return FileListDataPipeline.Reproject(received, currentQuery, work.Token);
+                    }, work.Token);
+                }
 
                 var committed = await Dispatcher.UIThread.InvokeAsync(() =>
                 {
@@ -62,6 +75,7 @@ public partial class FileListViewModel
                         _sortFilter.ApplySnapshotMetadata(candidate);
                         // One ItemsSource replacement; never N Insert/Add notifications.
                         // Preserve the public ObservableCollection contract for other views.
+                        ApplyCachedFolderSizesToEntries(candidate.Entries, CurrentPath);
                         Entries = new RangeObservableCollection<FileSystemEntry>(candidate.Entries);
                         FinalizeEntriesLoad(selection, candidate.IsFinal);
                         SnapshotApplied?.Invoke();
@@ -82,6 +96,19 @@ public partial class FileListViewModel
         }
         EnsureSnapshotWorkIsCurrent(work);
         return raw;
+    }
+
+    private static async IAsyncEnumerable<IReadOnlyList<FileSystemEntry>> HydrateFolderSizeBatchesAsync(
+        IFileService service,
+        string path,
+        IFolderSizeService folderSizeService,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
+    {
+        await foreach (var batch in service.EnumerateDirectoryBatchesAsync(path, 1024, ct).WithCancellation(ct).ConfigureAwait(false))
+        {
+            HydrateAndApplyFolderSizesOffThread(folderSizeService, batch, ct);
+            yield return batch;
+        }
     }
 
     private void EnsureSnapshotWorkIsCurrent(DirectoryWork work)

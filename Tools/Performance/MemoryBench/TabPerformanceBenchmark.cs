@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Reflection;
-using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
@@ -22,7 +21,6 @@ internal static class TabPerformanceBenchmark
 {
     private static readonly MethodInfo CloseTab = typeof(MainWindow).GetMethod("CloseTabCoreAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
     private static readonly PropertyInfo? IsHibernatedProperty = typeof(ExplorerTabViewModel).GetProperty("IsHibernated", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-    private static readonly JsonSerializerOptions PrettyJson = new() { WriteIndented = true };
 
     private static string _output = "";
     private static long _sampleSequence;
@@ -217,7 +215,7 @@ internal static class TabPerformanceBenchmark
             await Task.Delay(1000);
             RecordMemory("close.after-forced-gc", window, model);
 
-            File.WriteAllText(Path.Combine(output, "verification.json"), JsonSerializer.Serialize(new
+            File.WriteAllText(Path.Combine(output, "verification.json"), BenchJson.Serialize(new
             {
                 completed = true,
                 requestedMinutes = duration.TotalMinutes,
@@ -225,20 +223,20 @@ internal static class TabPerformanceBenchmark
                 memorySamples = _sampleSequence,
                 switchSamples = _switchSequence,
                 supportsHibernation = IsHibernatedProperty != null
-            }, PrettyJson));
+            }, indented: true));
 
             desktop.Shutdown();
         }
         catch (Exception ex)
         {
-            File.WriteAllText(Path.Combine(output, "failure.json"), JsonSerializer.Serialize(new
+            File.WriteAllText(Path.Combine(output, "failure.json"), BenchJson.Serialize(new
             {
                 completed = false,
                 exception = ex.GetType().Name,
                 message = ex.Message,
                 stack = ex.StackTrace,
                 elapsedSeconds = Clock.Elapsed.TotalSeconds
-            }, PrettyJson));
+            }, indented: true));
             Console.Error.WriteLine($"Tab performance benchmark failed: {ex}");
             desktop.Shutdown(1);
         }
@@ -302,7 +300,7 @@ internal static class TabPerformanceBenchmark
             wakeReadyMs = wakeReadyMs.HasValue ? Math.Round(wakeReadyMs.Value, 3) : (double?)null,
             workspaceViews = workspaces
         };
-        File.AppendAllText(Path.Combine(_output, "switch-latencies.jsonl"), JsonSerializer.Serialize(record) + "\n");
+        File.AppendAllText(Path.Combine(_output, "switch-latencies.jsonl"), BenchJson.Serialize(record) + "\n");
     }
 
     private static void RecordMemory(string phase, MainWindow window, MainWindowViewModel model)
@@ -337,7 +335,7 @@ internal static class TabPerformanceBenchmark
             nativeWindows = Program.ReadNativeWindows()
         };
 
-        var json = JsonSerializer.Serialize(record);
+        var json = BenchJson.Serialize(record);
         File.AppendAllText(Path.Combine(_output, "tab-perf-samples.jsonl"), json + "\n");
         var temp = Path.Combine(_output, "progress.tmp");
         File.WriteAllText(temp, json);

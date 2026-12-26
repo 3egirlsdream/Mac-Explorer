@@ -41,7 +41,8 @@ public sealed class GlobalSearchPreviewViewModelTests : FileListViewModelTestBas
             var (input, results, row) = ShowGlobalSearchResult(fixture.Window,
                 new(OmniboxSuggestionKind.Result, file.Name, file.FullPath, file.FullPath, AppIcons.File, "#777777", file));
             var originalPath = fixture.Model.FileList.CurrentPath;
-            var host = fixture.Window.FindControl<ContentControl>("GlobalSearchPreviewHost")!;
+            var host = fixture.Window.EnsureGlobalSearchOverlayForTesting().PreviewHost;
+            await WaitForPreviewAsync(() => host.Content is SuperPreviewView);
             var preview = Assert.IsType<SuperPreviewView>(host.Content);
             var text = preview.FindControl<TextBox>("PreviewText")!;
             await WaitForPreviewAsync(() => text.Text == "selected preview content");
@@ -51,10 +52,14 @@ public sealed class GlobalSearchPreviewViewModelTests : FileListViewModelTestBas
             Assert.False(preview.FindControl<Border>("PreviewListCard")!.IsVisible);
             Assert.False(preview.FindControl<Grid>("PreviewHeader")!.IsVisible);
             Assert.Null(preview.FindControl<Grid>("PreviewMetadata"));
-            var panel = fixture.Window.FindControl<Border>("GlobalSearchPreviewPanel")!;
-            Assert.Equal(220, panel.Bounds.Width);
-            var searchPanel = fixture.Window.FindControl<Border>("GlobalSearchPanel")!;
-            Assert.Equal(860, searchPanel.Bounds.Width);
+            var panel = fixture.Window.EnsureGlobalSearchOverlayForTesting().PreviewPanel;
+            var searchPanel = fixture.Window.EnsureGlobalSearchOverlayForTesting().Panel;
+            var previewHeader = fixture.Window.EnsureGlobalSearchOverlayForTesting().PreviewHeader;
+            Assert.True(previewHeader.IsVisible);
+            Assert.InRange(searchPanel.Bounds.Width, 950, 980);
+            Assert.True(panel.Bounds.Width > 450, $"Expected enlarged preview width > 450, got {panel.Bounds.Width}");
+            Assert.True(host.Bounds.Height > 240, $"Expected stretched preview host height > 240, got {host.Bounds.Height}");
+            Assert.True(panel.Bounds.Width > results.Bounds.Width);
             fixture.Window.Width = fixture.Window.MinWidth;
             fixture.Window.Height = fixture.Window.MinHeight;
             fixture.Window.UpdateLayout();
@@ -70,8 +75,8 @@ public sealed class GlobalSearchPreviewViewModelTests : FileListViewModelTestBas
                 FullPath = Path.Combine(root.FullName, "b.txt"), Name = "b.txt", Extension = ".txt"
             };
             await File.WriteAllTextAsync(second.FullPath, "second content");
-            Assert.IsAssignableFrom<ICollection<OmniboxSuggestion>>(results.ItemsSource).Add(
-                new(OmniboxSuggestionKind.Result, second.Name, second.FullPath, second.FullPath, AppIcons.File, "#777777", second));
+            fixture.Window.ReplaceGlobalSearchResults([(OmniboxSuggestion)results.Items[0]!,
+                new(OmniboxSuggestionKind.Result, second.Name, second.FullPath, second.FullPath, AppIcons.File, "#777777", second)]);
             fixture.Window.KeyPress(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown, null);
             await WaitForPreviewAsync(() => text.Text == "second content");
             Assert.Same(preview, host.Content);
@@ -79,8 +84,50 @@ public sealed class GlobalSearchPreviewViewModelTests : FileListViewModelTestBas
             Assert.Equal(originalPath, fixture.Model.FileList.CurrentPath);
 
             fixture.Window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+            Assert.Null(fixture.Window.EnsureGlobalSearchOverlayForTesting().PreviewHost.Content);
             Assert.False(preview.IsVisible);
             Assert.True(string.IsNullOrEmpty(text.Text));
+        }
+        finally { root.Delete(true); }
+    }
+
+    [AvaloniaFact(Explicit = true)]
+    public async Task GlobalSearchHighlightsMatchedKeywordsInResultListAndClearsOnClose()
+    {
+        var root = Directory.CreateTempSubdirectory("FKFinder_SearchHighlight_");
+        using var theme = new FastListTestTheme();
+        try
+        {
+            await using var fixture = await TabCacheFixture.CreateAsync(entries: 0);
+            foreach (var asset in new[] { "ThemeTokens", "Styles", "ComponentStyles" })
+                fixture.Window.Styles.Add((Styles)AvaloniaXamlLoader.Load(new Uri($"avares://MacExplorer/Assets/{asset}.axaml")));
+            var file = new FileSystemEntry
+            {
+                FullPath = Path.Combine(root.FullName, "AI-Report-2026.pdf"), Name = "AI-Report-2026.pdf", Extension = ".pdf"
+            };
+            await File.WriteAllTextAsync(file.FullPath, "pdf");
+            var view = fixture.Window.EnsureGlobalSearchOverlayForTesting();
+            var (_, results, row) = ShowGlobalSearchResult(fixture.Window,
+                new(OmniboxSuggestionKind.Result, file.Name, file.FullPath, file.FullPath, AppIcons.File, "#777777", file));
+            view.SetHighlightQuery("report");
+            Dispatcher.UIThread.RunJobs();
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+
+            var title = row.GetVisualDescendants().OfType<TextBlock>()
+                .First(tb => MacExplorer.Controls.SearchHighlight.GetText(tb) == file.Name);
+            Assert.NotNull(title.Inlines);
+            var highlighted = Assert.Single(title.Inlines!.OfType<Avalonia.Controls.Documents.Run>(), run => run.Background != null);
+            Assert.Equal("Report", highlighted.Text);
+
+            var openFull = view.OpenFullPreviewButton;
+            await WaitForPreviewAsync(() => view.PreviewHeader.IsVisible);
+            Assert.True(openFull.IsVisible);
+
+            view.SetHighlightQuery(null);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(file.Name, title.Text);
+            Assert.True(title.Inlines == null || title.Inlines.Count == 0);
+            Assert.NotNull(results);
         }
         finally { root.Delete(true); }
     }
@@ -132,7 +179,8 @@ public sealed class GlobalSearchPreviewViewModelTests : FileListViewModelTestBas
                 configureServices: services => services.AddSingleton<IFileService>(files));
             var (_, _, row) = ShowGlobalSearchResult(fixture.Window,
                 new(OmniboxSuggestionKind.Path, root.Name, root.FullName, root.FullName, AppIcons.File, "#777777"));
-            var preview = Assert.IsType<SuperPreviewView>(fixture.Window.FindControl<ContentControl>("GlobalSearchPreviewHost")!.Content);
+            await WaitForPreviewAsync(() => fixture.Window.EnsureGlobalSearchOverlayForTesting().PreviewHost.Content is SuperPreviewView);
+            var preview = Assert.IsType<SuperPreviewView>(fixture.Window.EnsureGlobalSearchOverlayForTesting().PreviewHost.Content);
             await WaitForPreviewAsync(() => preview.FindControl<ListBox>("ItemsList")!.ItemCount == 1);
             Assert.Equal("child.txt", Assert.IsType<FileSystemEntry>(Assert.Single(preview.FindControl<ListBox>("ItemsList")!.Items)).Name);
             Assert.True(preview.FindControl<Border>("PreviewListCard")!.IsVisible);
@@ -157,13 +205,10 @@ public abstract partial class FileListViewModelTestBase
     {
         window.KeyPress(Key.K, RawInputModifiers.Meta, PhysicalKey.K, null);
         Dispatcher.UIThread.RunJobs();
-        var input = window.FindControl<TextBox>("GlobalSearchBox")!;
-        var results = window.FindControl<ListBox>("GlobalSearchResults")!;
-        var suggestions = Assert.IsAssignableFrom<ICollection<OmniboxSuggestion>>(results.ItemsSource);
-        suggestions.Add(suggestion);
-        results.IsVisible = true;
-        results.SelectedIndex = 0;
-        window.FindControl<TextBlock>("GlobalSearchEmptyHint")!.IsVisible = false;
+        var view = window.EnsureGlobalSearchOverlayForTesting();
+        var input = view.SearchBox;
+        var results = view.Results;
+        window.ReplaceGlobalSearchResults([suggestion]);
         Dispatcher.UIThread.RunJobs();
         AvaloniaHeadlessPlatform.ForceRenderTimerTick();
         var row = Assert.Single(results.GetVisualDescendants().OfType<Grid>(),

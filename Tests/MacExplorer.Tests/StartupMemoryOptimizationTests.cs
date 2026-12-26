@@ -775,6 +775,101 @@ public sealed class StartupMemoryOptimizationTests : FileListViewModelTestBase, 
         Assert.Equal(initialCount, (int)countField.GetValue(null)!);
     }
 
+    [AvaloniaFact]
+    [Trait("Kind", "UI")]
+    public void HomeDashboardRebindsTabWithoutRebuildingOrDroppingActions()
+    {
+        var previousServices = App.Services;
+        var factory = CreateDatabase();
+        var settings = new InMemorySettingsService();
+        using var tags = new FileTagService(factory);
+        using var workspace = new HomeWorkspaceService(factory, settings, tags);
+        var files = new MacExplorer.Platforms.MacCatalyst.Services.MacFileService();
+        var runner = new HomeScriptRunner();
+        using var snapshot = new StartupSnapshotService(Path.Combine(_root, "startup_snapshot.json"));
+        snapshot.Update(current => current with
+        {
+            Disks = [new DiskInfo { Name = "Test Disk", Path = _root, TotalBytes = 1000, FreeBytes = 500 }]
+        });
+
+        var services = new ServiceCollection()
+            .AddSingleton<IFileTagService>(tags)
+            .AddSingleton(workspace)
+            .AddSingleton<ISettingsService>(settings)
+            .AddSingleton<IFileService>(files)
+            .AddSingleton(runner)
+            .AddSingleton(snapshot)
+            .BuildServiceProvider();
+
+        static (NavigationViewModel Nav, FileListViewModel Vm) CreateHomeVm(IFileService fileService)
+        {
+            var nav = new NavigationViewModel(fileService) { IsHomePage = true, CurrentPath = "" };
+            var vm = new FileListViewModel(
+                nav,
+                new FileOpsViewModel(fileService: fileService),
+                new SearchViewModel(),
+                new ArchiveViewModel(fileService: fileService),
+                new AiViewModel(fileService: fileService),
+                new PinnedFoldersViewModel(),
+                new SortFilterViewModel(),
+                fileService);
+            return (nav, vm);
+        }
+
+        var (navA, vmA) = CreateHomeVm(files);
+        using var _disposeA = vmA;
+        var (_, vmB) = CreateHomeVm(files);
+        using var _disposeB = vmB;
+        var home = new HomeDashboard { DataContext = vmA };
+        var window = new Window { Width = 960, Height = 700, Content = home };
+
+        var actionsField = typeof(HomeDashboard).GetField("_actions", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var connectedField = typeof(HomeDashboard).GetField("_connected", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var actionsNavField = typeof(HomeItemActions).GetField("_navigation", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var storageGridField = typeof(HomeDashboard).GetField("StorageGrid", BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+        App.Services = services;
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+
+            var actionsBefore = actionsField.GetValue(home);
+            Assert.NotNull(actionsBefore);
+            Assert.Same(vmA, actionsNavField.GetValue(actionsBefore));
+            var storageGrid = (Grid)storageGridField.GetValue(home)!;
+            Assert.NotEmpty(storageGrid.Children);
+            var firstDiskCard = storageGrid.Children[0];
+
+            home.DataContext = vmB;
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.True((bool)connectedField.GetValue(home)!);
+            Assert.Same(actionsBefore, actionsField.GetValue(home));
+            Assert.Same(vmB, actionsNavField.GetValue(actionsBefore));
+            Assert.NotEmpty(storageGrid.Children);
+            Assert.Same(firstDiskCard, storageGrid.Children[0]);
+
+            // Old tab property notifications must be unsubscribed after rebind.
+            var collectionsCtsField = typeof(HomeDashboard).GetField("_collectionsCancellation", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            navA.IsHomePage = false;
+            navA.IsHomePage = true;
+            Assert.Same(vmB, actionsNavField.GetValue(actionsBefore));
+            Assert.Null(collectionsCtsField.GetValue(home));
+
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            Assert.False((bool)connectedField.GetValue(home)!);
+            Assert.Null(actionsField.GetValue(home));
+        }
+        finally
+        {
+            if (window.IsVisible) window.Close();
+            App.Services = previousServices;
+            services.Dispose();
+        }
+    }
+
     private sealed class BlockingTagStore(TaskCompletionSource firstReadStarted, TaskCompletionSource releaseFirstRead) : IFileTagStore
     {
         private int _armed;

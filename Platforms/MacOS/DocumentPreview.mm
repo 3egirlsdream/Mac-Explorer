@@ -45,8 +45,10 @@ typedef void (*DocumentKeyCallback)(unsigned short key);
     [self.quickLook removeFromSuperview]; self.quickLook = nil;
 }
 - (void)dealloc {
-    if (self.keyMonitor) [NSEvent removeMonitor:self.keyMonitor];
-    [self clearDocument];
+    if (_keyMonitor) {
+        [NSEvent removeMonitor:_keyMonitor];
+        _keyMonitor = nil;
+    }
 }
 @end
 
@@ -92,10 +94,13 @@ void me_document_preview_navigate(void *handle, int number, const char *text) {
 }
 
 int me_document_preview_load(void *handle, const char *path, bool pdf) {
+    if (!handle || !path) return 0;
     @autoreleasepool {
         MEDocumentPreview *view = (__bridge MEDocumentPreview *)handle;
         [view clearDocument];
-        NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path]];
+        NSString *pathString = [NSString stringWithUTF8String:path];
+        if (pathString.length == 0) return 0;
+        NSURL *url = [NSURL fileURLWithPath:pathString];
         if (![NSFileManager.defaultManager isReadableFileAtPath:url.path]) return 0;
         if (pdf) {
             PDFDocument *document = [[PDFDocument alloc] initWithURL:url];
@@ -165,6 +170,10 @@ void me_document_preview_scrollbars(void *handle, double width, uint32_t thumb, 
 void me_document_preview_clear(void *handle) { [(__bridge MEDocumentPreview *)handle clearDocument]; }
 void me_document_preview_destroy(void *handle) {
     MEDocumentPreview *view = (__bridge_transfer MEDocumentPreview *)handle;
+    if (view.keyMonitor) {
+        [NSEvent removeMonitor:view.keyMonitor];
+        view.keyMonitor = nil;
+    }
     view.callback = nullptr;
     [view clearDocument];
     [view removeFromSuperview];

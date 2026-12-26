@@ -285,6 +285,10 @@ public sealed class FileListLoadingPipelineTests : IDisposable
     public void InsertBatch_ProducesSameOrderAndGroupsAsFullSort(SortField sortField, bool ascending, int seed)
     {
         var entries = BuildUniqueEntries(513);
+        // Keep the shuffled and unshuffled fixtures tie-free for size ordering.
+        if (sortField == SortField.Size)
+            foreach (var folder in entries.Where(e => e.IsFolder))
+                folder.ApplyCachedFolderSize(folder.Size, MacExplorer.Services.FolderSizeState.Cached);
         var order = Enumerable.Range(0, entries.Count).ToArray();
         Shuffle(new Random(seed), order);
         var batches = new List<IReadOnlyList<FileSystemEntry>>();

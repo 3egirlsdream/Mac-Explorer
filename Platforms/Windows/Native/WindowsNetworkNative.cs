@@ -9,6 +9,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using MacExplorer.Models;
+using MacExplorer.Services;
 using MacExplorer.Services.Impl;
 
 namespace MacExplorer.Platforms.Windows.Native;
@@ -24,13 +25,16 @@ internal static class WindowsNetworkNative
     private const uint RESOURCETYPE_DISK = 0x00000001;
 
     private const uint NO_ERROR = 0;
+    private const uint ERROR_ACCESS_DENIED = 5;
     private const uint ERROR_BAD_NETPATH = 53;
     private const uint ERROR_BAD_NET_NAME = 67;
+    private const uint ERROR_INVALID_PASSWORD = 86;
     private const uint ERROR_MORE_DATA = 234;
     private const uint ERROR_NO_MORE_ITEMS = 259;
     private const uint ERROR_NO_NET_OR_BAD_PATH = 1203;
     private const uint ERROR_SESSION_CREDENTIAL_CONFLICT = 1219;
     private const uint ERROR_NOT_AUTHENTICATED = 1244;
+    private const uint ERROR_LOGON_FAILURE = 1326;
     private const uint ERROR_CANT_ACCESS_FILE = 1920;
     private const uint ERROR_NOT_CONNECTED = 2250;
 
@@ -39,7 +43,8 @@ internal static class WindowsNetworkNative
     private const uint STYPE_SPECIAL = 0x80000000;
     private const uint MAX_PREFERRED_LENGTH = 0xFFFFFFFF;
 
-    internal sealed record ShareEntry(string Name, string Remark);
+    internal sealed record ShareEntry(string Name, string Remark, bool IsHidden = false, bool IsSpecial = false);
+    internal sealed record ShareListOutcome(IReadOnlyList<ShareEntry> Shares, SmbShareErrorKind ErrorKind, string? ErrorMessage);
 
     /// <summary>Raised when a mount or unmount modifies Windows network connections.</summary>
     internal static event Action? MountedVolumesChanged;
@@ -193,43 +198,71 @@ internal static class WindowsNetworkNative
         }, ct);
     }
 
-    public static Task<IReadOnlyList<ShareEntry>> ListSharesAsync(
+    public static async Task<IReadOnlyList<ShareEntry>> ListSharesAsync(
         string host, string? domain, string? user, string? password, CancellationToken ct)
     {
-        return Task.Run<IReadOnlyList<ShareEntry>>(() =>
-        {
-            ct.ThrowIfCancellationRequested();
-            if (string.IsNullOrWhiteSpace(host))
-                return [];
+        var outcome = await ListSharesDetailedAsync(host, domain, user, password, includeHidden: false, ct).ConfigureAwait(false);
+        if (outcome.ErrorKind != SmbShareErrorKind.None)
+            throw new IOException(outcome.ErrorMessage ?? LocalizationText.Get("network.windows-share-enum-failed", outcome.ErrorKind.ToString()));
+        return outcome.Shares;
+    }
 
+    public static async Task<ShareListOutcome> ListSharesDetailedAsync(
+        string host, string? domain, string? user, string? password, bool includeHidden, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(host))
+            return new ShareListOutcome([], SmbShareErrorKind.Unreachable, LocalizationText.Get("network.host-required"));
+
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(8));
+        var token = timeoutCts.Token;
+
+        var work = Task.Run(() =>
+        {
+            var establishedIpc = false;
             var uncHost = FormatUncHost(host.Trim());
             var ipcPath = $@"\\{uncHost}\IPC$";
-            var effectiveUser = FormatWindowsUsername(domain, user);
-            var effectivePass = string.IsNullOrEmpty(password) ? null : password;
-
-            var establishedIpc = false;
-            if (!string.IsNullOrEmpty(effectiveUser) || !string.IsNullOrEmpty(effectivePass))
-            {
-                var ipcResource = new NETRESOURCEW
-                {
-                    dwType = RESOURCETYPE_ANY,
-                    lpRemoteName = ipcPath
-                };
-                var ipcCode = WNetAddConnection2W(ref ipcResource, effectivePass, effectiveUser, 0);
-                if (ipcCode == NO_ERROR)
-                    establishedIpc = true;
-                else if (ipcCode == ERROR_SESSION_CREDENTIAL_CONFLICT)
-                    throw new IOException(LocalizationText.Get("network.windows-credential-conflict"));
-            }
-
             var shares = new List<ShareEntry>();
-            uint resumeHandle = 0;
-            uint status;
             try
             {
+                token.ThrowIfCancellationRequested();
+
+                var effectiveUser = FormatWindowsUsername(domain, user);
+                var effectivePass = string.IsNullOrEmpty(password) ? null : password;
+
+                if (!string.IsNullOrEmpty(effectiveUser) || !string.IsNullOrEmpty(effectivePass))
+                {
+                    var ipcResource = new NETRESOURCEW
+                    {
+                        dwType = RESOURCETYPE_ANY,
+                        lpRemoteName = ipcPath
+                    };
+                    var ipcCode = WNetAddConnection2W(ref ipcResource, effectivePass, effectiveUser, 0);
+                    if (ipcCode == NO_ERROR)
+                    {
+                        establishedIpc = true;
+                        if (token.IsCancellationRequested)
+                            return new ShareListOutcome([], SmbShareErrorKind.Unreachable, LocalizationText.Get("network.mount-timeout"));
+                    }
+                    else if (token.IsCancellationRequested)
+                    {
+                        return new ShareListOutcome([], SmbShareErrorKind.Unreachable, LocalizationText.Get("network.mount-timeout"));
+                    }
+                    else if (ipcCode == ERROR_SESSION_CREDENTIAL_CONFLICT)
+                        return new ShareListOutcome([], SmbShareErrorKind.CredentialConflict, LocalizationText.Get("network.windows-credential-conflict"));
+                    else if (ClassifyShareError(ipcCode) is var authErr && authErr != SmbShareErrorKind.None)
+                        return new ShareListOutcome([], authErr, LocalizationText.Get("network.windows-share-enum-failed", new Win32Exception((int)ipcCode).Message));
+                }
+
+                uint resumeHandle = 0;
+                uint status;
+                var structSize = Marshal.SizeOf<SHARE_INFO_1_RAW>();
+                const int maxPages = 1024;
+                var page = 0;
                 do
                 {
-                    ct.ThrowIfCancellationRequested();
+                    token.ThrowIfCancellationRequested();
+                    var previousResume = resumeHandle;
                     status = NetShareEnum(
                         $@"\\{uncHost}",
                         1,
@@ -240,25 +273,42 @@ internal static class WindowsNetworkNative
                         ref resumeHandle);
 
                     if (status != NO_ERROR && status != ERROR_MORE_DATA)
-                        throw new IOException(LocalizationText.Get("network.windows-share-enum-failed", new Win32Exception((int)status).Message));
+                    {
+                        if (bufPtr != IntPtr.Zero)
+                            NetApiBufferFree(bufPtr);
+                        var kind = ClassifyShareError(status);
+                        return new ShareListOutcome(
+                            [],
+                            kind == SmbShareErrorKind.None ? SmbShareErrorKind.Unreachable : kind,
+                            LocalizationText.Get("network.windows-share-enum-failed", new Win32Exception((int)status).Message));
+                    }
 
                     try
                     {
-                        var structSize = Marshal.SizeOf<SHARE_INFO_1_RAW>();
-                        for (var i = 0; i < entriesRead; i++)
+                        if (bufPtr != IntPtr.Zero)
                         {
-                            var itemPtr = IntPtr.Add(bufPtr, i * structSize);
-                            var raw = Marshal.PtrToStructure<SHARE_INFO_1_RAW>(itemPtr);
-                            var shareType = raw.shi1_type;
-                            if ((shareType & STYPE_SPECIAL) != 0 || (shareType & STYPE_MASK) != STYPE_DISKTREE)
-                                continue;
+                            for (var i = 0; i < entriesRead; i++)
+                            {
+                                var itemPtr = IntPtr.Add(bufPtr, i * structSize);
+                                var raw = Marshal.PtrToStructure<SHARE_INFO_1_RAW>(itemPtr);
+                                var shareType = raw.shi1_type;
+                                if ((shareType & STYPE_MASK) != STYPE_DISKTREE)
+                                    continue;
 
-                            var name = raw.shi1_netname != IntPtr.Zero ? Marshal.PtrToStringUni(raw.shi1_netname) : null;
-                            if (string.IsNullOrWhiteSpace(name) || name.EndsWith('$'))
-                                continue;
+                                var name = raw.shi1_netname != IntPtr.Zero ? Marshal.PtrToStringUni(raw.shi1_netname) : null;
+                                if (string.IsNullOrWhiteSpace(name))
+                                    continue;
+                                if (name.Equals("IPC$", StringComparison.OrdinalIgnoreCase))
+                                    continue;
 
-                            var remark = raw.shi1_remark != IntPtr.Zero ? Marshal.PtrToStringUni(raw.shi1_remark) ?? string.Empty : string.Empty;
-                            shares.Add(new ShareEntry(name, remark));
+                                var isSpecial = (shareType & STYPE_SPECIAL) != 0;
+                                var isHidden = name.EndsWith('$');
+                                if (!includeHidden && (isSpecial || isHidden))
+                                    continue;
+
+                                var remark = raw.shi1_remark != IntPtr.Zero ? Marshal.PtrToStringUni(raw.shi1_remark) ?? string.Empty : string.Empty;
+                                shares.Add(new ShareEntry(name, remark, isHidden, isSpecial));
+                            }
                         }
                     }
                     finally
@@ -266,19 +316,167 @@ internal static class WindowsNetworkNative
                         if (bufPtr != IntPtr.Zero)
                             NetApiBufferFree(bufPtr);
                     }
+
+                    if (status == ERROR_MORE_DATA && (bufPtr == IntPtr.Zero || entriesRead == 0 || resumeHandle == previousResume || ++page >= maxPages))
+                        break;
                 }
                 while (status == ERROR_MORE_DATA);
+
+                shares.Sort((a, b) => StringComparer.CurrentCultureIgnoreCase.Compare(a.Name, b.Name));
+                return new ShareListOutcome(shares, SmbShareErrorKind.None, null);
+            }
+            catch (OperationCanceledException)
+            {
+                return new ShareListOutcome([], SmbShareErrorKind.Unreachable, LocalizationText.Get("network.mount-timeout"));
             }
             finally
             {
-                if (establishedIpc && shares.Count == 0)
+                if (establishedIpc && (token.IsCancellationRequested || shares.Count == 0))
                     WNetCancelConnection2W(ipcPath, 0, fForce: false);
             }
+        }, CancellationToken.None);
 
-            shares.Sort((a, b) => StringComparer.CurrentCultureIgnoreCase.Compare(a.Name, b.Name));
-            return shares;
-        }, ct);
+        try
+        {
+            return await work.WaitAsync(token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            _ = work.ContinueWith(
+                static t => _ = t.Exception,
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+            if (!ct.IsCancellationRequested)
+                return new ShareListOutcome([], SmbShareErrorKind.Unreachable, LocalizationText.Get("network.mount-timeout"));
+            throw;
+        }
     }
+
+    public static async Task<SmbShareErrorKind> ProbeShareAccessAsync(string shareUncPath, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(shareUncPath))
+            return SmbShareErrorKind.Unreachable;
+
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(8));
+        var probe = Task.Run(() =>
+        {
+            try
+            {
+                _ = Directory.EnumerateFileSystemEntries(shareUncPath).Any();
+                return SmbShareErrorKind.None;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return SmbShareErrorKind.AccessDenied;
+            }
+            catch (IOException ex)
+            {
+                var hresult = (uint)ex.HResult;
+                if ((hresult & 0xFFFF0000) != 0x80070000)
+                    return SmbShareErrorKind.Unreachable;
+                var win32 = hresult & 0xFFFF;
+                return ClassifyShareError(win32) switch
+                {
+                    SmbShareErrorKind.None => SmbShareErrorKind.Unreachable,
+                    var k => k
+                };
+            }
+        }, CancellationToken.None);
+
+        try
+        {
+            return await probe.WaitAsync(timeoutCts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return SmbShareErrorKind.Unreachable;
+        }
+    }
+
+    public static async Task<(bool Success, SmbShareErrorKind ErrorKind, string? ErrorMessage)> MountShareWithResultAsync(
+        string shareUncPath, string? domain, string? user, string? password, CancellationToken ct)
+    {
+        if (!HasUncShareSegment(shareUncPath))
+            return (false, SmbShareErrorKind.Unreachable, LocalizationText.Get("network.windows-smb-share-required"));
+
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(8));
+        var token = timeoutCts.Token;
+        var target = shareUncPath.TrimEnd('\\');
+
+        var work = Task.Run<(bool Success, SmbShareErrorKind ErrorKind, string? ErrorMessage)>(() =>
+        {
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                var netResource = new NETRESOURCEW
+                {
+                    dwType = RESOURCETYPE_DISK,
+                    lpRemoteName = target
+                };
+                var effectiveUser = FormatWindowsUsername(domain, user);
+                var effectivePass = string.IsNullOrEmpty(password) ? null : password;
+                var code = WNetAddConnection2W(ref netResource, effectivePass, effectiveUser, 0);
+                if (code == NO_ERROR)
+                {
+                    if (token.IsCancellationRequested)
+                    {
+                        WNetCancelConnection2W(target, 0, fForce: false);
+                        return (false, SmbShareErrorKind.Unreachable, LocalizationText.Get("network.mount-timeout"));
+                    }
+                    NotifyMountedVolumesChanged();
+                    return (true, SmbShareErrorKind.None, null);
+                }
+                if (token.IsCancellationRequested)
+                    return (false, SmbShareErrorKind.Unreachable, LocalizationText.Get("network.mount-timeout"));
+                if (code == ERROR_SESSION_CREDENTIAL_CONFLICT)
+                {
+                    if (string.IsNullOrEmpty(effectiveUser) && Directory.Exists(shareUncPath))
+                    {
+                        NotifyMountedVolumesChanged();
+                        return (true, SmbShareErrorKind.None, null);
+                    }
+                    return (false, SmbShareErrorKind.CredentialConflict, LocalizationText.Get("network.windows-credential-conflict"));
+                }
+
+                var kind = ClassifyShareError(code);
+                return (false, kind == SmbShareErrorKind.None ? SmbShareErrorKind.Unreachable : kind, FormatMountError(code, false, false));
+            }
+            catch (OperationCanceledException)
+            {
+                return (false, SmbShareErrorKind.Unreachable, LocalizationText.Get("network.mount-timeout"));
+            }
+        }, CancellationToken.None);
+
+        try
+        {
+            return await work.WaitAsync(token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            _ = work.ContinueWith(
+                static t => _ = t.Exception,
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+            if (!ct.IsCancellationRequested)
+                return (false, SmbShareErrorKind.Unreachable, LocalizationText.Get("network.mount-timeout"));
+            throw;
+        }
+    }
+
+    private static SmbShareErrorKind ClassifyShareError(uint win32Code) => win32Code switch
+    {
+        ERROR_ACCESS_DENIED or ERROR_LOGON_FAILURE or ERROR_INVALID_PASSWORD or ERROR_NOT_AUTHENTICATED
+            => SmbShareErrorKind.AccessDenied,
+        ERROR_SESSION_CREDENTIAL_CONFLICT
+            => SmbShareErrorKind.CredentialConflict,
+        ERROR_BAD_NETPATH or ERROR_BAD_NET_NAME or ERROR_NO_NET_OR_BAD_PATH or ERROR_CANT_ACCESS_FILE
+            => SmbShareErrorKind.Unreachable,
+        _ => SmbShareErrorKind.None
+    };
 
     public static bool Unmount(string mountPath) => UnmountWithResult(mountPath).Success;
 

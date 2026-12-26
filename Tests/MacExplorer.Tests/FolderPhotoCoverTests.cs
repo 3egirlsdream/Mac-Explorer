@@ -12,6 +12,28 @@ public sealed class FolderPhotoCoverTests : IDisposable
 {
     private readonly string _root = Directory.CreateTempSubdirectory("FolderPhotoCover_").FullName;
 
+    [AvaloniaFact]
+    public async Task PortfolioSharesCardsAndKeepsLiveImagesAfterEviction()
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(_root, "Cards")).FullName;
+        File.WriteAllBytes(Path.Combine(folder, "a.png"), [1]);
+        var thumbnails = new StubThumbnails();
+        var service = new FolderPhotoCoverService(thumbnails);
+        var ct = TestContext.Current.CancellationToken;
+        using var bitmap = await service.CreateBitmapAsync(folder, 128, ct, Models.FolderPhotoCoverStyle.Portfolio);
+        Assert.NotNull(bitmap);
+        var cards = await service.LoadPortfolioCardsAsync(folder, 128, ct);
+        Assert.NotNull(cards);
+        service.ClearPortfolioCache();
+        try
+        {
+            using var encoded = Assert.Single(cards).Image!.Encode(SKEncodedImageFormat.Png, 100);
+            Assert.True(encoded.Size > 0);
+            Assert.Single(thumbnails.Requested);
+        }
+        finally { foreach (var card in cards) card.Image?.Dispose(); }
+    }
+
     [Fact]
     [Trait("Kind", "Unit")]
     public void OrdinaryFolderStylesHaveDistinctTransparentArtworkAtEveryIconSize()

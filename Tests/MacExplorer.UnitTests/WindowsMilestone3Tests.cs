@@ -19,6 +19,17 @@ namespace MacExplorer.UnitTests;
 public sealed class WindowsMilestone3Tests
 {
     [Fact]
+    public void ShellAlphaRepairPreservesMixedTransparencyAndOnlyFixesAllZeroAlpha()
+    {
+        byte[] pixels = [1, 2, 3, 0, 4, 5, 6, 127];
+        WindowsShellNative.RepairShellAlpha(pixels);
+        Assert.Equal(new byte[] { 1, 2, 3, 0, 4, 5, 6, 127 }, pixels);
+        pixels[7] = 0;
+        WindowsShellNative.RepairShellAlpha(pixels);
+        Assert.Equal(new byte[] { 1, 2, 3, 255, 4, 5, 6, 255 }, pixels);
+    }
+
+    [Fact]
     public async Task WindowsClipboardRoundTripsFilesCutCopyImageAndText()
     {
         if (!OperatingSystem.IsWindows())

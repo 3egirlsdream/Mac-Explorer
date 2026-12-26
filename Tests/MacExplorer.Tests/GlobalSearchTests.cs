@@ -165,7 +165,21 @@ public sealed class GlobalSearchTests : FileListViewModelTestBase
         }
     }
 
-    private sealed class RecordingSearchService(IReadOnlyList<FileSystemEntry> results) : ISearchService
+    [Fact]
+    public async Task ExactMatchInSecondRootOutranksFortyEarlierPrefixes()
+    {
+        var scope = new GlobalSearchScopeService(new InMemorySettingsService()) { Scope = GlobalSearchScope.CustomFolders };
+        scope.SetCustomFolders(["/first", "/second"]);
+        var earlier = Enumerable.Range(0, 40).Select(i => new FileSystemEntry
+            { FullPath = $"/first/report{i:D2}", Name = $"report{i:D2}" }).ToArray();
+        var exact = new FileSystemEntry { FullPath = "/second/report", Name = "report" };
+        var search = new RecordingSearchService(earlier, [exact]);
+        var results = await new SearchOmniboxProvider(scope, search).GetSuggestionsAsync(null!, "report", default);
+        Assert.Equal(40, results.Count);
+        Assert.Same(exact, results[0].Entry);
+    }
+
+    private sealed class RecordingSearchService(IReadOnlyList<FileSystemEntry> results, IReadOnlyList<FileSystemEntry>? second = null) : ISearchService
     {
         public string? LastPattern { get; private set; }
 
@@ -173,7 +187,7 @@ public sealed class GlobalSearchTests : FileListViewModelTestBase
             [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             LastPattern = pattern;
-            foreach (var entry in results.Take(maxResults))
+            foreach (var entry in (directory == "/second" ? second ?? results : results).Take(maxResults))
             {
                 await Task.Yield();
                 yield return entry;

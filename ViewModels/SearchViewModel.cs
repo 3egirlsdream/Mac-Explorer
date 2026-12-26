@@ -13,6 +13,9 @@ public partial class SearchViewModel : ObservableObject
 
     [ObservableProperty] private bool _isSearchMode;
     [ObservableProperty] private string _searchQuery = string.Empty;
+    [ObservableProperty] private SearchBackendKind _activeBackend = SearchBackendKind.BuiltInSqlite;
+    [ObservableProperty] private bool _isBackendFallback;
+    [ObservableProperty] private string? _backendDetail;
     private bool _wasHomePageBeforeSearch;
     public bool WasHomePageBeforeSearch => _wasHomePageBeforeSearch;
 
@@ -65,6 +68,9 @@ public partial class SearchViewModel : ObservableObject
                 await foreach (var snapshot in sessions.SearchSnapshotsAsync(root, query, maxResults, ct))
                 {
                     if (!IsCurrent()) return;
+                    ActiveBackend = snapshot.Status.Backend;
+                    IsBackendFallback = snapshot.Status.IsFallback;
+                    BackendDetail = snapshot.Status.BackendDetail;
                     setEntries(snapshot.Entries);
                     if (!IsCurrent()) return;
                     var count = snapshot.HasMore ? $"显示前 {maxResults} 项" : $"找到 {snapshot.Entries.Count} 项";

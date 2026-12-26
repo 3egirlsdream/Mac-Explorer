@@ -18,6 +18,22 @@ public sealed class MemoryPressureReliefTests
         => new(new MemoryStream(Convert.FromBase64String(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")));
 
+    [Fact]
+    public async Task IdleCompactionIgnoresCommittedHeadroomAndSmallFootprints()
+    {
+        const long mib = 1024 * 1024;
+        var memory = new MemoryPressureSnapshot(950 * mib, 300 * mib, 15 * mib, 700 * mib);
+        using var relief = new MemoryPressureRelief(
+            readMemory: () => memory,
+            readWindows: () => Task.FromResult(new WindowCompactionReadiness(true, false)),
+            trimCaches: () => Task.CompletedTask,
+            releaseOccludedGraphics: () => Task.CompletedTask,
+            collectGc: _ => throw new InvalidOperationException());
+        Assert.False(await relief.TryIdleCompactionAsync());
+        memory = new MemoryPressureSnapshot(500 * mib, 300 * mib, 160 * mib);
+        Assert.False(await relief.TryIdleCompactionAsync());
+    }
+
     [AvaloniaFact]
     public void FastFileListImagesEvictsClosedDirectoryWithoutTouchingOtherDirectories()
     {
@@ -152,11 +168,11 @@ public sealed class MemoryPressureReliefTests
         Assert.True(await relief.RunPostCloseReclamationAsync());
         Assert.Equal([false, true], gcCalls);
 
-        // Within post-close cooldown (2 min) and non-blocking GC cooldown (30s), avoids repeating Gen2.
+        // Within post-close cooldown (2 min) and non-blocking GC cooldown (30s), avoids repeating trim and Gen2.
         now = now.AddSeconds(10);
         relief.NotifyTabClosed(closedTabs: 1);
         Assert.False(await relief.RunPostCloseReclamationAsync());
-        Assert.Equal(3, trims);
+        Assert.Equal(2, trims);
         Assert.Equal([false, true], gcCalls);
 
         // Once non-blocking GC cooldown (30s) expires while still in 2 min compaction cooldown, non-blocking GC may run again.
@@ -554,5 +570,36 @@ public sealed class MemoryPressureReliefTests
         Assert.Equal([false], gcCalls);
         Assert.Equal(0, relief.PendingLargeDirectories);
         Assert.Equal(0, relief.PendingClosedTabs);
+    }
+
+    [Fact]
+    public async Task PostCloseReclamationRetriesWhenUserRecentlyActiveAndUsesExcessCommittedBytes()
+    {
+        var now = new DateTime(2026, 12, 25, 10, 0, 0, DateTimeKind.Utc);
+        var compacted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var relief = new MemoryPressureRelief(
+            utcNow: () => now,
+            readMemory: () =>
+            {
+                firstRead.TrySetResult();
+                // FragmentedBytes is only 15 MiB, but CommittedBytes exceeds HeapBytes by 320 MiB.
+                return new MemoryPressureSnapshot(520L * 1024 * 1024, 91L * 1024 * 1024, 15L * 1024 * 1024, 411L * 1024 * 1024);
+            },
+            readWindows: () => Task.FromResult(new WindowCompactionReadiness(AllWindowsOccluded: false, AnyWindowBusy: false)),
+            trimCachesWithMode: _ => Task.CompletedTask,
+            releaseOccludedGraphics: () => Task.CompletedTask,
+            collectGc: compacting => { if (compacting) compacted.TrySetResult(); },
+            postCloseCooldown: TimeSpan.Zero,
+            postCloseUserIdle: TimeSpan.FromMilliseconds(150),
+            postCloseDebounce: TimeSpan.FromMilliseconds(40));
+
+        relief.NotifyUserActivity();
+        relief.NotifyPreviewClosed(0, allPreviewsClosed: true);
+        await firstRead.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.False(compacted.Task.IsCompleted);
+
+        now = now.AddSeconds(1);
+        await compacted.Task.WaitAsync(TimeSpan.FromSeconds(3));
     }
 }

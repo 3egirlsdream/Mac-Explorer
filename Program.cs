@@ -200,11 +200,11 @@ sealed class Program
             })
             .With(new SkiaOptions
             {
-                MaxGpuResourceSizeBytes = 24L * 1024L * 1024L
+                MaxGpuResourceSizeBytes = 128L * 1024L * 1024L
             })
             .AfterSetup(_ =>
             {
-                SKGraphics.SetResourceCacheTotalByteLimit(16 * 1024 * 1024);
+                SKGraphics.SetResourceCacheTotalByteLimit(64 * 1024 * 1024);
                 Services.Impl.StartupProfiler.Mark("after_setup_done", once: true);
             });
 #if DEBUG

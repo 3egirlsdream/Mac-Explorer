@@ -12,7 +12,12 @@ namespace MacExplorer.Services;
 internal readonly record struct MemoryPressureSnapshot(
     long? FootprintBytes,
     long HeapBytes,
-    long FragmentedBytes);
+    long FragmentedBytes,
+    long CommittedBytes = 0)
+{
+    internal long CommittedExcessBytes => CommittedBytes > HeapBytes ? CommittedBytes - HeapBytes : 0L;
+    internal long ReclaimableBytes => FragmentedBytes + CommittedExcessBytes;
+}
 
 internal readonly record struct WindowCompactionReadiness(
     bool AllWindowsOccluded,
@@ -29,6 +34,8 @@ internal sealed class MemoryPressureRelief : IDisposable
     internal const long DefaultIdleFragmentationThresholdBytes = 128L * 1024 * 1024;
     internal const long DefaultPostCloseFragmentationThresholdBytes = 64L * 1024 * 1024;
     internal const long DefaultPaneShrinkFragmentationThresholdBytes = 32L * 1024 * 1024;
+    internal const long DefaultCommittedExcessFloorBytes = 256L * 1024 * 1024;
+    internal const int MaxPostCloseDeferrals = 6;
 
     internal static readonly TimeSpan DefaultIdleCooldown = TimeSpan.FromMinutes(10);
     internal static readonly TimeSpan DefaultPostCloseCooldown = TimeSpan.FromMinutes(2);
@@ -66,6 +73,8 @@ internal sealed class MemoryPressureRelief : IDisposable
     private int _pendingLargeDirLeft;
     private long _pendingPreviewReleasedBytes;
     private bool _pendingAllPreviewsClosed;
+    private int _postCloseDeferralCount;
+    private long _lastPostCompactCommittedExcessBytes;
     private long _lastUserActivityUtcTicks = DateTime.UtcNow.Ticks;
     private DateTime _lastCompactionUtc = DateTime.MinValue;
     private DateTime _lastNonBlockingGcUtc = DateTime.MinValue;
@@ -152,6 +161,9 @@ internal sealed class MemoryPressureRelief : IDisposable
             _pendingClosedTabs = 0;
             _pendingReclaimedSlots = 0;
             _pendingLargeDirLeft = 0;
+            _pendingPreviewReleasedBytes = 0;
+            _pendingAllPreviewsClosed = false;
+            _postCloseDeferralCount = 0;
         }
     }
 
@@ -211,6 +223,10 @@ internal sealed class MemoryPressureRelief : IDisposable
         var allPreviewsClosed = false;
         var requeue = false;
         var deferredLargeDir = 0;
+        var deferredClosedTabs = 0;
+        var deferredReclaimedSlots = 0;
+        var deferredPreviewReleased = 0L;
+        var deferredAllPreviewsClosed = false;
         var deferredDelay = _postCloseDebounce;
         try
         {
@@ -247,8 +263,9 @@ internal sealed class MemoryPressureRelief : IDisposable
                 var sinceLargeCompaction = now - LastCompactionUtc;
                 var sinceLargeInput = now - new DateTime(Interlocked.Read(ref _lastUserActivityUtcTicks), DateTimeKind.Utc);
                 if (!CanRun()) return false;
+                var gateReclaimable = EffectiveReclaimableBytes(gateMemory);
                 if (readiness.AllWindowsOccluded
-                    || (gateMemory.FragmentedBytes >= _paneShrinkFragmentationThresholdBytes
+                    || (gateReclaimable >= _paneShrinkFragmentationThresholdBytes
                         && sinceLargeCompaction >= _postCloseCooldown
                         && sinceLargeInput >= _postCloseUserIdle))
                 {
@@ -260,21 +277,49 @@ internal sealed class MemoryPressureRelief : IDisposable
                     return true;
                 }
                 if (!readiness.AllWindowsOccluded
-                    && gateMemory.FragmentedBytes >= _paneShrinkFragmentationThresholdBytes)
+                    && gateReclaimable >= _paneShrinkFragmentationThresholdBytes
+                    && TryClaimDeferralSlot())
                 {
-                    var cooldownRemaining = _postCloseCooldown - sinceLargeCompaction;
-                    var idleRemaining = _postCloseUserIdle - sinceLargeInput;
-                    deferredDelay = TimeSpan.FromMilliseconds(250);
-                    if (cooldownRemaining > deferredDelay) deferredDelay = cooldownRemaining;
-                    if (idleRemaining > deferredDelay) deferredDelay = idleRemaining;
+                    deferredDelay = ComputeDeferralDelay(_postCloseCooldown - sinceLargeCompaction, _postCloseUserIdle - sinceLargeInput);
                     deferredLargeDir = largeDirLeft;
                 }
-                if (closedTabs == 0 && reclaimedSlots == 0)
+                if (closedTabs == 0 && reclaimedSlots == 0 && previewReleased == 0 && !allPreviewsClosed)
                 {
-                    if (deferredLargeDir == 0)
+                    if (deferredLargeDir == 0 && TryClaimNonBlockingGc(now))
+                    {
                         await _trimCaches(readiness.AllWindowsOccluded).ConfigureAwait(false);
+                        if (!CanRun()) return false;
+                        _collectGc(false);
+                    }
                     return false;
                 }
+            }
+
+            // Evaluate cooldown/idle gates before waking the UI thread to trim caches or running Gen2.
+            now = _utcNow();
+            var sinceLastCompaction = now - LastCompactionUtc;
+            var sinceUserInput = now - new DateTime(Interlocked.Read(ref _lastUserActivityUtcTicks), DateTimeKind.Utc);
+            var before = _readMemory();
+            var fragThreshold = reclaimedSlots > 0
+                ? _paneShrinkFragmentationThresholdBytes
+                : _postCloseFragmentationThresholdBytes;
+            var reclaimable = EffectiveReclaimableBytes(before);
+            var compactionEligible = reclaimable >= fragThreshold
+                && sinceLastCompaction >= _postCloseCooldown
+                && (readiness.AllWindowsOccluded || sinceUserInput >= _postCloseUserIdle);
+            var nonBlockingGcEligible = CanClaimNonBlockingGc(now);
+
+            if (!compactionEligible && !nonBlockingGcEligible)
+            {
+                if (!readiness.AllWindowsOccluded && reclaimable >= fragThreshold && TryClaimDeferralSlot())
+                {
+                    deferredDelay = ComputeDeferralDelay(_postCloseCooldown - sinceLastCompaction, _postCloseUserIdle - sinceUserInput);
+                    deferredClosedTabs = closedTabs;
+                    deferredReclaimedSlots = reclaimedSlots;
+                    deferredPreviewReleased = previewReleased;
+                    deferredAllPreviewsClosed = allPreviewsClosed;
+                }
+                return false;
             }
 
             await _trimCaches(readiness.AllWindowsOccluded).ConfigureAwait(false);
@@ -287,22 +332,28 @@ internal sealed class MemoryPressureRelief : IDisposable
             }
 
             now = _utcNow();
-            var sinceLastCompaction = now - LastCompactionUtc;
-            var sinceUserInput = now - new DateTime(Interlocked.Read(ref _lastUserActivityUtcTicks), DateTimeKind.Utc);
-            var before = _readMemory();
-            var fragThreshold = reclaimedSlots > 0
-                ? _paneShrinkFragmentationThresholdBytes
-                : _postCloseFragmentationThresholdBytes;
+            sinceLastCompaction = now - LastCompactionUtc;
+            sinceUserInput = now - new DateTime(Interlocked.Read(ref _lastUserActivityUtcTicks), DateTimeKind.Utc);
+            before = _readMemory();
+            reclaimable = EffectiveReclaimableBytes(before);
 
-            if (before.FragmentedBytes < fragThreshold
+            if (reclaimable < fragThreshold
                 || sinceLastCompaction < _postCloseCooldown
                 || (!readiness.AllWindowsOccluded && sinceUserInput < _postCloseUserIdle))
             {
+                if (!readiness.AllWindowsOccluded && reclaimable >= fragThreshold && TryClaimDeferralSlot())
+                {
+                    deferredDelay = ComputeDeferralDelay(_postCloseCooldown - sinceLastCompaction, _postCloseUserIdle - sinceUserInput);
+                    deferredClosedTabs = closedTabs;
+                    deferredReclaimedSlots = reclaimedSlots;
+                    deferredPreviewReleased = previewReleased;
+                    deferredAllPreviewsClosed = allPreviewsClosed;
+                }
                 return false;
             }
 
             if (!CanRun()) return false;
-            ExecuteCompaction(reclaimedSlots > 0 ? "pane-shrink" : "tab-close", before);
+            ExecuteCompaction(reclaimedSlots > 0 ? "pane-shrink" : previewReleased > 0 || allPreviewsClosed ? "preview-close" : "tab-close", before);
             return true;
         }
         catch
@@ -312,9 +363,20 @@ internal sealed class MemoryPressureRelief : IDisposable
         finally
         {
             if (requeue)
-                RequeuePendingPostClose(closedTabs, reclaimedSlots, largeDirLeft);
-            else if (deferredLargeDir > 0)
-                RequeuePendingPostClose(0, 0, deferredLargeDir, deferredDelay);
+            {
+                if (TryClaimDeferralSlot())
+                    RequeuePendingPostClose(closedTabs, reclaimedSlots, largeDirLeft, previewReleased, allPreviewsClosed);
+                else
+                    ResetDeferralCount();
+            }
+            else if (deferredLargeDir > 0 || deferredClosedTabs > 0 || deferredReclaimedSlots > 0 || deferredPreviewReleased > 0 || deferredAllPreviewsClosed)
+            {
+                RequeuePendingPostClose(deferredClosedTabs, deferredReclaimedSlots, deferredLargeDir, deferredPreviewReleased, deferredAllPreviewsClosed, deferredDelay);
+            }
+            else
+            {
+                ResetDeferralCount();
+            }
             Volatile.Write(ref _running, 0);
         }
     }
@@ -365,6 +427,25 @@ internal sealed class MemoryPressureRelief : IDisposable
         lock (_gate) return !_disposed && !_stopped;
     }
 
+    private long EffectiveReclaimableBytes(MemoryPressureSnapshot snapshot)
+    {
+        var excess = snapshot.CommittedExcessBytes;
+        lock (_gate)
+        {
+            // Committed headroom is normal. Only a large increase after a close
+            // is actionable; periodic idle compaction requires actual fragmentation.
+            _lastPostCompactCommittedExcessBytes = Math.Min(_lastPostCompactCommittedExcessBytes, excess);
+            var delta = excess - _lastPostCompactCommittedExcessBytes;
+            return snapshot.FragmentedBytes + (delta >= DefaultCommittedExcessFloorBytes ? delta : 0);
+        }
+    }
+
+    private bool CanClaimNonBlockingGc(DateTime now)
+    {
+        lock (_gate)
+            return _lastNonBlockingGcUtc == DateTime.MinValue || now - _lastNonBlockingGcUtc >= _nonBlockingGcCooldown;
+    }
+
     private bool TryClaimNonBlockingGc(DateTime now)
     {
         lock (_gate)
@@ -376,7 +457,32 @@ internal sealed class MemoryPressureRelief : IDisposable
         }
     }
 
-    private void RequeuePendingPostClose(int closedTabs, int reclaimedSlots, int largeDirLeft = 0, TimeSpan? delay = null)
+    private bool TryClaimDeferralSlot()
+    {
+        lock (_gate)
+        {
+            if (_postCloseDeferralCount >= MaxPostCloseDeferrals)
+                return false;
+            _postCloseDeferralCount++;
+            return true;
+        }
+    }
+
+    private void ResetDeferralCount()
+    {
+        lock (_gate) _postCloseDeferralCount = 0;
+    }
+
+    private static TimeSpan ComputeDeferralDelay(TimeSpan cooldownRemaining, TimeSpan idleRemaining)
+    {
+        var delay = TimeSpan.FromMilliseconds(250);
+        if (cooldownRemaining > delay) delay = cooldownRemaining;
+        if (idleRemaining > delay) delay = idleRemaining;
+        return delay;
+    }
+
+    private void RequeuePendingPostClose(int closedTabs, int reclaimedSlots, int largeDirLeft = 0,
+        long previewReleased = 0, bool allPreviewsClosed = false, TimeSpan? delay = null)
     {
         lock (_gate)
         {
@@ -384,6 +490,8 @@ internal sealed class MemoryPressureRelief : IDisposable
             _pendingClosedTabs += closedTabs;
             _pendingReclaimedSlots += reclaimedSlots;
             _pendingLargeDirLeft = Math.Max(_pendingLargeDirLeft, largeDirLeft);
+            _pendingPreviewReleasedBytes += Math.Max(0, previewReleased);
+            if (allPreviewsClosed) _pendingAllPreviewsClosed = true;
             SchedulePostCloseTimerLocked(delay);
         }
     }
@@ -392,7 +500,8 @@ internal sealed class MemoryPressureRelief : IDisposable
     {
         lock (_gate)
         {
-            if (_disposed || _stopped || (_pendingClosedTabs == 0 && _pendingReclaimedSlots == 0 && _pendingLargeDirLeft == 0))
+            if (_disposed || _stopped || (_pendingClosedTabs == 0 && _pendingReclaimedSlots == 0 && _pendingLargeDirLeft == 0
+                && _pendingPreviewReleasedBytes == 0 && !_pendingAllPreviewsClosed))
                 return;
             SchedulePostCloseTimerLocked();
         }
@@ -414,12 +523,14 @@ internal sealed class MemoryPressureRelief : IDisposable
         _collectGc(true);
         sw.Stop();
         var compactedAt = _utcNow();
+        var after = _readMemory();
         lock (_gate)
         {
             _lastCompactionUtc = compactedAt;
             _lastNonBlockingGcUtc = compactedAt;
+            _postCloseDeferralCount = 0;
+            _lastPostCompactCommittedExcessBytes = after.CommittedExcessBytes;
         }
-        var after = _readMemory();
 
         if (MemoryDiagnostics.IsEnabled)
         {
@@ -453,7 +564,8 @@ internal sealed class MemoryPressureRelief : IDisposable
         return new MemoryPressureSnapshot(
             MemoryDiagnostics.ReadPhysicalFootprint(),
             gc.HeapSizeBytes,
-            gc.FragmentedBytes);
+            gc.FragmentedBytes,
+            gc.TotalCommittedBytes);
     }
 
     private static async Task<WindowCompactionReadiness> ReadWindowReadinessAsync()
@@ -574,6 +686,10 @@ internal sealed class MemoryPressureRelief : IDisposable
             _postCloseTimer = null;
             _pendingClosedTabs = 0;
             _pendingReclaimedSlots = 0;
+            _pendingLargeDirLeft = 0;
+            _pendingPreviewReleasedBytes = 0;
+            _pendingAllPreviewsClosed = false;
+            _postCloseDeferralCount = 0;
         }
     }
 }

@@ -1,3 +1,5 @@
+using Bitmap = Avalonia.Media.Imaging.Bitmap;
+using FsEnum = System.IO.Enumeration;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Security.Cryptography;
@@ -60,6 +62,26 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
         finally { Monitor.Exit(_memorySync); }
     }
 
+    private static readonly HashSet<string> SkiaFastImageExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".jpg", ".jpeg", ".jpe", ".png", ".gif", ".bmp", ".dib", ".webp", ".ico"
+    };
+    private static readonly HashSet<string> TextAndCodeQuickLookExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".txt", ".text", ".md", ".markdown", ".csv", ".tsv", ".log", ".json", ".jsonl", ".xml",
+        ".yaml", ".yml", ".toml", ".ini", ".conf", ".config", ".properties", ".env", ".html", ".htm",
+        ".css", ".scss", ".less", ".rst", ".tex", ".adoc", ".asciidoc",
+        ".org", ".nfo", ".srt", ".vtt", ".ass", ".ssa", ".lrc", ".cue", ".js", ".jsx", ".ts", ".tsx",
+        ".swift", ".c", ".h", ".cpp", ".hpp", ".cs", ".fs", ".vb", ".java", ".kt", ".kts", ".py", ".rb",
+        ".php", ".sh", ".zsh", ".bash", ".fish", ".ps1", ".sql", ".go", ".rs", ".lua", ".r", ".scala",
+        ".groovy", ".dart", ".ex", ".exs", ".erl", ".pl", ".pm", ".vim", ".asm", ".s", ".f", ".f90", ".pas",
+        ".d", ".zig", ".sol", ".vue", ".svelte", ".astro", ".ipynb", ".graphql", ".gql"
+    };
+    private const int MaxFailedEntries = 4096;
+    private const int QuickLookExtensionMissThreshold = 3;
+    private static readonly TimeSpan FailureTtl = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan NoThumbnailFailureTtl = TimeSpan.FromMinutes(30);
+    private static readonly TimeSpan QuickLookExtensionCooldown = TimeSpan.FromMinutes(15);
     private const int MaxMemoryEntries = 300;
     private const long MaxMemoryBytes = 32L * 1024 * 1024;
     private const long DefaultMaxDiskBytes = 256L * 1024 * 1024;
@@ -67,6 +89,7 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
     private static readonly TimeSpan GenerationTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan NativeImageTimeout = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan RawDecodeTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan TouchInterval = TimeSpan.FromMinutes(5);
     private static readonly SemaphoreSlim RawDecodeGate = new(1, 1);
     internal event Action? RawDecodeQueued;
     private readonly ConcurrentDictionary<string, byte[]> _memoryCache = new();
@@ -74,6 +97,7 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
     private readonly Dictionary<string, LinkedListNode<string>> _cacheNodes = new(StringComparer.Ordinal);
     internal int CacheOrderCount { get { lock (_memorySync) return _cacheOrder.Count; } }
     private readonly ConcurrentDictionary<string, DateTime> _failedThumbnails = new();
+    private readonly ConcurrentDictionary<string, (int ConsecutiveMisses, long CooldownUntilTick)> _quickLookExtensionMisses = new(StringComparer.OrdinalIgnoreCase);
     // Bound native process work independently from cache publication/maintenance.
     private readonly SemaphoreSlim _generationGate;
     private readonly SemaphoreSlim _cacheWriteGate = new(1, 1);
@@ -82,8 +106,11 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
     private readonly SemaphoreSlim[] _requestGates = Enumerable.Range(0, 64)
         .Select(_ => new SemaphoreSlim(1, 1)).ToArray();
     private readonly string _diskCacheDirectory;
+    private readonly string _stagingDirectory;
     private readonly long _maxDiskBytes;
     private readonly long _targetDiskBytes;
+    private long _diskBytes = -1;
+    private long _lastKnownDirWriteTicks;
     private long _memoryBytes;
     private readonly object _memorySync = new();
     private long _lastMemoryAccess = DateTime.UtcNow.Ticks;
@@ -116,7 +143,10 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
         _diskCacheDirectory = diskCacheDirectory;
         _maxDiskBytes = maxDiskBytes;
         _targetDiskBytes = Math.Max(1, (long)(maxDiskBytes * targetRatio));
-        Directory.CreateDirectory(_diskCacheDirectory);
+        // Keep private writes off the published directory's mtime. Otherwise
+        // every cache miss invalidates the incremental size counter.
+        _stagingDirectory = Path.Combine(_diskCacheDirectory, ".staging");
+        Directory.CreateDirectory(_stagingDirectory);
         MemoryCacheMaintenance.Register(this);
         MemoryDiagnostics.Register(this);
     }
@@ -136,23 +166,58 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
         CancellationToken ct = default)
         => (await GetThumbnailResultAsync(filePath, maxPixelSize, ct))?.Bytes;
 
+    public Task<string?> GetThumbnailCachePathAsync(string filePath, int maxPixelSize, CancellationToken ct = default)
+        => GetCachePathAsync(filePath, maxPixelSize, ct, null);
+
+    private async Task<string?> GetCachePathAsync(string filePath, int maxPixelSize, CancellationToken ct,
+        Action<Bitmap>? receiveBitmap)
+    {
+        ct.ThrowIfCancellationRequested();
+        var extension = Path.GetExtension(filePath).ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(filePath) || !SupportsThumbnailExtension(extension) || !DirectoryAccess.Current.CanAccess(filePath))
+            return null;
+        var source = new FileInfo(filePath);
+        if (!source.Exists || source.Length <= 0 || MacOS.MacSandboxNative.IsDataless(filePath))
+            return null;
+
+        var isImage = IsImageFile(extension);
+        if (!isImage && IsQuickLookExtensionOnCooldown(extension))
+            return null;
+        var hasGenerationGate = !isImage || SvgThumbnailRenderer.Supports(extension);
+        var cacheKey = $"{GetThumbnailCachePrefix(extension, isImage)}{filePath}:{source.LastWriteTimeUtc.Ticks}:{maxPixelSize}";
+        return await GetOrCreateThumbnailCachePathAsync(cacheKey,
+            (outputPath, token) => GenerateThumbnailCoreAsync(filePath, extension, outputPath, maxPixelSize, token, loadBytes: false, hasGenerationGate, receiveBitmap),
+            rememberFailure: true, ct,
+            manageGenerationGate: hasGenerationGate)
+            .ConfigureAwait(false);
+    }
+
+    public Task<Bitmap?> GetThumbnailBitmapAsync(string filePath, int maxPixelSize, CancellationToken ct = default)
+        => Task.Run(() => BoundedImageDecoder.LoadOrGenerateBitmapAsync(
+            receive => GetCachePathAsync(filePath, maxPixelSize, ct, receive), maxPixelSize, ct, _diskCacheDirectory), ct);
+
     public async Task<ThumbnailResult?> GetThumbnailResultAsync(
         string filePath,
         int maxPixelSize,
         CancellationToken ct = default)
     {
         var extension = Path.GetExtension(filePath).ToLowerInvariant();
-        if (!SupportsThumbnailExtension(extension) || !DirectoryAccess.Current.CanAccess(filePath) || !File.Exists(filePath)
-            || MacOS.MacSandboxNative.IsDataless(filePath))
+        if (string.IsNullOrWhiteSpace(filePath) || !SupportsThumbnailExtension(extension) || !DirectoryAccess.Current.CanAccess(filePath))
+            return null;
+        var source = new FileInfo(filePath);
+        if (!source.Exists || source.Length <= 0 || MacOS.MacSandboxNative.IsDataless(filePath))
             return null;
 
         // Version generated thumbnails separately so older generic audio glyphs are never reused.
         var isImage = IsImageFile(extension);
-        var cacheKey = $"{GetThumbnailCachePrefix(extension, isImage)}{filePath}:{File.GetLastWriteTimeUtc(filePath).Ticks}:{maxPixelSize}";
+        if (!isImage && IsQuickLookExtensionOnCooldown(extension))
+            return null;
+        var hasGenerationGate = !isImage || SvgThumbnailRenderer.Supports(extension);
+        var cacheKey = $"{GetThumbnailCachePrefix(extension, isImage)}{filePath}:{source.LastWriteTimeUtc.Ticks}:{maxPixelSize}";
         return await GetOrCreateThumbnailAsync(cacheKey,
-            (outputPath, token) => GenerateThumbnailAsync(filePath, extension, outputPath, maxPixelSize, token),
+            (outputPath, token) => GenerateThumbnailAsync(filePath, extension, outputPath, maxPixelSize, token, hasGenerationGate),
             rememberFailure: true, ct,
-            manageGenerationGate: !isImage || SvgThumbnailRenderer.Supports(extension))
+            manageGenerationGate: hasGenerationGate)
             .ConfigureAwait(false);
     }
 
@@ -162,6 +227,29 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
     private static readonly SemaphoreSlim ArchiveThumbnailReads = new(2, 2);
     private static readonly SemaphoreSlim[] ArchiveThumbnailGates = Enumerable.Range(0, 32)
         .Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+
+    internal async Task<string?> GetArchiveThumbnailCachePathAsync(ArchiveService archive, FileSystemEntry entry,
+        int pixels, CancellationToken ct)
+    {
+        var extension = entry.Extension.ToLowerInvariant();
+        if (entry.ArchiveThumbnailVersion is not { } version || !SupportsThumbnailExtension(extension)) return null;
+        var (path, key) = ArchivePathHelper.Parse(entry.FullPath);
+        if (!DirectoryAccess.Current.CanAccess(path) || ArchiveService.GetThumbnailVersion(path) != version) return null;
+        var cacheKey = $"archive-v1:{version}:{path.Length}:{path}:{key}:{pixels}";
+        return await GetOrCreateThumbnailCachePathAsync(cacheKey, async (output, token) =>
+        {
+            var gate = ArchiveThumbnailGates[(StringComparer.Ordinal.GetHashCode(path) & int.MaxValue) % ArchiveThumbnailGates.Length];
+            var temporary = await ReadArchiveThumbnailSourceAsync(archive, path, key, gate, token).ConfigureAwait(false);
+            if (temporary == null) return new(false, null);
+            try
+            {
+                return ArchiveService.GetThumbnailVersion(path) == version
+                    ? await GenerateThumbnailCoreAsync(temporary, extension, output, pixels, token, loadBytes: false, hasGenerationGate: false).ConfigureAwait(false)
+                    : new(false, null);
+            }
+            finally { Directory.Delete(Path.GetDirectoryName(temporary)!, recursive: true); }
+        }, rememberFailure: true, ct, manageGenerationGate: false).ConfigureAwait(false);
+    }
 
     internal async Task<ThumbnailResult?> GetArchiveThumbnailAsync(ArchiveService archive, FileSystemEntry entry,
         int pixels, CancellationToken ct)
@@ -179,7 +267,7 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
             try
             {
                 return ArchiveService.GetThumbnailVersion(path) == version
-                    ? await GenerateThumbnailAsync(temporary, extension, output, pixels, token).ConfigureAwait(false) : null;
+                    ? await GenerateThumbnailAsync(temporary, extension, output, pixels, token, hasGenerationGate: false).ConfigureAwait(false) : null;
             }
             finally { Directory.Delete(Path.GetDirectoryName(temporary)!, recursive: true); }
         }, rememberFailure: true, ct, manageGenerationGate: false).ConfigureAwait(false);
@@ -197,6 +285,96 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
         }
         finally { gate.Release(); }
     }
+
+    private async Task<string?> GetOrCreateThumbnailCachePathAsync(
+        string cacheKey,
+        Func<string, CancellationToken, Task<GeneratedThumbnail>> generate,
+        bool rememberFailure,
+        CancellationToken ct,
+        TimeSpan? generationTimeout = null,
+        bool manageGenerationGate = true)
+    {
+        ct.ThrowIfCancellationRequested();
+        Interlocked.Exchange(ref _lastMemoryAccess, DateTime.UtcNow.Ticks);
+        if (rememberFailure && IsFailedThumbnail(cacheKey)) return null;
+        var cachePath = GetCachePath(cacheKey);
+        if (TryTouchExisting(cachePath))
+        {
+            return cachePath;
+        }
+
+        var requestGate = _requestGates[(StringComparer.Ordinal.GetHashCode(cacheKey) & int.MaxValue) % _requestGates.Length];
+        await requestGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (TryTouchExisting(cachePath))
+            {
+                return cachePath;
+            }
+            if (rememberFailure && IsFailedThumbnail(cacheKey)) return null;
+
+            var stagingPath = CreateTemporaryPath("generated") + ".png";
+            try
+            {
+                GeneratedThumbnail generatedResult;
+                if (manageGenerationGate)
+                {
+                    await _generationGate.WaitAsync(ct).ConfigureAwait(false);
+                    try
+                    {
+                        using var generationCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                        if (rememberFailure) generationCts.CancelAfter(generationTimeout ?? GenerationTimeout);
+                        try
+                        {
+                            generatedResult = await Task.Run(() => generate(stagingPath, generationCts.Token),
+                                generationCts.Token).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException) when (!ct.IsCancellationRequested && rememberFailure)
+                        {
+                            generatedResult = default;
+                        }
+                    }
+                    finally
+                    {
+                        _generationGate.Release();
+                    }
+                }
+                else
+                {
+                    try
+                    {
+                        generatedResult = await Task.Run(() => generate(stagingPath, ct), ct).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                    {
+                        return null;
+                    }
+                }
+
+                ct.ThrowIfCancellationRequested();
+                if (!generatedResult.Succeeded || !File.Exists(stagingPath))
+                {
+                    if (rememberFailure)
+                        RememberFailure(cacheKey, generatedResult.NoThumbnail);
+                    return null;
+                }
+
+                await PublishCachePathAsync(cacheKey, cachePath, stagingPath, ct).ConfigureAwait(false);
+                return cachePath;
+            }
+            finally
+            {
+                TryDelete(stagingPath);
+            }
+        }
+        finally
+        {
+            requestGate.Release();
+        }
+    }
+
+    private Task PublishCachePathAsync(string cacheKey, string cachePath, string stagingPath, CancellationToken ct)
+        => PublishCacheAsync(cacheKey, cachePath, null, stagingPath, ct);
 
     // Generators write a private staging path, never the final cache path. Publication
     // and trimming are serialized, but neither consumes a native-generation slot.
@@ -249,7 +427,7 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
             }
             if (rememberFailure && IsFailedThumbnail(cacheKey)) return null;
 
-            var stagingPath = CreateTemporaryPath("generated");
+            var stagingPath = CreateTemporaryPath("generated") + ".png";
             try
             {
                 byte[]? generated;
@@ -294,10 +472,7 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
                 if (generated == null)
                 {
                     if (rememberFailure)
-                    {
-                        if (_failedThumbnails.Count >= MaxMemoryEntries) _failedThumbnails.Clear();
-                        _failedThumbnails[cacheKey] = DateTime.UtcNow.AddMinutes(1);
-                    }
+                        RememberFailure(cacheKey, noThumbnail: false);
                     return null;
                 }
 
@@ -318,25 +493,66 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
     private bool IsFailedThumbnail(string cacheKey)
         => _failedThumbnails.TryGetValue(cacheKey, out var retryAfter) && retryAfter > DateTime.UtcNow;
 
-    private async Task PublishCacheAsync(string cacheKey, string cachePath, byte[] bytes,
+    private void RememberFailure(string cacheKey, bool noThumbnail)
+    {
+        if (_failedThumbnails.Count >= MaxFailedEntries) _failedThumbnails.Clear();
+        _failedThumbnails[cacheKey] = DateTime.UtcNow.Add(noThumbnail ? NoThumbnailFailureTtl : FailureTtl);
+    }
+
+    private bool IsQuickLookExtensionOnCooldown(string extension)
+    {
+        if (!TextAndCodeQuickLookExtensions.Contains(extension)) return false;
+        if (!_quickLookExtensionMisses.TryGetValue(extension, out var state)) return false;
+        if (state.CooldownUntilTick == 0) return false;
+        if (unchecked(Environment.TickCount64 - state.CooldownUntilTick) < 0) return true;
+        _quickLookExtensionMisses.TryRemove(extension, out _);
+        return false;
+    }
+
+    private void RecordQuickLookExtensionOutcome(string extension, bool succeeded, bool noThumbnail)
+    {
+        if (!TextAndCodeQuickLookExtensions.Contains(extension)) return;
+        if (succeeded)
+        {
+            _quickLookExtensionMisses.TryRemove(extension, out _);
+            return;
+        }
+        if (!noThumbnail) return;
+        _quickLookExtensionMisses.AddOrUpdate(
+            extension,
+            static _ => (1, 0),
+            static (_, current) =>
+            {
+                var misses = current.ConsecutiveMisses + 1;
+                var until = misses >= QuickLookExtensionMissThreshold
+                    ? Environment.TickCount64 + (long)QuickLookExtensionCooldown.TotalMilliseconds
+                    : 0;
+                return (misses, until);
+            });
+    }
+
+    private async Task PublishCacheAsync(string cacheKey, string cachePath, byte[]? bytes,
         string? stagingPath, CancellationToken ct)
     {
         await _cacheWriteGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             ct.ThrowIfCancellationRequested();
+            var preWriteTicks = GetDirectoryWriteTicks(_diskCacheDirectory);
+            var oldLength = TryGetFileLength(cachePath);
             if (stagingPath != null)
                 PromoteTemporaryFile(stagingPath, cachePath);
-            else if (!File.Exists(cachePath))
+            else if (bytes != null && !File.Exists(cachePath))
                 await WriteCacheFileAtomicallyAsync(cachePath, bytes, ct).ConfigureAwait(false);
+            var addedBytes = TryGetFileLength(cachePath) - oldLength;
             TouchCacheFile(cachePath);
-            AddToMemory(cacheKey, bytes);
+            if (bytes != null) AddToMemory(cacheKey, bytes);
             _failedThumbnails.TryRemove(cacheKey, out _);
             // Keep the existing per-write disk budget and current-result protection.
             // Private .tmp-* staging files are not candidates for eviction.
             // Await inside this gate: Task.Run moves the scan off the caller thread,
             // not outside the critical section. Trims cannot overlap in this service.
-            await Task.Run(() => TrimDiskCache(cachePath)).ConfigureAwait(false);
+            await Task.Run(() => TrimDiskCache(cachePath, preWriteTicks, addedBytes)).ConfigureAwait(false);
         }
         finally
         {
@@ -371,7 +587,7 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
     {
         if (DistributionChannel.IsAppStore)
             return (await GenerateWithNativeHelperAsync(filePath, outputPath, maxPixelSize,
-                _diskCacheDirectory, ct, ["face", bx.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                ct, ["face", bx.ToString(System.Globalization.CultureInfo.InvariantCulture),
                     by.ToString(System.Globalization.CultureInfo.InvariantCulture), bw.ToString(System.Globalization.CultureInfo.InvariantCulture),
                     bh.ToString(System.Globalization.CultureInfo.InvariantCulture)]).ConfigureAwait(false)).Bytes;
         var dimensions = await GetDimensionsAsync(filePath, ct).ConfigureAwait(false);
@@ -440,31 +656,110 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
         }
     }
 
+    private readonly record struct GeneratedThumbnail(bool Succeeded, byte[]? Bytes, bool NoThumbnail = false);
+
     private async Task<byte[]?> GenerateThumbnailAsync(
         string sourcePath,
         string extension,
         string cachePath,
         int maxPixelSize,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool hasGenerationGate)
+        => (await GenerateThumbnailCoreAsync(sourcePath, extension, cachePath, maxPixelSize, ct, loadBytes: true, hasGenerationGate).ConfigureAwait(false)).Bytes;
+
+    private async Task<GeneratedThumbnail> RunGatedAsync(
+        bool hasGenerationGate,
+        CancellationToken ct,
+        Func<CancellationToken, Task<GeneratedThumbnail>> work)
+    {
+        if (hasGenerationGate)
+            return await work(ct).ConfigureAwait(false);
+        await _generationGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            using var generationCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            generationCts.CancelAfter(GenerationTimeout);
+            try
+            {
+                return await work(generationCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                return default;
+            }
+        }
+        finally
+        {
+            _generationGate.Release();
+        }
+    }
+
+    private async Task<GeneratedThumbnail> GenerateThumbnailCoreAsync(
+        string sourcePath,
+        string extension,
+        string cachePath,
+        int maxPixelSize,
+        CancellationToken ct,
+        bool loadBytes,
+        bool hasGenerationGate,
+        Action<Bitmap>? receiveBitmap = null)
     {
         if (AudioArtworkExtensions.Contains(extension))
-            return (await GenerateWithNativeHelperAsync(sourcePath, cachePath, maxPixelSize,
-                _diskCacheDirectory, ct, ["artwork"]).ConfigureAwait(false)).Bytes;
+        {
+            return await RunGatedAsync(hasGenerationGate, ct, async token =>
+            {
+                var art = await GenerateWithNativeHelperAsync(sourcePath, cachePath, maxPixelSize,
+                    token, ["artwork"], loadBytes).ConfigureAwait(false);
+                return new GeneratedThumbnail(art.Succeeded, art.Bytes);
+            }).ConfigureAwait(false);
+        }
 
         if (SvgThumbnailRenderer.Supports(extension) || EmbeddedThumbnailReader.Supports(extension))
         {
-            var png = SvgThumbnailRenderer.Supports(extension)
-                ? await SvgThumbnailRenderer.RenderFileAsync(sourcePath, extension == ".svgz", maxPixelSize, ct).ConfigureAwait(false)
-                : await EmbeddedThumbnailReader.ReadPngAsync(sourcePath, extension, maxPixelSize, ct).ConfigureAwait(false);
-            if (png != null)
-                await WriteCacheFileAtomicallyAsync(cachePath, png, ct).ConfigureAwait(false);
-            return png;
+            return await RunGatedAsync(hasGenerationGate, ct, token =>
+            {
+                var svg = SvgThumbnailRenderer.Supports(extension);
+                using var embedded = svg ? null : EmbeddedThumbnailReader.ReadSkia(sourcePath, extension, maxPixelSize, token);
+                using var png = svg
+                    ? SvgThumbnailRenderer.RenderFile(sourcePath, extension == ".svgz", maxPixelSize, token)
+                    : embedded?.Encode(SkiaSharp.SKEncodedImageFormat.Png, 90);
+                if (png == null) return Task.FromResult(default(GeneratedThumbnail));
+                token.ThrowIfCancellationRequested();
+                using (var output = File.Create(cachePath)) png.SaveTo(output);
+                if (embedded != null && receiveBitmap != null)
+                    receiveBitmap(BoundedImageDecoder.CopyBitmap(embedded));
+                return Task.FromResult(new GeneratedThumbnail(true, loadBytes ? png.ToArray() : null));
+            }).ConfigureAwait(false);
         }
 
         if (!IsImageFile(extension))
-            return await GenerateQuickLookThumbnailAsync(sourcePath, cachePath, maxPixelSize, ct);
+        {
+            return await RunGatedAsync(hasGenerationGate, ct, async token =>
+            {
+                var ql = await GenerateQuickLookThumbnailCoreAsync(sourcePath, cachePath, maxPixelSize, token, loadBytes: loadBytes)
+                    .ConfigureAwait(false);
+                RecordQuickLookExtensionOutcome(extension, ql.Succeeded, ql.NoThumbnail);
+                return ql;
+            }).ConfigureAwait(false);
+        }
 
-        byte[]? result;
+        // Standard raster formats decode in-process via Skia without spawning Quick Look or sips subprocesses.
+        if (SkiaFastImageExtensions.Contains(extension))
+        {
+            try
+            {
+                bool encoded;
+                using (var destination = new FileStream(cachePath, FileMode.Create, FileAccess.Write, FileShare.None, 64 * 1024))
+                    encoded = BoundedImageDecoder.EncodePngFileToStream(sourcePath, maxPixelSize, destination, ct, receiveBitmap);
+                if (encoded)
+                    return new(true, loadBytes ? await File.ReadAllBytesAsync(cachePath, ct).ConfigureAwait(false) : null);
+                TryDelete(cachePath);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch { TryDelete(cachePath); }
+        }
+
+        GeneratedThumbnail result;
         await _generationGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
@@ -472,15 +767,15 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
             standardCts.CancelAfter(GenerationTimeout + NativeImageTimeout);
             try
             {
-                result = await GenerateImageWithFallbackAsync(
-                    token => GenerateQuickLookThumbnailAsync(sourcePath, cachePath, maxPixelSize, token,
-                        allowQlManageFallback: false),
-                    token => GenerateSipsThumbnailAsync(sourcePath, cachePath, maxPixelSize, token),
+                result = await GenerateThumbnailWithFallbackAsync(
+                    token => GenerateQuickLookThumbnailCoreAsync(sourcePath, cachePath, maxPixelSize, token,
+                        allowQlManageFallback: false, loadBytes: loadBytes),
+                    token => GenerateSipsThumbnailCoreAsync(sourcePath, cachePath, maxPixelSize, token, loadBytes, receiveBitmap),
                     NativeImageTimeout, standardCts.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
-                result = null;
+                result = default;
             }
         }
         finally
@@ -488,7 +783,7 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
             _generationGate.Release();
         }
 
-        if (result != null) return result;
+        if (result.Succeeded) return result;
         var rawSlot = RawDecodeGate.WaitAsync(ct);
         RawDecodeQueued?.Invoke();
         await rawSlot.ConfigureAwait(false);
@@ -497,18 +792,43 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
             // RAW queue time does not consume its budget or a normal image slot.
             using var rawCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             rawCts.CancelAfter(RawDecodeTimeout);
-            result = await Task.Run(() => LibRawThumbnailDecoder.Decode(sourcePath, maxPixelSize, rawCts.Token),
+            var rawBytes = await Task.Run(() => LibRawThumbnailDecoder.Decode(sourcePath, maxPixelSize, rawCts.Token),
                 rawCts.Token).ConfigureAwait(false);
             rawCts.Token.ThrowIfCancellationRequested();
             ct.ThrowIfCancellationRequested();
-            if (result != null)
-                await WriteCacheFileAtomicallyAsync(cachePath, result, ct).ConfigureAwait(false);
-            return result;
+            if (rawBytes != null)
+            {
+                await File.WriteAllBytesAsync(cachePath, rawBytes, ct).ConfigureAwait(false);
+                return new(true, loadBytes ? rawBytes : null);
+            }
+            return default;
         }
         finally
         {
             RawDecodeGate.Release();
         }
+    }
+
+    private static async Task<GeneratedThumbnail> GenerateThumbnailWithFallbackAsync(
+        Func<CancellationToken, Task<GeneratedThumbnail>> nativeQuickLook,
+        Func<CancellationToken, Task<GeneratedThumbnail>> fallback,
+        TimeSpan nativeTimeout,
+        CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        using var nativeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        nativeCts.CancelAfter(nativeTimeout);
+        try
+        {
+            var result = await nativeQuickLook(nativeCts.Token).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            if (result.Succeeded) return result;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+        }
+        ct.ThrowIfCancellationRequested();
+        return await fallback(ct).ConfigureAwait(false);
     }
 
     internal static async Task<byte[]?> GenerateImageWithFallbackAsync(
@@ -535,74 +855,59 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
         return await fallback(ct).ConfigureAwait(false);
     }
 
-    private async Task<byte[]?> GenerateSipsThumbnailAsync(
+    private async Task<GeneratedThumbnail> GenerateSipsThumbnailCoreAsync(
         string sourcePath,
         string cachePath,
         int maxPixelSize,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool loadBytes,
+        Action<Bitmap>? receiveBitmap)
     {
         if (DistributionChannel.IsAppStore)
         {
-            var nativeResult = (await GenerateWithNativeHelperAsync(sourcePath, cachePath, maxPixelSize,
-                _diskCacheDirectory, ct, ["image"]).ConfigureAwait(false)).Bytes;
-            if (nativeResult != null) return nativeResult;
+            var nativeResult = await GenerateWithNativeHelperAsync(sourcePath, cachePath, maxPixelSize,
+                ct, ["image"], loadBytes).ConfigureAwait(false);
+            if (nativeResult.Succeeded) return new(true, nativeResult.Bytes);
         }
         else
         {
-            var generatedPath = CreateTemporaryPath("thumbnail");
-            try
+            var arguments = new[]
             {
-                var arguments = new[]
-                {
-                    "-Z", Math.Max(32, maxPixelSize).ToString(),
-                    "--setProperty", "format", "png",
-                    sourcePath, "--out", generatedPath
-                };
-                if (await RunSipsAsync(arguments, ct) && File.Exists(generatedPath))
-                {
-                    PromoteTemporaryFile(generatedPath, cachePath);
-                    var generated = await File.ReadAllBytesAsync(cachePath, ct);
-                    TouchCacheFile(cachePath);
-                    return generated;
-                }
-            }
-            finally
-            {
-                TryDelete(generatedPath);
-            }
+                "-Z", Math.Max(32, maxPixelSize).ToString(),
+                "--setProperty", "format", "png", sourcePath, "--out", cachePath
+            };
+            if (await RunSipsAsync(arguments, ct).ConfigureAwait(false) && File.Exists(cachePath))
+                return new(true, loadBytes ? await File.ReadAllBytesAsync(cachePath, ct).ConfigureAwait(false) : null);
         }
 
-        var info = new FileInfo(sourcePath);
-        if (info.Length > 10 * 1024 * 1024) return null;
-
-        var sourceBytes = await BoundedImageDecoder.ReadSourceAsync(sourcePath, ct);
-        if (sourceBytes == null) return null;
-        var normalized = BoundedImageDecoder.DecodePng(sourceBytes, maxPixelSize, ct);
-        if (normalized == null) return null;
-        await WriteCacheFileAtomicallyAsync(cachePath, normalized, ct);
-        return normalized;
+        // cachePath is already private staging. The caller alone publishes it.
+        using (var destination = new FileStream(cachePath, FileMode.Create, FileAccess.Write, FileShare.None, 64 * 1024))
+            if (!BoundedImageDecoder.EncodePngFileToStream(sourcePath, maxPixelSize, destination, ct, receiveBitmap))
+                return default;
+        return new(true, loadBytes ? await File.ReadAllBytesAsync(cachePath, ct).ConfigureAwait(false) : null);
     }
 
     internal static bool ShouldFallbackToQlManage(bool helperAttempted, bool allowQlManageFallback, bool isAppStore)
         => !helperAttempted && allowQlManageFallback && !isAppStore;
 
-    private readonly record struct NativeHelperResult(bool Attempted, byte[]? Bytes);
+    private readonly record struct NativeHelperResult(bool Attempted, bool Succeeded, byte[]? Bytes, bool NoThumbnail = false);
 
-    private async Task<byte[]?> GenerateQuickLookThumbnailAsync(
+    private async Task<GeneratedThumbnail> GenerateQuickLookThumbnailCoreAsync(
         string sourcePath,
         string cachePath,
         int maxPixelSize,
         CancellationToken ct,
-        bool allowQlManageFallback = true)
+        bool allowQlManageFallback = true,
+        bool loadBytes = true)
     {
-        var outputDirectory = Path.Combine(_diskCacheDirectory, ".quicklook-" + Guid.NewGuid().ToString("N"));
+        var native = await GenerateWithNativeHelperAsync(sourcePath, cachePath, maxPixelSize, ct, loadBytes: loadBytes).ConfigureAwait(false);
+        if (native.Succeeded || !ShouldFallbackToQlManage(native.Attempted, allowQlManageFallback, DistributionChannel.IsAppStore))
+            return new(native.Succeeded, native.Bytes, native.NoThumbnail);
+
+        var outputDirectory = Path.Combine(_stagingDirectory, ".quicklook-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(outputDirectory);
         try
         {
-            var native = await GenerateWithNativeHelperAsync(sourcePath, cachePath, maxPixelSize, outputDirectory, ct).ConfigureAwait(false);
-            if (native.Bytes != null || !ShouldFallbackToQlManage(native.Attempted, allowQlManageFallback, DistributionChannel.IsAppStore))
-                return native.Bytes;
-
             var startInfo = new ProcessStartInfo
             {
                 FileName = "/usr/bin/qlmanage",
@@ -615,10 +920,12 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
                 startInfo.ArgumentList.Add(argument);
 
             using var process = Process.Start(startInfo);
-            if (process == null) return null;
+            if (process == null) return default;
             TrySetBelowNormalPriority(process);
             var stdout = process.StandardOutput.ReadToEndAsync(ct);
             var stderr = process.StandardError.ReadToEndAsync(ct);
+            ObserveTask(stdout);
+            ObserveTask(stderr);
             try
             {
                 await process.WaitForExitAsync(ct);
@@ -630,22 +937,11 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
                 throw;
             }
 
-            if (process.ExitCode != 0) return null;
+            if (process.ExitCode != 0) return default;
             var generatedPath = Directory.EnumerateFiles(outputDirectory, "*.png").FirstOrDefault();
-            if (generatedPath == null) return null;
-            var temporaryPath = CreateTemporaryPath("quicklook");
-            try
-            {
-                File.Move(generatedPath, temporaryPath, overwrite: true);
-                PromoteTemporaryFile(temporaryPath, cachePath);
-                var generated = await File.ReadAllBytesAsync(cachePath, ct);
-                TouchCacheFile(cachePath);
-                return generated;
-            }
-            finally
-            {
-                TryDelete(temporaryPath);
-            }
+            if (generatedPath == null) return default;
+            PromoteTemporaryFile(generatedPath, cachePath);
+            return new(true, loadBytes ? await File.ReadAllBytesAsync(cachePath, ct).ConfigureAwait(false) : null);
         }
         catch (OperationCanceledException)
         {
@@ -653,7 +949,7 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
         }
         catch
         {
-            return null;
+            return default;
         }
         finally
         {
@@ -666,14 +962,15 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
         string sourcePath,
         string cachePath,
         int maxPixelSize,
-        string outputDirectory,
         CancellationToken ct,
-        IReadOnlyList<string>? imageArguments = null)
+        IReadOnlyList<string>? imageArguments = null,
+        bool loadBytes = true)
     {
         var helperPath = Path.Combine(RuntimePaths.BundleExecutableDirectory, "MacExplorer.Thumbnail");
-        if (!File.Exists(helperPath)) return new(false, null);
+        if (!File.Exists(helperPath)) return new(false, false, null);
 
-        var generatedPath = Path.Combine(outputDirectory, ".thumbnail-" + Guid.NewGuid().ToString("N") + ".png");
+        // The caller supplies a private, per-request staging file.
+        var generatedPath = cachePath;
         Process? process = null;
         var attempted = false;
         try
@@ -693,25 +990,26 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
                 foreach (var argument in imageArguments) startInfo.ArgumentList.Add(argument);
             DirectoryAccess.Current.ConfigureHelper(startInfo, sourcePath, generatedPath);
             process = Process.Start(startInfo);
-            if (process == null) return new(false, null);
+            if (process == null) return new(false, false, null);
             attempted = true;
             TrySetBelowNormalPriority(process);
             var stdout = process.StandardOutput.ReadToEndAsync(ct);
             var stderr = process.StandardError.ReadToEndAsync(ct);
+            ObserveTask(stdout);
+            ObserveTask(stderr);
             await process.WaitForExitAsync(ct);
             await Task.WhenAll(stdout, stderr);
             if (process.ExitCode != 0 || !File.Exists(generatedPath))
             {
-                if (process.ExitCode != 4 || imageArguments?.FirstOrDefault() != "artwork")
+                var noThumbnail = process.ExitCode == 4;
+                if (!noThumbnail)
                     MemoryDiagnostics.Record("image.helper_failed", new ThumbnailHelperFailure("thumbnail-helper",
                                                                         process.ExitCode, maxPixelSize));
-                return new(true, null);
+                return new(true, false, null, noThumbnail);
             }
 
-            PromoteTemporaryFile(generatedPath, cachePath);
-            var bytes = await File.ReadAllBytesAsync(cachePath, ct);
-            TouchCacheFile(cachePath);
-            return new(true, bytes);
+            var bytes = loadBytes ? await File.ReadAllBytesAsync(cachePath, ct) : null;
+            return new(true, true, bytes);
         }
         catch (OperationCanceledException)
         {
@@ -722,12 +1020,11 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
         }
         catch
         {
-            return new(attempted, null);
+            return new(attempted, false, null);
         }
         finally
         {
             process?.Dispose();
-            TryDelete(generatedPath);
         }
     }
 
@@ -739,6 +1036,7 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
         using var process = Process.Start(startInfo);
         if (process == null) return null;
         var outputTask = process.StandardOutput.ReadToEndAsync(ct);
+        ObserveTask(outputTask);
         try
         {
             await process.WaitForExitAsync(ct);
@@ -773,6 +1071,8 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
             TrySetBelowNormalPriority(process);
             var stdout = process.StandardOutput.ReadToEndAsync(ct);
             var stderr = process.StandardError.ReadToEndAsync(ct);
+            ObserveTask(stdout);
+            ObserveTask(stderr);
             await process.WaitForExitAsync(ct);
             await Task.WhenAll(stdout, stderr);
             return process.ExitCode == 0;
@@ -826,7 +1126,10 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
     }
 
     private string CreateTemporaryPath(string purpose)
-        => Path.Combine(_diskCacheDirectory, $".tmp-{purpose}-{Guid.NewGuid():N}");
+    {
+        Directory.CreateDirectory(_stagingDirectory);
+        return Path.Combine(_stagingDirectory, $".tmp-{purpose}-{Guid.NewGuid():N}");
+    }
 
     private async Task<byte[]?> TryReadCacheFileAsync(string cachePath, CancellationToken ct)
     {
@@ -841,9 +1144,9 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
         {
             throw;
         }
-        catch
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            TryDelete(cachePath);
+            // A transient read error does not prove this published file is corrupt.
             return null;
         }
     }
@@ -858,7 +1161,6 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
         {
             await File.WriteAllBytesAsync(temporaryPath, bytes, ct);
             PromoteTemporaryFile(temporaryPath, cachePath);
-            TouchCacheFile(cachePath);
         }
         finally
         {
@@ -869,25 +1171,80 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
     private static void PromoteTemporaryFile(string temporaryPath, string cachePath)
         => File.Move(temporaryPath, cachePath, overwrite: true);
 
-    private void TrimDiskCache(string protectedPath)
+    // On APFS, one getattrlistbulk call returns many lengths without a stat syscall per file.
+    private static unsafe long GetPublishedBytes(string path)
+    {
+        long total = 0;
+        if (OperatingSystem.IsMacOS())
+        {
+            try
+            {
+                if (MacOS.MacSandboxNative.EnumerateDirBulk(path, &AddPublishedBytes, (IntPtr)(&total)) == 0)
+                    return total;
+            }
+            catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) { }
+        }
+        var lengths = new FsEnum.FileSystemEnumerable<long>(path,
+            static (ref FsEnum.FileSystemEntry entry) => entry.Length, new EnumerationOptions { AttributesToSkip = 0 })
+            { ShouldIncludePredicate = Published };
+        total = 0;
+        foreach (var length in lengths) total += length;
+        return total;
+    }
+
+    [System.Runtime.InteropServices.UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
+    private static unsafe int AddPublishedBytes(IntPtr name, int len, uint type, uint flags, long size,
+        long mtime, long mtimeNs, long ctime, long ctimeNs, IntPtr context)
+    {
+        if (type != 1 || len < 4) return 1; // VREG
+        var bytes = new ReadOnlySpan<byte>((void*)name, len);
+        if (bytes[^4] == '.' && (bytes[^3] | 32) == 'p' && (bytes[^2] | 32) == 'n' &&
+            (bytes[^1] | 32) == 'g' && !bytes.StartsWith(".tmp-"u8) && !bytes.StartsWith(".thumbnail-"u8))
+            *(long*)context += size;
+        return 1;
+    }
+
+    private static bool Published(ref FsEnum.FileSystemEntry entry)
+        => !entry.IsDirectory && (entry.Attributes & FileAttributes.ReparsePoint) == 0
+            && entry.FileName.EndsWith(".png", StringComparison.OrdinalIgnoreCase)
+            && !entry.FileName.StartsWith(".tmp-", StringComparison.Ordinal)
+            && !entry.FileName.StartsWith(".thumbnail-", StringComparison.Ordinal);
+
+    private void TrimDiskCache(string protectedPath, long preWriteTicks, long addedBytes)
     {
         try
         {
-            var files = new DirectoryInfo(_diskCacheDirectory).EnumerateFiles("*.png", SearchOption.TopDirectoryOnly)
-                .Where(info => !info.Name.StartsWith(".tmp-", StringComparison.Ordinal))
-                .Where(info => info.Exists)
-                .ToList();
-            var totalBytes = files.Sum(info => info.Length);
-            if (totalBytes <= _maxDiskBytes) return;
+            if (_diskBytes >= 0 && preWriteTicks != 0 && preWriteTicks == _lastKnownDirWriteTicks
+                && _diskBytes + addedBytes <= _maxDiskBytes)
+            {
+                _diskBytes = Math.Max(0, _diskBytes + addedBytes);
+                _lastKnownDirWriteTicks = GetDirectoryWriteTicks(_diskCacheDirectory);
+                return;
+            }
 
-            foreach (var file in files.OrderBy(info => info.LastAccessTimeUtc))
+            var totalBytes = GetPublishedBytes(_diskCacheDirectory);
+            if (totalBytes <= _maxDiskBytes)
+            {
+                _diskBytes = totalBytes;
+                _lastKnownDirWriteTicks = GetDirectoryWriteTicks(_diskCacheDirectory);
+                return;
+            }
+
+            var options = new EnumerationOptions { AttributesToSkip = 0 };
+            var files = new FsEnum.FileSystemEnumerable<(string FullName, long Length, DateTimeOffset Access)>(
+                _diskCacheDirectory, static (ref FsEnum.FileSystemEntry entry) =>
+                    (entry.ToFullPath(), entry.Length, entry.LastAccessTimeUtc), options)
+                { ShouldIncludePredicate = Published }.ToList();
+            files.Sort(static (x, y) => x.Access.CompareTo(y.Access));
+            totalBytes = files.Sum(f => f.Length);
+            foreach (var file in files)
             {
                 if (totalBytes <= _targetDiskBytes) break;
                 if (string.Equals(file.FullName, protectedPath, StringComparison.Ordinal)) continue;
                 var length = file.Length;
                 try
                 {
-                    file.Delete();
+                    File.Delete(file.FullName);
                     totalBytes -= length;
                 }
                 catch
@@ -895,6 +1252,8 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
                     // Locked and concurrently removed files are skipped; the next write retries trimming.
                 }
             }
+            _diskBytes = Math.Max(0, totalBytes);
+            _lastKnownDirWriteTicks = GetDirectoryWriteTicks(_diskCacheDirectory);
         }
         catch
         {
@@ -902,9 +1261,40 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
         }
     }
 
+    private static long TryGetFileLength(string path)
+    {
+        try { return File.Exists(path) ? new FileInfo(path).Length : 0; }
+        catch { return 0; }
+    }
+
+    private static long GetDirectoryWriteTicks(string path)
+    {
+        try { return Directory.GetLastWriteTimeUtc(path).Ticks; }
+        catch { return 0; }
+    }
+
+    private static bool TryTouchExisting(string path)
+    {
+        var file = new FileInfo(path);
+        if (!file.Exists) return false;
+        try
+        {
+            var now = DateTime.UtcNow;
+            if (now - file.LastAccessTimeUtc >= TouchInterval) file.LastAccessTimeUtc = now;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        return true;
+    }
+
     private static void TouchCacheFile(string cachePath)
     {
-        try { File.SetLastAccessTimeUtc(cachePath, DateTime.UtcNow); }
+        try
+        {
+            var now = DateTime.UtcNow;
+            if (now - File.GetLastAccessTimeUtc(cachePath) < TouchInterval)
+                return;
+            File.SetLastAccessTimeUtc(cachePath, now);
+        }
         catch { }
     }
 
@@ -952,12 +1342,25 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
         catch { }
     }
 
+    private static void ObserveTask(Task task)
+    {
+        if (!task.IsCompleted)
+            _ = task.ContinueWith(static t => _ = t.Exception, CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+        else if (task.IsFaulted)
+            _ = task.Exception;
+    }
+
     private static void TryKillProcess(Process process)
     {
         try
         {
             if (!process.HasExited)
+            {
                 process.Kill(entireProcessTree: true);
+                process.WaitForExit(500);
+            }
         }
         catch
         {

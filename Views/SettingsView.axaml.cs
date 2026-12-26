@@ -280,7 +280,6 @@ public partial class SettingsView : UserControl, IDisposable
             AiAnalysisRow.IsVisible = aiSupported;
             DefaultManagerRow.Classes.Set("settings-divider", aiSupported);
             RefreshWindowsOptionalComponents();
-            _ = RefreshDatabaseStorageStatusAsync();
             if (ViewModel == null) return;
             AiAnalysisToggle.IsChecked = aiSupported && ViewModel.IsAiAnalysisEnabled;
         }
@@ -313,9 +312,10 @@ public partial class SettingsView : UserControl, IDisposable
             {
                 RefreshLanguageOptions();
                 RefreshDefaultManager();
-                _ = RefreshDatabaseStorageStatusAsync();
                 if (DistributionChannel.IsAppStore) RenderDirectoryAccess();
             }
+            if (IsPageLoaded("search"))
+                _ = RefreshDatabaseStorageStatusAsync();
             if (IsPageLoaded("about"))
             {
                 RefreshAboutVersion();
@@ -350,21 +350,31 @@ public partial class SettingsView : UserControl, IDisposable
     private async Task RefreshDatabaseStorageStatusAsync()
     {
         if (Design.IsDesignMode) return;
-        var status = await Task.Run(() => DatabaseSpaceMaintenance.Inspect(RuntimePaths.DatabasePath));
-        if (_updateCancellation.IsCancellationRequested || !IsPageLoaded("general")) return;
+        var backendKind = App.Services?.GetService<MacExplorer.Services.Search.ISearchBackendStatusProvider>()?.Current.Kind;
+        var mxiActive = App.Services?.GetService<MacExplorer.Services.Search.MxiFileIndexStore>() != null
+                        && MacExplorer.Services.Search.MxiIndexPolicy.IsUnifiedMxiEnabled(_settingsService);
+        var fastBackendActive = mxiActive || backendKind is MacExplorer.Services.Search.SearchBackendKind.Everything
+            or MacExplorer.Services.Search.SearchBackendKind.NtfsMftUsn;
+        var (status, legacyCount) = await Task.Run(() => (
+            DatabaseSpaceMaintenance.Inspect(RuntimePaths.DatabasePath),
+            fastBackendActive ? DatabaseSpaceMaintenance.InspectDerivedFilenameCacheCount(RuntimePaths.DatabasePath) : 0L));
+        if (_updateCancellation.IsCancellationRequested || !IsPageLoaded("search")) return;
         if (status is not { } s)
         {
             DatabaseStorageStatusText.Text = "";
             return;
         }
         var total = FileListStatusFormatter.FormatBytes(s.TotalBytes);
-        DatabaseStorageStatusText.Text = s.IsIncremental
+        var baseText = s.IsIncremental
             ? (s.FreeBytes >= 16L * 1024 * 1024
                 ? _localizationService.Get("storage.status.incremental_reclaimable", total, FileListStatusFormatter.FormatBytes(s.FreeBytes))
                 : _localizationService.Get("storage.status.incremental", total))
             : (s.FreeBytes > 0
                 ? _localizationService.Get("storage.status.legacy_reclaimable", total, FileListStatusFormatter.FormatBytes(s.FreeBytes))
                 : _localizationService.Get("storage.status.legacy", total));
+        DatabaseStorageStatusText.Text = fastBackendActive && legacyCount > 0
+            ? _localizationService.Get("storage.status.legacy_search_cache", baseText, legacyCount.ToString("N0"))
+            : baseText;
     }
 
     private async void OnOptimizeDatabaseClick(object? sender, RoutedEventArgs e)
@@ -620,6 +630,12 @@ public partial class SettingsView : UserControl, IDisposable
             StartupIndexToggle.IsChecked = enabled;
             StartupIndexScopeRow.IsVisible = enabled;
             var scope = SearchIndexSettings.GetScope(_settingsService);
+            if (OperatingSystem.IsWindows()
+                && StartupIndexScopeCombo.Items.Count > 1
+                && StartupIndexScopeCombo.Items[1] is ComboBoxItem defaultItem)
+            {
+                defaultItem.Content = LocalizationText.Get("settings.search.scope_default.windows");
+            }
             StartupIndexScopeCombo.SelectedIndex = scope == StartupIndexScope.Default ? 1 : 0;
             RefreshSearchIndexStatus();
         }
@@ -629,7 +645,7 @@ public partial class SettingsView : UserControl, IDisposable
         }
     }
 
-    private void OnStartupIndexEnabledChanged(object? sender, RoutedEventArgs e)
+    private async void OnStartupIndexEnabledChanged(object? sender, RoutedEventArgs e)
     {
         if (_initializing || _updatingSearchIndexSettings || StartupIndexToggle == null) return;
         var enabled = StartupIndexToggle.IsChecked == true;
@@ -641,8 +657,12 @@ public partial class SettingsView : UserControl, IDisposable
         }
         else
         {
-            StartConfiguredSearchIndexing();
+            var version = _indexRequest;
+            var ntfsEnabled = await MaybePromptNtfsServiceOnIndexEnableAsync();
+            if (!ntfsEnabled && version == _indexRequest && SearchIndexSettings.IsEnabled(_settingsService))
+                StartConfiguredSearchIndexing();
         }
+        RefreshSearchBackendStatus();
         RefreshSearchIndexStatus();
     }
 
@@ -662,10 +682,72 @@ public partial class SettingsView : UserControl, IDisposable
         RefreshSearchIndexStatus();
     }
 
-    private void OnIndexNowClicked(object? sender, RoutedEventArgs e)
+    private async void OnIndexNowClicked(object? sender, RoutedEventArgs e)
     {
-        StartConfiguredSearchIndexing(incrementalRefresh: true);
+        var version = _indexRequest;
+        var ntfsEnabled = await MaybePromptNtfsServiceOnIndexEnableAsync();
+        if (!ntfsEnabled && version == _indexRequest)
+        {
+            var mxiStore = GetActiveUnifiedMxiStore();
+            if (mxiStore != null)
+                await RefreshMxiIndexesFromSettingsAsync(mxiStore);
+            else
+                StartConfiguredSearchIndexing(incrementalRefresh: true);
+        }
+        RefreshSearchBackendStatus();
         RefreshSearchIndexStatus();
+    }
+
+    private MacExplorer.Services.Search.MxiFileIndexStore? GetActiveUnifiedMxiStore()
+    {
+        var activeBackend = App.Services?.GetService<MacExplorer.Services.Search.ISearchBackendStatusProvider>()?.Current.Kind;
+        var fastActive = activeBackend is MacExplorer.Services.Search.SearchBackendKind.Everything
+            or MacExplorer.Services.Search.SearchBackendKind.NtfsMftUsn;
+        return !fastActive && MacExplorer.Services.Search.MxiIndexPolicy.IsUnifiedMxiEnabled(_settingsService)
+            ? App.Services?.GetService<MacExplorer.Services.Search.MxiFileIndexStore>()
+            : null;
+    }
+
+    private async Task RefreshMxiIndexesFromSettingsAsync(MacExplorer.Services.Search.MxiFileIndexStore mxiStore)
+    {
+        if (_mxiRefreshing) return;
+        var roots = SearchIndexSettings.ResolveStartupRoots(_settingsService, _globalSearchScopeService, verifyDirectories: false);
+        var version = _indexRequest;
+        var rootsToCrawl = await Task.Run(() => MacExplorer.Services.Search.SearchBackendRoutingHelper.FilterSqliteCrawlRoots(
+            roots,
+            App.Services?.GetService<MacExplorer.Services.Search.IExternalFilenameIndex>(),
+            App.Services?.GetService<MacExplorer.Services.Search.INtfsIndexProvider>()));
+        if (version != _indexRequest || rootsToCrawl.Count == 0)
+            return;
+
+        _mxiRefreshing = true;
+        IndexNowButton.IsEnabled = false;
+        StartupIndexStatusText.Text = LocalizationText.Get("settings.search.mxi_refreshing");
+        EnsureSearchIndexStatusTimer();
+        try
+        {
+            var includeHidden = !_settingsService.Get("HideDotFolders", true);
+            var releaseIfIdle = (App.Services?.GetService<MacExplorer.Services.Search.SearchMemoryCoordinator>()?.ActiveSessionCount ?? 0) == 0;
+            var summary = await mxiStore.RefreshRootsAsync(rootsToCrawl, includeHidden, releaseIfIdle);
+            if (!_disposed && version == _indexRequest && HostWindow is { } owner)
+            {
+                var message = summary.UpdatedDirs > 0
+                    ? LocalizationText.Get("settings.search.mxi_refreshed", summary.UpdatedDirs)
+                    : LocalizationText.Get("settings.search.mxi_up_to_date", summary.ReadyRoots);
+                AppToast.ShowSuccess(owner, message);
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            if (!_disposed && HostWindow is { } owner)
+                AppToast.ShowError(owner, ex.Message);
+        }
+        finally
+        {
+            _mxiRefreshing = false;
+            RefreshSearchIndexStatus();
+        }
     }
 
     private void OnStopIndexClicked(object? sender, RoutedEventArgs e)
@@ -688,28 +770,59 @@ public partial class SettingsView : UserControl, IDisposable
         RefreshSearchIndexStatus();
     }
 
-    private void StartConfiguredSearchIndexing(bool incrementalRefresh = false)
+    private async void StartConfiguredSearchIndexing(bool incrementalRefresh = false)
     {
-        var roots = SearchIndexSettings.ResolveStartupRoots(_settingsService, _globalSearchScopeService);
-        if (roots.Count == 0)
-            return;
-
-        var indexer = App.Services?.GetService<SearchIndexer>();
-        if (indexer == null)
-            return;
-
-        var includeHiddenFolders = !_settingsService.Get("HideDotFolders", true);
-        foreach (var root in roots)
+        try
         {
-            if (incrementalRefresh)
-                indexer.EnsureIncrementalUpdate(root, includeHiddenFolders);
-            else
-                indexer.EnsureRoot(root, includeHiddenFolders);
+            var roots = SearchIndexSettings.ResolveStartupRoots(_settingsService, _globalSearchScopeService, verifyDirectories: false);
+            var version = _indexRequest;
+            var rootsToCrawl = await Task.Run(() => MacExplorer.Services.Search.SearchBackendRoutingHelper.FilterSqliteCrawlRoots(
+                roots,
+                App.Services?.GetService<MacExplorer.Services.Search.IExternalFilenameIndex>(),
+                App.Services?.GetService<MacExplorer.Services.Search.INtfsIndexProvider>()));
+            if (_disposed || version != _indexRequest || rootsToCrawl.Count == 0)
+                return;
+
+            var activeBackend = App.Services?.GetService<MacExplorer.Services.Search.ISearchBackendStatusProvider>()?.Current.Kind;
+            var fastActive = activeBackend is MacExplorer.Services.Search.SearchBackendKind.Everything
+                or MacExplorer.Services.Search.SearchBackendKind.NtfsMftUsn;
+            var mxiStore = !fastActive && MacExplorer.Services.Search.MxiIndexPolicy.IsUnifiedMxiEnabled(_settingsService)
+                ? App.Services?.GetService<MacExplorer.Services.Search.MxiFileIndexStore>()
+                : null;
+            if (mxiStore != null)
+            {
+                var includeHidden = !_settingsService.Get("HideDotFolders", true);
+                EnsureSearchIndexStatusTimer();
+                try { await mxiStore.RefreshRootsAsync(rootsToCrawl, includeHidden, true); }
+                catch (OperationCanceledException) { }
+                catch (Exception ex) { if (!_disposed && HostWindow is { } owner) AppToast.ShowError(owner, ex.Message); }
+                return;
+            }
+
+            var indexer = App.Services?.GetService<SearchIndexer>();
+            if (indexer == null)
+                return;
+
+            var includeHiddenFolders = !_settingsService.Get("HideDotFolders", true);
+            foreach (var root in rootsToCrawl)
+            {
+                if (incrementalRefresh)
+                    indexer.EnsureIncrementalUpdate(root, includeHiddenFolders);
+                else
+                    indexer.EnsureRoot(root, includeHiddenFolders);
+            }
         }
+        catch (OperationCanceledException) { }
+        catch { }
     }
 
-    private static void StopActiveSearchIndexing()
+    private int _indexRequest;
+    private int _statusRequest;
+
+    private void StopActiveSearchIndexing()
     {
+        _indexRequest++;
+        App.Services?.GetService<MxiFileIndexStore>()?.StopIndexing();
         if (App.IsSearchIndexerInitialized)
             App.Services?.GetService<SearchIndexer>()?.StopAllRoots();
     }
@@ -740,14 +853,78 @@ public partial class SettingsView : UserControl, IDisposable
             _searchIndexTimer.Stop();
     }
 
-    private void RefreshSearchIndexStatus()
+    private async void RefreshSearchIndexStatus()
     {
+        var version = ++_statusRequest;
         if (StartupIndexStatusText == null || IndexNowButton == null || StopIndexButton == null)
             return;
 
         var enabled = SearchIndexSettings.IsEnabled(_settingsService);
         var scope = SearchIndexSettings.GetScope(_settingsService);
-        var roots = SearchIndexSettings.ResolveStartupRoots(_settingsService, _globalSearchScopeService);
+        var roots = SearchIndexSettings.ResolveStartupRoots(_settingsService, _globalSearchScopeService, verifyDirectories: false);
+        var activeBackend = App.Services?.GetService<MacExplorer.Services.Search.ISearchBackendStatusProvider>()?.Current.Kind;
+        var fastActive = activeBackend is MacExplorer.Services.Search.SearchBackendKind.Everything
+            or MacExplorer.Services.Search.SearchBackendKind.NtfsMftUsn;
+        var mxiStore = !fastActive && MacExplorer.Services.Search.MxiIndexPolicy.IsUnifiedMxiEnabled(_settingsService)
+            ? App.Services?.GetService<MacExplorer.Services.Search.MxiFileIndexStore>()
+            : null;
+        if (mxiStore != null)
+        {
+            var (mxiBusy, mxiScanned, mxiPath) = mxiStore.GetBuildProgress();
+            if (mxiBusy > 0)
+            {
+                var displayName = string.IsNullOrEmpty(mxiPath)
+                    ? string.Empty
+                    : Path.GetFileName(mxiPath) is { Length: > 0 } fileName ? fileName : mxiPath;
+                StartupIndexStatusText.Text = displayName.Length > 0
+                    ? LocalizationText.Get("search.building.hint_item", mxiScanned.ToString("N0"), displayName)
+                    : LocalizationText.Get("search.building.hint", mxiScanned.ToString("N0"));
+                ToolTip.SetTip(StartupIndexStatusText, mxiPath);
+                IndexNowButton.IsEnabled = false;
+                StopIndexButton.IsVisible = true;
+                EnsureSearchIndexStatusTimer();
+                return;
+            }
+            if (_mxiRefreshing)
+            {
+                StartupIndexStatusText.Text = LocalizationText.Get("settings.search.mxi_refreshing");
+                ToolTip.SetTip(StartupIndexStatusText, null);
+                IndexNowButton.IsEnabled = false;
+                StopIndexButton.IsVisible = true;
+                EnsureSearchIndexStatusTimer();
+                return;
+            }
+            StopSearchIndexStatusTimer();
+            int readyCount;
+            long totalBytes;
+            try
+            {
+                (readyCount, totalBytes) = await Task.Run(() =>
+                {
+                    int ready = 0;
+                    long total = 0;
+                    foreach (var r in roots)
+                    {
+                        var bytes = mxiStore.GetSnapshotBytes(r);
+                        if (bytes > 0) { ready++; total += bytes; }
+                    }
+                    return (ready, total);
+                });
+            }
+            catch
+            {
+                return;
+            }
+            if (_disposed || version != _statusRequest) return;
+            ToolTip.SetTip(StartupIndexStatusText, null);
+            StartupIndexStatusText.Text = readyCount > 0
+                ? LocalizationText.Get("settings.search.mxi_ready", readyCount, FileListStatusFormatter.FormatBytes(totalBytes))
+                : LocalizationText.Get("settings.search.mxi_idle");
+            IndexNowButton.IsEnabled = roots.Count > 0;
+            StopIndexButton.IsVisible = false;
+            return;
+        }
+
         var (totalRoots, busyRoots, processedEntries, changedEntries, currentPath, isIncremental) =
             App.IsSearchIndexerInitialized && App.Services?.GetService<SearchIndexer>() is { } indexer
                 ? indexer.GetRuntimeProgress()

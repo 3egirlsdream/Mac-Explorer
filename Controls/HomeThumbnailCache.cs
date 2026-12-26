@@ -7,27 +7,35 @@ namespace MacExplorer.Controls;
 /// <summary>One dashboard's decoded thumbnails, shared with its folder sheet. UI-thread owned.</summary>
 public sealed class HomeThumbnailCache : IDisposable, IIdleMemoryCache, IMemoryDiagnosticSource
 {
+    private const int MaxCachedEntries = 64;
+    private const long MaxCachedBytes = 8L * 1024 * 1024;
     private static readonly SemaphoreSlim LoadGate = new(3);
     private readonly Dictionary<Key, Entry> _entries = [];
+    private readonly LinkedList<Entry> _lru = [];
+    private long _totalBytes;
     private bool _disposed;
-    private long _clock;
     public HomeThumbnailCache() { MemoryCacheMaintenance.Register(this); MemoryDiagnostics.Register(this); }
     MemoryDiagnosticState IMemoryDiagnosticSource.GetMemoryState() => new("home-images", _entries.Count,
-        _entries.Values.Sum(e => e.Bitmap is { } b ? (long)b.PixelSize.Width * b.PixelSize.Height * 4 : 0),
+        _totalBytes,
         _entries.Values.Count(e => e.Loading?.IsCompleted == false));
     private readonly record struct Key(string Path, long Size, DateTime Modified, string? Source, int Pixels, string? ArchiveVersion)
     {
         public static Key For(FileSystemEntry entry, int pixels)
-            => new(entry.FullPath, entry.Size, entry.LastModified, entry.ThumbnailUrl ?? entry.IconUrl, pixels, entry.ArchiveThumbnailVersion);
+            => new(entry.FullPath, entry.Size, entry.LastModified,
+                string.IsNullOrWhiteSpace(entry.ThumbnailUrl) ? entry.IconUrl : entry.ThumbnailUrl,
+                pixels, entry.ArchiveThumbnailVersion);
     }
-    private sealed class Entry
+    private sealed class Entry(Key cacheKey)
     {
+        public Key CacheKey { get; } = cacheKey;
+        public LinkedListNode<Entry>? Node;
         public Bitmap? Bitmap;
+        public long Bytes;
         public Task? Loading;
         public readonly CancellationTokenSource Cancellation = new();
         public int Users;
-        public long Used;
         public DateTime LastUsed = DateTime.UtcNow;
+        public bool Removed;
     }
     public sealed class Lease : IDisposable
     {
@@ -40,24 +48,29 @@ public sealed class HomeThumbnailCache : IDisposable, IIdleMemoryCache, IMemoryD
     public Lease? TryAcquire(FileSystemEntry file, int pixels)
     {
         if (_disposed || !_entries.TryGetValue(Key.For(file, pixels), out var entry) || entry.Loading?.IsCompleted != true) return null;
-        entry.Users++; entry.Used = ++_clock;
-        entry.LastUsed = DateTime.UtcNow;
+        entry.Users++;
+        Touch(entry);
         return new Lease(entry.Bitmap, () => Release(entry));
     }
 
     public async Task<Lease> AcquireAsync(FileSystemEntry file, int pixels,
-        Func<FileSystemEntry, int, CancellationToken, Task<ThumbnailResult?>> provider, CancellationToken token)
+        Func<FileSystemEntry, int, CancellationToken, Task<ThumbnailResult?>> provider, CancellationToken token,
+        Func<FileSystemEntry, int, CancellationToken, Task<string?>>? pathProvider = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var key = Key.For(file, pixels);
         if (!_entries.TryGetValue(key, out var entry))
         {
-            entry = new Entry();
+            entry = new Entry(key);
+            entry.Node = _lru.AddFirst(entry);
             _entries.Add(key, entry);
         }
-        entry.Users++; entry.Used = ++_clock;
-        entry.LastUsed = DateTime.UtcNow;
-        entry.Loading ??= LoadAsync(entry, file, pixels, provider);
+        else
+        {
+            Touch(entry);
+        }
+        entry.Users++;
+        entry.Loading ??= LoadAsync(entry, file, pixels, provider, pathProvider);
         try
         {
             await entry.Loading.WaitAsync(token);
@@ -67,8 +80,19 @@ public sealed class HomeThumbnailCache : IDisposable, IIdleMemoryCache, IMemoryD
         catch { Release(entry); throw; }
     }
 
-    private static async Task LoadAsync(Entry entry, FileSystemEntry file, int pixels,
-        Func<FileSystemEntry, int, CancellationToken, Task<ThumbnailResult?>> provider)
+    private void Touch(Entry entry)
+    {
+        entry.LastUsed = DateTime.UtcNow;
+        if (entry.Node != null && !ReferenceEquals(_lru.First, entry.Node))
+        {
+            _lru.Remove(entry.Node);
+            _lru.AddFirst(entry.Node);
+        }
+    }
+
+    private async Task LoadAsync(Entry entry, FileSystemEntry file, int pixels,
+        Func<FileSystemEntry, int, CancellationToken, Task<ThumbnailResult?>> provider,
+        Func<FileSystemEntry, int, CancellationToken, Task<string?>>? pathProvider)
     {
         var token = entry.Cancellation.Token;
         Bitmap? bitmap = null;
@@ -78,17 +102,26 @@ public sealed class HomeThumbnailCache : IDisposable, IIdleMemoryCache, IMemoryD
             await LoadGate.WaitAsync(token);
             try
             {
-                bitmap = await Task.Run(async () =>
-                {
-                    var result = await provider(file, pixels, token).ConfigureAwait(false);
-                    token.ThrowIfCancellationRequested();
-                    if (result?.Bytes is not { Length: > 0 } bytes) return null;
-                    return BoundedImageDecoder.Decode(bytes, pixels, token);
-                }, token);
+                bitmap = await Task.Run(() => BoundedImageDecoder.LoadThumbnailAsync(
+                    pathProvider == null ? null : () => pathProvider(file, pixels, token),
+                    async () => (await provider(file, pixels, token).ConfigureAwait(false))?.Bytes, pixels, token), token);
             }
             finally { LoadGate.Release(); }
             token.ThrowIfCancellationRequested();
-            entry.Bitmap = bitmap; bitmap = null;
+            if (entry.Removed || (_disposed && entry.Users == 0))
+            {
+                bitmap?.Dispose();
+                bitmap = null;
+                return;
+            }
+            entry.Bitmap = bitmap;
+            if (bitmap != null)
+            {
+                entry.Bytes = (long)bitmap.PixelSize.Width * bitmap.PixelSize.Height * 4;
+                _totalBytes += entry.Bytes;
+            }
+            bitmap = null;
+            EvictIfNeeded();
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception) { /* Unsupported or unavailable files retain the normal file icon. */ }
@@ -99,20 +132,39 @@ public sealed class HomeThumbnailCache : IDisposable, IIdleMemoryCache, IMemoryD
     {
         entry.Users--;
         if (entry.Users == 0 && (entry.Loading?.IsCompleted != true || _disposed)) Remove(entry);
-        while (_entries.Count > 64 || _entries.Values.Sum(e => e.Bitmap is { } bitmap ? (long)bitmap.PixelSize.Width * bitmap.PixelSize.Height * 4 : 0) > 8L * 1024 * 1024)
+        EvictIfNeeded();
+    }
+
+    private void EvictIfNeeded()
+    {
+        while (_entries.Count > MaxCachedEntries || _totalBytes > MaxCachedBytes)
         {
-            var oldest = _entries.Values.Where(e => e.Users == 0).MinBy(e => e.Used);
-            if (oldest == null) break;
-            Remove(oldest);
+            var node = _lru.Last;
+            while (node != null && node.Value.Users > 0)
+                node = node.Previous;
+            if (node == null) break;
+            Remove(node.Value);
         }
     }
 
     private void Remove(Entry entry)
     {
-        var key = _entries.FirstOrDefault(pair => ReferenceEquals(pair.Value, entry)).Key;
-        _entries.Remove(key);
+        if (entry.Removed) return;
+        entry.Removed = true;
+        _entries.Remove(entry.CacheKey);
+        if (entry.Node != null)
+        {
+            _lru.Remove(entry.Node);
+            entry.Node = null;
+        }
         entry.Cancellation.Cancel();
-        entry.Bitmap?.Dispose(); entry.Bitmap = null;
+        if (entry.Bitmap != null)
+        {
+            _totalBytes = Math.Max(0, _totalBytes - entry.Bytes);
+            entry.Bytes = 0;
+            entry.Bitmap.Dispose();
+            entry.Bitmap = null;
+        }
         // The pending loader still owns its token until it has unwound.
         if (entry.Loading?.IsCompleted == true) entry.Cancellation.Dispose();
     }

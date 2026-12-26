@@ -1,13 +1,14 @@
 #if WINDOWS
+using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Templates;
 using Avalonia.Input;
-using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
-using MacExplorer.Controls;
 using MacExplorer.Services;
 using MacExplorer.Services.Impl;
 using MacExplorer.Services.Preview;
@@ -37,7 +38,7 @@ internal static unsafe class WindowsPdfPreviewNative
     private const int AsyncStatusStarted = 0;
     private const int AsyncStatusCompleted = 1;
 
-    internal sealed class PdfSession : IDisposable
+    internal sealed unsafe class PdfSession : IDisposable
     {
         private static int s_activeSessions;
         private readonly object _gate = new();
@@ -136,17 +137,54 @@ internal static unsafe class WindowsPdfPreviewNative
             }
         }
 
-        public byte[]? RenderPagePng(uint pageIndex, int maxEdgePx, CancellationToken token)
-            => RenderPagePngInternal(pageIndex, maxEdgePx, dpi: 0, token);
-
-        public byte[]? RenderPagePngByDpi(uint pageIndex, int dpi, CancellationToken token)
-            => RenderPagePngInternal(pageIndex, maxEdgePx: 0, dpi: Math.Clamp(dpi, 72, 400), token);
-
-        private byte[]? RenderPagePngInternal(uint pageIndex, int maxEdgePx, int dpi, CancellationToken token)
+        public bool TryGetPageSize(uint pageIndex, out double width, out double height)
         {
+            width = 0;
+            height = 0;
             lock (_gate)
             {
                 if (_disposed || _pdfDocument == IntPtr.Zero || pageIndex >= PageCount)
+                    return false;
+
+                IntPtr page = IntPtr.Zero;
+                try
+                {
+                    if (((delegate* unmanaged[Stdcall]<IntPtr, uint, IntPtr*, int>)VTable(_pdfDocument)[6])(_pdfDocument, pageIndex, &page) < 0
+                        || page == IntPtr.Zero)
+                        return false;
+
+                    WinRtSize size = default;
+                    if (((delegate* unmanaged[Stdcall]<IntPtr, WinRtSize*, int>)VTable(page)[10])(page, &size) < 0
+                        || !(size.Width > 0 && double.IsFinite(size.Width))
+                        || !(size.Height > 0 && double.IsFinite(size.Height)))
+                        return false;
+
+                    width = size.Width;
+                    height = size.Height;
+                    return true;
+                }
+                catch
+                {
+                    return false;
+                }
+                finally
+                {
+                    Release(page);
+                }
+            }
+        }
+
+        public SKData? RenderPagePng(uint pageIndex, int maxEdgePx, CancellationToken token)
+            => RenderPagePngInternal(pageIndex, maxEdgePx, dpi: 0, token);
+
+        public SKData? RenderPagePngByDpi(uint pageIndex, int dpi, CancellationToken token)
+            => RenderPagePngInternal(pageIndex, maxEdgePx: 0, dpi: Math.Clamp(dpi, 72, 400), token);
+
+        private SKData? RenderPagePngInternal(uint pageIndex, int maxEdgePx, int dpi, CancellationToken token)
+        {
+            lock (_gate)
+            {
+                if (_disposed || _pdfDocument == IntPtr.Zero || pageIndex >= PageCount || token.IsCancellationRequested)
                     return null;
 
                 IntPtr page = IntPtr.Zero;
@@ -163,10 +201,11 @@ internal static unsafe class WindowsPdfPreviewNative
                     // IPdfPage::get_Size = slot 10 (WinRT DIPs at 96 DPI)
                     WinRtSize size = default;
                     ((delegate* unmanaged[Stdcall]<IntPtr, WinRtSize*, int>)VTable(page)[10])(page, &size);
-                    var maxSide = Math.Max(size.Width, size.Height);
                     uint dstW = 0, dstH = 0;
-                    if (maxSide > 0)
+                    if (size.Width > 0 && double.IsFinite(size.Width)
+                        && size.Height > 0 && double.IsFinite(size.Height))
                     {
+                        var maxSide = Math.Max(size.Width, size.Height);
                         double scale;
                         if (dpi > 0)
                         {
@@ -211,14 +250,19 @@ internal static unsafe class WindowsPdfPreviewNative
                     if (!WaitForAsync(action, token, TimeSpan.FromSeconds(8)))
                         return null;
 
-                    // Seek back to start (slot 11)
-                    ((delegate* unmanaged[Stdcall]<IntPtr, ulong, int>)VTable(memStream)[11])(memStream, 0);
+                    // The completed InMemoryRandomAccessStream is private to this page.
+                    // Read get_Size and rewind before wrapping it as IStream.
+                    ulong length = 0;
+                    if (((delegate* unmanaged[Stdcall]<IntPtr, ulong*, int>)VTable(memStream)[6])(memStream, &length) < 0
+                        || length == 0 || length > BoundedImageDecoder.MaxEncodedBytes
+                        || ((delegate* unmanaged[Stdcall]<IntPtr, ulong, int>)VTable(memStream)[11])(memStream, 0) < 0)
+                        return null;
 
                     var iidStream = IID_IStream;
                     if (CreateStreamOverRandomAccessStream(memStream, ref iidStream, out comStream) < 0 || comStream == IntPtr.Zero)
                         return null;
 
-                    return ReadStreamBounded(comStream, BoundedImageDecoder.MaxEncodedBytes);
+                    return ReadStreamBounded(comStream, (int)length, token);
                 }
                 catch
                 {
@@ -243,7 +287,7 @@ internal static unsafe class WindowsPdfPreviewNative
                 if (_disposed) return;
                 _disposed = true;
                 Release(_pdfDocument); _pdfDocument = IntPtr.Zero;
-                Release(_randomAccessStream); _randomAccessStream = IntPtr.Zero;
+                CloseAndRelease(_randomAccessStream); _randomAccessStream = IntPtr.Zero;
                 Release(_fileStream); _fileStream = IntPtr.Zero;
                 shouldFreeUnused = Interlocked.Decrement(ref s_activeSessions) == 0;
             }
@@ -287,7 +331,7 @@ internal static unsafe class WindowsPdfPreviewNative
             {
                 token.ThrowIfCancellationRequested();
                 var pageIndex = (uint)(pages[i] - 1);
-                var pngBytes = session.RenderPagePngByDpi(pageIndex, dpi, token)
+                using var pngBytes = session.RenderPagePngByDpi(pageIndex, dpi, token)
                     ?? throw new IOException(LocalizationText.Get("转换未生成有效文件。"));
 
                 var fileName = $"page-{pages[i].ToString().PadLeft(width, '0')}.{(isJpeg ? "jpg" : "png")}";
@@ -304,7 +348,8 @@ internal static unsafe class WindowsPdfPreviewNative
                 }
                 else
                 {
-                    File.WriteAllBytes(outPath, pngBytes);
+                    using var fs = File.Create(outPath);
+                    pngBytes.SaveTo(fs);
                 }
 
                 names.Add(fileName);
@@ -345,168 +390,33 @@ internal static unsafe class WindowsPdfPreviewNative
         return result;
     }
 
-    internal sealed class WindowsPdfPreviewView : UserControl, INativeEmbeddedPreviewView
+    private static SKData? ReadStreamBounded(IntPtr comStream, int length, CancellationToken token)
     {
-        private readonly PdfSession _session;
-        private readonly Image _image = new() { Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        private readonly TextBlock _pageLabel = new() { VerticalAlignment = VerticalAlignment.Center };
-        private readonly AppButton _prevBtn = new() { Content = "‹", Classes = { "ghost", "compact", "icon-action" } };
-        private readonly AppButton _nextBtn = new() { Content = "›", Classes = { "ghost", "compact", "icon-action" } };
-        private readonly Dictionary<int, Bitmap> _pageCache = new();
-        private readonly LinkedList<int> _lru = new();
-        private CancellationTokenSource? _renderCts;
-        private int _currentPage;
-        private int _maxEdge;
-        private bool _disposed;
-
-        public Control View => this;
-        public bool IsReady => !_disposed;
-        public bool RequiresBottomToolbarInset => false;
-        public event Action<Key>? KeyForwarded { add { } remove { } }
-        public event Action<PreviewOutcome>? StateChanged;
-
-        public WindowsPdfPreviewView(PdfSession session, int maxEdgePx)
+        if (length <= 0 || length > BoundedImageDecoder.MaxEncodedBytes || token.IsCancellationRequested)
+            return null;
+        // Fill a single owned allocation. Never expose uninitialized bytes on a short read.
+        SKData? data = SKData.Create(length);
+        try
         {
-            _session = session;
-            _maxEdge = Math.Clamp(maxEdgePx, 640, BoundedImageDecoder.MaxOutputEdge);
-
-            var pager = new StackPanel
+            if (data == null || data.Size != length || data.Data == IntPtr.Zero) return null;
+            var destination = (byte*)data.Data;
+            int total = 0;
+            while (total < length)
             {
-                Orientation = Orientation.Horizontal,
-                Spacing = 6,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Children = { _prevBtn, _pageLabel, _nextBtn }
-            };
-            _prevBtn.Click += (_, _) => ShowPage(_currentPage - 1);
-            _nextBtn.Click += (_, _) => ShowPage(_currentPage + 1);
-
-            var root = new Grid { RowDefinitions = RowDefinitions.Parse("*,Auto"), RowSpacing = 6 };
-            root.Children.Add(new Border
-            {
-                Child = _image,
-                ClipToBounds = true
-            });
-            var footer = new Border { Child = pager, Margin = new Thickness(0, 0, 0, 4), IsVisible = session.PageCount > 1 };
-            Grid.SetRow(footer, 1);
-            root.Children.Add(footer);
-            Content = root;
-
-            ShowPage(0);
-            StateChanged?.Invoke(PreviewOutcome.Ready);
-        }
-
-        private void ShowPage(int index)
-        {
-            if (_disposed || _session.PageCount == 0) return;
-            index = Math.Clamp(index, 0, (int)_session.PageCount - 1);
-            _currentPage = index;
-            _pageLabel.Text = $"{index + 1} / {_session.PageCount}";
-            _prevBtn.IsEnabled = index > 0;
-            _nextBtn.IsEnabled = index + 1 < _session.PageCount;
-
-            if (_pageCache.TryGetValue(index, out var cached))
-            {
-                TouchLru(index);
-                _image.Source = cached;
-                return;
-            }
-
-            _renderCts?.Cancel();
-            _renderCts?.Dispose();
-            var cts = _renderCts = new CancellationTokenSource();
-            var token = cts.Token;
-            var edge = _maxEdge;
-            _ = Task.Run(() =>
-            {
-                var bytes = _session.RenderPagePng((uint)index, edge, token);
-                if (bytes == null || token.IsCancellationRequested) return;
-                var bmp = BoundedImageDecoder.Decode(bytes, edge, token);
-                if (bmp == null || token.IsCancellationRequested) { bmp?.Dispose(); return; }
-                Dispatcher.UIThread.Post(() =>
-                {
-                    if (_disposed || token.IsCancellationRequested) { bmp.Dispose(); return; }
-                    CachePage(index, bmp);
-                    if (_currentPage == index) _image.Source = bmp;
-                });
-            }, token);
-        }
-
-        private void CachePage(int index, Bitmap bmp)
-        {
-            if (_pageCache.TryGetValue(index, out var old))
-            {
-                old.Dispose();
-                _lru.Remove(index);
-            }
-            _pageCache[index] = bmp;
-            _lru.AddFirst(index);
-            while (_lru.Count > 4)
-            {
-                var oldest = _lru.Last!.Value;
-                _lru.RemoveLast();
-                if (_pageCache.Remove(oldest, out var evicted))
-                    evicted.Dispose();
-            }
-        }
-
-        private void TouchLru(int index)
-        {
-            _lru.Remove(index);
-            _lru.AddFirst(index);
-        }
-
-        public void SetOccluded(bool occluded) { }
-
-        public void UpdateAppearance(bool isDark, double cornerRadius, PreviewScrollBarPalette? scrollbars = null)
-        {
-            // Host brushes update automatically via DynamicResource; never re-render PDF pages on theme switch.
-        }
-
-        public void UpdateViewport(double widthDip, double heightDip, double renderScaling)
-        {
-            var next = Math.Clamp((int)Math.Ceiling(Math.Max(widthDip, heightDip) * renderScaling), 640, BoundedImageDecoder.MaxOutputEdge);
-            if (Math.Abs(next - _maxEdge) >= 256)
-                _maxEdge = next;
-        }
-
-        public void RestoreHostFocus(TopLevel? topLevel) { }
-
-        public void NavigateTo(int page, string? query)
-            => ShowPage(Math.Max(0, page - 1));
-
-        public void Play() { }
-
-        public void Dispose()
-        {
-            if (_disposed) return;
-            _disposed = true;
-            _renderCts?.Cancel();
-            _renderCts?.Dispose();
-            _renderCts = null;
-            _image.Source = null;
-            foreach (var bmp in _pageCache.Values) bmp.Dispose();
-            _pageCache.Clear();
-            _lru.Clear();
-            _session.Dispose();
-        }
-    }
-
-    private static byte[]? ReadStreamBounded(IntPtr comStream, int maxBytes)
-    {
-        using var ms = new MemoryStream();
-        var buf = new byte[65536];
-        fixed (byte* pBuf = buf)
-        {
-            while (true)
-            {
+                if (token.IsCancellationRequested) return null;
+                uint requested = (uint)Math.Min(64 * 1024, length - total);
                 uint read = 0;
-                var hr = ((delegate* unmanaged[Stdcall]<IntPtr, byte*, uint, uint*, int>)VTable(comStream)[3])(comStream, pBuf, (uint)buf.Length, &read);
-                if (hr < 0 || read == 0) break;
-                if (ms.Length + read > maxBytes) return null;
-                ms.Write(buf, 0, (int)read);
+                var hr = ((delegate* unmanaged[Stdcall]<IntPtr, byte*, uint, uint*, int>)VTable(comStream)[3])(
+                    comStream, destination + total, requested, &read);
+                if (hr < 0 || read == 0 || read > requested) return null;
+                total += (int)read;
             }
+            if (token.IsCancellationRequested) return null;
+            var result = data;
+            data = null;
+            return result;
         }
-        return ms.Length > 0 ? ms.ToArray() : null;
+        finally { data?.Dispose(); }
     }
 
     private static bool WaitForAsync(IntPtr asyncObj, CancellationToken token, TimeSpan timeout)

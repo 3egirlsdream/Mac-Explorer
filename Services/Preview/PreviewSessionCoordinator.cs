@@ -106,7 +106,7 @@ internal sealed class PreviewSessionCoordinator : IDisposable
         var remainingHosts = Math.Max(0, Volatile.Read(ref _activeHostCount));
         if (releasePoolIfIdle && remainingHosts == 0)
             PreviewCloseHooks.NotifyAllPreviewHostsClosed();
-        if (released > 0 || remainingHosts == 0)
+        if (released > 0)
             MemoryPressureRelief.Current.NotifyPreviewClosed(released, remainingHosts == 0);
     }
 

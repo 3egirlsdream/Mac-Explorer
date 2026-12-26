@@ -98,11 +98,17 @@ internal static unsafe class WindowsShellNative
 
     public static byte[]? TryExtractThumbnailOrIconPng(string path, int maxPixelSize, bool iconOnly = false, bool thumbnailOnly = false)
     {
+        using var data = TryExtractThumbnailOrIconPngData(path, maxPixelSize, iconOnly, thumbnailOnly);
+        return data?.ToArray();
+    }
+
+    internal static SKData? TryExtractThumbnailOrIconPngData(string path, int maxPixelSize, bool iconOnly = false, bool thumbnailOnly = false)
+    {
         if (string.IsNullOrWhiteSpace(path) || (!File.Exists(path) && !Directory.Exists(path)))
             return null;
 
         var size = Math.Clamp(maxPixelSize, 16, 1024);
-        return StaPool.Run(() => ExtractThumbnailOrIconPngCore(path, size, iconOnly, thumbnailOnly));
+        return StaPool.Run(() => ExtractThumbnailOrIconPngDataCore(path, size, iconOnly, thumbnailOnly));
     }
 
     public static string? TryExtractIconBase64(string path, int maxPixelSize = 64)
@@ -121,7 +127,8 @@ internal static unsafe class WindowsShellNative
             return null;
 
         var size = Math.Clamp(maxPixelSize, 16, 512);
-        return StaPool.Run(() => ExtractThumbnailOrIconPngCore(parsingName, size, iconOnly: true, thumbnailOnly: false));
+        using var data = StaPool.Run(() => ExtractThumbnailOrIconPngDataCore(parsingName, size, iconOnly: true, thumbnailOnly: false));
+        return data?.ToArray();
     }
 
     /// <summary>
@@ -295,7 +302,7 @@ internal static unsafe class WindowsShellNative
         });
     }
 
-    private static byte[]? ExtractThumbnailOrIconPngCore(string path, int maxPixelSize, bool iconOnly, bool thumbnailOnly)
+    private static SKData? ExtractThumbnailOrIconPngDataCore(string path, int maxPixelSize, bool iconOnly, bool thumbnailOnly)
     {
         IntPtr factory = IntPtr.Zero;
         IntPtr hBitmap = IntPtr.Zero;
@@ -317,7 +324,7 @@ internal static unsafe class WindowsShellNative
             if (hr < 0 || hBitmap == IntPtr.Zero)
                 return null;
 
-            return HBitmapToPng(hBitmap);
+            return HBitmapToPngData(hBitmap);
         }
         catch
         {
@@ -330,7 +337,7 @@ internal static unsafe class WindowsShellNative
         }
     }
 
-    private static byte[]? HBitmapToPng(IntPtr hBitmap)
+    private static SKData? HBitmapToPngData(IntPtr hBitmap)
     {
         var bmp = default(BITMAP);
         if (GetObjectW(hBitmap, Marshal.SizeOf<BITMAP>(), ref bmp) == 0 || bmp.bmWidth <= 0 || bmp.bmHeight <= 0)
@@ -338,8 +345,27 @@ internal static unsafe class WindowsShellNative
 
         var width = bmp.bmWidth;
         var height = bmp.bmHeight;
-        var stride = width * 4;
-        var pixels = new byte[stride * height];
+        long totalBytes;
+        try
+        {
+            totalBytes = checked((long)width * height * 4);
+        }
+        catch (OverflowException)
+        {
+            return null;
+        }
+        if (totalBytes <= 0 || totalBytes > MacExplorer.Services.BoundedImageDecoder.MaxWorkingBytes)
+            return null;
+        var stride = checked(width * 4);
+        var byteCount = checked((int)totalBytes);
+        var info = new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul);
+        using var bitmap = new SKBitmap(info);
+        if (bitmap.RowBytes != stride)
+            return null;
+
+        var pixelPtr = bitmap.GetPixels();
+        if (pixelPtr == IntPtr.Zero)
+            return null;
 
         var bmi = new BITMAPINFO
         {
@@ -360,12 +386,9 @@ internal static unsafe class WindowsShellNative
 
         try
         {
-            fixed (byte* pPixels = pixels)
-            {
-                var lines = GetDIBits(hdc, hBitmap, 0, (uint)height, pPixels, ref bmi, 0);
-                if (lines == 0)
-                    return null;
-            }
+            var lines = GetDIBits(hdc, hBitmap, 0, (uint)height, (byte*)pixelPtr, ref bmi, 0);
+            if (lines != height)
+                return null;
         }
         finally
         {
@@ -373,27 +396,21 @@ internal static unsafe class WindowsShellNative
         }
 
         // Some Shell thumbnail providers return 32bpp RGB with alpha=0 across all pixels.
-        var hasAnyAlpha = false;
-        for (var i = 3; i < pixels.Length; i += 4)
-        {
-            if (pixels[i] != 0)
-            {
-                hasAnyAlpha = true;
-                break;
-            }
-        }
-        if (!hasAnyAlpha)
-        {
-            for (var i = 3; i < pixels.Length; i += 4)
-                pixels[i] = 255;
-        }
+        var pixels = new Span<byte>((void*)pixelPtr, byteCount);
+        RepairShellAlpha(pixels);
 
-        var info = new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul);
-        using var bitmap = new SKBitmap(info);
-        Marshal.Copy(pixels, 0, bitmap.GetPixels(), pixels.Length);
+        bitmap.NotifyPixelsChanged();
+        bitmap.SetImmutable();
         using var image = SKImage.FromBitmap(bitmap);
-        using var data = image.Encode(SKEncodedImageFormat.Png, 90);
-        return data?.ToArray();
+        return image.Encode(SKEncodedImageFormat.Png, 90);
+    }
+
+    internal static void RepairShellAlpha(Span<byte> pixels)
+    {
+        for (var i = 3; i < pixels.Length; i += 4)
+            if (pixels[i] != 0) return;
+        for (var i = 3; i < pixels.Length; i += 4)
+            pixels[i] = 255;
     }
 
     private static ShellMetadataResult ReadPropertyStoreMetadataCore(string path)

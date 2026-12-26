@@ -1,5 +1,5 @@
 using Avalonia;
-using Avalonia.Headless;
+using Avalonia.Skia;
 using MacExplorer.Assets;
 using Xunit;
 using AppIcons = MacExplorer.Assets.Icons;
@@ -13,13 +13,17 @@ public sealed class MenuTwoToneIconsTests
 {
     private static readonly Rect Artboard = new(0, 0, 24, 24);
     private static readonly object AvaloniaLock = new();
+    private static bool _skiaInitialized;
 
     static MenuTwoToneIconsTests()
     {
         lock (AvaloniaLock)
         {
-            if (Application.Current == null)
-                AppBuilder.Configure<Application>().UseHeadless(new AvaloniaHeadlessPlatformOptions()).UseSkia().SetupWithoutStarting();
+            if (!_skiaInitialized && Application.Current == null)
+            {
+                SkiaPlatform.Initialize();
+                _skiaInitialized = true;
+            }
         }
     }
 

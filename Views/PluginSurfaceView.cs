@@ -80,6 +80,7 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
     private bool _busy;
     private bool _disposed;
     private bool _pendingBroadcastRefresh;
+    private bool _mountActionFired;
     private bool _workspaceVisible = true;
 
     public string PluginId => _pluginId;
@@ -601,6 +602,19 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
                 }
             });
         _bodyHost.Content = _renderer.RenderV2(rootNode);
+        if (!_mountActionFired && !_disposed && !_isHydrating && _session != null &&
+            rootNode.On != null && rootNode.On.TryGetValue("mount", out var mountAction) &&
+            !string.IsNullOrWhiteSpace(mountAction))
+        {
+            _mountActionFired = true;
+            var capturedAction = mountAction;
+            var capturedNodeId = rootNode.Id;
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!_disposed && _session != null)
+                    _ = DispatchEventAsync(capturedAction, capturedNodeId, "mount", null);
+            }, DispatcherPriority.Background);
+        }
     }
 
     private string? ResolveDisplayImagePath(string? path)

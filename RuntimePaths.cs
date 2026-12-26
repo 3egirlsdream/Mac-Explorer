@@ -69,7 +69,23 @@ internal static class RuntimePaths
         ? [root]
         : DistributionChannel.IsAppStore ? Services.DirectoryAccess.Current.AuthorizedRoots
         : OperatingSystem.IsMacOS() ? ["/Applications", "/System/Applications", HomeDirectory]
-        : [HomeDirectory];
+        : GetWindowsFixedDriveRoots();
+
+    private static IReadOnlyList<string> GetWindowsFixedDriveRoots()
+    {
+        try
+        {
+            var roots = DriveInfo.GetDrives()
+                .Where(d => d.DriveType == DriveType.Fixed && d.IsReady)
+                .Select(d => d.RootDirectory.FullName)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            if (roots.Length > 0)
+                return roots;
+        }
+        catch { }
+        return [HomeDirectory];
+    }
 
     public static void PrepareTestRoot()
     {

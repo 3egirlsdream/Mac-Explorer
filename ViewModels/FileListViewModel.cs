@@ -98,6 +98,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     private readonly object _directoryWorkLock = new();
     private CancellationTokenSource _directoryWorkCts = new();
     private readonly CancellationTokenSource _startupSidebarCts = new();
+    private IDisposable? _searchMemoryLease;
     private int _directoryWorkGeneration;
     private string? _metadataLoadPath;
     private Task? _metadataLoadTask;
@@ -272,7 +273,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         if (location == VirtualPath.Settings) return AppIcons.Settings;
         if (VirtualPath.IsPluginPath(location)) return ResolvePluginRouteIcon(location);
         if (location == FileDeliveryService.StagingPath) return AppIcons.Download;
-        if (location == VirtualPath.Network || VirtualPath.IsRemotePath(location)) return AppIcons.Network;
+        if (location == VirtualPath.Network || VirtualPath.IsRemotePath(location) || SmbAddress.TryParseUncHost(location, out _)) return AppIcons.Network;
         if (TagPathHelper.IsTagPath(location)) return AppIcons.Tag;
         var path = Platforms.Abstractions.PlatformPath.IsDriveOrRootPath(location)
             ? Platforms.Abstractions.PlatformPath.Normalize(location)
@@ -1372,6 +1373,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             or nameof(NavigationViewModel.IsArchiveView)
             or nameof(NavigationViewModel.IsAiView)
             or nameof(NavigationViewModel.IsRemoteView)
+            or nameof(NavigationViewModel.IsSmbHostView)
             or nameof(NavigationViewModel.CurrentRemoteServerId)
             or nameof(NavigationViewModel.IsSearchMode)
             or nameof(NavigationViewModel.SearchQuery)
@@ -1383,6 +1385,20 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         if (e.PropertyName == nameof(NavigationViewModel.CurrentPath)
             || (e.PropertyName == nameof(NavigationViewModel.IsSearchMode) && IsSearchMode))
             _pendingPastedPaths = null;
+
+        if (e.PropertyName == nameof(NavigationViewModel.IsSearchMode))
+        {
+            if (IsSearchMode)
+            {
+                _searchMemoryLease ??= App.Services?.GetService<Services.Search.SearchMemoryCoordinator>()
+                    ?.AcquireSession(string.IsNullOrWhiteSpace(SearchScopePath) ? CurrentPath : SearchScopePath, prewarm: true);
+            }
+            else
+            {
+                _searchMemoryLease?.Dispose();
+                _searchMemoryLease = null;
+            }
+        }
 
         if (e.PropertyName == nameof(NavigationViewModel.CurrentPath))
         {
@@ -1435,6 +1451,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             or nameof(NavigationViewModel.IsArchiveView)
             or nameof(NavigationViewModel.IsAiView)
             or nameof(NavigationViewModel.IsRemoteView)
+            or nameof(NavigationViewModel.IsSmbHostView)
             or nameof(NavigationViewModel.CurrentRemoteServerId))
         {
             RefreshLocationStatus();
@@ -1702,6 +1719,13 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             return;
         }
 
+        // Intercept bare Windows UNC host paths (\\IP or \\hostname) -> SMB share listing view.
+        if (CanBrowseUncHost(path))
+        {
+            await NavigateToSmbHostAsync(path);
+            return;
+        }
+
         // Reset AI runtime state (NavigationViewModel.NavigateToAsync handles flag reset)
         _ai.Reset();
         _navigation.IsSearchMode = false;
@@ -1715,7 +1739,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         if (_navigation.CurrentPath == path && Entries.Count > 0
             && _pendingTabViewState == null
             && string.IsNullOrEmpty(PendingSelectFileName)
-            && !_navigation.IsAiView && !_navigation.IsArchiveView && !_navigation.IsRemoteView) return;
+            && !_navigation.IsAiView && !_navigation.IsArchiveView && !_navigation.IsRemoteView && !_navigation.IsSmbHostView) return;
 
         CancelQueuedMetadataLoad();
         _metadataLoadGeneration++;
@@ -1768,7 +1792,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
 
         if (IsHomePage || IsSettingsPage || IsNetworkPage || IsDiskManagementPage || IsGitWorkspacePage
             || !PlatformPath.PathsEqual(CurrentPath, parentPath)
-            || IsSearchMode || IsAiView || IsArchiveView || IsRemoteView
+            || IsSearchMode || IsAiView || IsArchiveView || IsRemoteView || IsSmbHostView
             || !Entries.Any(candidate => PlatformPath.PathsEqual(candidate.FullPath, fullPath)))
             await NavigateToAsync(parentPath);
 
@@ -1814,6 +1838,16 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         if (IsHomePage || IsDeliveryStaging || IsSettingsPage) return;
         if (ViewMode == ViewMode.Column && ActiveColumnIndex > 0 && MoveColumnFocusLeft()) return;
         if (IsNetworkPage || IsDiskManagementPage || IsGitWorkspacePage) { GoHome(); return; }
+        if (IsSmbHostView) { NavigateToNetwork(); return; }
+        if (SmbAddress.TryParseUncShareRoot(_navigation.CurrentPath, out var uncHost, out var uncShare))
+        {
+            var shareRoot = SmbAddress.NormalizeUncHostPath(uncHost) + @"\" + uncShare;
+            if (string.Equals(_navigation.CurrentPath.TrimEnd('\\', '/'), shareRoot, StringComparison.OrdinalIgnoreCase))
+            {
+                await NavigateToAsync(SmbAddress.NormalizeUncHostPath(uncHost));
+                return;
+            }
+        }
 
         if (IsTagView)
         {
@@ -1930,17 +1964,23 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             {
                 await NavigateToRemoteAsync(path);
             }
+            else if (CanBrowseUncHost(path))
+            {
+                await NavigateToSmbHostAsync(path, recordHistory: false);
+            }
             else
             {
                 // Returning to a normal directory — reset special view flags
                 _navigation.IsArchiveView = false;
                 _navigation.IsAiView = false;
                 _navigation.IsRemoteView = false;
+                _navigation.IsSmbHostView = false;
                 _navigation.CurrentArchivePath = null;
                 _navigation.CurrentArchiveInternalPath = "";
                 _navigation.CurrentFaceClusterId = null;
                 _navigation.CurrentAiContextLabel = null;
                 _navigation.CurrentRemoteServerId = null;
+                _navigation.CurrentSmbHost = null;
                 _ai.Reset();
                 _navigation.UpdateBreadcrumbs();
                 try
@@ -2034,6 +2074,13 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             {
                 StatusText = MacExplorer.Services.Impl.LocalizationText.Get("打开文件失败: {0}", ex.Message);
             }
+            return;
+        }
+
+        // SMB host share list view: double-click opens \\host\share (prompting credentials only if required).
+        if (IsSmbHostView && entry.IsDirectory)
+        {
+            await OpenSmbShareFromHostViewAsync(entry);
             return;
         }
 
@@ -2361,6 +2408,12 @@ public partial class FileListViewModel : ObservableObject, IDisposable
 
     public async Task ConnectToServerAsync(RemoteServerInfo server)
     {
+        if (OperatingSystem.IsWindows() && NetworkMountAddress.IsSmbHostOnly(server))
+        {
+            if (!FeatureAccess.TryUse(PremiumFeature.Network)) return;
+            await NavigateToSmbHostAsync(SmbAddress.NormalizeUncHostPath(server.Host));
+            return;
+        }
         if (RemoteConnections is not { } remoteConnections) return;
         var coordinator = App.Services?.GetService<IServerConnectionCoordinator>();
         if (coordinator?.GetMountedVolume(server) is { } mounted)
@@ -2485,6 +2538,11 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             {
                 StatusText = MacExplorer.Services.Impl.LocalizationText.Get("刷新失败: {0}", ex.Message);
             }
+            return;
+        }
+        if (IsSmbHostView)
+        {
+            await RefreshSmbHostAsync();
             return;
         }
 
@@ -4677,11 +4735,13 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         _navigation.IsArchiveView = false;
         _navigation.IsAiView = false;
         _navigation.IsRemoteView = false;
+        _navigation.IsSmbHostView = false;
         _navigation.CurrentArchivePath = null;
         _navigation.CurrentArchiveInternalPath = "";
         _navigation.CurrentFaceClusterId = null;
         _navigation.CurrentAiContextLabel = null;
         _navigation.CurrentRemoteServerId = null;
+        _navigation.CurrentSmbHost = null;
         _navigation.IsSearchMode = true;
         _navigation.SearchQuery = query;
         _navigation.PushOrReplaceSearchHistory(query, searchRoot, wasHomePage, []);
@@ -4702,6 +4762,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
                 },
                 msg => StatusText = msg
             );
+            NotifySearchScopeSummaryChanged();
             _navigation.UpdateCurrentSearchResults(_sortFilter.RawEntries.ToArray());
         }
         finally { IsLoading = false; }
@@ -4760,11 +4821,13 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         _navigation.IsArchiveView = false;
         _navigation.IsAiView = false;
         _navigation.IsRemoteView = false;
+        _navigation.IsSmbHostView = false;
         _navigation.CurrentArchivePath = null;
         _navigation.CurrentArchiveInternalPath = "";
         _navigation.CurrentFaceClusterId = null;
         _navigation.CurrentAiContextLabel = null;
         _navigation.CurrentRemoteServerId = null;
+        _navigation.CurrentSmbHost = null;
         _navigation.IsSearchMode = true;
         _navigation.SearchQuery = entry.SearchQuery;
         if (entry.HasSearchResultsSnapshot)
@@ -5230,6 +5293,33 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         return _thumbnailService.GetThumbnailAsync(entry.FullPath, maxPixelSize, cancellationToken);
     }
 
+    internal Task<string?> GetPreviewThumbnailCachePathAsync(
+        FileSystemEntry entry,
+        int maxPixelSize = 512,
+        CancellationToken cancellationToken = default)
+    {
+        if (_thumbnailService == null || entry.IsDirectory)
+            return Task.FromResult<string?>(null);
+
+        return _thumbnailService.GetThumbnailCachePathAsync(entry.FullPath, maxPixelSize, cancellationToken);
+    }
+
+    internal Task<string?> GetListThumbnailCachePathAsync(FileSystemEntry entry, int pixelSize, CancellationToken ct)
+        => ArchivePathHelper.IsArchivePath(entry.FullPath)
+            ? ShowArchiveThumbnails && _archiveService is ArchiveService archive
+                && _thumbnailService is Platforms.MacCatalyst.Services.MacThumbnailService thumbnails
+                ? thumbnails.GetArchiveThumbnailCachePathAsync(archive, entry, pixelSize, ct)
+                : Task.FromResult<string?>(null)
+            : !entry.IsVirtual && Path.IsPathRooted(entry.FullPath)
+            ? _thumbnailService?.GetThumbnailCachePathAsync(entry.FullPath, pixelSize, ct)
+                ?? Task.FromResult<string?>(null)
+            : Task.FromResult<string?>(null);
+
+    internal Task<string?> GetColumnThumbnailCachePathAsync(FileSystemEntry entry, int pixelSize, CancellationToken ct)
+        => _thumbnailService?.IsImageFile(entry.Extension) == true
+            ? GetListThumbnailCachePathAsync(entry, pixelSize, ct)
+            : Task.FromResult<string?>(null);
+
     internal Task<ThumbnailResult?> GetListThumbnailAsync(FileSystemEntry entry, int pixelSize, CancellationToken ct)
         => ArchivePathHelper.IsArchivePath(entry.FullPath)
             ? ShowArchiveThumbnails && _archiveService is ArchiveService archive
@@ -5249,6 +5339,12 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         => _thumbnailService?.IsImageFile(entry.Extension) == true
             ? GetListThumbnailAsync(entry, pixelSize, ct)
             : Task.FromResult<ThumbnailResult?>(null);
+
+    internal Task<Avalonia.Media.Imaging.Bitmap?> GetFolderPhotoBitmapAsync(FileSystemEntry entry, int pixelSize, CancellationToken ct)
+        => entry.IsFolder && entry.IsReadable && !entry.IsSymbolicLink && !entry.IsVirtual && !IsRemoteView && !IsArchiveView
+            && _folderPhotoCoverService != null
+            ? _folderPhotoCoverService.CreateBitmapAsync(entry.FullPath, pixelSize, ct, PhotoCoverStyle)
+            : Task.FromResult<Avalonia.Media.Imaging.Bitmap?>(null);
 
     internal Task<ThumbnailResult?> GetFolderPhotoCoverAsync(FileSystemEntry entry, int pixelSize, CancellationToken ct)
         => entry.IsFolder && entry.IsReadable && !entry.IsSymbolicLink && !entry.IsVirtual && !IsRemoteView && !IsArchiveView
@@ -5500,6 +5596,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         var selectionState = CaptureEntryLoadSelectionState();
         SnapshotApplying?.Invoke();
         ApplyEntriesCore(entries);
+        ApplyCachedFolderSizesToEntries(entries, IsHomePage || IsCustomWorkspacePage || IsSmbHostView || IsRemoteView ? null : _navigation.CurrentPath);
         FinalizeEntriesLoad(selectionState, completed: true);
         SnapshotApplied?.Invoke();
     }
@@ -5700,14 +5797,18 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     public void Dispose()
     {
         if (_disposed) return;
+        _searchMemoryLease?.Dispose();
+        _searchMemoryLease = null;
         CancelDocumentIndex();
         _columnLayoutService.Committed -= SaveDirectoryPreferences;
         _disposed = true;
+        _folderPhotoCoverService?.ClearPortfolioCache();
         if (_gitStatusService != null) _gitStatusService.RepositoryChanged -= OnGitRepositoryChanged;
         if (_gitWorkspaceService != null) _gitWorkspaceService.Changed -= OnGitWorkspaceChanged;
         UnsubscribePluginContributions();
         UnsubscribeRecentFilesHistory();
         UnsubscribeCloudDrive();
+        UnsubscribeFolderSizes();
         _memoryLifetime?.SetState(DiagnosticObjectState.Disposed);
         _navigation.ReleaseDiagnosticLifetime();
         if (_localizationService != null) _localizationService.LanguageChanged -= OnInterfaceLanguageChanged;

@@ -137,7 +137,8 @@ public partial class App : Application
         OmniboxService.RegisterProvider(new OmniboxService.LazyOmniboxProvider(
             "Search", 10, () => new SearchOmniboxProvider(
                 Services.GetService<IGlobalSearchScopeService>(),
-                Services.GetRequiredService<ISearchService>())));
+                Services.GetRequiredService<ISearchService>(),
+                Services.GetService<Services.Search.ISearchBackendStatusProvider>())));
         OmniboxService.RegisterProvider(new OmniboxService.LazyOmniboxProvider(
             "Pinned folders", 12, () => new PinnedFolderOmniboxProvider(Services.GetService<IPinnedFolderService>())));
         OmniboxService.RegisterProvider(new OmniboxService.LazyOmniboxProvider(
@@ -249,7 +250,25 @@ public partial class App : Application
                             ? RunShutdownStepAsync("search-indexer", () => Services.GetRequiredService<SearchIndexer>().DisposeAsync().AsTask())
                             : Task.CompletedTask,
                         RunShutdownStepAsync("plugins", () => Services.GetRequiredService<Services.Plugins.PluginManager>().DisposeAsync().AsTask()),
-                        RunShutdownStepAsync("storage-maintenance", () => Services.GetRequiredService<ApplicationStorageMaintenance>().DisposeAsync().AsTask()));
+                        RunShutdownStepAsync("storage-maintenance", () => Services.GetRequiredService<ApplicationStorageMaintenance>().DisposeAsync().AsTask()),
+                        RunShutdownStepAsync("folder-sizes", () =>
+                        {
+                            if (Services.GetService<IFolderSizeService>() is IDisposable disposable) disposable.Dispose();
+                            return Task.CompletedTask;
+                        }),
+                        RunShutdownStepAsync("directory-change-notifier", () =>
+                        {
+                            if (Services.GetService<IDirectoryChangeNotifier>() is IDisposable disposable) disposable.Dispose();
+                            return Task.CompletedTask;
+                        }),
+                        RunShutdownStepAsync("search-backends", () =>
+                        {
+                            if (Services.GetService<Services.Search.SearchMemoryCoordinator>() is { } memory) memory.Dispose();
+                            if (Services.GetService<Services.Search.MxiFileIndexStore>() is { } mxi) mxi.Dispose();
+                            if (Services.GetService<Services.Search.IExternalFilenameIndex>() is IDisposable ev) ev.Dispose();
+                            if (Services.GetService<Services.Search.INtfsIndexProvider>() is IDisposable ntfs) ntfs.Dispose();
+                            return Task.CompletedTask;
+                        }));
                 }
                 finally { pluginsStopped = true; desktop.Shutdown(); }
             };
@@ -642,12 +661,21 @@ public partial class App : Application
                 return;
 
             var roots = SearchIndexSettings.ResolveStartupRoots(settings, Services.GetService<IGlobalSearchScopeService>());
-            if (roots.Count == 0)
+            var rootsToCrawl = MacExplorer.Services.Search.SearchBackendRoutingHelper.FilterSqliteCrawlRoots(
+                roots,
+                Services.GetService<MacExplorer.Services.Search.IExternalFilenameIndex>(),
+                Services.GetService<MacExplorer.Services.Search.INtfsIndexProvider>());
+            if (rootsToCrawl.Count == 0)
                 return;
 
-            var indexer = Services.GetRequiredService<SearchIndexer>();
             var includeHiddenFolders = !(settings?.Get("HideDotFolders", true) ?? true);
-            foreach (var root in roots)
+            if (MxiIndexPolicy.IsUnifiedMxiEnabled(settings) && Services.GetService<MxiFileIndexStore>() is { } store)
+            {
+                await store.RefreshRootsAsync(rootsToCrawl, includeHiddenFolders, true, ct).ConfigureAwait(false);
+                return;
+            }
+            var indexer = Services.GetRequiredService<SearchIndexer>();
+            foreach (var root in rootsToCrawl)
             {
                 ct.ThrowIfCancellationRequested();
                 indexer.EnsureRoot(root, includeHiddenFolders);
@@ -1214,7 +1242,45 @@ public partial class App : Application
                 AutoIndexEnabledProvider = () => SearchIndexSettings.IsEnabled(sp.GetService<ISettingsService>())
             };
         });
-        services.AddSingleton<Platforms.MacCatalyst.Services.MacSearchService>();
+        services.AddSingleton<Services.Search.ISearchBackendStatusProvider>(sp =>
+            new Services.Search.SearchBackendStatusProvider(
+                sp.GetService<Services.Search.IExternalFilenameIndex>(),
+                sp.GetService<Services.Search.INtfsIndexProvider>()));
+        services.AddSingleton<Services.Search.MxiFileIndexStore>(sp =>
+            new Services.Search.MxiFileIndexStore(
+                sp.GetRequiredService<IndexConfiguration>(),
+                sp.GetService<IPinyinInitials>(),
+                sp.GetService<Services.Search.ISearchChangeSource>(),
+                settings: sp.GetService<ISettingsService>(),
+                scope: sp.GetService<IGlobalSearchScopeService>()));
+        services.AddSingleton<Services.Search.SearchMemoryCoordinator>(sp =>
+            new Services.Search.SearchMemoryCoordinator(
+                sp.GetService<Services.Search.INtfsIndexProvider>(),
+                sp.GetService<Services.Search.IExternalFilenameIndex>(),
+                mxiStore: sp.GetService<Services.Search.MxiFileIndexStore>()));
+        services.AddSingleton<IFolderSizeService>(sp =>
+        {
+            var service = new Services.Impl.FolderSizeService(
+                sp.GetService<DatabaseConnectionFactory>(),
+                sp.GetService<ISettingsService>(),
+                sp.GetService<Services.Search.IExternalFilenameIndex>());
+            if (sp.GetService<IDirectoryChangeNotifier>() is Services.Impl.DirectoryChangeNotifier notifier)
+                notifier.DirectoriesChanged += service.NotifyPathsChanged;
+            if (sp.GetService<Services.Search.INtfsIndexProvider>() is { } ntfs)
+                ntfs.DirectoriesChanged += service.NotifyPathsChanged;
+            return service;
+        });
+        services.AddSingleton<Platforms.MacCatalyst.Services.MacSearchService>(sp =>
+            new Platforms.MacCatalyst.Services.MacSearchService(
+                sp.GetRequiredService<SearchCatalog>(),
+                sp.GetRequiredService<SearchIndexer>(),
+                sp.GetRequiredService<IFileService>(),
+                sp.GetRequiredService<IPinyinInitials>(),
+                sp.GetService<ISettingsService>(),
+                sp.GetService<Services.Search.IExternalFilenameIndex>(),
+                sp.GetService<Services.Search.INtfsIndexProvider>(),
+                sp.GetService<Services.Search.ISearchBackendStatusProvider>(),
+                sp.GetService<Services.Search.MxiFileIndexStore>()));
         services.AddSingleton<ISearchService>(sp => sp.GetRequiredService<Platforms.MacCatalyst.Services.MacSearchService>());
         services.AddSingleton<IGlobalSearchService>(sp => sp.GetRequiredService<Platforms.MacCatalyst.Services.MacSearchService>());
         services.AddSingleton<ISearchSessionService>(sp => sp.GetRequiredService<Platforms.MacCatalyst.Services.MacSearchService>());

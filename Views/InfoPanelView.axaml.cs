@@ -64,7 +64,7 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
     private bool _isPreviewExpanded;
     private ILocalizationService? _language;
     private ImageMetadata? _displayedImageMetadata;
-    private byte[]? _ocrPreviewBytes;
+    private string? _ocrPreviewPath;
     private CancellationTokenSource? _ocrCts;
     private CancellationTokenSource? _panelUpdateDebounceCts;
     private Task? _previewLoadTask;
@@ -122,7 +122,7 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
     {
         _memoryLifetime = MemoryDiagnostics.Track(this, DiagnosticObjectKind.InfoPanel);
         InitializeComponent();
-        _directorySizeLoader = directorySizeLoader ?? DirectorySizeCalculator.CalculateAsync;
+        _directorySizeLoader = directorySizeLoader ?? ResolveDefaultDirectorySizeLoader();
         _imageAnalysisService = App.Services?.GetService<IImageAnalysisService>();
         _clipboardService = App.Services?.GetService<IClipboardService>();
         _directoryChangeNotifier = App.Services?.GetService<IDirectoryChangeNotifier>();
@@ -559,12 +559,40 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
         try
         {
             var thumbnailUrl = entry.ThumbnailUrl;
-            var bytes = await TryGetPreviewBytesAsync(
-                viewModel.GetPreviewThumbnailAsync(entry, requestedPixels, cancellationToken))
-                .ConfigureAwait(false);
-            bytes ??= await BuildFallbackPreviewBytesAsync(entry, thumbnailUrl, cancellationToken)
-                .ConfigureAwait(false);
-            if (bytes == null)
+            global::Avalonia.Media.Imaging.Bitmap? bitmap = null;
+            string? ocrPath = null;
+
+            bitmap = await Task.Run(() => BoundedImageDecoder.LoadThumbnailAsync(
+                async () => ocrPath = await TryGetPreviewValueAsync(() =>
+                    viewModel.GetPreviewThumbnailCachePathAsync(entry, requestedPixels, cancellationToken)).ConfigureAwait(false),
+                () => TryGetPreviewValueAsync(() =>
+                    viewModel.GetPreviewThumbnailAsync(entry, requestedPixels, cancellationToken)),
+                requestedPixels, cancellationToken), cancellationToken).ConfigureAwait(false);
+            if (string.IsNullOrEmpty(ocrPath)) ocrPath = null;
+
+            if (bitmap == null && !string.IsNullOrEmpty(thumbnailUrl))
+            {
+                ocrPath = thumbnailUrl.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ? null : thumbnailUrl;
+                bitmap = await BoundedImageDecoder.DecodeSourceAsync(thumbnailUrl, requestedPixels, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
+            if (bitmap == null)
+            {
+                var smallOriginalPath = await TryResolveSmallOriginalImagePathAsync(entry, cancellationToken)
+                    .ConfigureAwait(false);
+                if (smallOriginalPath != null)
+                {
+                        ocrPath = smallOriginalPath;
+                    bitmap = await Task.Run(() =>
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        return BoundedImageDecoder.DecodeBitmapFromFile(smallOriginalPath, requestedPixels, cancellationToken);
+                    }, cancellationToken).ConfigureAwait(false);
+                }
+            }
+
+            if (bitmap == null)
             {
                 var isKnownFormat = PreviewFileClassifier.IsDocument(extension)
                     || PreviewFileClassifier.IsImage(entry)
@@ -574,19 +602,12 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
                     canRetry: isKnownFormat);
             }
 
-            var bitmap = await Task.Run(() =>
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                return BoundedImageDecoder.Decode(bytes, requestedPixels, cancellationToken)
-                    ?? throw new InvalidDataException("Image exceeds preview decode limits or is unsupported.");
-            }, cancellationToken).ConfigureAwait(false);
-
             string? badge = null;
             if (PreviewFileClassifier.IsDocument(extension))
                 badge = PreviewFileClassifier.IsPdf(extension)
                     ? "PDF 首页"
                     : $"{extension.TrimStart('.').ToUpperInvariant()} 预览";
-            return PreviewLoadResult.ForImage(bitmap, bytes, badge);
+            return PreviewLoadResult.ForImage(bitmap, badge, ocrPath);
         }
         catch (OperationCanceledException)
         {
@@ -598,11 +619,11 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
         }
     }
 
-    private static async Task<byte[]?> TryGetPreviewBytesAsync(Task<byte[]?> task)
+    private static async Task<T?> TryGetPreviewValueAsync<T>(Func<Task<T?>> load) where T : class
     {
         try
         {
-            return await task.ConfigureAwait(false);
+            return await load().ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -713,7 +734,7 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
             _previewCoordinator.TrackBitmapBytes((long)bitmap.PixelSize.Width * bitmap.PixelSize.Height * 4L);
             PreviewImage.IsVisible = true;
             PreviewPlaceholder.IsVisible = false;
-            _ocrPreviewBytes = result.OcrBytes;
+            _ocrPreviewPath = result.OcrPath;
             CopyImageTextBtn.IsVisible = _imageAnalysisService != null;
             if (!string.IsNullOrEmpty(result.Badge))
                 ShowPreviewBadge(result.Badge);
@@ -1074,7 +1095,7 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
         _ocrCts?.Cancel();
         _ocrCts?.Dispose();
         _ocrCts = null;
-        _ocrPreviewBytes = null;
+        _ocrPreviewPath = null;
         CopyImageTextBtn.IsVisible = false;
         CopyImageTextBtn.IsEnabled = true;
         SetLocalized(CopyImageTextBtn, Button.ContentProperty, "复制图片文字");
@@ -1191,22 +1212,6 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
             => new(entry.FullPath, entry.Size, entry.LastModified, entry.IsDirectory);
     }
 
-    private static async Task<byte[]?> BuildFallbackPreviewBytesAsync(
-        FileSystemEntry entry,
-        string? thumbnailUrl,
-        CancellationToken cancellationToken)
-    {
-        if (!string.IsNullOrEmpty(thumbnailUrl))
-        {
-            var thumbnailBytes = await LoadThumbnailUrlBytesAsync(thumbnailUrl, cancellationToken)
-                .ConfigureAwait(false);
-            if (thumbnailBytes != null)
-                return thumbnailBytes;
-        }
-
-        return await TryReadSmallOriginalImageAsync(entry, cancellationToken).ConfigureAwait(false);
-    }
-
     private sealed class PreviewLoadResult : IDisposable
     {
         private PreviewLoadResult()
@@ -1219,7 +1224,7 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
         public string? Badge { get; private init; }
         public MindMapDocument? MindMap { get; private init; }
         public global::Avalonia.Media.Imaging.Bitmap? Bitmap { get; set; }
-        public byte[]? OcrBytes { get; private init; }
+        public string? OcrPath { get; private init; }
         public string? NativePath { get; private init; }
         public string? NativeExtension { get; private init; }
         public PreviewHostKind? NativeHostKind { get; private init; }
@@ -1238,9 +1243,9 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
 
         public static PreviewLoadResult ForImage(
             global::Avalonia.Media.Imaging.Bitmap bitmap,
-            byte[] ocrBytes,
-            string? badge)
-            => new() { Bitmap = bitmap, OcrBytes = ocrBytes, Badge = badge };
+            string? badge,
+            string? ocrPath = null)
+            => new() { Bitmap = bitmap, OcrPath = ocrPath, Badge = badge };
 
         public void Dispose()
         {
@@ -1255,14 +1260,7 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
     private static Task<long> GetFileLengthAsync(string path, CancellationToken cancellationToken)
         => Task.Run(() => new FileInfo(path).Length, cancellationToken);
 
-    private static Task<byte[]?> LoadThumbnailUrlBytesAsync(
-        string thumbnailUrl,
-        CancellationToken cancellationToken)
-    {
-        return Task.Run(() => BoundedImageDecoder.ReadSourceAsync(thumbnailUrl, cancellationToken), cancellationToken);
-    }
-
-    private static async Task<byte[]?> TryReadSmallOriginalImageAsync(
+    private static async Task<string?> TryResolveSmallOriginalImagePathAsync(
         FileSystemEntry entry,
         CancellationToken cancellationToken)
     {
@@ -1278,12 +1276,10 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
                     return false;
 
                 var info = new FileInfo(entry.FullPath);
-                return info.Length <= maxInlinePreviewBytes;
+                return info.Length > 0 && info.Length <= maxInlinePreviewBytes;
             }, cancellationToken);
 
-            if (!canRead) return null;
-
-            return await File.ReadAllBytesAsync(entry.FullPath, cancellationToken);
+            return canRead ? entry.FullPath : null;
         }
         catch
         {
@@ -1805,24 +1801,53 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
         ViewModel?.ShowCompressDialog();
     }
 
+    internal static async Task SaveOcrSnapshotAsync(global::Avalonia.Media.Imaging.Bitmap preview,
+        string path, CancellationToken token)
+    {
+        var size = preview.PixelSize;
+        var format = preview.Format == global::Avalonia.Platform.PixelFormat.Rgba8888
+            ? SkiaSharp.SKColorType.Rgba8888 : SkiaSharp.SKColorType.Bgra8888;
+        using var pixels = new SkiaSharp.SKBitmap(size.Width, size.Height, format, SkiaSharp.SKAlphaType.Premul);
+        preview.CopyPixels(new PixelRect(size), pixels.GetPixels(), pixels.ByteCount, pixels.RowBytes);
+        await Task.Run(() =>
+        {
+            using var encoded = pixels.Encode(SkiaSharp.SKEncodedImageFormat.Png, 90) ?? throw new InvalidDataException();
+            token.ThrowIfCancellationRequested();
+            using var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            encoded.SaveTo(output);
+        }, token).ConfigureAwait(false);
+    }
+
     private async void CopyImageText(object? sender, RoutedEventArgs e)
     {
-        if (_imageAnalysisService == null || _ocrPreviewBytes == null || _ocrPreviewBytes.Length == 0)
+        var previewPath = _ocrPreviewPath;
+        if (_imageAnalysisService == null || PreviewImage.Source is not global::Avalonia.Media.Imaging.Bitmap preview)
             return;
 
+        var generation = _previewRequestGeneration;
         _ocrCts?.Cancel();
         _ocrCts?.Dispose();
         _ocrCts = new CancellationTokenSource();
         var token = _ocrCts.Token;
-        var generation = _previewRequestGeneration;
-        var tempPath = Path.Combine(Path.GetTempPath(), $"macexplorer-ocr-{Guid.NewGuid():N}.png");
+        string? tempPath = null;
         CopyImageTextBtn.IsEnabled = false;
         SetLocalized(CopyImageTextBtn, Button.ContentProperty, "正在识别…");
 
         try
         {
-            await File.WriteAllBytesAsync(tempPath, _ocrPreviewBytes, token);
-            var result = await _imageAnalysisService.AnalyzeImageAsync(tempPath, token);
+            var targetPath = previewPath;
+            if (string.IsNullOrEmpty(targetPath) || !await Task.Run(() => File.Exists(targetPath), token))
+            {
+                if (generation != _previewRequestGeneration || !IsLivePreviewEnabled ||
+                    !ReferenceEquals(PreviewImage.Source, preview)) return;
+                token.ThrowIfCancellationRequested();
+                // The cache may have been evicted. Snapshot the displayed pixels before the UI can dispose them.
+                tempPath = Path.Combine(Path.GetTempPath(), $"macexplorer-ocr-{Guid.NewGuid():N}.png");
+                await SaveOcrSnapshotAsync(preview, tempPath, token);
+                targetPath = tempPath;
+            }
+            if (generation != _previewRequestGeneration || token.IsCancellationRequested || !IsLivePreviewEnabled) return;
+            var result = await _imageAnalysisService.AnalyzeImageAsync(targetPath, token);
             if (generation != _previewRequestGeneration || token.IsCancellationRequested || !IsLivePreviewEnabled) return;
 
             var text = string.Join(Environment.NewLine,
@@ -1855,8 +1880,11 @@ public partial class InfoPanelView : UserControl, IWorkspaceTabChangeAware
         }
         finally
         {
-            try { File.Delete(tempPath); }
-            catch { }
+            if (tempPath != null)
+            {
+                try { File.Delete(tempPath); }
+                catch { }
+            }
 
             if (generation == _previewRequestGeneration && !token.IsCancellationRequested)
             {

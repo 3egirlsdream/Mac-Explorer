@@ -6,6 +6,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Media;
+using Avalonia.Media.Immutable;
 using Avalonia.Media.Imaging;
 using Avalonia.Media.TextFormatting;
 using Avalonia.Threading;
@@ -117,10 +118,22 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
     private readonly Dictionary<(FileListColumn Column, string Value), CachedText> _cellTexts = [];
     private readonly Queue<(FileListColumn Column, string Value)> _cellTextOrder = new();
     private readonly HashSet<FileSystemEntry> _observed = [];
+    private readonly HashSet<FileSystemEntry> _nextObserved = [];
+    private readonly List<FileSystemEntry> _staleObserved = [];
+    private readonly List<FileSystemEntry> _visibleRowsBuffer = [];
     private readonly Dictionary<(bool IsGrid, string Text), CachedText> _badges = [];
-    private static readonly Dictionary<string, IBrush> GitBadgeBrushes = new(StringComparer.Ordinal);
-    private static readonly IPen GitBadgePenGrid = new Pen(Brushes.White, 1.5);
-    private static readonly IPen GitBadgePenList = new Pen(Brushes.White, 1);
+    private const int GitBadgeBrushCacheLimit = 64;
+    private static readonly IBrush DefaultGitBadgeBrush = new ImmutableSolidColorBrush(Color.Parse("#E2B714"));
+    private readonly Dictionary<string, IBrush> GitBadgeBrushes = new(StringComparer.Ordinal);
+    private static readonly ImmutablePen GitBadgePenGrid = new(Brushes.White, 1.5);
+    private static readonly ImmutablePen GitBadgePenList = new(Brushes.White, 1);
+    private IBrush? _cachedFocusBrush;
+    private IPen? _focusPen1;
+    private IPen? _focusPen2;
+    private IBrush? _cachedSpinnerBrush;
+    private IPen? _spinnerPen;
+    private bool _inRender;
+    private bool _renderFocusVisible;
     private readonly FastFileListImages _images = new();
     private FileNameTruncationMode _lastTruncationMode = FileNameText.Mode;
     private bool _workspaceVisible = true;
@@ -128,9 +141,12 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
     internal FastFileListImages Images => _images;
     private readonly FastFileListLayout _layout = new();
     private IReadOnlyList<FastFileListGroup> _groups = [];
-    private readonly Dictionary<string, (CachedText Title, CachedText Count)> _headerTexts = [];
+    private readonly Dictionary<(string Name, int Count), (CachedText Title, CachedText Count)> _headerTexts = [];
     private readonly Dictionary<string, CachedText> _gridNames = [];
+    private readonly Queue<string> _gridNameOrder = new();
     private readonly Dictionary<(string Name, double Width), CachedText> _listNames = [];
+    private readonly Queue<(string Name, double Width)> _listNameOrder = new();
+    private bool _suppressLayoutChanges;
     private bool _hasVirtualRows;
     private readonly Geometry _fileFallback = Geometry.Parse(Icons.File);
     private readonly Geometry _folderFallback = Geometry.Parse(Icons.Folder);
@@ -160,6 +176,13 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
     private string? _editingPath;
     private bool _folderCoversEnabled;
     private bool _isSizing;
+    private bool _isScrolling;
+    private long _lastScrollTimestamp;
+    private long _lastScrollVisibleUpdateTimestamp;
+    private bool _visibleUpdateDeferredByScroll;
+    private DispatcherTimer? _scrollSettleTimer;
+    private int _lastHoverRow = -2;
+    private int _lastHoverPart;
     private Dictionary<string, MorphStart>? _morphStarts;
     private bool _morphFromGrid;
     private bool _morphFromCardGrid;
@@ -173,6 +196,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
     private bool _morphDeferredVisibleUpdate;
     private readonly List<MorphDrawItem> _morphItems = new(64);
     private readonly List<MorphAppearItem> _morphAppearItems = new(64);
+    private readonly List<int> _morphAppearCardIndices = new(32);
     internal double PendingMorphStartOffsetY { get; set; }
 
     private readonly record struct MorphStart(Rect Icon, Rect Name, Rect Row, Rect IconHighlight, Rect NameHighlight, CachedText? CachedName);
@@ -201,12 +225,21 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
         set { _images.ThumbnailProvider = value; ScheduleVisibleUpdate(); }
     }
 
+    internal Func<FileSystemEntry, int, CancellationToken, Task<string?>>? ThumbnailPathProvider
+    {
+        get => _images.ThumbnailPathProvider;
+        set { _images.ThumbnailPathProvider = value; ScheduleVisibleUpdate(); }
+    }
+
     internal void SetWorkspaceVisible(bool visible)
     {
         var changed = _workspaceVisible != visible;
         _workspaceVisible = visible;
         if (!visible)
         {
+            _scrollSettleTimer?.Stop();
+            _isScrolling = false;
+            _visibleUpdateDeferredByScroll = false;
             if (changed) _lastVisibleUse = DateTime.UtcNow;
         }
         else if (changed)
@@ -249,6 +282,11 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
             node = next;
         }
         return evictedTexts + _images.EvictDirectory(directoryPath);
+    }
+
+    internal Func<FileSystemEntry, int, CancellationToken, Task<Bitmap?>>? FolderBitmapProvider
+    {
+        set { _images.FolderBitmapProvider = value; InvalidateFolderCovers(); }
     }
 
     internal Func<FileSystemEntry, int, CancellationToken, Task<ThumbnailResult?>>? FolderCoverProvider
@@ -550,6 +588,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
         var previousRowCount = _rows.Count;
         _rows = rows;
         _groups = groups;
+        ResetHoverKey();
         ResetPortfolioHover();
         ClearHeaderTexts();
         // Virtual rows only appear in small virtual/AI views; avoid O(N) scans over 100k local files.
@@ -621,6 +660,8 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
             _offset = y;
             if (movedVertically)
             {
+                BeginScrollActivity();
+                ResetHoverKey();
                 ScheduleVisibleUpdate();
                 UpdatePortfolioHover();
             }
@@ -689,6 +730,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
         }
         if (change.Property == IsGridProperty || gridAppearanceChanged)
         {
+            ResetHoverKey();
             ResetPortfolioHover();
             if (!IsGrid || GridLayoutStyle != GridLayoutStyle.Waterfall)
                 CancelWaterfallRatioRead();
@@ -696,7 +738,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
                 SeedAspectRatiosFromCachedImages();
         }
         if (change.Property == IsGridProperty || gridAppearanceChanged)
-            RenderOptions.SetBitmapInterpolationMode(this, !willMorph && !_isSizing && IsGrid ? BitmapInterpolationMode.HighQuality : BitmapInterpolationMode.LowQuality);
+            RenderOptions.SetBitmapInterpolationMode(this, !willMorph && !_isSizing && !_isScrolling && IsGrid ? BitmapInterpolationMode.HighQuality : BitmapInterpolationMode.LowQuality);
         if (change.Property == IsLoadingProperty)
         {
             if (IsLoading) { CancelLayoutMorph(); CancelWaterfallRatioRead(); ResetPortfolioHover(); }
@@ -704,7 +746,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
             _toolTip.Clear(this);
             ScheduleVisibleUpdate();
         }
-        if (change.Property == BoundsProperty || change.Property == IsGridProperty || gridSizeChanged || gridAppearanceChanged || typographyChanged || change.Property == GroupMinHeightProperty || change.Property == TopInsetProperty)
+        if (!_suppressLayoutChanges && (change.Property == BoundsProperty || change.Property == IsGridProperty || gridSizeChanged || gridAppearanceChanged || typographyChanged || change.Property == GroupMinHeightProperty || change.Property == TopInsetProperty))
         {
             var heightOnlyBoundsChange = change.Property == BoundsProperty
                 && _layout.Count == _rows.Count
@@ -744,6 +786,92 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
             if (!IsVisible) { CancelLayoutMorph(); ResetPortfolioHover(); }
             ScheduleVisibleUpdate();
         }
+    }
+
+    /// <summary>Applies view-mode properties in one batch so switching views builds layout and captures morph snapshots once.</summary>
+    internal void ApplyViewSettings(
+        bool isGrid,
+        double topInset,
+        GridLayoutStyle gridLayoutStyle,
+        GridDensity gridDensity,
+        int gridIconSize,
+        FolderPhotoCoverStyle folderIconStyle,
+        bool folderCoversEnabled)
+    {
+        var clampedSize = Math.Clamp(gridIconSize, FileThumbnailSizing.MinGridSize, FileThumbnailSizing.MaxGridSize);
+        var normalizedTopInset = double.IsFinite(topInset) ? Math.Max(0, topInset) : 0d;
+        var modeChanged = IsGrid != isGrid;
+        var gridStyleChanged = isGrid && (GridLayoutStyle != gridLayoutStyle || GridDensity != gridDensity);
+        var gridSizeChanged = isGrid && GridIconSize != clampedSize;
+        var topInsetChanged = Math.Abs(TopInset - normalizedTopInset) >= 0.001;
+        var layoutChanging = modeChanged || gridStyleChanged || gridSizeChanged || topInsetChanged;
+
+        if (!layoutChanging)
+        {
+            FolderIconStyle = folderIconStyle;
+            FolderCoversEnabled = folderCoversEnabled;
+            return;
+        }
+
+        var oldIsGrid = _layout.IsGrid;
+        var oldIsCardGrid = _layout.IsCardGrid;
+        var oldIconSize = GridIconSize;
+        var canMorph = (modeChanged || gridStyleChanged || gridSizeChanged)
+            && !_isSizing
+            && ViewMotion.ShouldAnimate(this) && !IsLoading && _rows.Count > 0
+            && Bounds.Width > 16 && Bounds.Height > 16 && _layout.Count == _rows.Count;
+        var morphSnapshot = canMorph ? CaptureMorphSnapshot(oldIsGrid, oldIsCardGrid, oldIconSize) : null;
+        var willMorph = morphSnapshot is { Count: > 0 };
+
+        _suppressLayoutChanges = true;
+        try
+        {
+            TopInset = normalizedTopInset;
+            GridLayoutStyle = gridLayoutStyle;
+            GridDensity = gridDensity;
+            GridIconSize = clampedSize;
+            IsGrid = isGrid;
+            FolderIconStyle = folderIconStyle;
+            FolderCoversEnabled = folderCoversEnabled;
+        }
+        finally
+        {
+            _suppressLayoutChanges = false;
+        }
+
+        if (gridSizeChanged || gridStyleChanged)
+        {
+            ClearCardTextLayouts();
+            if (willMorph) _morphDeferredClearGridNames = true;
+            else ClearGridNames();
+        }
+        if (modeChanged || gridStyleChanged)
+        {
+            ResetHoverKey();
+            ResetPortfolioHover();
+            if (!IsGrid || GridLayoutStyle != GridLayoutStyle.Waterfall) CancelWaterfallRatioRead();
+            else SeedAspectRatiosFromCachedImages();
+            RenderOptions.SetBitmapInterpolationMode(this, !willMorph && !_isSizing && !_isScrolling && IsGrid ? BitmapInterpolationMode.HighQuality : BitmapInterpolationMode.LowQuality);
+        }
+
+        if (!canMorph) CancelLayoutMorph();
+
+        var anchor = VisibleRange.First;
+        var y = anchor < _rows.Count ? _layout.Bounds(anchor).Y - _offset : 0;
+        BuildLayout();
+        if (anchor < _rows.Count) _offset = _layout.Bounds(anchor).Y - y;
+        _offset = ClampOffset(_offset);
+        UpdateScrollGeometry();
+        if (willMorph)
+        {
+            _morphDeferredVisibleUpdate = true;
+            StartLayoutMorph(morphSnapshot!, oldIsGrid, oldIsCardGrid);
+        }
+        else
+        {
+            ScheduleVisibleUpdate();
+        }
+        ViewportChanged?.Invoke();
     }
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
@@ -845,6 +973,9 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
         CancelLayoutMorph();
         CancelWaterfallRatioRead();
         _imageInvalidateTimer?.Stop();
+        _scrollSettleTimer?.Stop();
+        _isScrolling = false;
+        _visibleUpdateDeferredByScroll = false;
         _cloudWaveTimer?.Stop();
         _hasCloudDownloadingRows = false;
         _imageInvalidatePending = false;
@@ -899,7 +1030,39 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
 
     public int IndexOf(FileSystemEntry entry) => EnsureIndices().GetValueOrDefault(entry.FullPath, -1);
     public int IndexOfPath(string path) => EnsureIndices().GetValueOrDefault(path, -1);
-    private double ContentRight => NameOnly ? Bounds.Width : Inset + IconSlot + (DetailColumnWidths?.Sum() ?? _columns.Total);
+    private double ContentRight => NameOnly ? Bounds.Width : Inset + IconSlot + (DetailColumnWidths is { } widths ? SumWidths(widths) : _columns.Total);
+
+    private static double SumWidths(IReadOnlyList<double> widths)
+    {
+        double total = 0;
+        for (var i = 0; i < widths.Count; i++) total += widths[i];
+        return total;
+    }
+
+    private IPen? GetFocusPen(double thickness)
+    {
+        var brush = FocusRing;
+        if (brush == null) return null;
+        if (!ReferenceEquals(_cachedFocusBrush, brush))
+        {
+            _cachedFocusBrush = brush;
+            _focusPen1 = new Pen(brush, 1);
+            _focusPen2 = new Pen(brush, 2);
+        }
+        return thickness > 1.5 ? _focusPen2 : _focusPen1;
+    }
+
+    private IPen? GetSpinnerPen()
+    {
+        var brush = Secondary;
+        if (brush == null) return null;
+        if (!ReferenceEquals(_cachedSpinnerBrush, brush))
+        {
+            _cachedSpinnerBrush = brush;
+            _spinnerPen = new Pen(brush, 1.4);
+        }
+        return _spinnerPen;
+    }
     internal double ListRowRight => ContentRight - _horizontalOffset;
     private bool DrawFileDetails => !NameOnly && DetailTextProvider == null && _detailColumns.Length != 0;
     private double ListInset => Inset - _horizontalOffset;
@@ -963,12 +1126,15 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
     {
         var name = entry.DisplayName;
         if (_gridNames.TryGetValue(name, out var text)) return text;
-        if (_gridNames.Count >= TextCacheLimit)
+        while (_gridNames.Count >= TextCacheLimit && _gridNameOrder.Count > 0)
         {
-            foreach (var cached in _gridNames.Values) cached.Release();
-            _gridNames.Clear();
+            var oldest = _gridNameOrder.Dequeue();
+            if (_gridNames.Remove(oldest, out var evicted)) evicted.Release();
         }
-        return _gridNames[name] = FormatName(name, DetailFontSize, GridNameWidth, 2);
+        text = FormatName(name, DetailFontSize, GridNameWidth, 2);
+        _gridNames[name] = text;
+        _gridNameOrder.Enqueue(name);
+        return text;
     }
 
     private IEnumerable<Rect> ContentBounds(int index)
@@ -1120,7 +1286,13 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
     {
         _pointerPosition = point;
         UpdatePortfolioHover();
-        InvalidateVisual();
+        var (row, part) = ComputeHoverKey(point);
+        if (row != _lastHoverRow || part != _lastHoverPart)
+        {
+            _lastHoverRow = row;
+            _lastHoverPart = part;
+            InvalidateVisual();
+        }
     }
     protected override void OnPointerExited(PointerEventArgs e)
     {
@@ -1128,10 +1300,83 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
         _pointerPosition = null;
         _toolTip.Clear(this);
         UpdatePortfolioHover();
-        InvalidateVisual();
+        if (_lastHoverRow != -1 || _lastHoverPart != 0)
+        {
+            _lastHoverRow = -1;
+            _lastHoverPart = 0;
+            InvalidateVisual();
+        }
     }
 
-    private void ScheduleVisibleUpdate()
+    private void ResetHoverKey()
+    {
+        _lastHoverRow = -2;
+        _lastHoverPart = 0;
+    }
+
+    private (int Row, int Part) ComputeHoverKey(Point point)
+    {
+        var row = RowIndexAt(point);
+        if (row < 0) return (-1, 0);
+        if (!IsGrid) return (row, 0);
+        if (IsCardGrid) return (row, 3);
+        if (GridIconTargetBounds(row).Contains(point)) return (row, 1);
+        if (_rows[row].FullPath != EditingPath && GridNameTargetBounds(row).Contains(point)) return (row, 2);
+        return (-1, 0);
+    }
+
+    private void BeginScrollActivity()
+    {
+        var now = Stopwatch.GetTimestamp();
+        _lastScrollTimestamp = now;
+        if (!_isScrolling)
+        {
+            _isScrolling = true;
+            if (IsGrid && !IsLayoutMorphActive && !_isSizing)
+                RenderOptions.SetBitmapInterpolationMode(this, BitmapInterpolationMode.LowQuality);
+        }
+        if (!_attached) return;
+        _scrollSettleTimer ??= CreateScrollSettleTimer();
+        if (!_scrollSettleTimer.IsEnabled)
+            _scrollSettleTimer.Start();
+    }
+
+    private DispatcherTimer CreateScrollSettleTimer()
+    {
+        var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(140) };
+        timer.Tick += (_, _) =>
+        {
+            if (!_attached)
+            {
+                timer.Stop();
+                _isScrolling = false;
+                _visibleUpdateDeferredByScroll = false;
+                return;
+            }
+            if (_isScrolling && Stopwatch.GetElapsedTime(_lastScrollTimestamp).TotalMilliseconds < 130)
+            {
+                if (_visibleUpdateDeferredByScroll)
+                {
+                    _visibleUpdateDeferredByScroll = false;
+                    ScheduleVisibleUpdate(forceDuringScroll: true);
+                }
+                return;
+            }
+            timer.Stop();
+            _isScrolling = false;
+            if (IsGrid && !IsLayoutMorphActive && !_isSizing)
+                RenderOptions.SetBitmapInterpolationMode(this, BitmapInterpolationMode.HighQuality);
+            if (_visibleUpdateDeferredByScroll)
+            {
+                _visibleUpdateDeferredByScroll = false;
+                ScheduleVisibleUpdate();
+            }
+            InvalidateVisual();
+        };
+        return timer;
+    }
+
+    private void ScheduleVisibleUpdate(bool forceDuringScroll = false)
     {
         if (!_attached || _visibleUpdateQueued) return;
         if (IsLayoutMorphActive || _isSizing)
@@ -1139,36 +1384,66 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
             if (IsLayoutMorphActive) _morphDeferredVisibleUpdate = true;
             return;
         }
+        var throttleImages = _isScrolling && !forceDuringScroll && _lastScrollVisibleUpdateTimestamp != 0
+            && Stopwatch.GetElapsedTime(_lastScrollVisibleUpdateTimestamp).TotalMilliseconds < 100;
+        if (throttleImages)
+            _visibleUpdateDeferredByScroll = true;
+        else
+            _visibleUpdateDeferredByScroll = false;
         _visibleUpdateQueued = true;
         Dispatcher.UIThread.Post(() =>
         {
             _visibleUpdateQueued = false;
             if (!_attached || _isSizing) return;
             var (first, end) = VisibleRange;
-            var visible = _workspaceVisible && IsEffectivelyVisible && !IsLoading ? Enumerable.Range(first, end - first).Select(i => _rows[i]).ToArray() : [];
-            ObserveRows(visible);
+            _visibleRowsBuffer.Clear();
+            if (_workspaceVisible && IsEffectivelyVisible && !IsLoading)
+            {
+                for (var i = first; i < end; i++) _visibleRowsBuffer.Add(_rows[i]);
+            }
+            ObserveRows(_visibleRowsBuffer);
+            var deferImages = _isScrolling && !forceDuringScroll && _lastScrollVisibleUpdateTimestamp != 0
+                && Stopwatch.GetElapsedTime(_lastScrollVisibleUpdateTimestamp).TotalMilliseconds < 100;
+            if (deferImages)
+            {
+                _visibleUpdateDeferredByScroll = true;
+                return;
+            }
+            _visibleUpdateDeferredByScroll = false;
+            if (_isScrolling)
+                _lastScrollVisibleUpdateTimestamp = Stopwatch.GetTimestamp();
             var scale = _topLevel?.RenderScaling ?? 1;
             var pixels = IsGrid
                 ? GetGridThumbnailPixelSize(scale)
                 : FileThumbnailSizing.GetPixelSize(18, scale);
             var typePixels = IsGrid ? Math.Clamp(pixels, 128, 256) : 48;
-            _images.UpdateVisible(DetailTextProvider == null ? visible : [], pixels,
-                typePixels, ShouldLoadFolderCovers, reuseSizes: IsGrid);
+            _images.UpdateVisible(DetailTextProvider == null ? _visibleRowsBuffer : [], pixels,
+                typePixels, ShouldLoadFolderCovers, reuseSizes: true, thumbnailDelayMs: _isScrolling ? 50 : 0);
             if (_workspaceVisible && IsEffectivelyVisible && !IsLoading && IsGrid && GridLayoutStyle == GridLayoutStyle.Waterfall)
                 ScheduleWaterfallRatioScan(first, end);
         }, DispatcherPriority.Background);
     }
 
-    private void ObserveRows(IEnumerable<FileSystemEntry> visible)
+    private void ObserveRows(IReadOnlyList<FileSystemEntry> visible)
     {
-        var next = visible.ToHashSet();
-        foreach (var old in _observed.Where(e => !next.Contains(e)).ToArray())
+        _nextObserved.Clear();
+        for (var i = 0; i < visible.Count; i++) _nextObserved.Add(visible[i]);
+        _staleObserved.Clear();
+        foreach (var old in _observed)
+            if (!_nextObserved.Contains(old)) _staleObserved.Add(old);
+        for (var i = 0; i < _staleObserved.Count; i++)
         {
+            var old = _staleObserved[i];
             old.PropertyChanged -= OnEntryChanged;
             _observed.Remove(old);
         }
-        foreach (var entry in next)
+        _staleObserved.Clear();
+        for (var i = 0; i < visible.Count; i++)
+        {
+            var entry = visible[i];
             if (_observed.Add(entry)) entry.PropertyChanged += OnEntryChanged;
+        }
+        _nextObserved.Clear();
         SyncCloudDownloadingPresence();
     }
     private void RefreshLanguage()
@@ -1266,84 +1541,110 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
             return;
         }
         var (first, end) = VisibleRange;
-        foreach (var section in _layout.VisibleHeaders(_offset, _offset + Bounds.Height))
+        _images.BeginRenderTick();
+        _inRender = true;
+        _renderFocusVisible = IsFocused && PseudoClasses.Contains(":focus-visible");
+        try
         {
-            var group = _groups.FirstOrDefault(candidate => candidate.Name == section.Name);
-            var displayedCount = group.DisplayCount ?? section.Count;
-            var label = MacExplorer.Services.Impl.LocalizationText.Get(section.Name!) + " · " + MacExplorer.Services.Impl.LocalizationText.Get("{0} 项", displayedCount);
-            if (!_headerTexts.TryGetValue(label, out var text))
+            foreach (var section in _layout.VisibleHeaders(_offset, _offset + Bounds.Height))
             {
-                if (_headerTexts.Count >= TextCacheLimit) ClearHeaderTexts();
-                var title = Format(MacExplorer.Services.Impl.LocalizationText.Get(section.Name!), DetailFontSize, Secondary, Math.Max(1, Bounds.Width - 28), weight: FontWeight.SemiBold);
-                _headerTexts[label] = text = (title, Format("· " + MacExplorer.Services.Impl.LocalizationText.Get("{0} 项", displayedCount), CaptionFontSize, Muted, Math.Max(1, Bounds.Width - 28)));
+                var sectionName = section.Name!;
+                int? groupDisplayCount = null;
+                for (var g = 0; g < _groups.Count; g++)
+                {
+                    if (_groups[g].Name == sectionName)
+                    {
+                        groupDisplayCount = _groups[g].DisplayCount;
+                        break;
+                    }
+                }
+                var displayedCount = groupDisplayCount ?? section.Count;
+                var headerKey = (sectionName, displayedCount);
+                if (!_headerTexts.TryGetValue(headerKey, out var text))
+                {
+                    if (_headerTexts.Count >= TextCacheLimit) ClearHeaderTexts();
+                    var title = Format(MacExplorer.Services.Impl.LocalizationText.Get(sectionName), DetailFontSize, Secondary, Math.Max(1, Bounds.Width - 28), weight: FontWeight.SemiBold);
+                    _headerTexts[headerKey] = text = (title, Format("· " + MacExplorer.Services.Impl.LocalizationText.Get("{0} 项", displayedCount), CaptionFontSize, Muted, Math.Max(1, Bounds.Width - 28)));
+                }
+                var y = section.Top - _offset + 6;
+                text.Title.Draw(context, new Point(14, y + Math.Round((GroupMinHeight - Math.Ceiling(text.Title.Height)) / 2)));
+                var countX = 14 + Math.Ceiling(text.Title.Width) + 6;
+                text.Count.Draw(context, new Point(countX, y + Math.Round((GroupMinHeight - Math.Ceiling(text.Count.Height)) / 2)));
+                var lineX = countX + Math.Ceiling(text.Count.Width) + 10;
+                if (lineX < Bounds.Width - 14)
+                    context.DrawRectangle(Divider, null, new Rect(lineX, y + Math.Round((GroupMinHeight - 1) / 2), Bounds.Width - 14 - lineX, 1));
+                LastRenderedHeaderCount++;
             }
-            var y = section.Top - _offset + 6;
-            text.Title.Draw(context, new Point(14, y + Math.Round((GroupMinHeight - Math.Ceiling(text.Title.Height)) / 2)));
-            var countX = 14 + Math.Ceiling(text.Title.Width) + 6;
-            text.Count.Draw(context, new Point(countX, y + Math.Round((GroupMinHeight - Math.Ceiling(text.Count.Height)) / 2)));
-            var lineX = countX + Math.Ceiling(text.Count.Width) + 10;
-            if (lineX < Bounds.Width - 14)
-                context.DrawRectangle(Divider, null, new Rect(lineX, y + Math.Round((GroupMinHeight - 1) / 2), Bounds.Width - 14 - lineX, 1));
-            LastRenderedHeaderCount++;
-        }
-        var hover = _pointerPosition is { } position ? RowIndexAt(position) : -1;
-        if (IsLayoutMorphActive)
-        {
-            RenderMorphEntries(context, first, end, hover);
+            var hover = _pointerPosition is { } position ? RowIndexAt(position) : -1;
+            if (IsLayoutMorphActive)
+            {
+                RenderMorphEntries(context, first, end, hover);
+                LastRenderedRowCount = end - first;
+                LastRenderMilliseconds = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                FileListPerformanceMetrics.FastListRendered(LastRenderMilliseconds, LastRenderedRowCount);
+                return;
+            }
+            _deferPortfolioIcon = true;
+            var listCornerRadius = Math.Max(0, RowCornerRadius.TopLeft - 0.5);
+            for (var index = first; index < end; index++)
+            {
+                var entry = _rows[index];
+                var row = RowBounds(index);
+                var isSelected = IsRowSelected(entry);
+                var hasFocus = HasKeyboardFocus(entry);
+                var fill = isSelected ? index == hover ? SelectedHover : Selected
+                    : index == hover ? Hover : index % 2 == 1 ? AlternateRow : null;
+                if (IsGrid)
+                {
+                    if (IsCardGrid) RenderCardGridEntry(context, index);
+                    else RenderGridEntry(context, index);
+                    continue;
+                }
+                var focusPen = hasFocus ? GetFocusPen(1) : null;
+                if (fill != null || focusPen != null)
+                    context.DrawRectangle(fill, focusPen, new RoundedRect(row.Deflate(0.5), listCornerRadius));
+                using var opacity = !NameOnly && entry.IsCut ? context.PushOpacity(0.45) : default;
+                if (hasFocus || isSelected)
+                    context.DrawRectangle(null, null, new RoundedRect(row.Deflate(1), RowCornerRadius), hasFocus ? FocusOutline : SelectionOutline);
+                if (entry.FullPath == _dropPath)
+                    foreach (var content in ContentBounds(index)) context.DrawRectangle(DropBrush, null, content);
+                if (IsTree && _treeRows[index].CanExpand)
+                    DrawTreeDisclosure(context, index);
+                var iconRect = new Rect(NameSlotInset + TreeIndent(index) + 2, row.Y + 6, 18, 18);
+                DrawIcon(context, entry, iconRect);
+                if (DetailTextProvider != null && DetailColumnWidths is { } widths)
+                {
+                    var values = DetailTextProvider(entry);
+                    var x = Inset + IconSlot;
+                    for (var column = 0; column < Math.Min(values.Count, widths.Count); column++)
+                    {
+                        var value = Format(values[column], column == 0 ? FontSize : DetailFontSize,
+                            column == 0 ? Foreground : Secondary, Math.Max(1, widths[column] - 16));
+                        value.Draw(context, new Point(Math.Round(x + (column == 0 ? 8 : 0)),
+                            row.Y + Math.Round((RowHeight - Math.Ceiling(value.Height)) / 2)));
+                        value.Release();
+                        x += widths[column];
+                    }
+                    continue;
+                }
+                var text = Texts(entry, index);
+                if (entry.FullPath != EditingPath) DrawRowCell(context, text.Name, NameX(index), row.Y);
+                if (DrawFileDetails) DrawDetailCells(context, text, row.Y);
+            }
+            DrawDeferredPortfolioIcon(context);
             LastRenderedRowCount = end - first;
             LastRenderMilliseconds = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
             FileListPerformanceMetrics.FastListRendered(LastRenderMilliseconds, LastRenderedRowCount);
-            return;
         }
-        _deferPortfolioIcon = true;
-        for (var index = first; index < end; index++)
+        finally
         {
-            var entry = _rows[index];
-            var row = RowBounds(index);
-            var fill = IsRowSelected(entry) ? index == hover ? SelectedHover : Selected
-                : index == hover ? Hover : index % 2 == 1 ? AlternateRow : null;
-            if (IsGrid)
-            {
-                if (IsCardGrid) RenderCardGridEntry(context, index);
-                else RenderGridEntry(context, index);
-                continue;
-            }
-            context.DrawRectangle(fill, HasKeyboardFocus(entry) ? new Pen(FocusRing, 1) : null, new RoundedRect(row.Deflate(0.5), Math.Max(0, RowCornerRadius.TopLeft - 0.5)));
-            using var opacity = context.PushOpacity(!NameOnly && entry.IsCut ? 0.45 : 1);
-            context.DrawRectangle(null, null, new RoundedRect(row.Deflate(1), RowCornerRadius), OutlineFor(entry));
-            if (entry.FullPath == _dropPath)
-                foreach (var content in ContentBounds(index)) context.DrawRectangle(DropBrush, null, content);
-            if (IsTree && _treeRows[index].CanExpand)
-                DrawTreeDisclosure(context, index);
-            var iconRect = new Rect(NameSlotInset + TreeIndent(index) + 2, row.Y + 6, 18, 18);
-            DrawIcon(context, entry, iconRect);
-            if (DetailTextProvider != null && DetailColumnWidths is { } widths)
-            {
-                var values = DetailTextProvider(entry);
-                var x = Inset + IconSlot;
-                for (var column = 0; column < Math.Min(values.Count, widths.Count); column++)
-                {
-                    var value = Format(values[column], column == 0 ? FontSize : DetailFontSize,
-                        column == 0 ? Foreground : Secondary, Math.Max(1, widths[column] - 16));
-                    value.Draw(context, new Point(Math.Round(x + (column == 0 ? 8 : 0)),
-                        row.Y + Math.Round((RowHeight - Math.Ceiling(value.Height)) / 2)));
-                    value.Release();
-                    x += widths[column];
-                }
-                continue;
-            }
-            var text = Texts(entry, index);
-            if (entry.FullPath != EditingPath) DrawRowCell(context, text.Name, NameX(index), row.Y);
-            if (DrawFileDetails) DrawDetailCells(context, text, row.Y);
+            _inRender = false;
         }
-        DrawDeferredPortfolioIcon(context);
-        LastRenderedRowCount = end - first;
-        LastRenderMilliseconds = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-        FileListPerformanceMetrics.FastListRendered(LastRenderMilliseconds, LastRenderedRowCount);
     }
 
     private bool HasKeyboardFocus(FileSystemEntry entry)
-        => IsFocused && PseudoClasses.Contains(":focus-visible") && entry.FullPath == KeyboardFocusPath;
+        => (_inRender ? _renderFocusVisible : (IsFocused && PseudoClasses.Contains(":focus-visible")))
+           && entry.FullPath == KeyboardFocusPath;
 
     private bool IsRowSelected(FileSystemEntry entry) => NameOnly ? entry.FullPath == SelectedPath : entry.IsSelected;
 
@@ -1355,21 +1656,23 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
         var entry = _rows[index];
         var row = RowBounds(index);
         var name = NameBounds(index);
-        using var opacity = context.PushOpacity(entry.IsCut ? 0.45 : 1);
-        DrawTarget(GridIconTargetBounds(index), RowCornerRadius);
-        if (entry.FullPath != EditingPath) DrawTarget(GridNameTargetBounds(index), new CornerRadius(4));
+        using var opacity = entry.IsCut ? context.PushOpacity(0.45) : default;
+        var outline = OutlineFor(entry);
+        DrawTarget(GridIconTargetBounds(index), RowCornerRadius, outline);
+        if (entry.FullPath != EditingPath) DrawTarget(GridNameTargetBounds(index), new CornerRadius(4), outline);
         DrawIcon(context, entry, GridImageBounds(row.Center.X, row.Y));
         var text = Texts(entry, index);
         if (entry.FullPath != EditingPath) text.Name.Draw(context, name.Position);
         if (entry.IsVirtual && text.Size is { } count)
             count.Draw(context, new Point(Math.Round(row.Center.X - Math.Ceiling(count.Width) / 2), name.Bottom + 3));
 
-        void DrawTarget(Rect target, CornerRadius radius)
+        void DrawTarget(Rect target, CornerRadius radius, BoxShadows targetOutline)
         {
             var hovered = _pointerPosition is { } point && target.Contains(point);
             var fill = entry.FullPath == _dropPath ? DropBrush
                 : entry.IsSelected ? hovered ? SelectedHover : Selected : hovered ? Hover : null;
-            context.DrawRectangle(fill, null, new RoundedRect(target, radius), OutlineFor(entry));
+            if (fill != null || targetOutline.Count > 0)
+                context.DrawRectangle(fill, null, new RoundedRect(target, radius), targetOutline);
         }
     }
 
@@ -1584,13 +1887,14 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
 
     private void RenderMorphEntries(DrawingContext context, int first, int end, int hover)
     {
-        const int warmTextBudgetPerFrame = 6;
+        const int warmTextBudgetPerFrame = 2;
         var t = ViewMotion.EaseOutCubic(_morphProgress);
         if (IsCardGrid)
         {
             var chromeAlpha = _morphFromCardGrid ? 1.0 : Math.Clamp((t - 0.15) / 0.65, 0, 1);
             var appearScale = 0.94 + 0.06 * t;
             var drawMorphedText = _morphFromCardGrid || chromeAlpha >= 0.7;
+            _morphAppearCardIndices.Clear();
             for (var index = first; index < end; index++)
             {
                 var entry = _rows[index];
@@ -1602,8 +1906,18 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
                 }
                 else if (t > 0.01)
                 {
+                    _morphAppearCardIndices.Add(index);
+                }
+            }
+            // Batch all newly appearing cards into a single SaveLayer instead of one per card.
+            if (_morphAppearCardIndices.Count > 0)
+            {
+                using var appearOpacity = t < 0.999 ? context.PushOpacity(t) : default;
+                for (var i = 0; i < _morphAppearCardIndices.Count; i++)
+                {
+                    var index = _morphAppearCardIndices[i];
+                    var targetCard = CardBounds(index);
                     var center = targetCard.Center;
-                    using var appearOpacity = t < 0.999 ? context.PushOpacity(t) : default;
                     using var appearTransform = context.PushTransform(
                         Matrix.CreateTranslation(-center.X, -center.Y)
                         * Matrix.CreateScale(appearScale, appearScale)
@@ -1618,7 +1932,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
         var startNameAlpha = modeSwitched ? Math.Clamp(1 - t / 0.38, 0, 1) : 1;
         var targetNameAlpha = modeSwitched ? Math.Clamp((t - 0.38) / 0.42, 0, 1) : 0;
         var detailAlpha = Math.Clamp((t - 0.38) / 0.42, 0, 1);
-        var warmBudget = warmTextBudgetPerFrame;
+        var warmBudget = t >= 0.35 ? warmTextBudgetPerFrame : 0;
         var drawListColumns = !IsGrid && DrawFileDetails;
 
         _morphItems.Clear();
@@ -1745,7 +2059,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
                 var item = _morphItems[i];
                 var hasFocus = HasKeyboardFocus(item.Entry);
                 if (item.Fill != null || hasFocus)
-                    context.DrawRectangle(item.Fill, hasFocus ? new Pen(FocusRing, 1) : null, new RoundedRect(item.Row.Deflate(0.5), radius));
+                    context.DrawRectangle(item.Fill, hasFocus ? GetFocusPen(1) : null, new RoundedRect(item.Row.Deflate(0.5), radius));
                 if (item.DrawRowOutline && !item.IsCut)
                     context.DrawRectangle(null, null, new RoundedRect(item.Row.Deflate(1), RowCornerRadius), OutlineFor(item.Entry));
             }
@@ -1961,7 +2275,13 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
             var scale = Math.Min(bounds.Width / image.Size.Width, bounds.Height / image.Size.Height);
             var size = new Size(image.Size.Width * scale, image.Size.Height * scale);
             var destination = new Rect(bounds.Center - new Vector(size.Width / 2, size.Height / 2), size);
-            if (drawShadow && isThumbnail) ThumbnailAppearance.DrawShadow(context, destination, ThumbnailShadow);
+            if (drawShadow && isThumbnail)
+            {
+                if (_isScrolling)
+                    ThumbnailAppearance.DrawScrollingEdge(context, destination, ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark);
+                else
+                    ThumbnailAppearance.DrawShadow(context, destination, ThumbnailShadow);
+            }
             context.DrawImage(image, destination);
         }
         else
@@ -1990,12 +2310,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
         var outset = IsGrid ? 4 : 2;
         var badge = new Rect(bounds.Right - badgeSize + outset, bounds.Bottom - badgeSize + outset, badgeSize, badgeSize);
         var stroke = IsGrid ? 1.5 : 1;
-        var colorKey = entry.StatusBadgeColor;
-        if (!GitBadgeBrushes.TryGetValue(colorKey, out var badgeBrush))
-        {
-            try { badgeBrush = Brush.Parse(colorKey); } catch { badgeBrush = Brush.Parse("#E2B714"); }
-            GitBadgeBrushes[colorKey] = badgeBrush;
-        }
+        var badgeBrush = ResolveGitBadgeBrush(entry.StatusBadgeColor);
         context.DrawRectangle(badgeBrush, IsGrid ? GitBadgePenGrid : GitBadgePenList,
             badge.Deflate(stroke / 2), (badgeSize - stroke) / 2, (badgeSize - stroke) / 2);
         var badgeText = entry.StatusBadgeText;
@@ -2011,7 +2326,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
         var bounds = TreeDisclosureBounds(index);
         if (state.IsLoading)
         {
-            context.DrawEllipse(null, new Pen(Secondary, 1.4), bounds.Center, 4, 4);
+            context.DrawEllipse(null, GetSpinnerPen(), bounds.Center, 4, 4);
             return;
         }
         if (state.HasError)
@@ -2082,7 +2397,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
         }
         var text = new RowText(entry,
             IsGrid ? GridName(entry).Retain() : ListName(entry.DisplayName, nameWidth).Retain(),
-            modified, size, kind, created, extension, nameWidth, IsGrid);
+            modified, size, kind, created, extension, nameWidth, IsGrid, entry.CachedFolderSizeBytes, entry.CachedFolderSizeState);
         _texts[entry.FullPath] = _textLru.AddFirst(text);
         if (_texts.Count > TextCacheLimit && _textLru.Last is { } last)
         {
@@ -2097,12 +2412,15 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
     {
         var key = (name, width);
         if (_listNames.TryGetValue(key, out var text)) return text;
-        if (_listNames.Count >= TextCacheLimit)
+        while (_listNames.Count >= TextCacheLimit && _listNameOrder.Count > 0)
         {
-            foreach (var cached in _listNames.Values) cached.Release();
-            _listNames.Clear();
+            var oldest = _listNameOrder.Dequeue();
+            if (_listNames.Remove(oldest, out var evicted)) evicted.Release();
         }
-        return _listNames[key] = FormatName(name, FontSize, width);
+        text = FormatName(name, FontSize, width);
+        _listNames[key] = text;
+        _listNameOrder.Enqueue(key);
+        return text;
     }
 
     private CachedText FormatName(string value, double size, double width, int lines = 1)
@@ -2137,6 +2455,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
     {
         foreach (var text in _gridNames.Values) text.Release();
         _gridNames.Clear();
+        _gridNameOrder.Clear();
         var node = _textLru.First;
         while (node != null)
         {
@@ -2165,6 +2484,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
         {
             foreach (var text in _listNames.Values) text.Release();
             _listNames.Clear();
+            _listNameOrder.Clear();
         }
         else if (_listNames.Count > 0)
         {
@@ -2209,6 +2529,18 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
         PruneStaleListTexts(clearAllListNames: true, evictAllListRows: true);
     }
 
+    private IBrush ResolveGitBadgeBrush(string colorKey)
+    {
+        if (GitBadgeBrushes.TryGetValue(colorKey, out var badgeBrush))
+            return badgeBrush;
+        if (GitBadgeBrushes.Count >= GitBadgeBrushCacheLimit)
+            GitBadgeBrushes.Clear();
+        try { badgeBrush = Brush.Parse(colorKey); }
+        catch { badgeBrush = DefaultGitBadgeBrush; }
+        GitBadgeBrushes[colorKey] = badgeBrush;
+        return badgeBrush;
+    }
+
     private void ClearTexts()
     {
         foreach (var row in _textLru) row.Release();
@@ -2218,7 +2550,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
         foreach (var text in _listNames.Values) text.Release();
         ClearHeaderTexts();
         ClearCardTextLayouts();
-        _texts.Clear(); _textLru.Clear(); _cellTexts.Clear(); _cellTextOrder.Clear(); _badges.Clear(); _gridNames.Clear(); _listNames.Clear();
+        _texts.Clear(); _textLru.Clear(); _cellTexts.Clear(); _cellTextOrder.Clear(); _badges.Clear(); _gridNames.Clear(); _gridNameOrder.Clear(); _listNames.Clear(); _listNameOrder.Clear();
     }
 
     // FormattedText reshapes lines on each DrawText. TextLayout retains the shaped
@@ -2243,7 +2575,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
         CachedText? Created,
         CachedText? Extension,
         double NameWidth,
-        bool IsGrid)
+        bool IsGrid, long? FolderBytes, Services.FolderSizeState FolderState)
     {
         public CachedText? Cell(FileListColumn column) => column switch
         {
@@ -2259,6 +2591,7 @@ public sealed partial class FastFileList : Control, ILogicalScrollable, IIdleMem
         public bool Matches(FileSystemEntry other, double nameWidth, bool isGrid)
         {
             if (IsGrid != isGrid || NameWidth != nameWidth) return false;
+            if (!isGrid && Size != null && (FolderBytes != other.CachedFolderSizeBytes || FolderState != other.CachedFolderSizeState)) return false;
             if (ReferenceEquals(Entry, other)) return true;
             if (Entry.Name != other.Name || Entry.IsApplication != other.IsApplication || Entry.IconKey != other.IconKey)
                 return false;

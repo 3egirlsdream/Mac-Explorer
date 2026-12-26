@@ -175,25 +175,6 @@
                                     </StackPanel>
                                 </Border>
                             </StackPanel>
-
-                            <StackPanel Spacing="6">
-                                <TextBlock Classes="settings-section-title" Text="{loc:Loc storage.section}"/>
-                                <Border Classes="settings-group">
-                                    <Border Classes="settings-row">
-                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
-                                            <StackPanel Spacing="2" VerticalAlignment="Center">
-                                                <TextBlock Classes="settings-label" Text="{loc:Loc storage.database}"/>
-                                                <TextBlock x:Name="DatabaseStorageStatusText" Classes="settings-description" TextWrapping="Wrap"
-                                                           IsVisible="{Binding Text, RelativeSource={RelativeSource Self}, Converter={x:Static avconv:StringConverters.IsNotNullOrEmpty}}"/>
-                                            </StackPanel>
-                                            <controls:AppButton Grid.Column="1" x:Name="OptimizeDatabaseButton"
-                                                                HorizontalAlignment="Right" VerticalAlignment="Center"
-                                                                Classes="secondary compact" Content="{loc:Loc storage.optimize.button}"
-                                                                Click="OnOptimizeDatabaseClick"/>
-                                        </Grid>
-                                    </Border>
-                                </Border>
-                            </StackPanel>
                         </StackPanel>
                     </ScrollViewer>
                 </ControlTemplate>
@@ -808,6 +789,49 @@
                                     </StackPanel>
                                 </Border>
                             </StackPanel>
+                            <StackPanel Spacing="6">
+                                <TextBlock Classes="settings-section-title" Text="{loc:Loc settings.folder_size.section}"/>
+                                <Border Classes="settings-group">
+                                    <StackPanel>
+                                        <Border x:Name="FolderSizeToggleRow" Classes="settings-row">
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                                    <TextBlock Classes="settings-label" Text="{loc:Loc settings.folder_size.enabled}" TextWrapping="Wrap"/>
+                                                    <TextBlock Classes="settings-description" Text="{loc:Loc settings.folder_size.enabled.description}" TextWrapping="Wrap"/>
+                                                </StackPanel>
+                                                <ToggleSwitch Grid.Column="1" x:Name="FolderSizeEnabledToggle" Classes="settings-toggle compact"
+                                                              AutomationProperties.Name="{loc:Loc settings.folder_size.enabled}"
+                                                              ToolTip.Tip="{loc:Loc settings.folder_size.enabled.description}"
+                                                              VerticalAlignment="Center" IsCheckedChanged="OnFolderSizeEnabledChanged"/>
+                                            </Grid>
+                                        </Border>
+                                        <Border x:Name="FolderSizePolicyRow" Classes="settings-row settings-divider" IsVisible="False">
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                                <TextBlock Classes="settings-label" Text="{loc:Loc settings.folder_size.policy}" VerticalAlignment="Center"/>
+                                                <controls:AppComboBox Grid.Column="1" x:Name="FolderSizePolicyCombo"
+                                                                      AutomationProperties.Name="{loc:Loc settings.folder_size.policy}"
+                                                                      Width="188" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                                      Classes="compact" SelectionChanged="OnFolderSizePolicyChanged">
+                                                    <ComboBoxItem Content="{loc:Loc settings.folder_size.policy_auto}" Tag="auto"/>
+                                                    <ComboBoxItem Content="{loc:Loc settings.folder_size.policy_manual}" Tag="manual"/>
+                                                </controls:AppComboBox>
+                                            </Grid>
+                                        </Border>
+                                        <Border x:Name="FolderSizeStatusRow" Classes="settings-row" IsVisible="False">
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                                <TextBlock x:Name="FolderSizeStatusText" Classes="settings-description"
+                                                           TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" VerticalAlignment="Center"/>
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                    <controls:AppButton x:Name="RecalcFolderSizeButton" Content="{loc:Loc settings.folder_size.recalculate}"
+                                                                        Classes="secondary compact" Click="OnRecalculateFolderSizeClicked"/>
+                                                    <controls:AppButton x:Name="ClearFolderSizeCacheButton" Content="{loc:Loc settings.folder_size.clear_cache}"
+                                                                        Classes="ghost compact" Click="OnClearFolderSizeCacheClicked"/>
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
                         </StackPanel>
                     </ScrollViewer>
                 </ControlTemplate>
@@ -1127,6 +1151,28 @@
                                 <TextBlock Classes="settings-section-title" Text="{loc:Loc settings.search.indexing}"/>
                                 <Border Classes="settings-group">
                                     <StackPanel>
+                                        <Border x:Name="SearchBackendStatusRow" Classes="settings-row settings-divider">
+                                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                                                <Border x:Name="SearchBackendDot" Width="8" Height="8" CornerRadius="4"
+                                                        VerticalAlignment="Center" Background="{DynamicResource TextMutedBrush}"/>
+                                                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                                    <TextBlock x:Name="SearchBackendTitleText" Classes="settings-label" TextWrapping="Wrap"/>
+                                                    <TextBlock x:Name="SearchBackendSubtitleText" Classes="settings-description" TextWrapping="Wrap"/>
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                    <controls:AppButton x:Name="NtfsInstallServiceButton" Content="{loc:Loc search.ntfs.install_service}"
+                                                                        Classes="secondary compact" IsVisible="False" Click="OnNtfsInstallServiceClicked"/>
+                                                    <controls:AppButton x:Name="NtfsStartServiceButton" Content="{loc:Loc search.ntfs.enable_service}"
+                                                                        Classes="secondary compact" IsVisible="False" Click="OnNtfsStartServiceClicked"/>
+                                                    <controls:AppButton x:Name="NtfsStopServiceButton" Content="{loc:Loc search.ntfs.disable_service}"
+                                                                        Classes="secondary compact" IsVisible="False" Click="OnNtfsStopServiceClicked"/>
+                                                    <controls:AppButton x:Name="NtfsUninstallServiceButton" Content="{loc:Loc search.ntfs.uninstall_service}"
+                                                                        Classes="ghost compact" IsVisible="False" Click="OnNtfsUninstallServiceClicked"/>
+                                                    <controls:AppButton x:Name="SearchBackendRefreshButton" Content="{loc:Loc search.backend.refresh}"
+                                                                        Classes="ghost compact" IsVisible="False" Click="OnRefreshSearchBackendClicked"/>
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
                                         <Border Classes="settings-row settings-divider">
                                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
                                                 <StackPanel Spacing="2" VerticalAlignment="Center">
@@ -1164,6 +1210,24 @@
                                             </Grid>
                                         </Border>
                                     </StackPanel>
+                                </Border>
+                            </StackPanel>
+                            <StackPanel Spacing="6">
+                                <TextBlock Classes="settings-section-title" Text="{loc:Loc storage.section}"/>
+                                <Border Classes="settings-group">
+                                    <Border Classes="settings-row">
+                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                            <StackPanel Spacing="2" VerticalAlignment="Center">
+                                                <TextBlock Classes="settings-label" Text="{loc:Loc storage.database}"/>
+                                                <TextBlock x:Name="DatabaseStorageStatusText" Classes="settings-description" TextWrapping="Wrap"
+                                                           IsVisible="{Binding Text, RelativeSource={RelativeSource Self}, Converter={x:Static avconv:StringConverters.IsNotNullOrEmpty}}"/>
+                                            </StackPanel>
+                                            <controls:AppButton Grid.Column="1" x:Name="OptimizeDatabaseButton"
+                                                                HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                                Classes="secondary compact" Content="{loc:Loc storage.optimize.button}"
+                                                                Click="OnOptimizeDatabaseClick"/>
+                                        </Grid>
+                                    </Border>
                                 </Border>
                             </StackPanel>
                             <StackPanel Spacing="6">
@@ -1644,9 +1708,7 @@
                                             <controls:AppButton Grid.Column="2" x:Name="UpdateButton" HorizontalAlignment="Right" VerticalAlignment="Center" Classes="secondary compact" Content="{loc:Loc ui.220}" Click="OnUpdateButtonClick"/>
                                         </Grid>
                                     </Border>
-                                    <Border IsVisible="{Binding IsVisible, ElementName=UpdateProgress}" Padding="16,0,16,12">
-                                        <ProgressBar x:Name="UpdateProgress" IsVisible="False" Minimum="0" Maximum="100" Height="4"/>
-                                    </Border>
+                                    <ProgressBar x:Name="UpdateProgress" Margin="16,0,16,12" IsVisible="False" Minimum="0" Maximum="100" Height="4"/>
                                     <Border x:Name="ChangelogBorder" IsVisible="False" Classes="settings-divider-row" BorderThickness="0,1,0,0" Padding="16,12">
                                         <StackPanel Spacing="6">
                                             <TextBlock x:Name="ChangelogTitle" Text="{loc:Loc ui.216}" FontSize="{DynamicResource FontSizeLabel}" FontWeight="{StaticResource FontWeightSemibold}" Foreground="{DynamicResource TextMutedBrush}"/>

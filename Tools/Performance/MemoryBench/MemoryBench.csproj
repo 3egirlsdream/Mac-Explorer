@@ -7,10 +7,32 @@
     <RuntimeIdentifier>osx-arm64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(PublishAot)' == 'true'">
+    <TrimMode>full</TrimMode>
+    <IlcDehydrate>false</IlcDehydrate>
+    <IlcFoldIdenticalMethodBodies>true</IlcFoldIdenticalMethodBodies>
+    <UseSystemResourceKeys>true</UseSystemResourceKeys>
+    <DebuggerSupport>false</DebuggerSupport>
+    <EventSourceSupport>false</EventSourceSupport>
+    <HttpActivityPropagationSupport>false</HttpActivityPropagationSupport>
+    <MetricsSupport>false</MetricsSupport>
+    <MetadataUpdaterSupport>false</MetadataUpdaterSupport>
+    <EnableUnsafeBinaryFormatterSerialization>false</EnableUnsafeBinaryFormatterSerialization>
+    <StackTraceSupport>true</StackTraceSupport>
+    <AllowedReferenceRelatedFileExtensions>none</AllowedReferenceRelatedFileExtensions>
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(PublishAot)' == 'true' and $([MSBuild]::IsOSPlatform('osx'))">
+    <LinkerArg Include="-Wl,-rpath,@executable_path/../Frameworks" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(PublishAot)' == 'true'">
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
+    <TrimmerRootDescriptor Include="AotRoots.xml" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../../MacExplorer.csproj" />
   </ItemGroup>
-  <Target Name="BundleMemoryBenchmark" AfterTargets="Build">
+  <Target Name="BundleMemoryBenchmark" AfterTargets="Build" Condition="'$(PublishAot)' != 'true'">
     <MSBuild Projects="../../../MacExplorer.csproj" Targets="GetTargetPath" Properties="Configuration=$(Configuration);RuntimeIdentifier=$(RuntimeIdentifier)">
       <Output TaskParameter="TargetOutputs" ItemName="_HostAssembly" />
     </MSBuild>
@@ -29,4 +51,38 @@
     <Copy SourceFiles="$(MSBuildProjectDirectory)/Info.plist" DestinationFolder="$(_BenchApp)/Contents" />
     <Exec Command="codesign --force --deep --sign - &quot;$(_BenchApp)&quot;" />
   </Target>
+  <Target Name="BundleMemoryBenchmarkAot" AfterTargets="Publish" Condition="$([MSBuild]::IsOSPlatform('osx')) and '$(PublishAot)' == 'true'">
+    <MSBuild Projects="../../../MacExplorer.csproj" Targets="GetTargetPath" Properties="Configuration=$(Configuration);RuntimeIdentifier=$(RuntimeIdentifier);SkipMacOSReleaseDMG=true;SkipMacOSBundle=true">
+      <Output TaskParameter="TargetOutputs" ItemName="_HostAssembly" />
+    </MSBuild>
+    <PropertyGroup>
+      <_RepoRoot>$(MSBuildProjectDirectory)/../../..</_RepoRoot>
+      <_HostDirectory>@(_HostAssembly->'%(RootDir)%(Directory)')</_HostDirectory>
+      <_BenchApp>$(OutputPath)MemoryBench.app</_BenchApp>
+      <_MacOSDir>$(_BenchApp)/Contents/MacOS</_MacOSDir>
+      <_ResourcesDir>$(_BenchApp)/Contents/Resources</_ResourcesDir>
+      <_FrameworksDir>$(_BenchApp)/Contents/Frameworks</_FrameworksDir>
+    </PropertyGroup>
+    <RemoveDir Directories="$(_BenchApp)" Condition="Exists('$(_BenchApp)')" />
+    <MakeDir Directories="$(_MacOSDir);$(_ResourcesDir);$(_FrameworksDir)" />
+    <Copy SourceFiles="$(NativeBinary)" DestinationFiles="$(_MacOSDir)/MemoryBench" />
+    <Copy SourceFiles="$(MSBuildProjectDirectory)/Info.plist" DestinationFolder="$(_BenchApp)/Contents" />
+    <ItemGroup>
+      <_AotNativeLibs Include="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.Extension)' == '.dylib'" />
+      <_AotNativeLibs Include="$(_HostDirectory)libMacExplorerNativeDrag.dylib" Condition="Exists('$(_HostDirectory)libMacExplorerNativeDrag.dylib')" />
+      <_AotNativeHelpers Include="$(_HostDirectory)MacExplorer.ImageAnalysis;$(_HostDirectory)MacExplorer.Thumbnail;$(_HostDirectory)MacExplorer.FileConversion;$(_HostDirectory)MacExplorer.PluginWorker" />
+      <_AotI18nFiles Include="$(PublishDir)I18n/**/*.json" />
+      <_AotSkillFiles Include="$(PublishDir)Copilot/Skills/**/SKILL.md" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_AotNativeLibs)" DestinationFolder="$(_FrameworksDir)" />
+    <Copy SourceFiles="@(_AotNativeHelpers)" DestinationFolder="$(_MacOSDir)" Condition="Exists('%(FullPath)')" />
+    <Exec Command="bash '$(_RepoRoot)/Tools/Distribution/link-native-libraries.sh' '$(_FrameworksDir)' '$(_MacOSDir)'" />
+    <Copy SourceFiles="@(_AotI18nFiles)" DestinationFiles="@(_AotI18nFiles->'$(_ResourcesDir)/I18n/%(RecursiveDir)%(Filename)%(Extension)')" />
+    <Copy SourceFiles="@(_AotSkillFiles)" DestinationFiles="@(_AotSkillFiles->'$(_ResourcesDir)/Copilot/Skills/%(RecursiveDir)%(Filename)%(Extension)')" />
+    <Copy SourceFiles="$(PublishDir)BuiltInConversion/plugin.json" DestinationFolder="$(_ResourcesDir)/BuiltInConversion" Condition="Exists('$(PublishDir)BuiltInConversion/plugin.json')" />
+    <Copy SourceFiles="$(PublishDir)BuiltInPlugins/com.macexplorer.file-conversion/plugin.json;$(PublishDir)BuiltInPlugins/com.macexplorer.file-conversion/file_conversion.wasm" DestinationFolder="$(_ResourcesDir)/BuiltInPlugins/com.macexplorer.file-conversion" Condition="Exists('$(PublishDir)BuiltInPlugins/com.macexplorer.file-conversion/plugin.json')" />
+    <Exec Command="bash '$(_RepoRoot)/Tools/Distribution/sign-app.sh' '$(_BenchApp)' 'Website'" />
+  </Target>
+  <Import Project="../../../Platforms/MacOS/AotCompatibility.targets" Condition="'$(PublishAot)' == 'true'" />
+  <Import Project="../../../Tools/Build/AvaloniaFontMemoryPatch.targets" Condition="'$(PublishAot)' == 'true'" />
 </Project>

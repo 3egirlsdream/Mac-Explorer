@@ -48,7 +48,7 @@ public static class SearchIndexSettings
 
     public static IReadOnlyList<string> ResolveStartupRoots(
         ISettingsService? settings,
-        IGlobalSearchScopeService? scopeService)
+        IGlobalSearchScopeService? scopeService, bool verifyDirectories = true)
     {
         if (GetScope(settings) == StartupIndexScope.Default)
             return RuntimePaths.StartupIndexRoots;
@@ -64,7 +64,7 @@ public static class SearchIndexSettings
                 continue;
             try
             {
-                if (Directory.Exists(folder) && seen.Add(folder))
+                if ((!verifyDirectories || Directory.Exists(folder)) && seen.Add(folder))
                     roots.Add(folder);
             }
             catch { }

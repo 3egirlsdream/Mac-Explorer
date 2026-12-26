@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
@@ -18,9 +17,18 @@ using SkiaSharp;
 internal static class MemorySoak
 {
     private static readonly MethodInfo CloseTab = typeof(MainWindow).GetMethod("CloseTabCoreAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
-    private static readonly MethodInfo CreateWindow = typeof(App).GetMethod("CreateWindow", BindingFlags.Static | BindingFlags.NonPublic)!;
-    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+    private static readonly MethodInfo CreateWindow = ResolveCreateWindow();
     private static readonly Queue<(string Kind, WeakReference Owner)> Closed = new();
+
+    private static MethodInfo ResolveCreateWindow()
+    {
+        var candidates = typeof(App).GetMethods(BindingFlags.Static | BindingFlags.NonPublic)
+            .Where(m => m.Name == "CreateWindow")
+            .ToArray();
+        return candidates.FirstOrDefault(m => m.GetParameters().Length == 5)
+            ?? candidates.FirstOrDefault(m => m.GetParameters().Length == 4)
+            ?? throw new MissingMethodException(typeof(App).FullName, "CreateWindow");
+    }
     private static readonly Dictionary<string, int> Totals = new();
     private static int _cycle, _weakEvicted, _evictedAlive;
     private static long _sequence;
@@ -94,7 +102,7 @@ internal static class MemorySoak
                 await MemoryRetentionProbe.RunAsync(stage => Checkpoint(stage, 7, duration), () => ResetAsync(window, model, root));
             if (Closed.Any(entry => entry.Owner.IsAlive))
                 throw new InvalidOperationException("Closed objects survived the retention investigation.");
-            File.WriteAllText(Path.Combine(output, "verification.json"), JsonSerializer.Serialize(new
+            File.WriteAllText(Path.Combine(output, "verification.json"), BenchJson.Serialize(new
             {
                 completed = true, requestedMinutes = duration.TotalMinutes, elapsedMinutes = Clock.Elapsed.TotalMinutes,
                 dataSource = fixtures.IsReal ? "real" : "generated",
@@ -105,16 +113,16 @@ internal static class MemorySoak
                 note = MemoryRetentionProbe.Enabled
                     ? "Controlled retention investigation: baseline/final/compacting collections and native cache interventions."
                     : "Natural-GC workload and idle phases; forced collection only after natural.final."
-            }, JsonOptions));
+            }, indented: true));
             desktop.Shutdown();
         }
         catch (Exception error)
         {
             // The error report contains only the failure type and a fixed test stage, never exception messages or paths.
-            File.WriteAllText(Path.Combine(output, "failure.json"), JsonSerializer.Serialize(new
+            File.WriteAllText(Path.Combine(output, "failure.json"), BenchJson.Serialize(new
                 { completed = false, exception = error.GetType().Name, stage = _stage, step = _step,
-                    cycles = _cycle, elapsedSeconds = Clock.Elapsed.TotalSeconds }, JsonOptions));
-            Console.Error.WriteLine("Memory soak failed: " + error.GetType().Name);
+                    cycles = _cycle, elapsedSeconds = Clock.Elapsed.TotalSeconds }, indented: true));
+            Console.Error.WriteLine($"Memory soak failed: {error.GetType().Name} (stage={_stage}, step={_step})");
             desktop.Shutdown(1);
         }
     }
@@ -139,7 +147,7 @@ internal static class MemorySoak
             nativeWindows = Program.ReadNativeWindows(),
             retained = Retained(), weakEvicted = _weakEvicted, evictedAliveWhenDropped = _evictedAlive,
             operations = Totals };
-        var json = JsonSerializer.Serialize(record);
+        var json = BenchJson.Serialize(record);
         File.AppendAllText(Path.Combine(_output, "soak-samples.jsonl"), json + "\n");
         var temporary = Path.Combine(_output, "progress.tmp");
         File.WriteAllText(temporary, json);
@@ -235,7 +243,10 @@ internal static class MemorySoak
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static async Task<WeakReference> OpenAndCloseWindowAsync(MainWindow source, string path)
     {
-        var window = (MainWindow)CreateWindow.Invoke(null, [path, false, source, null])!;
+        object?[] args = CreateWindow.GetParameters().Length == 5
+            ? [path, false, source, null, false]
+            : [path, false, source, null];
+        var window = (MainWindow)CreateWindow.Invoke(null, args)!;
         window.ShowActivated = false;
         window.Show();
         await Task.Delay(500);
@@ -279,7 +290,7 @@ internal static class MemorySoak
             files.SelectEntry(entry);
             await Task.Delay(200);
         }
-        files.SetThumbnailZoomLevel(4);
+        files.SetViewMode(ViewMode.Gallery);
         foreach (var entry in entries.Take(4))
         {
             _stage = "previews.gallery-select";
@@ -290,15 +301,15 @@ internal static class MemorySoak
                 throw new InvalidOperationException("The gallery preview did not complete.");
             await Task.Delay(300);
         }
+        files.SetViewMode(ViewMode.Grid);
         files.SetThumbnailZoomLevel(1);
         files.IsInfoPanelVisible = false;
-        var preview = window.FindControl<SuperPreviewView>("SuperPreviewControl")!;
         foreach (var entry in entries.Take(2))
         {
             _stage = "previews.overlay-open";
-            await preview.OpenAsync(entry).WaitAsync(TimeSpan.FromSeconds(20));
+            await window.OpenSuperPreviewForEntryAsync(entry).WaitAsync(TimeSpan.FromSeconds(20));
             await Task.Delay(300);
-            preview.Close();
+            window.FindControl<SuperPreviewView>("SuperPreviewControl")?.Close();
         }
         Totals["preview-selections"] = Totals.GetValueOrDefault("preview-selections") + entries.Length + 6;
         Program.ReadAccessibility(window);

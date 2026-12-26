@@ -6,6 +6,7 @@ using Avalonia.Threading;
 using MacExplorer.Controls;
 using MacExplorer.Indexing;
 using MacExplorer.Services.Impl;
+using MacExplorer.Services.Search;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace MacExplorer.Views.Dialogs;
@@ -18,13 +19,19 @@ internal sealed class DatabaseOptimizationDialog : DialogWindow
     private readonly TextBlock _sizeValue;
     private readonly TextBlock _reclaimableValue;
     private readonly TextBlock _modeValue;
+    private readonly Border _legacyCacheRow;
+    private readonly CheckBox _clearLegacyCacheCheck;
+    private readonly TextBlock _legacyCacheLabel;
     private readonly TextBlock _statusText;
     private readonly ProgressBar _progressBar;
     private readonly StackPanel _actionsPanel;
     private readonly AppButton _cancelButton;
     private readonly AppButton _startButton;
+    private readonly bool _fastBackendActive;
     private CancellationTokenSource? _cts;
     private bool _running;
+    private int _runGeneration;
+    private long _legacyCacheCount;
 
     internal bool Completed { get; private set; }
 
@@ -49,7 +56,20 @@ internal sealed class DatabaseOptimizationDialog : DialogWindow
         _sizeValue = new TextBlock { Classes = { "settings-description" }, VerticalAlignment = VerticalAlignment.Center };
         _reclaimableValue = new TextBlock { Classes = { "settings-description" }, VerticalAlignment = VerticalAlignment.Center };
         _modeValue = new TextBlock { Classes = { "settings-description" }, VerticalAlignment = VerticalAlignment.Center };
+        var backendKind = App.Services?.GetService<ISearchBackendStatusProvider>()?.Current.Kind;
+        var mxiActive = App.Services?.GetService<MxiFileIndexStore>() != null
+                        && MxiIndexPolicy.IsUnifiedMxiEnabled(App.Services?.GetService<Services.ISettingsService>());
+        _fastBackendActive = mxiActive || backendKind is SearchBackendKind.Everything or SearchBackendKind.NtfsMftUsn;
+        _clearLegacyCacheCheck = new CheckBox { IsChecked = _fastBackendActive, VerticalAlignment = VerticalAlignment.Center };
+        _legacyCacheLabel = new TextBlock { Classes = { "settings-label" }, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+        var legacyGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 10 };
+        legacyGrid.Children.Add(_clearLegacyCacheCheck);
+        Grid.SetColumn(_legacyCacheLabel, 1);
+        legacyGrid.Children.Add(_legacyCacheLabel);
+        _legacyCacheRow = new Border { Child = legacyGrid, IsVisible = false };
+        _legacyCacheRow.Classes.Add("settings-row");
 
+        var modeRow = CreateInfoRow(LocalizationText.Get("storage.optimize.mode"), _modeValue, divider: false);
         var infoGroup = new Border
         {
             Classes = { "settings-group" },
@@ -59,10 +79,12 @@ internal sealed class DatabaseOptimizationDialog : DialogWindow
                 {
                     CreateInfoRow(LocalizationText.Get("storage.optimize.current_size"), _sizeValue, divider: true),
                     CreateInfoRow(LocalizationText.Get("storage.optimize.reclaimable"), _reclaimableValue, divider: true),
-                    CreateInfoRow(LocalizationText.Get("storage.optimize.mode"), _modeValue, divider: false)
+                    modeRow,
+                    _legacyCacheRow
                 }
             }
         };
+        _modeRow = modeRow;
 
         _statusText = new TextBlock
         {
@@ -138,9 +160,19 @@ internal sealed class DatabaseOptimizationDialog : DialogWindow
         return border;
     }
 
+    private readonly Border _modeRow;
+
     private async Task RefreshStatusAsync()
     {
-        var status = await Task.Run(() => DatabaseSpaceMaintenance.Inspect(_databasePath));
+        var (status, legacyCount) = await Task.Run(() => (
+            DatabaseSpaceMaintenance.Inspect(_databasePath),
+            _fastBackendActive ? DatabaseSpaceMaintenance.InspectDerivedFilenameCacheCount(_databasePath) : 0L));
+        _legacyCacheCount = legacyCount;
+        var showLegacy = _fastBackendActive && legacyCount > 0;
+        _legacyCacheRow.IsVisible = showLegacy;
+        _modeRow.Classes.Set("settings-divider", showLegacy);
+        if (showLegacy)
+            _legacyCacheLabel.Text = LocalizationText.Get("storage.optimize.clear_legacy_search", legacyCount.ToString("N0"));
         ApplyStatus(status);
     }
 
@@ -180,6 +212,7 @@ internal sealed class DatabaseOptimizationDialog : DialogWindow
     {
         if (_running) return;
         _running = true;
+        var generation = ++_runGeneration;
         _cts = new CancellationTokenSource();
         var token = _cts.Token;
 
@@ -199,20 +232,38 @@ internal sealed class DatabaseOptimizationDialog : DialogWindow
             if (_searchCatalog != null)
                 searchLease = await _searchCatalog.AcquireExclusiveMaintenanceAsync(token);
 
-            var progress = new Progress<DatabaseOptimizationProgress>(report =>
-                Dispatcher.UIThread.Post(() => ApplyProgress(report)));
+            var clearLegacy = _fastBackendActive && _legacyCacheCount > 0 && _clearLegacyCacheCheck.IsChecked == true;
+            if (clearLegacy && App.IsSearchIndexerInitialized)
+                App.Services?.GetService<SearchIndexer>()?.StopAllRoots();
 
-            var result = await DatabaseSpaceMaintenance.ConvertToIncrementalAsync(_databasePath, progress, token);
+            var progress = new Progress<DatabaseOptimizationProgress>(report =>
+            {
+                if (Dispatcher.UIThread.CheckAccess()) ApplyProgress(generation, report);
+                else Dispatcher.UIThread.Post(() => ApplyProgress(generation, report));
+            });
+
+            var result = await DatabaseSpaceMaintenance.ConvertToIncrementalAsync(
+                _databasePath,
+                progress,
+                clearDerivedFilenameCache: clearLegacy,
+                cancellationToken: token);
+            // Invalidate any queued progress callbacks so they cannot overwrite the final status text.
+            _runGeneration++;
             Completed = true;
             _progressBar.IsVisible = false;
             _actionsPanel.IsVisible = false;
-            _statusText.Text = result.FreedBytes > 0
-                ? LocalizationText.Get("storage.optimize.done_freed", FileListStatusFormatter.FormatBytes(result.FreedBytes))
-                : LocalizationText.Get("storage.optimize.done");
+            _statusText.Text = clearLegacy
+                ? (result.FreedBytes > 0
+                    ? LocalizationText.Get("storage.optimize.done_freed_rebuild", FileListStatusFormatter.FormatBytes(result.FreedBytes))
+                    : LocalizationText.Get("storage.optimize.done_rebuild"))
+                : (result.FreedBytes > 0
+                    ? LocalizationText.Get("storage.optimize.done_freed", FileListStatusFormatter.FormatBytes(result.FreedBytes))
+                    : LocalizationText.Get("storage.optimize.done"));
             await RefreshStatusAsync();
         }
         catch (OperationCanceledException)
         {
+            _runGeneration++;
             _progressBar.IsVisible = false;
             _startButton.Content = LocalizationText.Get("storage.optimize.retry");
             _startButton.IsVisible = true;
@@ -222,6 +273,7 @@ internal sealed class DatabaseOptimizationDialog : DialogWindow
         }
         catch (Exception ex)
         {
+            _runGeneration++;
             _progressBar.IsVisible = false;
             _startButton.Content = LocalizationText.Get("storage.optimize.retry");
             _startButton.IsVisible = true;
@@ -231,6 +283,7 @@ internal sealed class DatabaseOptimizationDialog : DialogWindow
         }
         finally
         {
+            _runGeneration++;
             searchLease?.Dispose();
             maintenanceLease?.Dispose();
             _cts?.Dispose();
@@ -239,8 +292,14 @@ internal sealed class DatabaseOptimizationDialog : DialogWindow
         }
     }
 
-    private void ApplyProgress(DatabaseOptimizationProgress report)
+    private void ApplyProgress(int generation, DatabaseOptimizationProgress report)
     {
+        if (generation != _runGeneration
+            || !_running
+            || Completed
+            || _cts?.IsCancellationRequested == true
+            || report.Stage == DatabaseOptimizationStage.Completed)
+            return;
         _progressBar.IsIndeterminate = report.IsIndeterminate;
         if (!report.IsIndeterminate) _progressBar.Value = report.Percentage;
         _statusText.Text = report.Stage switch

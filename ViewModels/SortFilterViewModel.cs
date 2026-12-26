@@ -99,7 +99,7 @@ public partial class SortFilterViewModel : ObservableObject
             if (PassesFilter(entry))
                 list.Add(entry);
         }
-        var sorted = SortEntries(list).ToList();
+        var sorted = SortEntries(list);
         setEntries(new ObservableCollection<FileSystemEntry>(sorted));
         if (GroupField == GroupField.None)
         {
@@ -285,13 +285,13 @@ public partial class SortFilterViewModel : ObservableObject
         _ => string.Empty
     };
 
-    private IEnumerable<FileSystemEntry> SortEntries(IReadOnlyList<FileSystemEntry> entries)
-        => entries.OrderBy(entry => entry, BuildEntriesComparer());
+    private FileSystemEntry[] SortEntries(IReadOnlyList<FileSystemEntry> entries)
+        => Services.Impl.FastEntrySorter.SortStable(entries, SortField, SortAscending, SortPriority);
 
     private static readonly string[] DateGroupOrder = ["未来", "今天", "昨天", "最近7天", "最近30天", "最近3个月", "今年更早", "更早"];
     private static readonly string[] SizeGroupOrder = ["文件夹", "大于 1 GB", "100 MB-1 GB", "1-100 MB", "小于 1 MB", "小于 1 KB", "空文件", "应用程序"];
 
-    private List<FileGroup> BuildGroups(List<FileSystemEntry> sorted) => GroupField switch
+    private List<FileGroup> BuildGroups(IReadOnlyList<FileSystemEntry> sorted) => GroupField switch
     {
         GroupField.Type => sorted.GroupBy(GetGroupKey)
             .OrderBy(g => GetGroupRank(g.Key))
@@ -378,7 +378,7 @@ public partial class SortFilterViewModel : ObservableObject
                 SortField.Name => Ordered(Services.Impl.NaturalNameComparer.Compare(left.Name, right.Name)),
                 SortField.Modified => Ordered(left.LastModified.ToUniversalTime().CompareTo(right.LastModified.ToUniversalTime())),
                 SortField.Created => Ordered(left.Created.ToUniversalTime().CompareTo(right.Created.ToUniversalTime())),
-                SortField.Size => Ordered(left.Size.CompareTo(right.Size)),
+                SortField.Size => Ordered(left.SizeSortKey.CompareTo(right.SizeSortKey)),
                 SortField.Type or SortField.Extension => TypeOrdered(left, right),
                 _ => Ordered(Services.Impl.NaturalNameComparer.Compare(left.Name, right.Name))
             };

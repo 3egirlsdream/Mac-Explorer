@@ -1,13 +1,22 @@
 using System.Diagnostics;
 using Avalonia.Controls;
 using MacExplorer.Models;
+using MacExplorer.Services;
 using MacExplorer.Services.Impl;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace MacExplorer.Views;
 
 public partial class InfoPanelView
 {
     private readonly Func<string, CancellationToken, Task<DirectorySizeResult>> _directorySizeLoader;
+
+    private static Func<string, CancellationToken, Task<DirectorySizeResult>> ResolveDefaultDirectorySizeLoader()
+    {
+        return (path, ct) => App.Services?.GetService<IFolderSizeService>() is { } service
+            ? service.CalculateImmediateAsync(path, ct)
+            : DirectorySizeCalculator.CalculateAsync(path, ct);
+    }
     private CancellationTokenSource? _directorySizeCts;
     private string? _directorySizePath;
     private DirectorySizeResult? _directorySizeResult;

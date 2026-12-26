@@ -60,15 +60,24 @@ def dotnet_env() -> dict:
     return env
 
 
-def build_bench_app(repo_root: pathlib.Path, configuration: str) -> pathlib.Path:
+def build_bench_app(repo_root: pathlib.Path, configuration: str, aot: bool = False) -> pathlib.Path:
     csproj = repo_root / "Tools/Performance/MemoryBench/MemoryBench.csproj"
-    print(f"[build] Building MemoryBench ({configuration}) in {repo_root} ...", flush=True)
-    subprocess.run(
-        ["dotnet", "build", str(csproj), "-c", configuration, "-r", "osx-arm64", "-m:1", "--nologo", "-v", "minimal"],
-        cwd=repo_root,
-        env=dotnet_env(),
-        check=True,
-    )
+    if aot:
+        print(f"[build] Publishing MemoryBench NativeAOT ({configuration}) in {repo_root} ...", flush=True)
+        subprocess.run(
+            ["dotnet", "publish", str(csproj), "-c", configuration, "-r", "osx-arm64", "-p:PublishAot=true", "-p:SkipMacOSReleaseDMG=true", "--nologo", "-v", "minimal"],
+            cwd=repo_root,
+            env=dotnet_env(),
+            check=True,
+        )
+    else:
+        print(f"[build] Building MemoryBench ({configuration}) in {repo_root} ...", flush=True)
+        subprocess.run(
+            ["dotnet", "build", str(csproj), "-c", configuration, "-r", "osx-arm64", "-m:1", "--nologo", "-v", "minimal"],
+            cwd=repo_root,
+            env=dotnet_env(),
+            check=True,
+        )
     app_bundle = repo_root / f"Tools/Performance/MemoryBench/bin/{configuration}/net10.0/osx-arm64/MemoryBench.app"
     if not app_bundle.exists():
         raise RuntimeError(f"Expected MemoryBench.app not found at {app_bundle}")
@@ -200,13 +209,21 @@ def prepare_baseline_worktree(project_root: pathlib.Path, baseline_ref: str) -> 
     print(f"[baseline] Creating detached git worktree for {baseline_ref} at {worktree}", flush=True)
     subprocess.run(["git", "worktree", "add", "--detach", str(worktree), baseline_ref], cwd=project_root, check=True)
 
-    # Inject ONLY the benchmark harness files into the baseline worktree so the MacExplorer app
-    # code stays 100% identical to baseline_ref.
+    # Inject ONLY the benchmark harness source files into the baseline worktree so the MacExplorer
+    # app code and the baseline's MemoryBench.csproj GC/font-memory policy flags stay untouched.
     for rel in (
         "Tools/Performance/MemoryBench/TabPerformanceBenchmark.cs",
         "Tools/Performance/MemoryBench/Program.cs",
+        "Tools/Performance/MemoryBench/MemorySoak.cs",
+        "Tools/Performance/MemoryBench/AotRoots.xml",
+        "Tools/Performance/MemoryBench/BenchJson.cs",
     ):
         shutil.copy2(project_root / rel, worktree / rel)
+    baseline_csproj = worktree / "Tools/Performance/MemoryBench/MemoryBench.csproj"
+    if not baseline_csproj.exists():
+        shutil.copy2(project_root / "Tools/Performance/MemoryBench/MemoryBench.csproj", baseline_csproj)
+    else:
+        print(f"[baseline] Preserving baseline MemoryBench.csproj build/GC flags at {baseline_csproj}", flush=True)
     return worktree
 
 
@@ -464,6 +481,7 @@ def main():
     parser.add_argument("--mode", choices=("compare", "before", "after", "analyze"), default="compare")
     parser.add_argument("--output", type=pathlib.Path, default=None)
     parser.add_argument("--software-rendering", action="store_true")
+    parser.add_argument("--aot", action="store_true")
     args = parser.parse_args()
 
     project_root = pathlib.Path(__file__).resolve().parents[3]
@@ -475,13 +493,13 @@ def main():
     if args.mode in ("compare", "before"):
         worktree = prepare_baseline_worktree(project_root, args.baseline_ref)
         try:
-            before_app = build_bench_app(worktree, args.configuration)
+            before_app = build_bench_app(worktree, args.configuration, args.aot)
             run_single_benchmark("before", worktree, before_app, before_dir, args.minutes, args.software_rendering)
         finally:
             cleanup_worktree(project_root, worktree)
 
     if args.mode in ("compare", "after"):
-        after_app = build_bench_app(project_root, args.configuration)
+        after_app = build_bench_app(project_root, args.configuration, args.aot)
         run_single_benchmark("after", project_root, after_app, after_dir, args.minutes, args.software_rendering)
 
     if args.mode in ("compare", "analyze"):

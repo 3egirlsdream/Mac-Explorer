@@ -101,6 +101,61 @@ public static class SearchSchema
         END;
         """;
 
+    public static long GetDerivedFilenameCacheCount(SqliteConnection connection)
+    {
+        using var check = connection.CreateCommand();
+        check.CommandText = "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='search_entries'";
+        if (Convert.ToInt64(check.ExecuteScalar()) == 0)
+            return 0;
+        check.CommandText = "SELECT count(*) FROM search_entries";
+        return Convert.ToInt64(check.ExecuteScalar());
+    }
+
+    /// <summary>
+    /// Clears only derived SQLite filename index tables and FTS shadows without touching tags,
+    /// settings, collections, document content/OCR, AI tags, or cached folder sizes.
+    /// </summary>
+    public static long ClearDerivedFilenameCache(SqliteConnection connection)
+    {
+        var cleared = GetDerivedFilenameCacheCount(connection);
+        using var tx = connection.BeginTransaction();
+        using var command = connection.CreateCommand();
+        command.Transaction = tx;
+
+        command.CommandText = """
+            DROP TRIGGER IF EXISTS search_entries_ai;
+            DROP TRIGGER IF EXISTS search_entries_ad;
+            DROP TRIGGER IF EXISTS search_entries_au;
+            DROP TRIGGER IF EXISTS search_entries_replaced_directory;
+            DROP TRIGGER IF EXISTS search_directories_ai;
+            DROP TRIGGER IF EXISTS search_directories_ad;
+            DROP TRIGGER IF EXISTS search_directories_au;
+            DELETE FROM search_directory_failures;
+            DELETE FROM search_roots;
+            DELETE FROM search_entries;
+            DELETE FROM search_directories;
+            """;
+        command.ExecuteNonQuery();
+
+        command.CommandText = "SELECT count(*) FROM sqlite_master WHERE name='search_names'";
+        if (Convert.ToInt64(command.ExecuteScalar()) > 0)
+        {
+            command.CommandText = "INSERT INTO search_names(search_names) VALUES('delete-all')";
+            command.ExecuteNonQuery();
+        }
+        command.CommandText = "SELECT count(*) FROM sqlite_master WHERE name='search_paths'";
+        if (Convert.ToInt64(command.ExecuteScalar()) > 0)
+        {
+            command.CommandText = "INSERT INTO search_paths(search_paths) VALUES('delete-all')";
+            command.ExecuteNonQuery();
+        }
+
+        command.CommandText = TablesSql + "\n" + FtsSql;
+        command.ExecuteNonQuery();
+        tx.Commit();
+        return cleared;
+    }
+
     public static bool Initialize(SqliteConnection connection)
     {
         using var check = connection.CreateCommand();

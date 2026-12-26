@@ -180,6 +180,12 @@ public partial class NavigationViewModel : ObservableObject, IMemoryDiagnosticSo
     [ObservableProperty]
     private string? _currentRemoteServerId;
 
+    [ObservableProperty]
+    private bool _isSmbHostView;
+
+    [ObservableProperty]
+    private string? _currentSmbHost;
+
     /// <summary>被导航到的文件名称，用于加载后自动选中</summary>
     public string? PendingSelectFileName { get; set; }
 
@@ -242,16 +248,18 @@ public partial class NavigationViewModel : ObservableObject, IMemoryDiagnosticSo
 
         // When navigating to a normal filesystem path from a special view,
         // reset the special view flags and associated state
-        if (IsArchiveView || IsAiView || IsRemoteView)
+        if (IsArchiveView || IsAiView || IsRemoteView || IsSmbHostView)
         {
             IsArchiveView = false;
             IsAiView = false;
             IsRemoteView = false;
+            IsSmbHostView = false;
             CurrentArchivePath = null;
             CurrentArchiveInternalPath = "";
             CurrentFaceClusterId = null;
             CurrentAiContextLabel = null;
             CurrentRemoteServerId = null;
+            CurrentSmbHost = null;
         }
 
         // Save selected entry for current path before navigating away
@@ -644,6 +652,11 @@ public partial class NavigationViewModel : ObservableObject, IMemoryDiagnosticSo
             UpdateBreadcrumbsForRemote(remotePath);
             return;
         }
+        else if (IsSmbHostView && SmbAddress.TryParseUncHost(path, out var smbHost))
+        {
+            var normalizedHost = SmbAddress.NormalizeUncHostPath(smbHost);
+            segments.Add(new BreadcrumbSegment { Name = normalizedHost, DisplayName = normalizedHost, FullPath = normalizedHost, HasDropdown = false });
+        }
         else if (string.Equals(path, _fileService.TrashDirectory, Platforms.Abstractions.PlatformPath.Comparison))
         {
             var trashFallback = OperatingSystem.IsWindows() ? "回收站" : "废纸篓";
@@ -705,6 +718,26 @@ public partial class NavigationViewModel : ObservableObject, IMemoryDiagnosticSo
     public void UpdateBreadcrumbsForArchive()
     {
         UpdateBreadcrumbs(CurrentPath);
+    }
+
+    public void UpdateBreadcrumbsForSmbHost(string hostPath)
+    {
+        var normalized = SmbAddress.NormalizeUncHostPath(hostPath);
+        Breadcrumbs = new ObservableCollection<BreadcrumbSegment>
+        {
+            new() { Name = normalized, DisplayName = normalized, FullPath = normalized, HasDropdown = false }
+        };
+    }
+
+    public void RecordSmbHostNavigation(string hostPath)
+    {
+        if (!_isNavigatingHistory)
+        {
+            RecordInitialHomeIfNeeded();
+            PushHistoryEntry(CreatePathHistoryEntry(hostPath));
+        }
+        CurrentPath = hostPath;
+        UpdateBreadcrumbsForSmbHost(hostPath);
     }
 
     public void UpdateBreadcrumbsForRemote(string remotePath)
@@ -895,6 +928,24 @@ public partial class NavigationViewModel : ObservableObject, IMemoryDiagnosticSo
         }
 
         var normalized = Platforms.Abstractions.PlatformPath.Normalize(localPath);
+        if (SmbAddress.TryParseUncShareRoot(normalized, out var uncHost, out var uncShare))
+        {
+            var hostRoot = SmbAddress.NormalizeUncHostPath(uncHost);
+            segments.Add(new BreadcrumbSegment { Name = hostRoot, DisplayName = hostRoot, FullPath = hostRoot, HasDropdown = false });
+            var shareRoot = hostRoot + @"\" + uncShare;
+            segments.Add(new BreadcrumbSegment { Name = uncShare, DisplayName = uncShare, FullPath = shareRoot, HasDropdown = true });
+
+            var afterShare = normalized.Length > shareRoot.Length ? normalized[shareRoot.Length..] : string.Empty;
+            var uncParts = afterShare.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
+            var buildUnc = shareRoot;
+            foreach (var part in uncParts)
+            {
+                buildUnc += @"\" + part;
+                segments.Add(new BreadcrumbSegment { Name = part, DisplayName = localize(buildUnc, part), FullPath = buildUnc, HasDropdown = true });
+            }
+            return;
+        }
+
         var root = Path.GetPathRoot(normalized);
         if (string.IsNullOrEmpty(root))
         {

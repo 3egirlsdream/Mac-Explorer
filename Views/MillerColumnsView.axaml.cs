@@ -126,7 +126,7 @@ public partial class MillerColumnsView : UserControl
         get => _portfolioHover.CardsProvider;
         set { _portfolioHover.CardsProvider = value; _portfolioHover.Reset(); InvalidateColumnIcons(); }
     }
-    private bool LoadFolderCovers => FolderPhotoCoverStyles.IsPortfolio(FolderIconStyle) && FolderCoverProvider != null;
+    private bool LoadFolderCovers => FolderPhotoCoverStyles.IsPortfolio(FolderIconStyle) && _images.HasCoverProvider;
     internal int ColumnCount => _slots.Count;
     internal int ExitingColumnCount => _exitingSlots.Count;
     internal int CanvasChildCount => ColumnsCanvas.Children.Count;
@@ -476,8 +476,7 @@ public partial class MillerColumnsView : UserControl
             var allVisible = new List<FileSystemEntry>();
             for (var i = 0; i < _slots.Count; i++)
             {
-                var visible = _slots[i].List.CollectVisibleEntries();
-                if (visible.Count > 0) allVisible.AddRange(visible);
+                _slots[i].List.AppendVisibleEntries(allVisible);
             }
             var pixels = FileThumbnailSizing.GetPixelSize(FastColumnList.IconSize, _topLevel?.RenderScaling ?? 1);
             _images.UpdateVisible(allVisible, pixels, 48, folderCoversEnabled: LoadFolderCovers, reuseSizes: false);
@@ -498,11 +497,13 @@ public partial class MillerColumnsView : UserControl
 
     internal void SetImageProviders(
         Func<FileSystemEntry, int, CancellationToken, Task<ThumbnailResult?>>? thumbnailProvider,
-        Func<FileSystemEntry, int, CancellationToken, Task<ThumbnailResult?>>? folderCoverProvider,
-        Func<FileSystemEntry, int, CancellationToken, Task<IReadOnlyList<FrostedFolderCard>?>>? portfolioCardsProvider)
+        Func<FileSystemEntry, int, CancellationToken, Task<Avalonia.Media.Imaging.Bitmap?>>? folderCoverProvider,
+        Func<FileSystemEntry, int, CancellationToken, Task<IReadOnlyList<FrostedFolderCard>?>>? portfolioCardsProvider,
+        Func<FileSystemEntry, int, CancellationToken, Task<string?>>? thumbnailPathProvider = null)
     {
         _images.ThumbnailProvider = thumbnailProvider;
-        _images.FolderCoverProvider = folderCoverProvider;
+        _images.ThumbnailPathProvider = thumbnailPathProvider;
+        _images.FolderBitmapProvider = folderCoverProvider;
         _portfolioHover.CardsProvider = portfolioCardsProvider;
         _portfolioHover.Reset();
     }

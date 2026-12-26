@@ -39,6 +39,7 @@ public sealed class HomeFileImage : Control
     private static readonly FileEntryToIconConverter Icons = new();
     private readonly FileSystemEntry _entry;
     private readonly Func<FileSystemEntry, int, CancellationToken, Task<ThumbnailResult?>> _provider;
+    private readonly Func<FileSystemEntry, int, CancellationToken, Task<string?>>? _pathProvider;
     private CancellationTokenSource? _request;
     private HomeThumbnailCache.Lease? _lease;
     private HomeThumbnailCache _cache;
@@ -49,12 +50,14 @@ public sealed class HomeFileImage : Control
     private int _pixels;
 
     public HomeFileImage(FileSystemEntry entry, double size,
-        Func<FileSystemEntry, int, CancellationToken, Task<ThumbnailResult?>> provider, HomeThumbnailCache? cache = null)
+        Func<FileSystemEntry, int, CancellationToken, Task<ThumbnailResult?>> provider, HomeThumbnailCache? cache = null,
+        Func<FileSystemEntry, int, CancellationToken, Task<string?>>? pathProvider = null)
     {
         _cache = cache ?? new HomeThumbnailCache();
         _ownsCache = cache == null;
         _entry = entry;
         _provider = provider;
+        _pathProvider = pathProvider;
         Width = Height = size;
         EffectiveViewportChanged += (_, e) =>
         {
@@ -142,7 +145,7 @@ public sealed class HomeFileImage : Control
         HomeThumbnailCache.Lease? lease = null;
         try
         {
-            lease = _cache.TryAcquire(_entry, pixels) ?? await _cache.AcquireAsync(_entry, pixels, _provider, token);
+            lease = _cache.TryAcquire(_entry, pixels) ?? await _cache.AcquireAsync(_entry, pixels, _provider, token, _pathProvider);
             if (token.IsCancellationRequested || !ReferenceEquals(_request, request) || !_attached) return;
             _attempted = true;
             if (lease.Bitmap is { } bitmap) Source = bitmap;

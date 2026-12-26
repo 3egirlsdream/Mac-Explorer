@@ -545,16 +545,18 @@ public partial class SuperPreviewView : UserControl
         try
         {
             var maxPixels = _isCompactPreview && !_isGalleryPreview ? 720 : 1800;
-            var bytes = extension == ".emmx"
-                ? await EmbeddedThumbnailReader.ReadPngAsync(previewPath, extension, maxPixels, token)
-                : _thumbnailService == null ? null : await _thumbnailService.GetThumbnailAsync(previewPath, maxPixels, token);
-            if (version != _operationVersion || token.IsCancellationRequested || !IsVisible)
-                return;
-            if (bytes != null && bytes.Length > 0)
+            global::Avalonia.Media.Imaging.Bitmap? bitmap = null;
+            if (extension == ".emmx")
             {
-                var bitmap = await Task.Run(() => MacExplorer.Services.BoundedImageDecoder.Decode(bytes, maxPixels, token), token);
-                if (version != _operationVersion || token.IsCancellationRequested || !IsVisible) { bitmap?.Dispose(); return; }
-                if (bitmap == null) { ShowPlaceholder(LocalizationText.Get("preview.unavailable"), offerPluginSearchForExtension: extension); return; }
+                bitmap = await EmbeddedThumbnailReader.ReadBitmapAsync(previewPath, extension, maxPixels, token);
+            }
+            else if (_thumbnailService != null)
+            {
+                bitmap = await _thumbnailService.GetThumbnailBitmapAsync(previewPath, maxPixels, token);
+            }
+            if (version != _operationVersion || token.IsCancellationRequested || !IsVisible) { bitmap?.Dispose(); return; }
+            if (bitmap != null)
+            {
                 SetPreviewBitmap(bitmap);
                 if (UseEnhancedImageCanvas && !_isGalleryPreview)
                 {
@@ -687,11 +689,18 @@ public partial class SuperPreviewView : UserControl
             if (string.IsNullOrWhiteSpace(previewPath))
                 return null;
 
-            var thumbnail = await _thumbnailService.GetThumbnailResultAsync(previewPath, 96, token);
-            if (thumbnail is not { Bytes.Length: > 0 } || !Equals(_location, location))
+            var service = _thumbnailService;
+            var cachePath = await Task.Run(async () =>
+            {
+                var path = await service.GetThumbnailCachePathAsync(previewPath, 96, token).ConfigureAwait(false);
+                return path == string.Empty
+                    ? (await service.GetThumbnailResultAsync(previewPath, 96, token).ConfigureAwait(false))?.CachePath
+                    : path;
+            }, token);
+            if (string.IsNullOrWhiteSpace(cachePath) || !Equals(_location, location) || token.IsCancellationRequested)
                 return null;
 
-            entry.ThumbnailUrl = thumbnail.CachePath;
+            entry.ThumbnailUrl = cachePath;
             entry.RaiseIconBindingChanged();
         }
 

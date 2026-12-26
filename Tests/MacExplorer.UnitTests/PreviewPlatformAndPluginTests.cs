@@ -102,15 +102,17 @@ public sealed class PreviewPlatformAndPluginTests
             var key = PreviewDiskCache.ComputePageKey("com.test.p", "1.0.0", normalFile, 100, 123456, 0, 512, 512);
             var payload = new byte[] { 1, 2, 3, 4 };
 
-            cache.PutPageBytes("com.test.p", key, normalFile, payload);
-            Assert.True(cache.TryGetPageBytes("com.test.p", key, normalFile, out var hit));
-            Assert.Equal(payload, hit);
+            using var data = SkiaSharp.SKData.CreateCopy(payload);
+            cache.PutPage("com.test.p", key, normalFile, data);
+            var hit = cache.GetPagePath("com.test.p", key, normalFile);
+            Assert.NotNull(hit);
+            Assert.Equal(payload, File.ReadAllBytes(hit));
 
-            cache.PutPageBytes("com.test.p", key, archiveTemp, payload);
-            Assert.False(cache.TryGetPageBytes("com.test.p", key, archiveTemp, out _));
+            cache.PutPage("com.test.p", key, archiveTemp, data);
+            Assert.Null(cache.GetPagePath("com.test.p", key, archiveTemp));
 
             cache.PurgePlugin("com.test.p");
-            Assert.False(cache.TryGetPageBytes("com.test.p", key, normalFile, out _));
+            Assert.Null(cache.GetPagePath("com.test.p", key, normalFile));
         }
         finally
         {

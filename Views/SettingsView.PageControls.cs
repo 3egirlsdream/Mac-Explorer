@@ -25,8 +25,6 @@ public partial class SettingsView
     private TextBlock DefaultManagerStatus => GetPageControl<TextBlock>("general", "DefaultManagerStatus");
     private Border DefaultManagerRow => GetPageControl<Border>("general", "DefaultManagerRow");
     private ComboBox LanguageCombo => GetPageControl<ComboBox>("general", "LanguageCombo");
-    private TextBlock DatabaseStorageStatusText => GetPageControl<TextBlock>("general", "DatabaseStorageStatusText");
-    private Button OptimizeDatabaseButton => GetPageControl<Button>("general", "OptimizeDatabaseButton");
     private StackPanel WindowsOptionalComponentsGroup => GetPageControl<StackPanel>("general", "WindowsOptionalComponentsGroup");
     private TextBlock QuickLookComponentStatus => GetPageControl<TextBlock>("general", "QuickLookComponentStatus");
     private Button QuickLookPickButton => GetPageControl<Button>("general", "QuickLookPickButton");
@@ -74,6 +72,14 @@ public partial class SettingsView
     private TextBlock FileNameTruncationPreview => GetPageControl<TextBlock>("display", "FileNameTruncationPreview");
     private Border DefaultGridLayoutRow => GetPageControl<Border>("display", "DefaultGridLayoutRow");
     private Border DefaultGridDensityRow => GetPageControl<Border>("display", "DefaultGridDensityRow");
+    private Border FolderSizeToggleRow => GetPageControl<Border>("display", "FolderSizeToggleRow");
+    private ToggleSwitch FolderSizeEnabledToggle => GetPageControl<ToggleSwitch>("display", "FolderSizeEnabledToggle");
+    private Border FolderSizePolicyRow => GetPageControl<Border>("display", "FolderSizePolicyRow");
+    private ComboBox FolderSizePolicyCombo => GetPageControl<ComboBox>("display", "FolderSizePolicyCombo");
+    private Border FolderSizeStatusRow => GetPageControl<Border>("display", "FolderSizeStatusRow");
+    private TextBlock FolderSizeStatusText => GetPageControl<TextBlock>("display", "FolderSizeStatusText");
+    private Button RecalcFolderSizeButton => GetPageControl<Button>("display", "RecalcFolderSizeButton");
+    private Button ClearFolderSizeCacheButton => GetPageControl<Button>("display", "ClearFolderSizeCacheButton");
 
     // sidebar
     private StackPanel PanelSidebar => GetPageControl<StackPanel>("sidebar", "PanelSidebar");
@@ -85,12 +91,22 @@ public partial class SettingsView
     private NumericUpDown FileTaskConcurrencyInput => GetPageControl<NumericUpDown>("files", "FileTaskConcurrencyInput");
 
     // search
+    private Border SearchBackendDot => GetPageControl<Border>("search", "SearchBackendDot");
+    private TextBlock SearchBackendTitleText => GetPageControl<TextBlock>("search", "SearchBackendTitleText");
+    private TextBlock SearchBackendSubtitleText => GetPageControl<TextBlock>("search", "SearchBackendSubtitleText");
+    private Button NtfsInstallServiceButton => GetPageControl<Button>("search", "NtfsInstallServiceButton");
+    private Button NtfsStartServiceButton => GetPageControl<Button>("search", "NtfsStartServiceButton");
+    private Button NtfsStopServiceButton => GetPageControl<Button>("search", "NtfsStopServiceButton");
+    private Button NtfsUninstallServiceButton => GetPageControl<Button>("search", "NtfsUninstallServiceButton");
+    private Button SearchBackendRefreshButton => GetPageControl<Button>("search", "SearchBackendRefreshButton");
     private ToggleSwitch StartupIndexToggle => GetPageControl<ToggleSwitch>("search", "StartupIndexToggle");
     private Border StartupIndexScopeRow => GetPageControl<Border>("search", "StartupIndexScopeRow");
     private ComboBox StartupIndexScopeCombo => GetPageControl<ComboBox>("search", "StartupIndexScopeCombo");
     private TextBlock StartupIndexStatusText => GetPageControl<TextBlock>("search", "StartupIndexStatusText");
     private Button IndexNowButton => GetPageControl<Button>("search", "IndexNowButton");
     private Button StopIndexButton => GetPageControl<Button>("search", "StopIndexButton");
+    private TextBlock DatabaseStorageStatusText => GetPageControl<TextBlock>("search", "DatabaseStorageStatusText");
+    private Button OptimizeDatabaseButton => GetPageControl<Button>("search", "OptimizeDatabaseButton");
     private Button RemoveSearchLocationButton => GetPageControl<Button>("search", "RemoveSearchLocationButton");
     private ListBox SearchLocationsList => GetPageControl<ListBox>("search", "SearchLocationsList");
     private ListBox DefaultSearchLocationsList => GetPageControl<ListBox>("search", "DefaultSearchLocationsList");

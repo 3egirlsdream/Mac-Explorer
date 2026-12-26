@@ -111,29 +111,51 @@ public sealed partial class SearchCatalog
         command.Parameters.AddWithValue("@offset", query.Offset);
         filters.Add("resource_visible(p.path,p.name,p.is_directory)");
         filters.Add("resource_present(p.path)");
-        (string Table, string Path)[] pathSources =
-        {
-            ("search_entries", "path"), ("ai_analysis_status", "file_path"),
-            ("file_tags", "file_path"), ("file_ratings", "file_path"), ("document_index", "path")
-        };
+        var hasLegacyEntries = HasLegacySearchEntries(connection);
+        var pathSources = new List<(string Table, string Path)>(5);
         // Content-only and AI-filtered queries need no enumeration of millions of
         // filename rows. Their candidate paths already live in the analysis PK.
         if (query.Tags.Length > 0 || query.Person != null || query.TakenFrom != null || query.TakenTo != null
             || (!string.IsNullOrEmpty(query.Query) && query.Source is "content" or "analysis"))
-            pathSources = query.Source == "content" ? [("ai_analysis_status", "file_path"), ("document_index", "path")] : [("ai_analysis_status", "file_path")];
+        {
+            pathSources.Add(("ai_analysis_status", "file_path"));
+            if (query.Source == "content")
+                pathSources.Add(("document_index", "path"));
+        }
+        else
+        {
+            if (hasLegacyEntries)
+                pathSources.Add(("search_entries", "path"));
+            pathSources.Add(("ai_analysis_status", "file_path"));
+            pathSources.Add(("file_tags", "file_path"));
+            pathSources.Add(("file_ratings", "file_path"));
+            pathSources.Add(("document_index", "path"));
+        }
         var paths = string.Join(" UNION ", pathSources.Select(item =>
             $"SELECT {item.Path} AS path FROM {item.Table} WHERE {ScopePredicate(item.Path)}"));
+        var metadataProjection = hasLegacyEntries
+            ? """
+              coalesce(e.name,resource_name(paths.path)) AS name,
+              coalesce(e.extension,resource_extension(paths.path)) AS extension,
+              coalesce(e.size,resource_size(paths.path)) AS size,
+              coalesce(e.is_directory,resource_directory(paths.path)) AS is_directory,
+              coalesce(e.created_ticks,resource_created(paths.path)) AS created_ticks,
+              coalesce(e.modified_ticks,resource_modified(paths.path)) AS modified_ticks,
+              """
+            : """
+              resource_name(paths.path) AS name,
+              resource_extension(paths.path) AS extension,
+              resource_size(paths.path) AS size,
+              resource_directory(paths.path) AS is_directory,
+              resource_created(paths.path) AS created_ticks,
+              resource_modified(paths.path) AS modified_ticks,
+              """;
+        var legacyJoin = hasLegacyEntries ? "LEFT JOIN search_entries e ON e.path=paths.path\n                " : string.Empty;
         command.CommandText = $"""
             WITH paths AS ({paths}), p AS (
-                SELECT paths.path, coalesce(e.name,resource_name(paths.path)) AS name,
-                    coalesce(e.extension,resource_extension(paths.path)) AS extension,
-                    coalesce(e.size,resource_size(paths.path)) AS size,
-                    coalesce(e.is_directory,resource_directory(paths.path)) AS is_directory,
-                    coalesce(e.created_ticks,resource_created(paths.path)) AS created_ticks,
-                    coalesce(e.modified_ticks,resource_modified(paths.path)) AS modified_ticks,
+                SELECT paths.path, {metadataProjection}
                     coalesce(r.rating,0) AS rating
-                FROM paths LEFT JOIN search_entries e ON e.path=paths.path
-                    LEFT JOIN file_ratings r ON r.file_path=paths.path)
+                FROM paths {legacyJoin}LEFT JOIN file_ratings r ON r.file_path=paths.path)
             SELECT p.path,p.name,p.extension,p.size,p.is_directory,p.created_ticks,p.modified_ticks,p.rating,
                 {current}, {namePredicate},
                 CASE WHEN {current} THEN (SELECT group_concat(DISTINCT a.tag_type) FROM ai_tags a
@@ -186,6 +208,16 @@ public sealed partial class SearchCatalog
             if (to != null) filters.Add($"{column}<{Parameter(to.Value.UtcTicks)}");
         }
     }, ct);
+
+    private static bool HasLegacySearchEntries(SqliteConnection connection)
+    {
+        using var check = connection.CreateCommand();
+        check.CommandText = "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='search_entries')";
+        if (Convert.ToInt64(check.ExecuteScalar()) == 0)
+            return false;
+        check.CommandText = "SELECT EXISTS(SELECT 1 FROM search_entries LIMIT 1)";
+        return Convert.ToInt64(check.ExecuteScalar()) != 0;
+    }
 
     private static void Validate(IndexedFileQuery query)
     {

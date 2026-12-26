@@ -16,6 +16,7 @@ public partial class AiTagService : IAiTagService
     private readonly SemaphoreSlim _connectionLock = new(1, 1);
     private readonly ILogger<AiTagService>? _logger;
     private bool _disposed;
+    private bool _sizeColumnReady;
 
     public AiTagService(DatabaseConnectionFactory connectionFactory, ILoggerFactory? loggerFactory = null)
     {
@@ -153,11 +154,19 @@ public partial class AiTagService : IAiTagService
 
     public async Task SaveAnalysisResultAsync(string filePath, long fileModifiedTicks, ImageAnalysisResult result, CancellationToken ct = default)
     {
-        using var connectionLock = await AcquireConnectionAsync(ct);
+        ct.ThrowIfCancellationRequested();
+        var size = await Task.Run(() =>
+        {
+            ct.ThrowIfCancellationRequested();
+            try { return (long?)new FileInfo(filePath).Length; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+        }, ct).ConfigureAwait(false);
+        using var connectionLock = await AcquireConnectionAsync(ct).ConfigureAwait(false);
         using var transaction = _connection.BeginTransaction();
         try
         {
             ct.ThrowIfCancellationRequested();
+            if (!_sizeColumnReady) FeatureUpgradeSchema.EnsureAnalysisSize(_connection, transaction);
             // Clear old data (supports re-analysis)
             await DeleteAnalysisDataAsync(filePath, transaction);
 
@@ -223,10 +232,11 @@ public partial class AiTagService : IAiTagService
             {
                 statusCmd.Transaction = transaction;
                 statusCmd.CommandText = """
-                    INSERT OR REPLACE INTO ai_analysis_status (file_path, file_modified_at, analyzed_at, analysis_version)
-                    VALUES (@path, @mtime, @now, @version)
+                    INSERT OR REPLACE INTO ai_analysis_status (file_path, file_modified_at, analyzed_at, analysis_version, file_size)
+                    VALUES (@path, @mtime, @now, @version, @size)
                     """;
                 statusCmd.Parameters.AddWithValue("@path", filePath);
+                statusCmd.Parameters.AddWithValue("@size", (object?)size ?? DBNull.Value);
                 statusCmd.Parameters.AddWithValue("@mtime", fileModifiedTicks);
                 statusCmd.Parameters.AddWithValue("@now", now);
                 statusCmd.Parameters.AddWithValue("@version", CurrentAnalysisVersion);
@@ -235,6 +245,7 @@ public partial class AiTagService : IAiTagService
 
             ct.ThrowIfCancellationRequested();
             transaction.Commit();
+            _sizeColumnReady = true;
         }
         catch
         {
@@ -886,6 +897,7 @@ public partial class AiTagService : IAiTagService
             using var transaction = connection.BeginTransaction();
             FeatureUpgradeSchema.Ensure(connection, transaction);
             transaction.Commit();
+            _sizeColumnReady = true;
             _connectionInstance = connection;
         }
         catch

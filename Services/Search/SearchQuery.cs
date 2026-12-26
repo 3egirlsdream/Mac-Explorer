@@ -55,6 +55,14 @@ public sealed record SearchQuery(
         if (token.Length > 0) yield return token.ToString();
     }
 
+    internal int NameRank(string folded, string exact)
+    {
+        if (folded == exact) return 0;
+        foreach (var term in NameTerms)
+            if (!folded.Contains(term, StringComparison.Ordinal)) return 3;
+        return NameTerms.Count > 0 && folded.StartsWith(NameTerms[0], StringComparison.Ordinal) ? 1 : 2;
+    }
+
     public bool Matches(string name, string parentPath, string extension, string initials, bool usePinyin)
     {
         var nameKey = Fold(name);

@@ -1,3 +1,4 @@
+using SkiaSharp;
 using SharpCompress.Archives.Zip;
 
 namespace MacExplorer.Services;
@@ -9,7 +10,14 @@ internal static class EmbeddedThumbnailReader
 
     internal static bool Supports(string extension) => extension is ".kra" or ".krz" or ".ora" or ".emmx";
 
-    internal static async Task<byte[]?> ReadPngAsync(string path, string extension, int maxPixelSize, CancellationToken ct)
+    internal static Task<Avalonia.Media.Imaging.Bitmap?> ReadBitmapAsync(string path, string extension, int size, CancellationToken ct)
+        => Task.Run(() =>
+        {
+            using var bitmap = ReadSkia(path, extension, size, ct);
+            return bitmap == null ? null : BoundedImageDecoder.CopyBitmap(bitmap);
+        }, ct);
+
+    internal static unsafe SKBitmap? ReadSkia(string path, string extension, int maxPixelSize, CancellationToken ct)
     {
         string[] previewNames = extension switch
         {
@@ -35,10 +43,18 @@ internal static class EmbeddedThumbnailReader
                 // Read the known preview entry in memory. Paths inside the container
                 // never become file system paths and layers are never decompressed.
                 using var stream = entry.OpenEntryStream();
-                var bytes = new byte[(int)entry.Size];
-                await stream.ReadExactlyAsync(bytes, ct).ConfigureAwait(false);
-                if (BoundedImageDecoder.DecodePng(bytes, maxPixelSize, ct) is { } png)
-                    return png;
+                using var data = SKData.Create((int)entry.Size);
+                if (data == null || data.Size != entry.Size || data.Data == IntPtr.Zero) return null;
+                var remaining = new Span<byte>((void*)data.Data, (int)entry.Size);
+                while (!remaining.IsEmpty)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var count = stream.Read(remaining[..Math.Min(remaining.Length, 65536)]);
+                    if (count == 0) throw new EndOfStreamException();
+                    remaining = remaining[count..];
+                }
+                if (BoundedImageDecoder.DecodeNativeSkia(data, maxPixelSize, ct).Image is { } bitmap)
+                    return bitmap;
             }
         }
         catch (OperationCanceledException) { throw; }

@@ -6,7 +6,7 @@ namespace MacExplorer.Indexing;
 
 public static class SqliteSchema
 {
-    public const int CurrentVersion = 18;
+    public const int CurrentVersion = 19;
 
     /// <summary>
     /// Historical application-owned tables explicitly retired from the schema.
@@ -98,6 +98,8 @@ public static class SqliteSchema
                 MigrateToV17(connection, transaction);
             if (storedVersion < 18)
                 DropRetiredTables(connection, transaction);
+            if (storedVersion < 19)
+                MigrateToV19(connection, transaction);
         }
 
         // Record current version
@@ -187,6 +189,28 @@ public static class SqliteSchema
 
         FileTagSchema.Ensure(connection, transaction);
         FeatureUpgradeSchema.Ensure(connection, transaction);
+        MigrateToV19(connection, transaction);
+    }
+
+    private static void MigrateToV19(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        ExecuteNonQuery(connection, """
+            CREATE TABLE IF NOT EXISTS folder_sizes (
+                path TEXT PRIMARY KEY,
+                size_bytes INTEGER NOT NULL,
+                file_count INTEGER NOT NULL DEFAULT 0,
+                dir_count INTEGER NOT NULL DEFAULT 0,
+                is_complete INTEGER NOT NULL DEFAULT 1,
+                source INTEGER NOT NULL DEFAULT 0,
+                computed_at_utc_ticks INTEGER NOT NULL,
+                first_dirty_at_utc_ticks INTEGER,
+                last_dirty_at_utc_ticks INTEGER,
+                pending_change_count INTEGER NOT NULL DEFAULT 0,
+                state INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE INDEX IF NOT EXISTS idx_folder_sizes_state
+                ON folder_sizes(state, first_dirty_at_utc_ticks);
+            """, transaction);
     }
 
     private static void MigrateToV17(SqliteConnection connection, SqliteTransaction transaction)
@@ -583,11 +607,11 @@ public static class SqliteSchema
             cmd.CommandText = """
                 SELECT
                     (SELECT COALESCE(MAX(version), 0) FROM schema_version),
-                    (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('directory_preferences', 'document_index', 'document_segments')),
+                    (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('directory_preferences', 'document_index', 'document_segments', 'folder_sizes')),
                     (SELECT COUNT(*) FROM pragma_table_info('document_index') WHERE name='retry_after')
                 """;
             using var reader = cmd.ExecuteReader();
-            if (!reader.Read() || reader.GetInt32(0) != CurrentVersion || reader.GetInt32(1) != 3 || reader.GetInt32(2) == 0)
+            if (!reader.Read() || reader.GetInt32(0) != CurrentVersion || reader.GetInt32(1) != 4 || reader.GetInt32(2) == 0)
                 return false;
             IsFts5Available = DetectFts5Available(connection, null);
             return true;

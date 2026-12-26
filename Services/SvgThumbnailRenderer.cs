@@ -9,40 +9,56 @@ internal static class SvgThumbnailRenderer
 
     internal static bool Supports(string extension) => extension is ".svg" or ".svgz";
 
-    internal static async Task<byte[]?> RenderFileAsync(string path, bool compressed, int maxPixelSize, CancellationToken ct)
+    internal static SKData? RenderFile(string path, bool compressed, int maxPixelSize, CancellationToken ct)
     {
-        if (!compressed)
-        {
-            var bytes = await BoundedImageDecoder.ReadSourceAsync(path, ct).ConfigureAwait(false);
-            return bytes == null ? null : RenderPng(bytes, maxPixelSize, ct);
-        }
-
-        try
-        {
-            await using var input = File.OpenRead(path);
-            if (input.Length > MaxCompressedSvgBytes) return null;
-            await using var gzip = new GZipStream(input, CompressionMode.Decompress);
-            using var svg = new MemoryStream();
-            var buffer = new byte[16 * 1024];
-            int read;
-            while ((read = await gzip.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
-            {
-                if (svg.Length + read > MaxCompressedSvgBytes) return null;
-                svg.Write(buffer, 0, read);
-            }
-            return RenderPng(svg.ToArray(), maxPixelSize, ct);
-        }
-        catch (InvalidDataException) { return null; }
+        ct.ThrowIfCancellationRequested();
+        using var input = File.OpenRead(path);
+        var limit = compressed ? MaxCompressedSvgBytes : BoundedImageDecoder.MaxEncodedBytes;
+        if (input.Length <= 0 || input.Length > limit) return null;
+        using var gzip = compressed ? new GZipStream(input, CompressionMode.Decompress) : null;
+        using var bounded = new LimitedInput((Stream?)gzip ?? input, limit, ct);
+        return Render(bounded, maxPixelSize, ct);
     }
 
-    // SVG is rasterized only here; every preview consumer receives a bounded PNG.
+    // Count decompressed bytes independently of the XML character limit.
+    private sealed class LimitedInput(Stream source, int limit, CancellationToken token) : Stream
+    {
+        private int _remaining = limit;
+        public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+        public override int Read(Span<byte> buffer)
+        {
+            token.ThrowIfCancellationRequested();
+            int read = source.Read(buffer[..Math.Min(buffer.Length, _remaining + 1)]);
+            if (read > _remaining) throw new InvalidDataException();
+            _remaining -= read;
+            return read;
+        }
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
     internal static byte[]? RenderPng(byte[] source, int maxPixelSize, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         if (source.Length == 0 || source.Length > BoundedImageDecoder.MaxEncodedBytes) return null;
+        using var stream = new MemoryStream(source, writable: false);
+        using var data = Render(stream, maxPixelSize, ct);
+        return data?.ToArray();
+    }
+
+    private static SKData? Render(Stream source, int maxPixelSize, CancellationToken ct)
+    {
         try
         {
-            using var svg = SafeSvgLoader.LoadFromBytes(source);
+            using var svg = SafeSvgLoader.Load(source);
             ct.ThrowIfCancellationRequested();
             if (svg?.SourceDocument is not { } document || document.Width.Value <= 0 || document.Height.Value <= 0)
                 return null;
@@ -62,8 +78,7 @@ internal static class SvgThumbnailRenderer
             surface.Canvas.DrawPicture(picture);
             ct.ThrowIfCancellationRequested();
             using var snapshot = surface.Snapshot();
-            using var encoded = snapshot.Encode(SKEncodedImageFormat.Png, 100);
-            return encoded.ToArray();
+            return snapshot.Encode(SKEncodedImageFormat.Png, 100);
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception) { return null; }

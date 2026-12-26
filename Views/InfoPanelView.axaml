@@ -176,13 +176,11 @@
                     <WrapPanel x:Name="CustomTagsPanel"/>
 
                     <!-- Add tag input -->
-                    <Border Margin="0,2,0,0">
-                        <TextBox x:Name="TagInput" AutomationProperties.Name="{loc:Loc ui.372}"
-                                 PlaceholderText="{loc:Loc ui.582}"
-                                 TextChanged="OnTagInputTextChanged" GotFocus="OnTagInputGotFocus"
-                                 LostFocus="OnTagInputLostFocus"
-                                 KeyDown="OnTagInputKeyDown"/>
-                    </Border>
+                    <TextBox x:Name="TagInput" Margin="0,2,0,0" AutomationProperties.Name="{loc:Loc ui.372}"
+                             PlaceholderText="{loc:Loc ui.582}"
+                             TextChanged="OnTagInputTextChanged" GotFocus="OnTagInputGotFocus"
+                             LostFocus="OnTagInputLostFocus"
+                             KeyDown="OnTagInputKeyDown"/>
                     <Popup x:Name="TagSuggestionsPopup" PlacementTarget="{Binding #TagInput}"
                            Placement="BottomEdgeAlignedLeft" HorizontalOffset="-12" VerticalOffset="-10"
                            IsLightDismissEnabled="False" WindowManagerAddShadowHint="False">

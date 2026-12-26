@@ -130,10 +130,8 @@ public sealed partial class PluginSurfaceRenderer
             {
                 await _imageLoadGate.WaitAsync(cts.Token);
                 entered = true;
-                var bytes = await BoundedImageDecoder.ReadSourceAsync(resolved, cts.Token);
-                if (bytes == null) return;
                 int maxEdge = adaptiveThumb ? 128 : MaxSurfaceImageEdge;
-                var bmp = await Task.Run(() => BoundedImageDecoder.Decode(bytes, maxEdge, cts.Token), cts.Token);
+                var bmp = await BoundedImageDecoder.DecodeSourceAsync(resolved, maxEdge, cts.Token);
                 if (bmp == null) return;
                 if (_disposed || !_active || cts.IsCancellationRequested || expectedGen != Volatile.Read(ref generation))
                 { bmp.Dispose(); return; }

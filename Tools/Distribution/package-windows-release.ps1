@@ -18,6 +18,7 @@ $ErrorActionPreference = "Stop"
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $csproj = Join-Path $repoRoot "MacExplorer.csproj"
+$indexServiceCsproj = Join-Path $repoRoot "Tools\WindowsIndexService\MExplorer.IndexService.csproj"
 
 if ([string]::IsNullOrWhiteSpace($Version)) {
     [xml]$projXml = Get-Content $csproj -Encoding UTF8
@@ -101,6 +102,46 @@ function Invoke-AuthenticodeSign([string]$TargetPath) {
     }
 }
 
+# Publish and stage the lightweight read-only NTFS index helper service alongside the main executable.
+$indexServiceStage = Join-Path $outRoot "$RuntimeIdentifier\index-service-$($PublishMode.ToLowerInvariant())"
+if (Test-Path $indexServiceStage) { Remove-Item $indexServiceStage -Recurse -Force }
+$indexPublishArgs = @(
+    "publish", $indexServiceCsproj,
+    "-c", "Release",
+    "-r", $RuntimeIdentifier,
+    "-o", $indexServiceStage,
+    "/nodeReuse:false",
+    "-p:Version=$Version",
+    "-p:SelfContained=true",
+    "-p:DebugSymbols=false",
+    "-p:DebugType=None"
+)
+if ($PublishMode -eq "NativeAot") {
+    $indexPublishArgs += @("-p:PublishAot=true", "-p:IlcDehydrate=false")
+    if (-not [string]::IsNullOrWhiteSpace($OptimizationPreference)) {
+        $indexPublishArgs += "-p:OptimizationPreference=$OptimizationPreference"
+    }
+} else {
+    $indexPublishArgs += @(
+        "-p:PublishAot=false",
+        "-p:PublishReadyToRun=true",
+        "-p:PublishSingleFile=true",
+        "-p:EnableCompressionInSingleFile=true"
+    )
+}
+Write-Host "[MExplorer] Publishing MExplorer.IndexService ($RuntimeIdentifier, $PublishMode)..." -ForegroundColor Cyan
+& dotnet @indexPublishArgs
+if ($LASTEXITCODE -ne 0) {
+    throw "MExplorer.IndexService publish failed with exit code $LASTEXITCODE"
+}
+$indexServiceExe = Join-Path $indexServiceStage "MExplorer.IndexService.exe"
+if (-not (Test-Path $indexServiceExe)) {
+    throw "Published index service executable missing: $indexServiceExe"
+}
+$stagedIndexService = Join-Path $stageDir "MExplorer.IndexService.exe"
+Copy-Item -Path $indexServiceExe -Destination $stagedIndexService -Force
+Invoke-AuthenticodeSign $stagedIndexService
+
 if ($PublishMode -eq "NativeAot") {
     # Rename primary entry point to MExplorer.exe so portable archive UX matches product branding.
     $brandedExe = Join-Path $stageDir "MExplorer.exe"
@@ -108,7 +149,7 @@ if ($PublishMode -eq "NativeAot") {
     Move-Item -Path $builtExe -Destination $brandedExe -Force
 
     # Verify essential native runtime libraries exist alongside the NativeAOT binary.
-    foreach ($req in @("MExplorer.exe", "libSkiaSharp.dll", "av_libglesv2.dll", "e_sqlite3.dll", "libHarfBuzzSharp.dll")) {
+    foreach ($req in @("MExplorer.exe", "MExplorer.IndexService.exe", "libSkiaSharp.dll", "av_libglesv2.dll", "e_sqlite3.dll", "libHarfBuzzSharp.dll")) {
         $reqPath = Join-Path $stageDir $req
         if (-not (Test-Path $reqPath)) {
             throw "Required NativeAOT runtime file missing from stage directory: $req"

@@ -372,6 +372,16 @@ public sealed class FrostedFolderControl : Control
         CancellationToken token = default, FrostedFolderPose pose = default,
         FrostedFolderTheme theme = FrostedFolderTheme.Warm)
     {
+        using var image = RenderIconImage(pixels, cards, token, pose, theme);
+        using var data = image.Encode(SKEncodedImageFormat.Png, 100);
+        token.ThrowIfCancellationRequested();
+        return data.ToArray();
+    }
+
+    internal static SKImage RenderIconImage(int pixels, IReadOnlyList<FrostedFolderCard>? cards = null,
+        CancellationToken token = default, FrostedFolderPose pose = default,
+        FrostedFolderTheme theme = FrostedFolderTheme.Warm)
+    {
         token.ThrowIfCancellationRequested();
         pixels = Math.Clamp(pixels, 16, 1024);
         using var surface = SKSurface.Create(new SKImageInfo(pixels, pixels, SKColorType.Bgra8888, SKAlphaType.Premul))
@@ -382,9 +392,7 @@ public sealed class FrostedFolderControl : Control
         new FrostedFolderDrawOperation(default, IconState(cards, pose, theme)).Draw(canvas, surface);
         token.ThrowIfCancellationRequested();
         canvas.Flush();
-        using var image = surface.Snapshot();
-        using var data = image.Encode(SKEncodedImageFormat.Png, 100);
-        return data.ToArray();
+        return surface.Snapshot();
     }
 
     /// <summary>Draws the icon live at a hover pose; at rest it matches <see cref="RenderIconPng"/> pixel placement.</summary>

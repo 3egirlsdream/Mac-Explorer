@@ -11,7 +11,8 @@ namespace MacExplorer.Controls.PluginUi;
 public sealed class PluginRenderScope : IDisposable
 {
     private readonly List<IDisposable> _disposables = [];
-    private readonly List<PluginRenderScope> _children = [];
+    private readonly HashSet<PluginRenderScope> _children = [];
+    private PluginRenderScope? _parent;
     private readonly List<(Action Suspend, Action Resume)> _lifecycle = [];
     private bool _disposed;
 
@@ -23,7 +24,7 @@ public sealed class PluginRenderScope : IDisposable
 
     public PluginRenderScope CreateChild()
     {
-        var child = new PluginRenderScope();
+        var child = new PluginRenderScope { _parent = this };
         if (_disposed) child.Dispose();
         else _children.Add(child);
         return child;
@@ -51,6 +52,8 @@ public sealed class PluginRenderScope : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        _parent?._children.Remove(this);
+        _parent = null;
         foreach (var child in _children.ToArray())
             child.Dispose();
         _children.Clear();

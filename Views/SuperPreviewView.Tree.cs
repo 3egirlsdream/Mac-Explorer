@@ -51,6 +51,7 @@ public partial class SuperPreviewView
         var isMember = ArchivePathHelper.IsArchivePath(entry.FullPath);
         var browse = isArchive || entry.IsFolder && !entry.IsVirtual || isMember;
         PreviewListCard.IsVisible = browse;
+        PreviewTree.IsVisible = browse;
         ContentDivider.IsVisible = browse;
         PreviewTreeResizeHandle.IsVisible = browse;
         UpdatePreviewColumns();

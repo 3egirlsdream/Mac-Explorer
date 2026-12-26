@@ -237,22 +237,34 @@ public sealed class BackgroundThemeService : IDisposable, IMemoryDiagnosticSourc
         if (_initialization is { IsCompleted: false } pending) await pending;
         token.ThrowIfCancellationRequested();
         var generation = ++_generation;
-        using var buffer = new MemoryStream();
-        var chunk = new byte[81920];
-        int count;
-        while ((count = await source.ReadAsync(chunk, token)) > 0)
-        {
-            if (buffer.Length + count > BoundedImageDecoder.MaxEncodedBytes) throw new InvalidDataException();
-            buffer.Write(chunk, 0, count);
-        }
-        BackgroundThemeArtwork? artwork = await Task.Run(() => BackgroundThemeArtwork.Decode(buffer.ToArray(), token), token);
+        BackgroundThemeArtwork? artwork = null;
         var file = Guid.NewGuid().ToString("N") + ".png";
         var path = Path.Combine(_directory, file);
         try
         {
-            Directory.CreateDirectory(_directory);
-            await File.WriteAllBytesAsync(path, artwork.Png, token);
-            artwork.ReleaseEncoded();
+            artwork = await Task.Run(async () =>
+            {
+                Directory.CreateDirectory(_directory);
+                if (source.CanSeek && source.Position == 0)
+                    return BackgroundThemeArtwork.Import(source, path, token);
+
+                // Decoders may rewind. Only spool streams without a usable origin.
+                await using var spool = new FileStream(path + ".tmp", FileMode.CreateNew, FileAccess.ReadWrite,
+                    FileShare.None, 4096, FileOptions.Asynchronous | FileOptions.DeleteOnClose);
+                var chunk = System.Buffers.ArrayPool<byte>.Shared.Rent(65536);
+                try
+                {
+                    int count;
+                    while ((count = await source.ReadAsync(chunk, token).ConfigureAwait(false)) > 0)
+                    {
+                        if (spool.Position + count > BoundedImageDecoder.MaxEncodedBytes) throw new InvalidDataException();
+                        await spool.WriteAsync(chunk.AsMemory(0, count), token).ConfigureAwait(false);
+                    }
+                }
+                finally { System.Buffers.ArrayPool<byte>.Shared.Return(chunk); }
+                spool.Position = 0;
+                return BackgroundThemeArtwork.Import(spool, path, token);
+            }, token);
             token.ThrowIfCancellationRequested();
             if (_disposed || generation != _generation) return;
             var previous = Options.ImageFile;
@@ -318,11 +330,8 @@ public sealed class BackgroundThemeService : IDisposable, IMemoryDiagnosticSourc
     {
         if (options.PresetId.Length == 0)
         {
-            var bytes = await BoundedImageDecoder.ReadSourceAsync(Path.Combine(_directory, options.ImageFile));
-            if (bytes == null) throw new InvalidDataException();
-            return await Task.Run(() => previewOnly
-                ? BackgroundThemeArtwork.DecodePreviewOnly(bytes, token)
-                : BackgroundThemeArtwork.Decode(bytes, token), token);
+            return await Task.Run(() => BackgroundThemeArtwork.LoadFile(
+                Path.Combine(_directory, options.ImageFile), previewOnly, token), token);
         }
         var preset = BackgroundThemePresets.Find(options.PresetId) ?? throw new InvalidDataException();
         return await Task.Run(() =>

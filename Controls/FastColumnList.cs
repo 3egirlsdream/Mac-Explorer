@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Media;
+using Avalonia.Media.Immutable;
 using Avalonia.Media.Imaging;
 using Avalonia.Media.TextFormatting;
 using Avalonia.Threading;
@@ -69,8 +70,10 @@ public sealed class FastColumnList : Control, ILogicalScrollable
     public bool IsLoading { get => GetValue(IsLoadingProperty); set => SetValue(IsLoadingProperty, value); }
     public bool IsActiveColumn { get => GetValue(IsActiveColumnProperty); set => SetValue(IsActiveColumnProperty, value); }
 
+    private const int GitBadgeBrushCacheLimit = 64;
+    private static readonly IBrush DefaultGitBadgeBrush = new ImmutableSolidColorBrush(Color.Parse("#E2B714"));
     private static readonly Dictionary<string, IBrush> GitBadgeBrushes = new(StringComparer.Ordinal);
-    private static readonly IPen GitBadgePen = new Pen(Brushes.White, 1);
+    private static readonly ImmutablePen GitBadgePen = new(Brushes.White, 1);
 
     private readonly Geometry _fileFallback = Geometry.Parse(Icons.File);
     private readonly Geometry _folderFallback = Geometry.Parse(Icons.Folder);
@@ -86,8 +89,14 @@ public sealed class FastColumnList : Control, ILogicalScrollable
     private IReadOnlyList<FileSystemEntry> _rows = [];
     private readonly Dictionary<string, int> _indices = new(StringComparer.Ordinal);
     private readonly HashSet<FileSystemEntry> _observed = [];
+    private readonly HashSet<FileSystemEntry> _nextObserved = [];
+    private readonly List<FileSystemEntry> _staleObserved = [];
+    private readonly List<FileSystemEntry> _visibleRowsBuffer = [];
     private readonly Dictionary<(string Name, double Width), TextLayout> _nameCache = [];
     private readonly Dictionary<string, TextLayout> _badgeCache = new(StringComparer.Ordinal);
+    private IBrush? _cachedFocusBrush;
+    private IPen? _focusPen1;
+    private int _lastHoverRow = -2;
     private double _offset;
     private double _trailingOverlap;
     private double _lastRenderedWidth;
@@ -217,7 +226,7 @@ public sealed class FastColumnList : Control, ILogicalScrollable
     }
 
     private FolderPhotoCoverStyle CurrentFolderStyle => _images?.FolderStyle ?? FolderPhotoCoverStyle.Default;
-    private bool LoadFolderCovers => FolderPhotoCoverStyles.IsPortfolio(CurrentFolderStyle) && _images?.FolderCoverProvider != null;
+    private bool LoadFolderCovers => FolderPhotoCoverStyles.IsPortfolio(CurrentFolderStyle) && _images?.HasCoverProvider == true;
 
     internal bool IsPortfolioHoverExpanded => _portfolioHover?.IsExpanded == true;
 
@@ -350,6 +359,7 @@ public sealed class FastColumnList : Control, ILogicalScrollable
             var next = ClampOffset(value.Y);
             if (Math.Abs(_offset - next) < 0.5) return;
             _offset = next;
+            _lastHoverRow = -2;
             if (_pointerPosition is { } position)
                 UpdatePointerToolTip(position, allowImmediateReopen: false);
             UpdatePortfolioHover();
@@ -492,7 +502,12 @@ public sealed class FastColumnList : Control, ILogicalScrollable
         _pointerPosition = pos;
         UpdatePortfolioHover();
         UpdatePointerToolTip(pos, allowImmediateReopen: true);
-        InvalidateVisual();
+        var hoverRow = RowIndexAt(pos);
+        if (hoverRow != _lastHoverRow)
+        {
+            _lastHoverRow = hoverRow;
+            InvalidateVisual();
+        }
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
@@ -513,7 +528,11 @@ public sealed class FastColumnList : Control, ILogicalScrollable
         _pointerPosition = null;
         _toolTip.Clear(this);
         UpdatePortfolioHover();
-        InvalidateVisual();
+        if (_lastHoverRow != -1)
+        {
+            _lastHoverRow = -1;
+            InvalidateVisual();
+        }
     }
 
     internal Bitmap? GetEntryBitmap(FileSystemEntry entry) => _images?.Get(entry);
@@ -529,19 +548,19 @@ public sealed class FastColumnList : Control, ILogicalScrollable
         _toolTip.Update(this, entry?.FullPath, entry?.DisplayName, allowImmediateReopen);
     }
 
-    internal IReadOnlyList<FileSystemEntry> CollectVisibleEntries()
+    internal void AppendVisibleEntries(List<FileSystemEntry> destination)
     {
         if (!_attached || !IsEffectivelyVisible || IsLoading)
         {
-            ObserveRows([]);
-            return [];
+            _visibleRowsBuffer.Clear();
+            ObserveRows(_visibleRowsBuffer);
+            return;
         }
         var (first, end) = VisibleRange;
-        var visible = end > first
-            ? Enumerable.Range(first, end - first).Select(i => _rows[i]).ToArray()
-            : [];
-        ObserveRows(visible);
-        return visible;
+        _visibleRowsBuffer.Clear();
+        for (var i = first; i < end; i++) _visibleRowsBuffer.Add(_rows[i]);
+        ObserveRows(_visibleRowsBuffer);
+        destination.AddRange(_visibleRowsBuffer);
     }
 
     private void ScheduleVisibleUpdate()
@@ -550,19 +569,27 @@ public sealed class FastColumnList : Control, ILogicalScrollable
         VisibleEntriesChanged?.Invoke();
     }
 
-    private void ObserveRows(IEnumerable<FileSystemEntry> visible)
+    private void ObserveRows(IReadOnlyList<FileSystemEntry> visible)
     {
-        var next = visible.ToHashSet();
-        foreach (var old in _observed.Where(e => !next.Contains(e)).ToArray())
+        _nextObserved.Clear();
+        for (var i = 0; i < visible.Count; i++) _nextObserved.Add(visible[i]);
+        _staleObserved.Clear();
+        foreach (var old in _observed)
+            if (!_nextObserved.Contains(old)) _staleObserved.Add(old);
+        for (var i = 0; i < _staleObserved.Count; i++)
         {
+            var old = _staleObserved[i];
             old.PropertyChanged -= OnEntryChanged;
             _observed.Remove(old);
         }
-        foreach (var entry in next)
+        _staleObserved.Clear();
+        for (var i = 0; i < visible.Count; i++)
         {
+            var entry = visible[i];
             if (_observed.Add(entry))
                 entry.PropertyChanged += OnEntryChanged;
         }
+        _nextObserved.Clear();
         SyncCloudDownloadingPresence();
     }
 
@@ -589,6 +616,18 @@ public sealed class FastColumnList : Control, ILogicalScrollable
         _nameCache.Clear();
     }
 
+    private IPen? GetFocusPen()
+    {
+        var brush = FocusRing;
+        if (brush == null) return null;
+        if (!ReferenceEquals(_cachedFocusBrush, brush))
+        {
+            _cachedFocusBrush = brush;
+            _focusPen1 = new Pen(brush, 1);
+        }
+        return _focusPen1;
+    }
+
     public override void Render(DrawingContext context)
     {
         if (Background != null)
@@ -603,7 +642,10 @@ public sealed class FastColumnList : Control, ILogicalScrollable
         var (first, end) = VisibleRange;
         if (end <= first) return;
 
+        _images?.BeginRenderTick();
         var hoverIndex = _pointerPosition is { } pos ? RowIndexAt(pos) : -1;
+        var focusVisible = IsFocused && PseudoClasses.Contains(":focus-visible");
+        var rowRadius = Math.Max(0, RowCornerRadius.TopLeft - 0.5);
         _deferPortfolioIcon = true;
         for (var i = first; i < end; i++)
         {
@@ -615,7 +657,7 @@ public sealed class FastColumnList : Control, ILogicalScrollable
             var isDropTarget = _dropTargetPath != null
                 && string.Equals(entry.FullPath, _dropTargetPath, StringComparison.Ordinal);
             var isHovered = i == hoverIndex;
-            var hasFocus = IsFocused && PseudoClasses.Contains(":focus-visible")
+            var hasFocus = focusVisible
                 && string.Equals(entry.FullPath, _keyboardFocusPath, StringComparison.Ordinal);
 
             IBrush? fill = isDropTarget ? DropBrush
@@ -633,15 +675,15 @@ public sealed class FastColumnList : Control, ILogicalScrollable
             {
                 context.DrawRectangle(
                     fill,
-                    hasFocus ? new Pen(FocusRing, 1) : null,
-                    new RoundedRect(row.Deflate(0.5), Math.Max(0, RowCornerRadius.TopLeft - 0.5)));
+                    hasFocus ? GetFocusPen() : null,
+                    new RoundedRect(row.Deflate(0.5), rowRadius));
             }
             if (outline != default)
             {
                 context.DrawRectangle(null, null, new RoundedRect(row.Deflate(1), RowCornerRadius), outline);
             }
 
-            using var opacity = context.PushOpacity(entry.IsCut ? 0.45 : 1);
+            using var opacity = entry.IsCut ? context.PushOpacity(0.45) : default;
 
             var iconX = row.X + InnerInsetX;
             var iconRect = new Rect(iconX, row.Y + (RowHeight - IconSize) / 2, IconSize, IconSize);
@@ -677,7 +719,7 @@ public sealed class FastColumnList : Control, ILogicalScrollable
         _deferPortfolioIcon = false;
         if (_deferredPortfolioIcon is not var (entry, bounds)) return;
         _deferredPortfolioIcon = null;
-        using var opacity = context.PushOpacity(entry.IsCut ? 0.45 : 1);
+        using var opacity = entry.IsCut ? context.PushOpacity(0.45) : default;
         DrawIcon(context, entry, bounds);
     }
 
@@ -744,7 +786,9 @@ public sealed class FastColumnList : Control, ILogicalScrollable
         var colorKey = entry.StatusBadgeColor;
         if (!GitBadgeBrushes.TryGetValue(colorKey, out var badgeBrush))
         {
-            try { badgeBrush = Brush.Parse(colorKey); } catch { badgeBrush = Brush.Parse("#E2B714"); }
+            if (GitBadgeBrushes.Count >= GitBadgeBrushCacheLimit)
+                GitBadgeBrushes.Clear();
+            try { badgeBrush = Brush.Parse(colorKey); } catch { badgeBrush = DefaultGitBadgeBrush; }
             GitBadgeBrushes[colorKey] = badgeBrush;
         }
         context.DrawRectangle(badgeBrush, GitBadgePen, badge.Deflate(0.5), 4.5, 4.5);

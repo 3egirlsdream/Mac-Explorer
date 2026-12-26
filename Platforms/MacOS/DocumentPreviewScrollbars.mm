@@ -50,7 +50,9 @@ static NSColor *ScrollColor(uint32_t color) {
 @implementation MEDocumentScrollStyle
 - (instancetype)init {
     if (!(self = [super init])) return nil;
-    _webViews = [NSHashTable weakObjectsHashTable];
+    // Strongly retain observed WKWebViews (no retain cycle: KVO/notifications don't retain observers)
+    // so Quick Look cannot deallocate a web view while our "loading" KVO observer is still registered.
+    _webViews = [NSHashTable hashTableWithOptions:NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality];
     _scrollers = [NSHashTable weakObjectsHashTable];
     return self;
 }
@@ -119,7 +121,24 @@ static NSColor *ScrollColor(uint32_t color) {
     scroller.scrollerStyle = NSScrollerStyleOverlay;
     scroller.style = self; [self.scrollers addObject:scroller]; return scroller;
 }
+- (void)pruneDetachedWebViews {
+    NSView *root = self.content;
+    if (!root || self.webViews.count == 0) return;
+    NSMutableArray<WKWebView *> *detached = nil;
+    for (WKWebView *web in self.webViews) {
+        if (![web isDescendantOf:root]) {
+            if (!detached) detached = [NSMutableArray array];
+            [detached addObject:web];
+        }
+    }
+    for (WKWebView *web in detached) {
+        [NSNotificationCenter.defaultCenter removeObserver:self name:NSViewFrameDidChangeNotification object:web];
+        [web removeObserver:self forKeyPath:@"loading" context:&MEDocumentWebLoadingContext];
+        [self.webViews removeObject:web];
+    }
+}
 - (BOOL)discover:(NSView *)view {
+    [self pruneDetachedWebViews];
     if ([view isKindOfClass:WKWebView.class]) {
         WKWebView *web = (WKWebView *)view;
         if (![self.webViews containsObject:web]) {

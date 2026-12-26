@@ -25,9 +25,9 @@ public partial class InfoPanelView
 
             if (extension == ".emmx")
             {
-                var bytes = await EmbeddedThumbnailReader.ReadPngAsync(path, extension, maxPixels, token).ConfigureAwait(false);
-                return bytes != null && BoundedImageDecoder.Decode(bytes, maxPixels, token) is { } bitmap
-                    ? PreviewLoadResult.ForImage(bitmap, bytes, badge: null)
+                var bitmap = await EmbeddedThumbnailReader.ReadBitmapAsync(path, extension, maxPixels, token).ConfigureAwait(false);
+                return bitmap != null
+                    ? PreviewLoadResult.ForImage(bitmap, badge: null)
                     : PreviewLoadResult.ForPlaceholder(unavailable);
             }
 

@@ -13,11 +13,20 @@ internal static class FrostedFolderRenderer
     public static Bitmap Render(SKBitmap cover, SKBitmap? rear, int pixels = 256,
         float frost = DefaultFrost, float sigma = 10, bool dark = false, CancellationToken token = default)
     {
-        using var stream = new MemoryStream(RenderPng(cover, rear, pixels, frost, sigma, dark, token));
-        return new Bitmap(stream);
+        using var image = RenderImage(cover, rear, pixels, frost, sigma, dark, token);
+        return FolderPhotoCoverService.CopyCover(image);
     }
 
     public static byte[] RenderPng(SKBitmap cover, SKBitmap? rear, int pixels,
+        float frost = DefaultFrost, float sigma = 10, bool dark = false, CancellationToken token = default)
+    {
+        using var image = RenderImage(cover, rear, pixels, frost, sigma, dark, token);
+        using var data = image.Encode(SKEncodedImageFormat.Png, 100);
+        token.ThrowIfCancellationRequested();
+        return data.ToArray();
+    }
+
+    internal static SKImage RenderImage(SKBitmap cover, SKBitmap? rear, int pixels,
         float frost = DefaultFrost, float sigma = 10, bool dark = false, CancellationToken token = default)
     {
         pixels = Math.Clamp(pixels, 32, 1024);
@@ -65,10 +74,7 @@ internal static class FrostedFolderRenderer
         using var glass = GlassBody(clear, blurred, frost, pixels, token);
         c.DrawBitmap(glass, new SKRect(0, 0, 320, 320));
 
-        using var output = surface.Snapshot();
-        using var encoded = output.Encode(SKEncodedImageFormat.Png, 100);
-        token.ThrowIfCancellationRequested();
-        return encoded.ToArray();
+        return surface.Snapshot();
     }
 
     // The pocket and the rim share one optical surface. No perimeter strokes

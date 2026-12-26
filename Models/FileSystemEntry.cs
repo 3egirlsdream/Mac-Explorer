@@ -14,6 +14,7 @@ public class FileSystemEntry : INotifyPropertyChanged
         public int GeneratedThumbnailPixelSize;
         public string? ArchiveThumbnailVersion;
         public IReadOnlyList<DocumentMatch>? SearchMatches;
+        public bool ContentHit;
         public string? VirtualFolderType;
         public string? VirtualFolderKey;
         public int VirtualItemCount;
@@ -21,6 +22,8 @@ public class FileSystemEntry : INotifyPropertyChanged
         public string? PluginBadgeText;
         public string? PluginBadgeColor;
         public string? PluginBadgeTooltip;
+        public long? CachedFolderSizeBytes;
+        public Services.FolderSizeState CachedFolderSizeState;
     }
 
     private string _iconKey = "file-generic";
@@ -33,7 +36,13 @@ public class FileSystemEntry : INotifyPropertyChanged
     private GitFileStatus _gitStatus;
     private bool _hasGitChanges;
 
-    private EntryExtras GetOrCreateExtras() => _extras ??= new EntryExtras();
+    private EntryExtras GetOrCreateExtras()
+    {
+        var existing = Volatile.Read(ref _extras);
+        if (existing != null) return existing;
+        var created = new EntryExtras();
+        return Interlocked.CompareExchange(ref _extras, created, null) ?? created;
+    }
 
     /// <summary>Shared parent directory string for lazy FullPath materialization across large folders.</summary>
     internal string? ParentDirectory { get; init; }
@@ -71,6 +80,11 @@ public class FileSystemEntry : INotifyPropertyChanged
     public DateTime LastModified { get; init; }
     public DateTime Created { get; init; }
     public string Extension { get; init; } = string.Empty;
+    internal bool ContentHit
+    {
+        get => _extras?.ContentHit == true || SearchMatches.Count > 0;
+        init { if (value) GetOrCreateExtras().ContentHit = true; }
+    }
     public IReadOnlyList<DocumentMatch> SearchMatches
     {
         get => _extras?.SearchMatches ?? [];
@@ -274,7 +288,31 @@ public class FileSystemEntry : INotifyPropertyChanged
     internal ReadOnlySpan<char> DisplayNameSpan => HidesDisplayNameExtension
         ? Path.GetFileNameWithoutExtension(Name.AsSpan()) : Name.AsSpan();
     public string IconDisplayName => AbbreviateForIconView(DisplayName);
-    public string FormattedSize => IsVirtual ? Services.Impl.LocalizationText.Get("{0} 项", VirtualItemCount) : FormatSize(Size, IsDirectory);
+    public string FormattedSize => IsVirtual
+        ? Services.Impl.LocalizationText.Get("{0} 项", VirtualItemCount)
+        : IsFolder && CachedFolderSizeBytes is { } folderBytes
+            ? (CachedFolderSizeState == Services.FolderSizeState.Incomplete
+                ? $"≥ {FormatSize(folderBytes, isDirectory: false)}"
+                : FormatSize(folderBytes, isDirectory: false))
+            : FormatSize(Size, IsDirectory);
+
+    internal long SizeSortKey => IsFolder ? Volatile.Read(ref _extras)?.CachedFolderSizeBytes ?? -1L : Size;
+    public long? CachedFolderSizeBytes => Volatile.Read(ref _extras)?.CachedFolderSizeBytes;
+    public Services.FolderSizeState CachedFolderSizeState => Volatile.Read(ref _extras)?.CachedFolderSizeState ?? Services.FolderSizeState.None;
+
+    internal void ApplyCachedFolderSize(long? bytes, Services.FolderSizeState state)
+    {
+        if (Volatile.Read(ref _extras) == null && bytes == null && state == Services.FolderSizeState.None)
+            return;
+        var extras = GetOrCreateExtras();
+        if (extras.CachedFolderSizeBytes == bytes && extras.CachedFolderSizeState == state)
+            return;
+        extras.CachedFolderSizeBytes = bytes;
+        extras.CachedFolderSizeState = state;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CachedFolderSizeBytes)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CachedFolderSizeState)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(FormattedSize)));
+    }
     public string KindText => IsVirtual ? VirtualFolderType switch
     {
         "face" => Services.Impl.LocalizationText.Get("人物"),

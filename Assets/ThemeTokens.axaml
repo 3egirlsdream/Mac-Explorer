@@ -466,6 +466,8 @@
                     <SolidColorBrush x:Key="HomeScriptSetupBgBrush" Color="#EAECEF"/>
                     <SolidColorBrush x:Key="HomeScriptSetupFgBrush" Color="#565D67"/>
                     <BoxShadows x:Key="HomeCardShadow">0 0 0 0 Transparent</BoxShadows>
+                    <SolidColorBrush x:Key="SearchMatchHighlightBrush" Color="#66F5C423"/>
+                    <SolidColorBrush x:Key="SearchMatchHighlightForegroundBrush" Color="#1D1D1F"/>
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
                     <SolidColorBrush x:Key="SliderRailBrush" Color="#454B56"/>
@@ -893,6 +895,8 @@
                     <SolidColorBrush x:Key="HomeScriptSetupBgBrush" Color="#2B303A"/>
                     <SolidColorBrush x:Key="HomeScriptSetupFgBrush" Color="#B8BEC8"/>
                     <BoxShadows x:Key="HomeCardShadow">0 0 0 0 Transparent</BoxShadows>
+                    <SolidColorBrush x:Key="SearchMatchHighlightBrush" Color="#59EAB308"/>
+                    <SolidColorBrush x:Key="SearchMatchHighlightForegroundBrush" Color="#FFFBEB"/>
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
         </ResourceDictionary>
