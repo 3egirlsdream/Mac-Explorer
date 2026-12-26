@@ -101,6 +101,13 @@ public interface INtfsIndexProvider
 
     Task<bool> EnsureVolumeReadyAsync(string path, CancellationToken ct = default);
 
+    /// <summary>Builds the NTFS snapshot (if missing) or replays USN and persists it to disk for explicit manual indexing.</summary>
+    Task<bool> BuildOrRefreshVolumeAsync(string path, CancellationToken ct = default)
+        => EnsureVolumeReadyAsync(path, ct);
+
+    /// <summary>Returns the on-disk size in bytes of the volume's persisted MXI snapshot, or 0 if not built yet.</summary>
+    long GetSnapshotBytes(string path) => 0;
+
     /// <summary>Optional hook called when a search surface opens so the active NTFS volume can prewarm asynchronously.</summary>
     void NotifySearchActive(string? scopeRoot = null) { }
 

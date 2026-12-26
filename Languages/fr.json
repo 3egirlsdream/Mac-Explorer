@@ -2767,6 +2767,10 @@
         "settings.search.mxi_refreshing": "Vérification et mise à jour incrémentielle de l’index…",
         "settings.search.mxi_refreshed": "Index mis à jour ({0} modifications)",
         "settings.search.mxi_up_to_date": "Index déjà à jour ({0} emplacements vérifiés)",
+        "settings.search.ntfs_ready": "Index NTFS prêt ({0} lecteurs · {1})",
+        "settings.search.ntfs_idle": "Index NTFS à la demande (ou cliquez sur Indexer maintenant ; mémoire libérée à la fermeture)",
+        "settings.search.ntfs_refreshed": "Index NTFS mis à jour ({0} lecteurs synchronisés)",
+        "settings.search.everything_managed": "Index géré automatiquement par Everything",
         "storage.optimize.done_freed_rebuild": "Optimisation terminée ({0} libérés). La prochaine recherche créera l’index compact une fois.",
         "storage.optimize.done_rebuild": "Optimisation terminée. La prochaine recherche créera l’index compact une fois."
     }

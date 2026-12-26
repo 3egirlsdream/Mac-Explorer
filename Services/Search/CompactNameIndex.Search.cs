@@ -413,36 +413,31 @@ public sealed partial class CompactNameIndex
             var root = FindDirectoryIndex(snap, path, ct);
             if (root < 0) return null;
             var bits = new uint[(snap.Count + 31) / 32];
-            var known = ArrayPool<byte>.Shared.Rent(snap.Count);
-            try
+            using var known = new NativeBuffer<byte>(snap.Count, zeroed: true);
+            known[0] = 1;
+            known[root] = 2;
+            for (int i = 1; i < snap.Count; i++)
             {
-                Array.Clear(known, 0, snap.Count);
-                known[0] = 1;
-                known[root] = 2;
-                for (int i = 1; i < snap.Count; i++)
+                if ((i & 2047) == 0) ct.ThrowIfCancellationRequested();
+                if (known[i] != 0 || (snap.GetFlag(i) & FlagDeleted) != 0) continue;
+                int j = i;
+                while (known[j] == 0) j = (int)snap.GetParentIndex(j);
+                var state = known[j];
+                for (j = i; known[j] == 0; j = (int)snap.GetParentIndex(j))
                 {
-                    if ((i & 2047) == 0) ct.ThrowIfCancellationRequested();
-                    if (known[i] != 0 || (snap.GetFlag(i) & FlagDeleted) != 0) continue;
-                    int j = i;
-                    while (known[j] == 0) j = (int)snap.GetParentIndex(j);
-                    var state = known[j];
-                    for (j = i; known[j] == 0; j = (int)snap.GetParentIndex(j))
-                    {
-                        known[j] = state;
-                        if (state == 2) bits[j >> 5] |= 1u << (j & 31);
-                    }
+                    known[j] = state;
+                    if (state == 2) bits[j >> 5] |= 1u << (j & 31);
                 }
-                scopes ??= snap.Scopes = new List<(string Path, uint[] Bits)>(MaxCachedScopes);
-                if (scopes.Count >= MaxCachedScopes)
-                    scopes.RemoveAt(0);
-                scopes.Add((path, bits));
-                long total = 0;
-                for (var i = 0; i < scopes.Count; i++)
-                    total += scopes[i].Bits.LongLength * 4L;
-                Volatile.Write(ref snap.ScopeBytes, total);
-                return bits;
             }
-            finally { ArrayPool<byte>.Shared.Return(known); }
+            scopes ??= snap.Scopes = new List<(string Path, uint[] Bits)>(MaxCachedScopes);
+            if (scopes.Count >= MaxCachedScopes)
+                scopes.RemoveAt(0);
+            scopes.Add((path, bits));
+            long total = 0;
+            for (var i = 0; i < scopes.Count; i++)
+                total += scopes[i].Bits.LongLength * 4L;
+            Volatile.Write(ref snap.ScopeBytes, total);
+            return bits;
         }
     }
 

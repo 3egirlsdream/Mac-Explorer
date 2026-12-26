@@ -76,6 +76,7 @@ public sealed partial class CompactNameIndex
                 next.Mapped!.FilePath = target;
                 Volatile.Write(ref _snapshot, next);
                 next = null;
+                _frnMap?.Dispose();
                 _frnMap = null;
                 snap.DisposeMapped();
                 return true;
@@ -125,9 +126,9 @@ public sealed partial class CompactNameIndex
                 bw.Write(snap.Count);
                 bw.Write(snap.DeletedCount);
                 byte contentFlags = 0;
-                if (snap.HasMetadata) contentFlags |= 1;
-                if (snap.HasFrns) contentFlags |= 2;
-                if (snap.IncludesHiddenFolders) contentFlags |= 4;
+                if (snap.HasMetadata) contentFlags |= ContentFlagMetadata;
+                if (snap.HasFrns) contentFlags |= ContentFlagFrns | ContentFlagSortedFrn;
+                if (snap.IncludesHiddenFolders) contentFlags |= ContentFlagHiddenFolders;
                 bw.Write(contentFlags);
 
                 bw.Write(snap.Extensions.Length);
@@ -144,6 +145,11 @@ public sealed partial class CompactNameIndex
                 snap.NonAsciiFolded.Write(bw, snap, ct);
                 ct.ThrowIfCancellationRequested();
                 snap.PinyinInitials.Write(bw, snap, ct);
+                if (snap.HasFrns)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    WriteSortedFrnTable(bw, snap, ct);
+                }
                 bw.Flush();
                 fs.Flush(flushToDisk: true);
             }
@@ -161,74 +167,67 @@ public sealed partial class CompactNameIndex
     {
         // Keep row IDs stable even when a renamed directory precedes its new parent.
         int n = snap.Count, length = 0;
-        var lengths = ArrayPool<ushort>.Shared.Rent(n);
-        try
+        using var lengths = new NativeBuffer<ushort>(n, zeroed: false);
+        bw.Flush();
+        var lenPos = bw.BaseStream.Position;
+        bw.Write(0);
+        for (int i = 0; i < n; i++)
         {
-            bw.Flush();
-            var lenPos = bw.BaseStream.Position;
-            bw.Write(0);
-            for (int i = 0; i < n; i++)
-            {
-                if ((i & 4095) == 0) ct.ThrowIfCancellationRequested();
-                var bytes = snap.GetNameBytes(i);
-                var byteLen = checked((ushort)bytes.Length);
-                lengths[i] = byteLen;
-                length = checked(length + byteLen);
-                bw.Write(bytes);
-            }
-            bw.Flush();
-            var afterNames = bw.BaseStream.Position;
-            bw.BaseStream.Position = lenPos;
-            bw.Write(length);
-            bw.Flush();
-            bw.BaseStream.Position = afterNames;
-
-            for (int i = 0; i < n; i++)
-            {
-                if ((i & 4095) == 0) ct.ThrowIfCancellationRequested();
-                bw.Write(snap.GetParentIndex(i));
-            }
-            uint offset = 0;
-            for (int i = 0; i < n; i++)
-            {
-                if ((i & 4095) == 0) ct.ThrowIfCancellationRequested();
-                bw.Write(offset);
-                offset += lengths[i];
-            }
-            WriteSpan(bw, lengths.AsSpan(0, n));
-            for (int i = 0; i < n; i++)
-            {
-                if ((i & 4095) == 0) ct.ThrowIfCancellationRequested();
-                bw.Write(snap.GetFlag(i));
-            }
-            for (int i = 0; i < n; i++)
-            {
-                if ((i & 4095) == 0) ct.ThrowIfCancellationRequested();
-                bw.Write(snap.GetExtId(i));
-            }
-            if (snap.HasFrns)
-                for (int i = 0; i < n; i++)
-                {
-                    if ((i & 4095) == 0) ct.ThrowIfCancellationRequested();
-                    bw.Write(snap.GetFrn(i));
-                }
-            if (snap.HasMetadata)
-            {
-                for (int i = 0; i < n; i++)
-                {
-                    if ((i & 4095) == 0) ct.ThrowIfCancellationRequested();
-                    bw.Write(snap.GetSize(i));
-                }
-                for (int i = 0; i < n; i++)
-                {
-                    if ((i & 4095) == 0) ct.ThrowIfCancellationRequested();
-                    bw.Write(snap.GetMtimeTicks(i));
-                }
-            }
+            if ((i & 4095) == 0) ct.ThrowIfCancellationRequested();
+            var bytes = snap.GetNameBytes(i);
+            var byteLen = checked((ushort)bytes.Length);
+            lengths[i] = byteLen;
+            length = checked(length + byteLen);
+            bw.Write(bytes);
         }
-        finally
+        bw.Flush();
+        var afterNames = bw.BaseStream.Position;
+        bw.BaseStream.Position = lenPos;
+        bw.Write(length);
+        bw.Flush();
+        bw.BaseStream.Position = afterNames;
+
+        for (int i = 0; i < n; i++)
         {
-            ArrayPool<ushort>.Shared.Return(lengths);
+            if ((i & 4095) == 0) ct.ThrowIfCancellationRequested();
+            bw.Write(snap.GetParentIndex(i));
+        }
+        uint offset = 0;
+        for (int i = 0; i < n; i++)
+        {
+            if ((i & 4095) == 0) ct.ThrowIfCancellationRequested();
+            bw.Write(offset);
+            offset += lengths[i];
+        }
+        WriteSpan(bw, lengths.Span);
+        for (int i = 0; i < n; i++)
+        {
+            if ((i & 4095) == 0) ct.ThrowIfCancellationRequested();
+            bw.Write(snap.GetFlag(i));
+        }
+        for (int i = 0; i < n; i++)
+        {
+            if ((i & 4095) == 0) ct.ThrowIfCancellationRequested();
+            bw.Write(snap.GetExtId(i));
+        }
+        if (snap.HasFrns)
+            for (int i = 0; i < n; i++)
+            {
+                if ((i & 4095) == 0) ct.ThrowIfCancellationRequested();
+                bw.Write(snap.GetFrn(i));
+            }
+        if (snap.HasMetadata)
+        {
+            for (int i = 0; i < n; i++)
+            {
+                if ((i & 4095) == 0) ct.ThrowIfCancellationRequested();
+                bw.Write(snap.GetSize(i));
+            }
+            for (int i = 0; i < n; i++)
+            {
+                if ((i & 4095) == 0) ct.ThrowIfCancellationRequested();
+                bw.Write(snap.GetMtimeTicks(i));
+            }
         }
     }
 
@@ -423,10 +422,12 @@ public sealed partial class CompactNameIndex
             var count = br.ReadInt32();
             var deletedCount = br.ReadInt32();
             var contentFlags = br.ReadByte();
-            if (count <= 0 || count > MaxEntries || deletedCount < 0 || deletedCount >= count || contentFlags > 7)
+            if (count <= 0 || count > MaxEntries || deletedCount < 0 || deletedCount >= count || contentFlags > 15)
                 return null;
-            var hasMetadata = (contentFlags & 1) != 0;
-            var hasFrns = (contentFlags & 2) != 0;
+            var hasMetadata = (contentFlags & ContentFlagMetadata) != 0;
+            var hasFrns = (contentFlags & ContentFlagFrns) != 0;
+            var hasSortedFrn = (contentFlags & ContentFlagSortedFrn) != 0;
+            if (hasSortedFrn && !hasFrns) return null;
 
             var extCount = br.ReadInt32();
             if (extCount <= 0 || extCount > MaxExtensions) return null;
@@ -464,6 +465,20 @@ public sealed partial class CompactNameIndex
             fs.Position = cursor;
             var nonAsciiFolded = KeyTable.Read(br, count);
             var pinyin = KeyTable.Read(br, count);
+
+            long sortedFrnOffset = 0;
+            int sortedFrnCount = 0;
+            if (hasSortedFrn)
+            {
+                if (fileLength - fs.Position < sizeof(int)) return null;
+                sortedFrnCount = br.ReadInt32();
+                if (sortedFrnCount < 0 || sortedFrnCount > count) return null;
+                sortedFrnOffset = fs.Position;
+                long sortedBytes;
+                unsafe { sortedBytes = (long)sortedFrnCount * sizeof(SortedFrnEntry); }
+                if (sortedBytes > fileLength - fs.Position) return null;
+                fs.Position += sortedBytes;
+            }
             if (fs.Position != fileLength) return null;
 
             backing = new MappedBacking
@@ -482,7 +497,9 @@ public sealed partial class CompactNameIndex
                 ExtIdsOffset = extIdsOffset,
                 FrnsOffset = frnsOffset,
                 SizesOffset = sizesOffset,
-                MtimesOffset = mtimesOffset
+                MtimesOffset = mtimesOffset,
+                SortedFrnOffset = sortedFrnOffset,
+                SortedFrnCount = sortedFrnCount
             };
 
             mmf = MemoryMappedFile.CreateFromFile(
@@ -546,35 +563,76 @@ public sealed partial class CompactNameIndex
         var n = snap.Count;
         if (snap.GetParentIndex(0) != RootParent || (snap.GetFlag(0) & (FlagDirectory | FlagDeleted)) != FlagDirectory)
             throw new InvalidDataException();
-        var states = ArrayPool<byte>.Shared.Rent(n);
-        try
+        // 2 bits per row (0 = unvisited, 1 = visiting, 2 = done) in NativeMemory: ~580 KB for 2.36M rows, zero GC.
+        using var states = new NativeBuffer<byte>((n + 3) >> 2, zeroed: true);
+        SetState(states.Span, 0, 2);
+        int deleted = 0;
+        for (int i = 1; i < n; i++)
         {
-            Array.Clear(states, 0, n);
-            states[0] = 2;
-            int deleted = 0;
-            for (int i = 1; i < n; i++)
+            if ((i & 4095) == 0) ct.ThrowIfCancellationRequested();
+            if (snap.Mapped is { } m && i < snap.BaseCount && snap.Replacements == null &&
+                ((ulong)snap.GetNameOffset(i) + snap.GetNameLength(i) > (ulong)m.BaseNameBlobLength ||
+                m.Read<ushort>(m.ExtIdsOffset, i) >= snap.Extensions.Length))
+                throw new InvalidDataException();
+            if ((snap.GetFlag(i) & FlagDeleted) != 0) { deleted++; continue; }
+            int j = i;
+            while (GetState(states.Span, j) == 0)
             {
-                if ((i & 4095) == 0) ct.ThrowIfCancellationRequested();
-                if (snap.Mapped is { } m && i < snap.BaseCount && snap.Replacements == null &&
-                    ((ulong)snap.GetNameOffset(i) + snap.GetNameLength(i) > (ulong)m.BaseNameBlobLength ||
-                    m.Read<ushort>(m.ExtIdsOffset, i) >= snap.Extensions.Length))
-                    throw new InvalidDataException();
-                if ((snap.GetFlag(i) & FlagDeleted) != 0) { deleted++; continue; }
-                int j = i;
-                while (states[j] == 0)
-                {
-                    states[j] = 1;
-                    var parent = snap.GetParentIndex(j);
-                    if (parent >= n || (snap.GetFlag((int)parent) & (FlagDeleted | FlagDirectory)) != FlagDirectory)
-                        throw new InvalidDataException("Invalid MXI parent");
-                    j = (int)parent;
-                }
-                if (states[j] == 1) throw new InvalidDataException("Cyclic MXI parent");
-                for (j = i; states[j] == 1; j = (int)snap.GetParentIndex(j)) states[j] = 2;
+                SetState(states.Span, j, 1);
+                var parent = snap.GetParentIndex(j);
+                if (parent >= n || (snap.GetFlag((int)parent) & (FlagDeleted | FlagDirectory)) != FlagDirectory)
+                    throw new InvalidDataException("Invalid MXI parent");
+                j = (int)parent;
             }
-            if (deleted != snap.DeletedCount) throw new InvalidDataException();
+            if (GetState(states.Span, j) == 1) throw new InvalidDataException("Cyclic MXI parent");
+            for (j = i; GetState(states.Span, j) == 1; j = (int)snap.GetParentIndex(j))
+                SetState(states.Span, j, 2);
         }
-        finally { ArrayPool<byte>.Shared.Return(states); }
+        if (deleted != snap.DeletedCount) throw new InvalidDataException();
+
+        static int GetState(Span<byte> packed, int index)
+            => (packed[index >> 2] >> ((index & 3) << 1)) & 3;
+
+        static void SetState(Span<byte> packed, int index, int value)
+        {
+            var shift = (index & 3) << 1;
+            var b = packed[index >> 2];
+            packed[index >> 2] = (byte)((b & ~(3 << shift)) | ((value & 3) << shift));
+        }
+    }
+
+    private static unsafe void WriteSortedFrnTable(BinaryWriter bw, Snapshot snap, CancellationToken ct)
+    {
+        var liveCap = Math.Max(0, snap.LiveCount);
+        using var sorted = new NativeBuffer<SortedFrnEntry>(liveCap, zeroed: false);
+        var written = 0;
+        var count = snap.Count;
+        for (var i = 1; i < count; i++)
+        {
+            if ((i & 16383) == 0) ct.ThrowIfCancellationRequested();
+            if ((snap.GetFlag(i) & FlagDeleted) != 0) continue;
+            var frn = snap.GetFrn(i);
+            if (frn == 0) continue;
+            if (written < sorted.Length)
+                sorted[written++] = new SortedFrnEntry(frn, i);
+        }
+        NativeFrnSort.Sort(sorted.Ptr, written);
+        bw.Write(written);
+        WriteNativeSortedFrnEntries(bw, sorted.Ptr, written, ct);
+    }
+
+    private static unsafe void WriteNativeSortedFrnEntries(BinaryWriter bw, SortedFrnEntry* ptr, int count, CancellationToken ct)
+    {
+        if (count <= 0) return;
+        var chunkCount = Math.Max(1, (1024 * 1024) / sizeof(SortedFrnEntry));
+        var offset = 0;
+        while (offset < count)
+        {
+            ct.ThrowIfCancellationRequested();
+            var take = Math.Min(chunkCount, count - offset);
+            bw.Write(MemoryMarshal.AsBytes(new ReadOnlySpan<SortedFrnEntry>(ptr + offset, take)));
+            offset += take;
+        }
     }
 
     private static void WriteSpan<T>(BinaryWriter bw, ReadOnlySpan<T> span) where T : unmanaged

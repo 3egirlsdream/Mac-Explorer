@@ -2773,6 +2773,10 @@
         "settings.search.mxi_refreshing": "正在校驗並增量更新索引…",
         "settings.search.mxi_refreshed": "索引已增量更新（{0} 處變更）",
         "settings.search.mxi_up_to_date": "索引已是最新（已校驗 {0} 個位置）",
+        "settings.search.ntfs_ready": "NTFS 索引已就緒（{0} 個磁碟 · {1}）",
+        "settings.search.ntfs_idle": "NTFS 索引按需建置（可點擊「立即索引」預先建立，關閉搜尋即釋放記憶體）",
+        "settings.search.ntfs_refreshed": "NTFS 索引已更新（{0} 個磁碟已同步）",
+        "settings.search.everything_managed": "由 Everything 自動維護索引",
         "storage.optimize.done_freed_rebuild": "最佳化完成，已釋放 {0}。下次搜尋將首次建立精簡索引（僅需一次）。",
         "storage.optimize.done_rebuild": "最佳化完成。下次搜尋將首次建立精簡索引（僅需一次）。"
     }

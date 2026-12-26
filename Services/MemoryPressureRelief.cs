@@ -661,7 +661,9 @@ internal sealed class MemoryPressureRelief : IDisposable
         }
         else
         {
-            GC.Collect(2, GCCollectionMode.Optimized, blocking: false);
+            // Use Forced (non-blocking background Gen2) so .NET actually sweeps dead Gen2/LOH
+            // instead of skipping reclamation on machines with large amounts of free RAM.
+            GC.Collect(2, GCCollectionMode.Forced, blocking: false);
         }
     }
 

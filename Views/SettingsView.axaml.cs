@@ -688,11 +688,22 @@ public partial class SettingsView : UserControl, IDisposable
         var ntfsEnabled = await MaybePromptNtfsServiceOnIndexEnableAsync();
         if (!ntfsEnabled && version == _indexRequest)
         {
-            var mxiStore = GetActiveUnifiedMxiStore();
-            if (mxiStore != null)
-                await RefreshMxiIndexesFromSettingsAsync(mxiStore);
-            else
-                StartConfiguredSearchIndexing(incrementalRefresh: true);
+            var activeBackend = App.Services?.GetService<MacExplorer.Services.Search.ISearchBackendStatusProvider>()?.Current.Kind;
+            if (activeBackend == MacExplorer.Services.Search.SearchBackendKind.NtfsMftUsn
+                && App.Services?.GetService<MacExplorer.Services.Search.INtfsIndexProvider>() is { } ntfs)
+            {
+                await RefreshNtfsIndexesFromSettingsAsync(ntfs);
+                if (!_disposed && version == _indexRequest)
+                    StartConfiguredSearchIndexing(incrementalRefresh: true);
+            }
+            else if (activeBackend != MacExplorer.Services.Search.SearchBackendKind.Everything)
+            {
+                var mxiStore = GetActiveUnifiedMxiStore();
+                if (mxiStore != null)
+                    await RefreshMxiIndexesFromSettingsAsync(mxiStore);
+                else
+                    StartConfiguredSearchIndexing(incrementalRefresh: true);
+            }
         }
         RefreshSearchBackendStatus();
         RefreshSearchIndexStatus();
@@ -822,6 +833,7 @@ public partial class SettingsView : UserControl, IDisposable
     private void StopActiveSearchIndexing()
     {
         _indexRequest++;
+        CancelNtfsIndexRefresh();
         App.Services?.GetService<MxiFileIndexStore>()?.StopIndexing();
         if (App.IsSearchIndexerInitialized)
             App.Services?.GetService<SearchIndexer>()?.StopAllRoots();
@@ -863,6 +875,59 @@ public partial class SettingsView : UserControl, IDisposable
         var scope = SearchIndexSettings.GetScope(_settingsService);
         var roots = SearchIndexSettings.ResolveStartupRoots(_settingsService, _globalSearchScopeService, verifyDirectories: false);
         var activeBackend = App.Services?.GetService<MacExplorer.Services.Search.ISearchBackendStatusProvider>()?.Current.Kind;
+        if (activeBackend == MacExplorer.Services.Search.SearchBackendKind.Everything)
+        {
+            StopSearchIndexStatusTimer();
+            ToolTip.SetTip(StartupIndexStatusText, null);
+            StartupIndexStatusText.Text = LocalizationText.Get("settings.search.everything_managed");
+            IndexNowButton.IsEnabled = false;
+            StopIndexButton.IsVisible = false;
+            return;
+        }
+        if (activeBackend == MacExplorer.Services.Search.SearchBackendKind.NtfsMftUsn
+            && App.Services?.GetService<MacExplorer.Services.Search.INtfsIndexProvider>() is { } ntfsProvider)
+        {
+            if (_ntfsRefreshing)
+            {
+                StartupIndexStatusText.Text = LocalizationText.Get("search.status.ntfs_building");
+                ToolTip.SetTip(StartupIndexStatusText, null);
+                IndexNowButton.IsEnabled = false;
+                StopIndexButton.IsVisible = true;
+                return;
+            }
+            StopSearchIndexStatusTimer();
+            int ntfsTotalDrives;
+            int ntfsReadyCount;
+            long ntfsTotalBytes;
+            try
+            {
+                (ntfsTotalDrives, ntfsReadyCount, ntfsTotalBytes) = await Task.Run(() =>
+                {
+                    var volumeRoots = ResolveNtfsIndexVolumeRoots(ntfsProvider);
+                    int ready = 0;
+                    long total = 0;
+                    foreach (var v in volumeRoots)
+                    {
+                        var bytes = ntfsProvider.GetSnapshotBytes(v);
+                        if (bytes > 0) { ready++; total += bytes; }
+                    }
+                    return (volumeRoots.Count, ready, total);
+                });
+            }
+            catch
+            {
+                return;
+            }
+            if (_disposed || version != _statusRequest) return;
+            ToolTip.SetTip(StartupIndexStatusText, null);
+            StartupIndexStatusText.Text = ntfsReadyCount > 0
+                ? LocalizationText.Get("settings.search.ntfs_ready", ntfsReadyCount, FileListStatusFormatter.FormatBytes(ntfsTotalBytes))
+                : LocalizationText.Get("settings.search.ntfs_idle");
+            IndexNowButton.IsEnabled = ntfsTotalDrives > 0;
+            StopIndexButton.IsVisible = false;
+            return;
+        }
+
         var fastActive = activeBackend is MacExplorer.Services.Search.SearchBackendKind.Everything
             or MacExplorer.Services.Search.SearchBackendKind.NtfsMftUsn;
         var mxiStore = !fastActive && MacExplorer.Services.Search.MxiIndexPolicy.IsUnifiedMxiEnabled(_settingsService)

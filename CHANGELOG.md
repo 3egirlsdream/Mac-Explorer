@@ -1,5 +1,12 @@
 # 更新日志
 
+## [2.0.52] - 2026-12-26
+
+1. 优化搜索索引与 NTFS 冷构建内存管线：新增原生分段缓冲 `NativeBuffer`／`NativeChunkedArray`／`NativeChunkedBytes`，替换图校验、目录遍历、快照写回与子目录搜索中的大号 `ArrayPool` 租借，并将 `KeyTable` 查找位图与 `CompactFrnMap` 迁入非托管内存，活干完立即归还操作系统。
+2. 升级 NTFS 快照支持只读排序 FRN 对照表（兼容旧 MXI5 文件）：USN 增量回放直接对内存映射文件执行 `O(log N)` 二分查找与轻量会话覆盖层，不再构建数十 MB 的全量 FRN 哈希表；`StreamingMftBuilder` 改成分段原生流式构建与 ASCII 零字符串转码，并直接落盘为只读映射快照。
+3. 优化索引落盘与内存回收策略：关闭搜索时跳过少量 USN 变动的全量 `.mxi` 重写；非阻塞后台 Gen2 回收改为 `GCCollectionMode.Forced` 防止在大内存主机上被静默忽略。
+4. 修复设置页「立即索引」在 NTFS 后台服务模式下点击无反应的问题：支持展示各盘 NTFS 索引状态、手动预建／同步索引与中断取消，并在 Everything 模式下明确提示自动维护。
+
 ## [2.0.51] - 2026-12-26
 
 1. 重构全盘搜索后端：Windows 自动在 Everything、内置只读 NTFS MFT + USN 索引服务与内置 SQLite 索引间选择并优雅降级，新增随安装包发布的 `MExplorer.IndexService.exe`；整合 MXI 紧凑文件名索引、分段持久化与增量校验，搜索界面展示当前后端与降级原因。

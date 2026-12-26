@@ -1,8 +1,13 @@
+using System;
 using System.Buffers;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 
 namespace MacExplorer.Services.Search;
 
@@ -10,9 +15,9 @@ public sealed partial class CompactNameIndex
 {
     // Sparse, sorted row numbers. The next offset (or blob length) gives each key's end.
     [StructLayout(LayoutKind.Sequential)]
-    private readonly record struct KeySlot(int Row, int Offset);
+    internal readonly record struct KeySlot(int Row, int Offset);
 
-    internal sealed class KeyTable
+    internal sealed unsafe class KeyTable : IDisposable
     {
         private readonly List<KeySlot> _slots = [];
         private readonly ArrayBufferWriter<byte> _blob = new();
@@ -23,12 +28,13 @@ public sealed partial class CompactNameIndex
 
         // A contiguous range needs only its first row. For interleaved names a 64-row
         // bitmap and its starting slot avoid a binary search for every character key.
+        // Stored in NativeMemory so large mapped snapshots allocate zero LOH arrays.
         private int _firstRow;
-        private int[]? _starts;
-        private ulong[]? _present;
+        private int _wordCount;
+        private int* _starts;
+        private ulong* _present;
 
         internal long HeapBytes => _slots.Capacity * 8L + _blob.Capacity +
-            (_starts?.LongLength ?? 0) * 12 +
             (_changes?.Sum(x => 56L + x.Value.Length) ?? 0);
 
         internal void Add(int row, string key)
@@ -47,6 +53,37 @@ public sealed partial class CompactNameIndex
             _blob.Advance(utf8Key.Length);
         }
 
+        internal static KeyTable FromNativeChunks(NativeChunkedArray<KeySlot> slots, NativeChunkedBytes blob)
+        {
+            var table = new KeyTable();
+            if (slots.Count == 0) return table;
+            table._slots.EnsureCapacity(slots.Count);
+            for (var i = 0; i < slots.Count; i++)
+                table._slots.Add(slots[i]);
+            if (blob.Length > 0)
+            {
+                var managed = blob.ToManagedArray();
+                var dest = table._blob.GetSpan(managed.Length);
+                managed.CopyTo(dest);
+                table._blob.Advance(managed.Length);
+            }
+            return table;
+        }
+
+        internal static void WriteNativeChunks(
+            BinaryWriter writer,
+            NativeChunkedArray<KeySlot> slots,
+            NativeChunkedBytes blob,
+            CancellationToken ct)
+        {
+            writer.Write(slots.Count);
+            writer.Write(blob.Length);
+            if (slots.Count > 0)
+                slots.WriteTo(writer, ct);
+            if (blob.Length > 0)
+                blob.WriteTo(writer, ct);
+        }
+
         internal void Replace(int row, string key) => (_changes ??= [])[row] = Encoding.UTF8.GetBytes(key);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -61,13 +98,13 @@ public sealed partial class CompactNameIndex
                 index = row - _firstRow;
                 if ((uint)index >= (uint)_count) return default;
             }
-            else if (_present is { } present)
+            else if (_present != null)
             {
                 var word = row >> 6;
-                if ((uint)word >= (uint)present.Length) return default;
-                ulong bits = present[word], bit = 1UL << (row & 63);
+                if ((uint)word >= (uint)_wordCount) return default;
+                ulong bits = _present[word], bit = 1UL << (row & 63);
                 if ((bits & bit) == 0) return default;
-                index = _starts![word] + BitOperations.PopCount(bits & (bit - 1));
+                index = _starts[word] + BitOperations.PopCount(bits & (bit - 1));
             }
             else
             {
@@ -185,15 +222,49 @@ public sealed partial class CompactNameIndex
             }
             int words = (slots[^1].Row >> 6) + 1;
             if (words > _count) return; // Rare keys stay sparse, even in a very large index.
-            _starts = new int[words];
-            _present = new ulong[words];
-            for (int i = 0; i < slots.Length; i++)
+            FreeNativeBitmap();
+            var starts = (int*)NativeMemory.AllocZeroed((nuint)words, (nuint)sizeof(int));
+            ulong* present = null;
+            try
             {
-                if ((i & 4095) == 0) ct.ThrowIfCancellationRequested();
-                int key = slots[i].Row, word = key >> 6;
-                if (_present[word] == 0) _starts[word] = i;
-                _present[word] |= 1UL << (key & 63);
+                present = (ulong*)NativeMemory.AllocZeroed((nuint)words, (nuint)sizeof(ulong));
+                for (int i = 0; i < slots.Length; i++)
+                {
+                    if ((i & 4095) == 0) ct.ThrowIfCancellationRequested();
+                    int key = slots[i].Row, word = key >> 6;
+                    if (present[word] == 0) starts[word] = i;
+                    present[word] |= 1UL << (key & 63);
+                }
+                _starts = starts;
+                _present = present;
+                _wordCount = words;
+                starts = null;
+                present = null;
             }
+            finally
+            {
+                if (starts != null) NativeMemory.Free(starts);
+                if (present != null) NativeMemory.Free(present);
+            }
+        }
+
+        public void Dispose()
+        {
+            FreeNativeBitmap();
+            GC.SuppressFinalize(this);
+        }
+
+        ~KeyTable() => FreeNativeBitmap();
+
+        private void FreeNativeBitmap()
+        {
+            var starts = _starts;
+            var present = _present;
+            _starts = null;
+            _present = null;
+            _wordCount = 0;
+            if (starts != null) NativeMemory.Free(starts);
+            if (present != null) NativeMemory.Free(present);
         }
     }
 }

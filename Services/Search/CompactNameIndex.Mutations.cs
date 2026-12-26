@@ -46,7 +46,10 @@ public sealed partial class CompactNameIndex
                 return [];
             }
 
-            _frnMap ??= BuildFrnMap(snap);
+            // Option B: when the mapped snapshot carries a sorted FRN lookup table, replay USN deltas
+            // via O(log N) binary search over the read-only mmap + tiny session FrnOverlay (zero 50 MB FrnMap).
+            var useSortedMmapLookup = snap.HasSortedFrnIndex;
+            CompactFrnMap? frnMap = useSortedMmapLookup ? null : (_frnMap ??= BuildFrnMap(snap));
             EnsureExtMap(snap);
 
             List<int>? removed = null;
@@ -63,16 +66,16 @@ public sealed partial class CompactNameIndex
 
                 if (parent48 == NtfsRootFrn48)
                     (changedDirs ??= new(StringComparer.OrdinalIgnoreCase)).Add(snap.RootPath);
-                else if (_frnMap.TryGetValue(parent48, out var pIdx) && (snap.GetFlag(pIdx) & FlagDeleted) == 0)
+                else if (TryResolveFrn(snap, frnMap, parent48, out var pIdx) && (snap.GetFlag(pIdx) & FlagDeleted) == 0)
                     (changedDirs ??= new(StringComparer.OrdinalIgnoreCase)).Add(snap.ReconstructPath(pIdx));
 
                 if ((reason & NtfsIndexProtocol.ReasonFileDelete) != 0)
                 {
-                    if (_frnMap.TryGetValue(frn48, out var delIdx) && (snap.GetFlag(delIdx) & FlagDeleted) == 0)
+                    if (TryResolveFrn(snap, frnMap, frn48, out var delIdx) && (snap.GetFlag(delIdx) & FlagDeleted) == 0)
                     {
-                        if (!_frnMap.TryGetValue(parent48, out _))
+                        if (!TryResolveFrn(snap, frnMap, parent48, out _))
                             invalidateAllScopes = true;
-                        MarkEntryDeleted(snap, delIdx, _frnMap);
+                        MarkEntryDeleted(snap, delIdx, frnMap, useSortedMmapLookup);
                         if (isDir) (removed ??= []).Add(delIdx);
                         indexMutated = true;
                     }
@@ -83,14 +86,14 @@ public sealed partial class CompactNameIndex
                 // until NEW_NAME arrives, including across replay batches and reloads.
                 if ((reason & (NtfsIndexProtocol.ReasonFileCreate | NtfsIndexProtocol.ReasonRenamedNewName)) != 0)
                 {
-                    var exists = _frnMap.TryGetValue(frn48, out var existingIdx);
+                    var exists = TryResolveFrn(snap, frnMap, frn48, out var existingIdx);
                     if (isDir && ExcludedDirNames.Contains(rec.Name) ||
-                        !_frnMap.TryGetValue(parent48, out var parentIdx) ||
+                        !TryResolveFrn(snap, frnMap, parent48, out var parentIdx) ||
                         (snap.GetFlag(parentIdx) & (FlagDeleted | FlagDirectory)) != FlagDirectory)
                     {
                         if (exists)
                         {
-                            MarkEntryDeleted(snap, existingIdx, _frnMap);
+                            MarkEntryDeleted(snap, existingIdx, frnMap, useSortedMmapLookup);
                             if (isDir) (removed ??= []).Add(existingIdx);
                             invalidateAllScopes = true;
                             indexMutated = true;
@@ -126,13 +129,16 @@ public sealed partial class CompactNameIndex
                         continue;
                     }
                     var newIdx = AppendEntryInPlace(snap, (uint)parentIdx, rec.Name, isDir, isHidden, isSymlink, frn48, pinyin);
-                    _frnMap.Set(frn48, newIdx);
+                    if (useSortedMmapLookup)
+                        (snap.FrnOverlay ??= [])[frn48] = newIdx;
+                    else
+                        frnMap!.Set(frn48, newIdx);
                     indexMutated = true;
                 }
             }
 
-            if (removed != null) VisitDescendants(snap, removed, _frnMap, delete: true);
-            if (renamed != null) VisitDescendants(snap, renamed, _frnMap, delete: false);
+            if (removed != null) VisitDescendants(snap, removed, frnMap, delete: true, trackFrnOverlay: useSortedMmapLookup);
+            if (renamed != null) VisitDescendants(snap, renamed, frnMap, delete: false, trackFrnOverlay: useSortedMmapLookup);
             if (indexMutated)
                 InvalidateScopes(snap, changedDirs, invalidateAllScopes || removed != null || renamed != null);
             if (newNextUsn > snap.Checkpoint)
@@ -142,7 +148,8 @@ public sealed partial class CompactNameIndex
             {
                 var compacted = CompactSnapshot(snap);
                 Volatile.Write(ref _snapshot, compacted);
-                _frnMap = BuildFrnMap(compacted);
+                _frnMap?.Dispose();
+                _frnMap = null;
                 if (!ReferenceEquals(snap, compacted))
                     snap.DisposeMapped();
             }
@@ -238,6 +245,7 @@ public sealed partial class CompactNameIndex
                     MarkEntryDeletedWithoutFrnMap(snap, existingIdx);
                     if (wasDir)
                         (removed ??= []).Add(existingIdx);
+                    _frnMap?.Dispose();
                     _frnMap = null;
                     structureChanged = true;
                     indexMutated = true;
@@ -268,6 +276,7 @@ public sealed partial class CompactNameIndex
                     if (wasDir)
                         (removed ??= []).Add(staleIdx);
                 }
+                _frnMap?.Dispose();
                 _frnMap = null;
                 structureChanged = true;
                 indexMutated = true;
@@ -283,6 +292,7 @@ public sealed partial class CompactNameIndex
             {
                 var compacted = CompactSnapshot(snap);
                 Volatile.Write(ref _snapshot, compacted);
+                _frnMap?.Dispose();
                 _frnMap = null;
                 if (!ReferenceEquals(snap, compacted))
                     snap.DisposeMapped();
@@ -317,10 +327,41 @@ public sealed partial class CompactNameIndex
         snap.MtimeTicks![index] = mtimeTicks;
     }
 
-    private static void MarkEntryDeletedWithoutFrnMap(Snapshot snap, int index)
-        => MarkEntryDeleted(snap, index, null);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool TryResolveFrn(Snapshot snap, CompactFrnMap? frnMap, ulong frn48, out int index)
+    {
+        if (frn48 == NtfsRootFrn48)
+        {
+            index = 0;
+            return true;
+        }
+        if (frnMap != null)
+            return frnMap.TryGetValue(frn48, out index);
+        if (snap.FrnOverlay != null && snap.FrnOverlay.TryGetValue(frn48, out var ov))
+        {
+            if (ov < 0)
+            {
+                index = 0;
+                return false;
+            }
+            index = ov;
+            return true;
+        }
+        if (snap.Mapped is { HasSortedFrnIndex: true } mapped
+            && mapped.TryFindSortedFrn(frn48, out var baseRow)
+            && (snap.GetFlag(baseRow) & FlagDeleted) == 0)
+        {
+            index = baseRow;
+            return true;
+        }
+        index = 0;
+        return false;
+    }
 
-    private static void MarkEntryDeleted(Snapshot snap, int index, CompactFrnMap? map)
+    private static void MarkEntryDeletedWithoutFrnMap(Snapshot snap, int index)
+        => MarkEntryDeleted(snap, index, null, trackFrnOverlay: false);
+
+    private static void MarkEntryDeleted(Snapshot snap, int index, CompactFrnMap? map, bool trackFrnOverlay = false)
     {
         var flags = snap.GetFlag(index);
         if ((flags & FlagDeleted) != 0) return;
@@ -330,42 +371,45 @@ public sealed partial class CompactNameIndex
         else if (index < snap.BaseCount) snap.EnsureDelta().DeletedBase.Add(index);
         else snap.EnsureDelta().Flags[index - snap.BaseCount] |= FlagDeleted;
         snap.DeletedCount++;
-        if (map != null && map.TryGetValue(snap.GetFrn(index), out var id) && id == index)
-            map.Remove(snap.GetFrn(index));
-    }
-
-    private static void VisitDescendants(Snapshot snap, List<int> roots, CompactFrnMap? map, bool delete)
-    {
-        int n = snap.Count;
-        var pool = ArrayPool<int>.Shared;
-        var first = pool.Rent(n);
-        var next = pool.Rent(n);
-        try
+        if (snap.HasFrns)
         {
-            Array.Clear(first, 0, n);
-            for (int i = 1; i < n; i++)
+            var frn = snap.GetFrn(index);
+            if (frn != 0)
             {
-                var parent = snap.GetParentIndex(i);
-                if (parent >= n) continue;
-                next[i] = first[parent];
-                first[parent] = i;
-            }
-            for (int k = 0; k < roots.Count; k++)
-            {
-                int parent = roots[k];
-                var hidden = (snap.GetFlag(parent) & (FlagHidden | FlagHiddenAncestor)) != 0;
-                for (int i = first[parent]; i != 0; i = next[i])
-                {
-                    var flags = snap.GetFlag(i);
-                    if ((flags & FlagDeleted) != 0) continue;
-                    if (delete) MarkEntryDeleted(snap, i, map);
-                    else if (hidden != ((flags & FlagHiddenAncestor) != 0))
-                        (snap.FlagOverrides ??= [])[i] = (byte)(flags ^ FlagHiddenAncestor);
-                    if ((flags & FlagDirectory) != 0) roots.Add(i);
-                }
+                if (map != null && map.TryGetValue(frn, out var id) && id == index)
+                    map.Remove(frn);
+                else if (trackFrnOverlay)
+                    (snap.FrnOverlay ??= [])[frn] = -1;
             }
         }
-        finally { pool.Return(first); pool.Return(next); }
+    }
+
+    private static void VisitDescendants(Snapshot snap, List<int> roots, CompactFrnMap? map, bool delete, bool trackFrnOverlay = false)
+    {
+        int n = snap.Count;
+        using var first = new NativeBuffer<int>(n, zeroed: true);
+        using var next = new NativeBuffer<int>(n, zeroed: false);
+        for (int i = 1; i < n; i++)
+        {
+            var parent = snap.GetParentIndex(i);
+            if (parent >= n) continue;
+            next[i] = first[(int)parent];
+            first[(int)parent] = i;
+        }
+        for (int k = 0; k < roots.Count; k++)
+        {
+            int parent = roots[k];
+            var hidden = (snap.GetFlag(parent) & (FlagHidden | FlagHiddenAncestor)) != 0;
+            for (int i = first[parent]; i != 0; i = next[i])
+            {
+                var flags = snap.GetFlag(i);
+                if ((flags & FlagDeleted) != 0) continue;
+                if (delete) MarkEntryDeleted(snap, i, map, trackFrnOverlay);
+                else if (hidden != ((flags & FlagHiddenAncestor) != 0))
+                    (snap.FlagOverrides ??= [])[i] = (byte)(flags ^ FlagHiddenAncestor);
+                if ((flags & FlagDirectory) != 0) roots.Add(i);
+            }
+        }
     }
 
     private static void EnsureExtMap(Snapshot snap)

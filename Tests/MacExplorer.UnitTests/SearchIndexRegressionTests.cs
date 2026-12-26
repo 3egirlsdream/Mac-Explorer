@@ -291,4 +291,104 @@ public sealed class SearchIndexRegressionTests : IDisposable
         Assert.Equal(42UL, index.Current!.Checkpoint);
         Assert.Single(index.Search(_dir, SearchQuery.Parse("paper"), _options, 1));
     }
+
+    [Fact]
+    public void FinishToMappedFile_BuildsSortedFrnIndex_AndReplaysUsnWithZeroFrnMap()
+    {
+        var file = Path.Combine(_dir, "ntfs-sorted.mxi");
+        using (var builder = new C.StreamingMftBuilder(_dir, new Initials()))
+        {
+            static byte[] Utf16(string s) => System.Text.Encoding.Unicode.GetBytes(s);
+            builder.AddRawRecord(10, 5, Folder, Utf16("Docs"));
+            builder.AddRawRecord(11, 10, 0, Utf16("Report.pdf"));
+            builder.AddRawRecord(12, 10, 0, Utf16("年度报告.docx"));
+            builder.AddRawRecord(13, 5, Folder, Utf16("node_modules")); // excluded dir
+            builder.AddRawRecord(14, 13, 0, Utf16("ignored.js"));       // orphan under excluded dir
+            builder.AddRawRecord(15, 5, Folder, Utf16(".secret"));
+            builder.AddRawRecord(16, 15, 0, Utf16("hidden.txt"));
+
+            var mapped = builder.FinishToMappedFile(file, volumeSerial: 123, journalId: 456, nextUsn: 100);
+            Assert.True(mapped.IsMapped);
+            Assert.True(mapped.HasSortedFrnIndex);
+            mapped.DisposeMapped();
+        }
+
+        using var index = new C();
+        var loaded = C.TryLoadMappedSnapshot(file);
+        Assert.NotNull(loaded);
+        Assert.True(loaded!.IsMapped);
+        Assert.True(loaded.HasSortedFrnIndex);
+        index.SetSnapshot(loaded);
+
+        // Initial search checks ASCII, non-ASCII, pinyin, excluded dir, hidden ancestor.
+        Assert.Single(index.Search(_dir, SearchQuery.Parse("Report"), _options, 10));
+        Assert.Single(index.Search(_dir, SearchQuery.Parse("bg"), _options, 10));
+        Assert.Empty(index.Search(_dir, SearchQuery.Parse("ignored"), _options, 10));
+        Assert.Empty(index.Search(_dir, SearchQuery.Parse("hidden"), new(true, true, true, false), 10));
+
+        // Replay creates, renames, deletes, recursive dir delete, and FRN reuse — MUST stay at 0 FrnMapBytes!
+        index.ApplyUsnChanges([
+            new(20, 10, "fresh.txt", 0, P.ReasonFileCreate, 0),
+            new(11, 10, "Report.pdf", 0, P.ReasonFileDelete, 0),
+            new(11, 10, "ReusedFrn.txt", 0, P.ReasonFileCreate, 0),
+            new(10, 5, "Docs", Folder, P.ReasonRenamedOldName, 0),
+            new(10, 5, "Archive", Folder, P.ReasonRenamedNewName, 0),
+            new(15, 5, ".secret", Folder, P.ReasonFileDelete, 0)
+        ], newNextUsn: 200, new Initials(), out var mutated);
+
+        Assert.True(mutated);
+        Assert.Equal(0L, index.FrnMapBytes);
+        Assert.Empty(index.Search(_dir, SearchQuery.Parse("Report"), _options, 10));
+        Assert.Empty(index.Search(_dir, SearchQuery.Parse("hidden"), _options, 10));
+        Assert.Equal(Path.Combine(_dir, "Archive", "fresh.txt"), Assert.Single(index.Search(_dir, SearchQuery.Parse("fresh"), _options, 10)).Path);
+        Assert.Equal(Path.Combine(_dir, "Archive", "ReusedFrn.txt"), Assert.Single(index.Search(_dir, SearchQuery.Parse("ReusedFrn"), _options, 10)).Path);
+        Assert.Equal(Path.Combine(_dir, "Archive", "年度报告.docx"), Assert.Single(index.Search(_dir, SearchQuery.Parse("bg"), _options, 10)).Path);
+
+        // Persist and reload again to verify sorted FRN table stays intact across saves.
+        Assert.True(index.SaveSnapshot(file));
+        Assert.True(index.Current!.HasSortedFrnIndex);
+        Assert.Equal(0L, index.FrnMapBytes);
+        Assert.Equal(Path.Combine(_dir, "Archive", "ReusedFrn.txt"), Assert.Single(index.Search(_dir, SearchQuery.Parse("ReusedFrn"), _options, 10)).Path);
+    }
+
+    [Fact]
+    public void NativeChunkedContainersAndFrnSort_HandleCrossChunkBoundariesAccurately()
+    {
+        const int count = 70_000; // Spans > 1 chunk (65,536 elements)
+        using var arr = new NativeChunkedArray<int>();
+        using var bytes = new NativeChunkedBytes();
+        using var frns = new NativeBuffer<SortedFrnEntry>(count, zeroed: false);
+
+        var rng = new Random(42);
+        for (var i = 0; i < count; i++)
+        {
+            arr.Add(i * 3);
+            frns[i] = new SortedFrnEntry((ulong)rng.NextInt64(1, 10_000_000), i);
+        }
+
+        Assert.Equal(count, arr.Count);
+        Assert.Equal(0, arr[0]);
+        Assert.Equal(65_536 * 3, arr[65_536]);
+        Assert.Equal((count - 1) * 3, arr[count - 1]);
+
+        NativeFrnSort.Sort(in frns, count);
+        for (var i = 1; i < count; i++)
+        {
+            var prev = frns[i - 1];
+            var cur = frns[i];
+            Assert.True(prev.Frn < cur.Frn || (prev.Frn == cur.Frn && prev.Row <= cur.Row));
+        }
+
+        // Test NativeChunkedBytes spanning > 4 MiB boundary with exact contiguous offsets.
+        var payload = new byte[100_000];
+        Array.Fill(payload, (byte)0x5A);
+        uint lastOff = 0;
+        for (var i = 0; i < 45; i++) // 4.5 MB > 4 MiB chunk
+            lastOff = bytes.Append(payload);
+        Assert.Equal(44u * 100_000u, lastOff);
+        Assert.Equal(45 * 100_000, bytes.Length);
+        var flat = bytes.ToManagedArray();
+        Assert.Equal(45 * 100_000, flat.Length);
+        Assert.Equal((byte)0x5A, flat[^1]);
+    }
 }

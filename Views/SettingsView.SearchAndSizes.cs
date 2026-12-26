@@ -15,6 +15,8 @@ public partial class SettingsView
     private bool _updatingFolderSizeSettings;
     private bool _ntfsServiceBusy;
     private bool _mxiRefreshing;
+    private bool _ntfsRefreshing;
+    private CancellationTokenSource? _ntfsRefreshCts;
     private bool _promptedNtfsServiceInSession;
 
     private int _backendRequest;
@@ -170,7 +172,113 @@ public partial class SettingsView
             App.Services?.GetService<ISearchBackendStatusProvider>()?.RefreshProbe();
             RefreshSearchBackendStatus(forceRefresh: true);
             if (IsPageLoaded("search"))
+            {
+                RefreshSearchIndexStatus();
                 _ = RefreshDatabaseStorageStatusAsync();
+            }
+        }
+    }
+
+    private IReadOnlyList<string> ResolveNtfsIndexVolumeRoots(INtfsIndexProvider ntfs)
+    {
+        var drives = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void TryAddVolume(string? candidate)
+        {
+            if (string.IsNullOrWhiteSpace(candidate) || !ntfs.SupportsVolume(candidate))
+                return;
+            var root = Path.GetPathRoot(candidate);
+            if (!string.IsNullOrWhiteSpace(root) && seen.Add(root))
+                drives.Add(root);
+        }
+
+        var configuredRoots = SearchIndexSettings.ResolveStartupRoots(_settingsService, _globalSearchScopeService, verifyDirectories: false);
+        foreach (var r in configuredRoots)
+            TryAddVolume(r);
+
+        if (drives.Count == 0 || SearchIndexSettings.GetScope(_settingsService) == StartupIndexScope.Default)
+        {
+            try
+            {
+                foreach (var drive in DriveInfo.GetDrives())
+                {
+                    if (drive.DriveType == DriveType.Fixed && drive.IsReady)
+                        TryAddVolume(drive.Name);
+                }
+            }
+            catch { }
+        }
+
+        return drives;
+    }
+
+    private void CancelNtfsIndexRefresh()
+    {
+        var cts = Interlocked.Exchange(ref _ntfsRefreshCts, null);
+        if (cts == null) return;
+        try { cts.Cancel(); } catch { }
+        cts.Dispose();
+    }
+
+    private async Task RefreshNtfsIndexesFromSettingsAsync(INtfsIndexProvider ntfs)
+    {
+        if (_ntfsRefreshing || _disposed) return;
+        var volumeRoots = ResolveNtfsIndexVolumeRoots(ntfs);
+        if (volumeRoots.Count == 0) return;
+
+        var version = _indexRequest;
+        _ntfsRefreshing = true;
+        CancelNtfsIndexRefresh();
+        var cts = new CancellationTokenSource();
+        _ntfsRefreshCts = cts;
+
+        if (IndexNowButton != null) IndexNowButton.IsEnabled = false;
+        if (StopIndexButton != null) StopIndexButton.IsVisible = true;
+        if (StartupIndexStatusText != null)
+        {
+            StartupIndexStatusText.Text = LocalizationText.Get("search.status.ntfs_building");
+            ToolTip.SetTip(StartupIndexStatusText, null);
+        }
+
+        var readyCount = 0;
+        try
+        {
+            foreach (var root in volumeRoots)
+            {
+                cts.Token.ThrowIfCancellationRequested();
+                if (await ntfs.BuildOrRefreshVolumeAsync(root, cts.Token))
+                    readyCount++;
+            }
+
+            if ((App.Services?.GetService<SearchMemoryCoordinator>()?.ActiveSessionCount ?? 0) == 0)
+                ntfs.ReleaseInMemoryCache(compactMemory: false);
+
+            if (!_disposed && version == _indexRequest && HostWindow is { } owner)
+            {
+                if (readyCount > 0)
+                    AppToast.ShowSuccess(owner, LocalizationText.Get("settings.search.ntfs_refreshed", readyCount));
+                else
+                    AppToast.ShowError(owner, ntfs.LastError ?? LocalizationText.Get("search.backend.reason.ntfs_error"));
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            if (!_disposed && HostWindow is { } owner)
+                AppToast.ShowError(owner, ex.Message);
+        }
+        finally
+        {
+            if (Interlocked.CompareExchange(ref _ntfsRefreshCts, null, cts) == cts)
+                cts.Dispose();
+            _ntfsRefreshing = false;
+            if (!_disposed)
+            {
+                RefreshSearchIndexStatus();
+                if (IsPageLoaded("search"))
+                    _ = RefreshDatabaseStorageStatusAsync();
+            }
         }
     }
 

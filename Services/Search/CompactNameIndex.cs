@@ -21,6 +21,10 @@ public sealed partial class CompactNameIndex : IDisposable
 {
     private const uint SnapshotMagicV5 = 0x4D584935; // "MXI5"
     private const int SnapshotVersion = 5;
+    private const byte ContentFlagMetadata = 1;
+    private const byte ContentFlagFrns = 2;
+    private const byte ContentFlagHiddenFolders = 4;
+    private const byte ContentFlagSortedFrn = 8;
     private const uint RootParent = uint.MaxValue;
     private const ulong FrnMask48 = 0x0000_FFFF_FFFF_FFFFUL;
     private const ulong NtfsRootFrn48 = 5UL;
@@ -68,8 +72,32 @@ public sealed partial class CompactNameIndex : IDisposable
         public required long FrnsOffset { get; init; }
         public required long SizesOffset { get; init; }
         public required long MtimesOffset { get; init; }
+        public long SortedFrnOffset { get; init; }
+        public int SortedFrnCount { get; init; }
+        public bool HasSortedFrnIndex => SortedFrnOffset > 0 && SortedFrnCount >= 0;
 
         public bool IsDisposed => Volatile.Read(ref _disposed) != 0;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool TryFindSortedFrn(ulong frn, out int row)
+        {
+            var lo = 0;
+            var hi = SortedFrnCount - 1;
+            while (lo <= hi)
+            {
+                var mid = lo + ((hi - lo) >> 1);
+                var entry = Read<SortedFrnEntry>(SortedFrnOffset, mid);
+                if (entry.Frn < frn) lo = mid + 1;
+                else if (entry.Frn > frn) hi = mid - 1;
+                else
+                {
+                    row = entry.Row;
+                    return true;
+                }
+            }
+            row = 0;
+            return false;
+        }
 
         public void Attach(MemoryMappedFile mmf, MemoryMappedViewAccessor accessor)
         {
@@ -172,9 +200,11 @@ public sealed partial class CompactNameIndex : IDisposable
         internal readonly object ScopeGate = new();
         internal Dictionary<int, (uint Parent, byte Flags, ushort Ext, byte[] Name)>? Replacements;
         internal Dictionary<int, byte>? FlagOverrides;
+        internal Dictionary<ulong, int>? FrnOverlay;
         internal ReadOnlySpan<byte> Folded(int row) => NonAsciiFolded.Get(Mapped, row);
         internal ReadOnlySpan<byte> Pinyin(int row) => PinyinInitials.Get(Mapped, row);
         public long DeltaBytes => (Delta?.EstimatedBytes ?? 0) + (FlagOverrides?.Count ?? 0) * 24L
+            + (FrnOverlay?.Count ?? 0) * 24L
             + (Replacements?.Sum(x => 64L + x.Value.Name.Length) ?? 0);
         internal KeyTable PinyinInitials { get; init; } = new();
 
@@ -184,6 +214,7 @@ public sealed partial class CompactNameIndex : IDisposable
         internal Dictionary<string, ushort>? ExtMap;
 
         public bool IsMapped => Mapped != null;
+        public bool HasSortedFrnIndex => Mapped is { HasSortedFrnIndex: true };
         public long MappedBytes => Mapped?.Length ?? 0;
         public long PeakBuildBatchBytes { get; internal set; }
         public int LiveCount => Math.Max(0, Count - DeletedCount);
@@ -211,6 +242,8 @@ public sealed partial class CompactNameIndex : IDisposable
             var mapped = Mapped;
             Mapped = null;
             mapped?.Dispose();
+            NonAsciiFolded.Dispose();
+            PinyinInitials.Dispose();
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -386,30 +419,43 @@ public sealed partial class CompactNameIndex : IDisposable
 
     /// <summary>
     /// Flat open-addressing map for 48-bit NTFS FRNs (0 = empty, ulong.MaxValue = tombstone).
-    /// Uses ~12 bytes/slot (~45-50% smaller than Dictionary&lt;ulong, int&gt;) with zero GC references.
+    /// Backed by unmanaged <see cref="System.Runtime.InteropServices.NativeMemory"/> for zero GC / LOH impact
+    /// and immediate OS memory reclamation on Dispose.
     /// </summary>
-    internal sealed class CompactFrnMap
+    internal sealed unsafe class CompactFrnMap : IDisposable
     {
         private const ulong EmptyKey = 0UL;
         private const ulong TombstoneKey = ulong.MaxValue;
-        private ulong[] _keys;
-        private int[] _values;
+        private ulong* _keys;
+        private int* _values;
+        private int _capacity;
         private int _mask;
         private int _count;
         private int _used; // count + tombstones
+        private bool _disposed;
 
         public CompactFrnMap(int expectedCount)
         {
             var cap = 64;
             var target = (int)Math.Min(int.MaxValue / 2, Math.Max(64L, (long)expectedCount * 10 / 7 + 16));
             while (cap < target) cap <<= 1;
-            _keys = new ulong[cap];
-            _values = new int[cap];
+            _keys = (ulong*)System.Runtime.InteropServices.NativeMemory.AllocZeroed((nuint)cap, (nuint)sizeof(ulong));
+            try
+            {
+                _values = (int*)System.Runtime.InteropServices.NativeMemory.AllocZeroed((nuint)cap, (nuint)sizeof(int));
+            }
+            catch
+            {
+                System.Runtime.InteropServices.NativeMemory.Free(_keys);
+                _keys = null;
+                throw;
+            }
+            _capacity = cap;
             _mask = cap - 1;
         }
 
         public int Count => _count;
-        public long EstimatedBytes => (long)_keys.Length * (sizeof(ulong) + sizeof(int));
+        public long EstimatedBytes => (long)_capacity * (sizeof(ulong) + sizeof(int));
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static int Mix(ulong key)
@@ -422,7 +468,7 @@ public sealed partial class CompactNameIndex : IDisposable
 
         public bool TryGetValue(ulong key, out int value)
         {
-            if (key == EmptyKey || key == TombstoneKey)
+            if (_disposed || _keys == null || key == EmptyKey || key == TombstoneKey)
             {
                 value = 0;
                 return false;
@@ -447,9 +493,9 @@ public sealed partial class CompactNameIndex : IDisposable
 
         public void Set(ulong key, int value)
         {
-            if (key == EmptyKey || key == TombstoneKey) return;
-            if (((long)_used + 1) * 10 >= (long)_keys.Length * 7)
-                Rehash((long)_count * 2 >= _keys.Length ? _keys.Length * 2 : _keys.Length);
+            if (_disposed || _keys == null || key == EmptyKey || key == TombstoneKey) return;
+            if (((long)_used + 1) * 10 >= (long)_capacity * 7)
+                Rehash((long)_count * 2 >= _capacity ? _capacity * 2 : _capacity);
 
             var idx = Mix(key) & _mask;
             var firstTombstone = -1;
@@ -486,7 +532,7 @@ public sealed partial class CompactNameIndex : IDisposable
 
         public bool Remove(ulong key)
         {
-            if (key == EmptyKey || key == TombstoneKey) return false;
+            if (_disposed || _keys == null || key == EmptyKey || key == TombstoneKey) return false;
             var idx = Mix(key) & _mask;
             while (true)
             {
@@ -508,12 +554,27 @@ public sealed partial class CompactNameIndex : IDisposable
         {
             var oldKeys = _keys;
             var oldVals = _values;
-            _keys = new ulong[newCap];
-            _values = new int[newCap];
+            var oldCap = _capacity;
+
+            var newKeys = (ulong*)System.Runtime.InteropServices.NativeMemory.AllocZeroed((nuint)newCap, (nuint)sizeof(ulong));
+            int* newVals;
+            try
+            {
+                newVals = (int*)System.Runtime.InteropServices.NativeMemory.AllocZeroed((nuint)newCap, (nuint)sizeof(int));
+            }
+            catch
+            {
+                System.Runtime.InteropServices.NativeMemory.Free(newKeys);
+                throw;
+            }
+
+            _keys = newKeys;
+            _values = newVals;
+            _capacity = newCap;
             _mask = newCap - 1;
             _count = 0;
             _used = 0;
-            for (var i = 0; i < oldKeys.Length; i++)
+            for (var i = 0; i < oldCap; i++)
             {
                 var k = oldKeys[i];
                 if (k == EmptyKey || k == TombstoneKey) continue;
@@ -524,6 +585,33 @@ public sealed partial class CompactNameIndex : IDisposable
                 _count++;
                 _used++;
             }
+
+            System.Runtime.InteropServices.NativeMemory.Free(oldKeys);
+            System.Runtime.InteropServices.NativeMemory.Free(oldVals);
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            FreeNative();
+            GC.SuppressFinalize(this);
+        }
+
+        ~CompactFrnMap() => FreeNative();
+
+        private void FreeNative()
+        {
+            var keys = _keys;
+            var vals = _values;
+            _keys = null;
+            _values = null;
+            _capacity = 0;
+            _mask = 0;
+            _count = 0;
+            _used = 0;
+            if (keys != null) System.Runtime.InteropServices.NativeMemory.Free(keys);
+            if (vals != null) System.Runtime.InteropServices.NativeMemory.Free(vals);
         }
     }
 
@@ -567,6 +655,7 @@ public sealed partial class CompactNameIndex : IDisposable
         {
             _snapshot?.DisposeMapped();
             _snapshot = null;
+            _frnMap?.Dispose();
             _frnMap = null;
         }
         finally
@@ -583,6 +672,7 @@ public sealed partial class CompactNameIndex : IDisposable
         {
             var previous = _snapshot;
             Volatile.Write(ref _snapshot, snapshot);
+            _frnMap?.Dispose();
             _frnMap = null;
             if (!ReferenceEquals(previous, snapshot))
                 previous?.DisposeMapped();
@@ -608,6 +698,7 @@ public sealed partial class CompactNameIndex : IDisposable
             var wasHeapBacked = !previous.IsMapped;
             previous.DisposeMapped();
             Volatile.Write(ref _snapshot, null);
+            _frnMap?.Dispose();
             _frnMap = null;
             return wasHeapBacked;
         }
@@ -625,6 +716,7 @@ public sealed partial class CompactNameIndex : IDisposable
         try
         {
             if (_frnMap == null) return false;
+            _frnMap.Dispose();
             _frnMap = null;
             return true;
         }
@@ -693,7 +785,7 @@ public sealed partial class CompactNameIndex : IDisposable
         if (!IsVolumeRoot(root))
             return null;
 
-        var builder = new StreamingMftBuilder(root, pinyin);
+        using var builder = new StreamingMftBuilder(root, pinyin);
         if (!Platforms.Windows.Native.WindowsNtfsIndexNative.TryStreamEnumerateMft(
                 root,
                 out var volumeSerial,
@@ -717,78 +809,412 @@ public sealed partial class CompactNameIndex : IDisposable
     }
 
     /// <summary>
-    /// Single-pass streaming builder that decodes raw UTF-16 record names directly into a single contiguous
-    /// UTF-8 blob without allocating FoldedBlob, Sizes, MtimeTicks, or an intermediate List&lt;MftRecord&gt;.
+    /// Single-pass streaming builder backed by fixed-size unmanaged <see cref="NativeChunkedArray{T}"/> and
+    /// <see cref="NativeChunkedBytes"/> chunks (zero LOH growth, zero Array.Resize doubling, zero per-file
+    /// string allocation for ASCII names). Supports streaming directly to a read-only MemoryMappedFile snapshot
+    /// via <see cref="FinishToMappedFile"/> and releasing all build memory immediately.
     /// </summary>
-    public sealed class StreamingMftBuilder
+    public sealed unsafe class StreamingMftBuilder : IDisposable
     {
-        private readonly SnapshotBuilder _builder;
-        private readonly Dictionary<ulong, int> _frnToIdx = new(65536);
-        private readonly List<(int Idx, ulong ParentFrn)> _pendingParents = new(65536);
+        private readonly string _rootPath;
+        private readonly IPinyinInitials? _pinyin;
+        private readonly NativeChunkedArray<uint> _parentIndices = new();
+        private readonly NativeChunkedArray<uint> _nameOffsets = new();
+        private readonly NativeChunkedArray<ushort> _nameLengths = new();
+        private readonly NativeChunkedArray<byte> _flags = new();
+        private readonly NativeChunkedArray<ushort> _extIds = new();
+        private readonly NativeChunkedArray<ulong> _frns = new();
+        private readonly NativeChunkedBytes _nameBlob = new();
+        private readonly NativeChunkedArray<KeySlot> _foldedSlots = new();
+        private readonly NativeChunkedBytes _foldedBlob = new();
+        private readonly NativeChunkedArray<KeySlot> _pinyinSlots = new();
+        private readonly NativeChunkedBytes _pinyinBlob = new();
+        private readonly Dictionary<string, ushort> _extMap = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, ushort>.AlternateLookup<ReadOnlySpan<char>> _extLookup;
+        private readonly HashSet<string>.AlternateLookup<ReadOnlySpan<char>> _excludedDirLookup;
+        private readonly HashSet<string>.AlternateLookup<ReadOnlySpan<char>> _systemNamesLookup;
+        private readonly List<string> _extList = [string.Empty];
+
+        private CompactFrnMap? _dirFrnToIdx;
+        private NativeChunkedArray<ulong>? _pendingParentFrns;
         private int _recordCount;
+        private bool _disposed;
 
         public StreamingMftBuilder(string volumeRoot, IPinyinInitials? pinyin = null)
         {
-            _builder = new SnapshotBuilder(
-                volumeRoot,
-                initialCapacity: 65536,
-                trackMetadata: false,
-                trackFrns: true,
-                pinyin);
-            _frnToIdx[NtfsRootFrn48] = 0;
+            _rootPath = volumeRoot;
+            _pinyin = pinyin;
+            _extMap[string.Empty] = 0;
+            _extLookup = _extMap.GetAlternateLookup<ReadOnlySpan<char>>();
+            _excludedDirLookup = ExcludedDirNames.GetAlternateLookup<ReadOnlySpan<char>>();
+            _systemNamesLookup = SystemNames.GetAlternateLookup<ReadOnlySpan<char>>();
+
+            _dirFrnToIdx = new CompactFrnMap(65536);
+            _pendingParentFrns = new NativeChunkedArray<ulong>();
+
+            // Row 0: volume root
+            _parentIndices.Add(RootParent);
+            _nameOffsets.Add(0);
+            _nameLengths.Add(0);
+            _flags.Add(FlagDirectory);
+            _extIds.Add(0);
+            _frns.Add(NtfsRootFrn48);
+            _pendingParentFrns.Add(0);
+            _dirFrnToIdx.Set(NtfsRootFrn48, 0);
         }
 
         public int RecordCount => _recordCount;
 
         public void AddRawRecord(ulong frn, ulong parentFrn, uint attrs, ReadOnlySpan<byte> utf16NameBytes)
         {
-            if (utf16NameBytes.Length == 0 || (utf16NameBytes.Length & 1) != 0)
+            if (_disposed || utf16NameBytes.IsEmpty || (utf16NameBytes.Length & 1) != 0)
                 return;
-            var name = Encoding.Unicode.GetString(utf16NameBytes);
-            AddRecord(frn, parentFrn, attrs, name);
+            var nameChars = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, char>(utf16NameBytes);
+            AddRecordSpan(frn, parentFrn, attrs, nameChars, managedName: null);
         }
 
         public void AddRecord(ulong frn, ulong parentFrn, uint attrs, string name)
         {
-            if (string.IsNullOrEmpty(name)) return;
+            if (_disposed || string.IsNullOrEmpty(name))
+                return;
+            AddRecordSpan(frn, parentFrn, attrs, name.AsSpan(), managedName: name);
+        }
+
+        private void AddRecordSpan(ulong frn, ulong parentFrn, uint attrs, ReadOnlySpan<char> nameChars, string? managedName)
+        {
+            if (nameChars.IsEmpty) return;
             var frn48 = frn & FrnMask48;
             var parent48 = parentFrn & FrnMask48;
             var isDir = (attrs & (uint)FileAttributes.Directory) != 0;
-            if (frn48 == NtfsRootFrn48 || isDir && ExcludedDirNames.Contains(name))
+            if (frn48 == NtfsRootFrn48 || (isDir && _excludedDirLookup.Contains(nameChars)))
                 return;
 
-            var isHidden = (attrs & (uint)FileAttributes.Hidden) != 0 || name.StartsWith('.');
+            var isHidden = (attrs & (uint)FileAttributes.Hidden) != 0 || nameChars[0] == '.';
             var isSymlink = (attrs & (uint)FileAttributes.ReparsePoint) != 0;
-            var idx = _builder.AddEntry(0, name, isDir, isHidden, isSymlink, size: 0, mtimeTicks: 0, frn48);
+            var isAscii = Ascii.IsValid(nameChars);
+
+            byte flags = 0;
+            if (isDir) flags |= FlagDirectory;
+            if (isHidden) flags |= FlagHidden;
+            if (isSymlink) flags |= FlagSymlink;
+            if (_systemNamesLookup.Contains(nameChars)) flags |= FlagSystemFile;
+            if (!isAscii) flags |= FlagNonAscii;
+
+            ushort extId = 0;
+            if (!isDir)
+            {
+                var dot = nameChars.LastIndexOf('.');
+                if (dot > 0 && dot < nameChars.Length - 1 && nameChars.Length - dot <= 32)
+                {
+                    var extSpan = nameChars[dot..];
+                    if (!_extLookup.TryGetValue(extSpan, out extId) && _extList.Count < ushort.MaxValue)
+                    {
+                        var lowered = extSpan.ToString().ToLowerInvariant();
+                        if (!_extMap.TryGetValue(lowered, out extId))
+                        {
+                            extId = (ushort)_extList.Count;
+                            _extList.Add(lowered);
+                            _extMap[lowered] = extId;
+                        }
+                    }
+                }
+            }
+
+            uint nameOffset;
+            int nBytes;
+            if (isAscii)
+            {
+                if (nameChars.Length <= 512)
+                {
+                    Span<byte> stackBuf = stackalloc byte[512];
+                    Ascii.FromUtf16(nameChars, stackBuf, out nBytes);
+                    nameOffset = _nameBlob.Append(stackBuf[..nBytes]);
+                }
+                else
+                {
+                    using var nativeBuf = new NativeBuffer<byte>(nameChars.Length, zeroed: false);
+                    Ascii.FromUtf16(nameChars, nativeBuf.Span, out nBytes);
+                    if (nBytes > ushort.MaxValue)
+                        throw new InvalidDataException("Filename exceeds maximum indexed UTF-8 byte length.");
+                    nameOffset = _nameBlob.Append(nativeBuf.Span[..nBytes]);
+                }
+            }
+            else
+            {
+                var maxBytes = Encoding.UTF8.GetMaxByteCount(nameChars.Length);
+                if (maxBytes <= 512)
+                {
+                    Span<byte> stackBuf = stackalloc byte[512];
+                    nBytes = Encoding.UTF8.GetBytes(nameChars, stackBuf);
+                    nameOffset = _nameBlob.Append(stackBuf[..nBytes]);
+                }
+                else
+                {
+                    using var nativeBuf = new NativeBuffer<byte>(maxBytes, zeroed: false);
+                    nBytes = Encoding.UTF8.GetBytes(nameChars, nativeBuf.Span);
+                    if (nBytes > ushort.MaxValue)
+                        throw new InvalidDataException("Filename exceeds maximum indexed UTF-8 byte length.");
+                    nameOffset = _nameBlob.Append(nativeBuf.Span[..nBytes]);
+                }
+            }
+
+            var idx = _parentIndices.Add(0);
+            _nameOffsets.Add(nameOffset);
+            _nameLengths.Add((ushort)nBytes);
+            _flags.Add(flags);
+            _extIds.Add(extId);
+            _frns.Add(frn48);
+            _pendingParentFrns!.Add(parent48);
             if (isDir)
-                _frnToIdx[frn48] = idx;
-            _pendingParents.Add((idx, parent48));
+                _dirFrnToIdx!.Set(frn48, idx);
+
+            if (!isAscii)
+            {
+                var nameStr = managedName ?? new string(nameChars);
+                AppendNativeKey(_foldedSlots, _foldedBlob, idx, SearchQuery.Fold(nameStr));
+                var py = _pinyin?.GetInitials(nameStr);
+                if (!string.IsNullOrEmpty(py))
+                    AppendNativeKey(_pinyinSlots, _pinyinBlob, idx, SearchQuery.Fold(py));
+            }
+
             _recordCount++;
         }
 
-        public Snapshot Finish(ulong volumeSerial, ulong journalId, ulong nextUsn, CancellationToken ct = default)
+        private static void AppendNativeKey(NativeChunkedArray<KeySlot> slots, NativeChunkedBytes blob, int row, string key)
         {
+            if (key.Length == 0) return;
+            var maxBytes = Encoding.UTF8.GetMaxByteCount(key.Length);
+            if (maxBytes <= 512)
+            {
+                Span<byte> buf = stackalloc byte[512];
+                var written = Encoding.UTF8.GetBytes(key, buf);
+                var off = (int)blob.Append(buf[..written]);
+                slots.Add(new KeySlot(row, off));
+            }
+            else
+            {
+                using var buf = new NativeBuffer<byte>(maxBytes, zeroed: false);
+                var written = Encoding.UTF8.GetBytes(key, buf.Span);
+                var off = (int)blob.Append(buf.Span[..written]);
+                slots.Add(new KeySlot(row, off));
+            }
+        }
+
+        private int ResolveParentsAndPropagateHidden(CancellationToken ct)
+        {
+            var count = _parentIndices.Count;
             var deletedCount = 0;
-            for (var i = 0; i < _pendingParents.Count; i++)
+            var dirMap = _dirFrnToIdx!;
+            var pendingParents = _pendingParentFrns!;
+            for (var i = 1; i < count; i++)
             {
                 if ((i & 16383) == 0) ct.ThrowIfCancellationRequested();
-                var (idx, pFrn) = _pendingParents[i];
-                if (_frnToIdx.TryGetValue(pFrn, out var parentIdx))
-                    _builder.SetParent(idx, (uint)parentIdx);
+                var pFrn = pendingParents[i];
+                if (dirMap.TryGetValue(pFrn, out var parentIdx))
+                {
+                    _parentIndices[i] = (uint)parentIdx;
+                }
                 else
                 {
-                    _builder.MarkDeleted(idx);
+                    _flags[i] |= FlagDeleted;
                     deletedCount++;
                 }
             }
 
-            _pendingParents.Clear();
-            _pendingParents.TrimExcess();
-            _frnToIdx.Clear();
-            _frnToIdx.TrimExcess();
+            // Release temporary parent-resolution structures immediately before graph propagation / disk I/O.
+            _pendingParentFrns?.Dispose();
+            _pendingParentFrns = null;
+            _dirFrnToIdx?.Dispose();
+            _dirFrnToIdx = null;
 
-            deletedCount += _builder.PropagateHiddenAncestors(ct);
-            return _builder.Finish(volumeSerial, journalId, nextUsn, deletedCount);
+            using var state = new NativeBuffer<byte>(count, zeroed: true);
+            using var chain = new NativeChunkedArray<int>();
+            state[0] = 2;
+            var chainTop = 0;
+            for (var i = 1; i < count; i++)
+            {
+                if ((i & 4095) == 0) ct.ThrowIfCancellationRequested();
+                var cur = i;
+                while (state[cur] == 0)
+                {
+                    state[cur] = 1;
+                    if (chainTop < chain.Count) chain[chainTop] = cur;
+                    else chain.Add(cur);
+                    chainTop++;
+                    cur = checked((int)_parentIndices[cur]);
+                }
+                if (state[cur] == 1) throw new InvalidDataException("Cyclic MFT parent");
+                while (chainTop > 0)
+                {
+                    var child = chain[--chainTop];
+                    var parentFlags = _flags[(int)_parentIndices[child]];
+                    if ((parentFlags & FlagDeleted) != 0 && (_flags[child] & FlagDeleted) == 0)
+                    {
+                        _flags[child] |= FlagDeleted;
+                        deletedCount++;
+                    }
+                    if ((parentFlags & (FlagHidden | FlagHiddenAncestor)) != 0)
+                        _flags[child] |= FlagHiddenAncestor;
+                    state[child] = 2;
+                }
+            }
+
+            return Math.Clamp(deletedCount, 0, Math.Max(0, count - 1));
+        }
+
+        /// <summary>
+        /// Streams the completed index directly from native chunks to an MXI file on disk (including the sorted
+        /// FRN lookup table), releases all native build memory immediately, and returns a read-only mapped Snapshot.
+        /// </summary>
+        public Snapshot FinishToMappedFile(string filePath, ulong volumeSerial, ulong journalId, ulong nextUsn, CancellationToken ct = default)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            var target = Path.GetFullPath(filePath);
+            if (Directory.Exists(target))
+                throw new IOException($"Target path is a directory: {target}");
+            var dir = Path.GetDirectoryName(target);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            var tmp = $"{target}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
+
+            try
+            {
+                var deletedCount = ResolveParentsAndPropagateHidden(ct);
+                var count = _parentIndices.Count;
+                var liveEstimate = Math.Max(0, count - deletedCount);
+
+                using (var fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 256 * 1024))
+                using (var bw = new BinaryWriter(fs, Encoding.UTF8, leaveOpen: true))
+                {
+                    bw.Write(SnapshotMagicV5);
+                    bw.Write(SnapshotVersion);
+                    bw.Write(_rootPath);
+                    bw.Write(volumeSerial);
+                    bw.Write(journalId);
+                    bw.Write(nextUsn);
+                    bw.Write(count);
+                    bw.Write(deletedCount);
+                    byte contentFlags = ContentFlagFrns | ContentFlagHiddenFolders | ContentFlagSortedFrn;
+                    bw.Write(contentFlags);
+
+                    bw.Write(_extList.Count);
+                    for (var i = 0; i < _extList.Count; i++) bw.Write(_extList[i]);
+
+                    bw.Write(_nameBlob.Length);
+                    _nameBlob.WriteTo(bw, ct);
+                    _parentIndices.WriteTo(bw, ct);
+                    _nameOffsets.WriteTo(bw, ct);
+                    _nameLengths.WriteTo(bw, ct);
+                    _flags.WriteTo(bw, ct);
+                    _extIds.WriteTo(bw, ct);
+                    _frns.WriteTo(bw, ct);
+
+                    ct.ThrowIfCancellationRequested();
+                    KeyTable.WriteNativeChunks(bw, _foldedSlots, _foldedBlob, ct);
+                    ct.ThrowIfCancellationRequested();
+                    KeyTable.WriteNativeChunks(bw, _pinyinSlots, _pinyinBlob, ct);
+
+                    ct.ThrowIfCancellationRequested();
+                    WriteSortedFrnTableFromNativeChunks(bw, count, liveEstimate, ct);
+
+                    bw.Flush();
+                    fs.Flush(flushToDisk: true);
+                }
+
+                // Release all native build memory before mapping the freshly written snapshot.
+                Dispose();
+                ct.ThrowIfCancellationRequested();
+                File.Move(tmp, target, overwrite: true);
+                return TryLoadMappedSnapshot(target, validateGraph: false, ct)
+                    ?? throw new InvalidDataException("Invalid MXI snapshot");
+            }
+            catch
+            {
+                try { if (File.Exists(tmp)) File.Delete(tmp); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                throw;
+            }
+            finally
+            {
+                Dispose();
+            }
+        }
+
+        private void WriteSortedFrnTableFromNativeChunks(BinaryWriter bw, int count, int liveEstimate, CancellationToken ct)
+        {
+            using var sorted = new NativeBuffer<SortedFrnEntry>(liveEstimate, zeroed: false);
+            var written = 0;
+            for (var i = 1; i < count; i++)
+            {
+                if ((i & 16383) == 0) ct.ThrowIfCancellationRequested();
+                if ((_flags[i] & FlagDeleted) != 0) continue;
+                var frn = _frns[i];
+                if (frn == 0) continue;
+                if (written < sorted.Length)
+                    sorted[written++] = new SortedFrnEntry(frn, i);
+            }
+            NativeFrnSort.Sort(sorted.Ptr, written);
+            bw.Write(written);
+            WriteNativeSortedFrnEntries(bw, sorted.Ptr, written, ct);
+        }
+
+        public Snapshot Finish(ulong volumeSerial, ulong journalId, ulong nextUsn, CancellationToken ct = default)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            try
+            {
+                var deletedCount = ResolveParentsAndPropagateHidden(ct);
+                var count = _parentIndices.Count;
+                return new Snapshot
+                {
+                    RootPath = _rootPath,
+                    VolumeSerial = volumeSerial,
+                    JournalId = journalId,
+                    Checkpoint = nextUsn,
+                    Count = count,
+                    BaseCount = count,
+                    DeletedCount = deletedCount,
+                    HasMetadata = false,
+                    HasFrns = true,
+                    ParentIndices = _parentIndices.ToManagedArray(),
+                    NameOffsets = _nameOffsets.ToManagedArray(),
+                    NameLengths = _nameLengths.ToManagedArray(),
+                    Flags = _flags.ToManagedArray(),
+                    ExtIds = _extIds.ToManagedArray(),
+                    Frns = _frns.ToManagedArray(),
+                    NameBlob = _nameBlob.ToManagedArray(),
+                    NameBlobLength = _nameBlob.Length,
+                    Extensions = _extList.ToArray(),
+                    NonAsciiFolded = KeyTable.FromNativeChunks(_foldedSlots, _foldedBlob),
+                    PinyinInitials = KeyTable.FromNativeChunks(_pinyinSlots, _pinyinBlob),
+                    ExtMap = _extMap
+                };
+            }
+            finally
+            {
+                Dispose();
+            }
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _pendingParentFrns?.Dispose();
+            _pendingParentFrns = null;
+            _dirFrnToIdx?.Dispose();
+            _dirFrnToIdx = null;
+            _parentIndices.Dispose();
+            _nameOffsets.Dispose();
+            _nameLengths.Dispose();
+            _flags.Dispose();
+            _extIds.Dispose();
+            _frns.Dispose();
+            _nameBlob.Dispose();
+            _foldedSlots.Dispose();
+            _foldedBlob.Dispose();
+            _pinyinSlots.Dispose();
+            _pinyinBlob.Dispose();
+            GC.SuppressFinalize(this);
         }
     }
 

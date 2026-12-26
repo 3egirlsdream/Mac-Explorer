@@ -2767,6 +2767,10 @@
         "settings.search.mxi_refreshing": "Verifying and updating index incrementally…",
         "settings.search.mxi_refreshed": "Index updated incrementally ({0} changes)",
         "settings.search.mxi_up_to_date": "Index is up to date ({0} roots verified)",
+        "settings.search.ntfs_ready": "NTFS index ready ({0} drives · {1})",
+        "settings.search.ntfs_idle": "NTFS index builds on demand (or click Index Now to prebuild; memory released on close)",
+        "settings.search.ntfs_refreshed": "NTFS index updated ({0} drives synced)",
+        "settings.search.everything_managed": "Index managed automatically by Everything",
         "storage.optimize.done_freed_rebuild": "Optimization complete, freed {0}. The next search will build the compact index once.",
         "storage.optimize.done_rebuild": "Optimization complete. The next search will build the compact index once."
     }

@@ -38,6 +38,7 @@ public sealed class WindowsNtfsIndexProvider : INtfsIndexProvider, IDisposable
     private static readonly TimeSpan UsnPollInterval = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan SnapshotSaveDebounce = TimeSpan.FromMinutes(10);
     private const int SnapshotSaveMutationThreshold = 500;
+    private const int UnloadSaveMutationThreshold = 2_000;
     private const long FrnMapIdleTrimMs = 20_000;
     private const long VolumeIdleUnloadMs = 90_000;
 
@@ -208,6 +209,47 @@ public sealed class WindowsNtfsIndexProvider : INtfsIndexProvider, IDisposable
         return _volumes.TryGetValue(letter, out var runtime) && runtime.Index.Current != null;
     }
 
+    public long GetSnapshotBytes(string path)
+    {
+        if (!TryGetDriveLetter(path, out var letter))
+            return 0;
+        var snapshotPath = GetSnapshotPath(letter);
+        if (!CompactNameIndex.HasValidSnapshotHeader(snapshotPath))
+            return 0;
+        try { return new FileInfo(snapshotPath).Length; }
+        catch { return 0; }
+    }
+
+    public async Task<bool> BuildOrRefreshVolumeAsync(string path, CancellationToken ct = default)
+    {
+        var ok = await EnsureVolumeReadyAsync(path, ct).ConfigureAwait(false);
+        if (!ok || !TryGetDriveLetter(path, out var letter))
+            return false;
+        if (_volumes.TryGetValue(letter, out var runtime) && runtime.Index.Current is { } snap)
+        {
+            var needsSave = runtime.Dirty || !snap.HasSortedFrnIndex;
+            if (needsSave && runtime.PendingRenames == null)
+            {
+                await runtime.Sync.WaitAsync(ct).ConfigureAwait(false);
+                try
+                {
+                    if (SaveSnapshotQuiet(GetSnapshotPath(letter), runtime.Index, ct))
+                    {
+                        runtime.Dirty = false;
+                        runtime.PendingMutations = 0;
+                        runtime.LastSavedTick = Environment.TickCount64;
+                        _rebuild.TryRemove(letter, out _);
+                    }
+                }
+                finally
+                {
+                    runtime.Sync.Release();
+                }
+            }
+        }
+        return true;
+    }
+
     public Task<bool> EnsureVolumeReadyAsync(string path, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
@@ -313,7 +355,11 @@ public sealed class WindowsNtfsIndexProvider : INtfsIndexProvider, IDisposable
                                 runtime.PairRenames(records);
                                 var changed = index.ApplyUsnChanges(records, (ulong)Math.Max(0, replay.Value.NextUsn), _pinyin, out var mutated);
                                 if (changed.Count > 0) DirectoriesChanged?.Invoke(changed);
-                                if (mutated) runtime.Dirty = true;
+                                if (mutated)
+                                {
+                                    runtime.Dirty = true;
+                                    runtime.PendingMutations += Math.Max(1, records.Count);
+                                }
                                 foreach (var r in records) deltaBytes += 34L + r.Name.Length * 2L;
                             }
                             var prevUsn = curUsn;
@@ -340,8 +386,8 @@ public sealed class WindowsNtfsIndexProvider : INtfsIndexProvider, IDisposable
                 }
                 if (prewarm) return false;
 
-                // 2. Cold build via streaming MFT (zero intermediate List<MftRecord>).
-                var builder = new CompactNameIndex.StreamingMftBuilder(rootPath, _pinyin);
+                // 2. Cold build via chunked native streaming MFT directly to mapped MXI file (zero LOH build heap).
+                using var builder = new CompactNameIndex.StreamingMftBuilder(rootPath, _pinyin);
                 var buildOk = false;
                 ulong volumeSerial = 0;
                 ulong journalId = 0;
@@ -372,15 +418,28 @@ public sealed class WindowsNtfsIndexProvider : INtfsIndexProvider, IDisposable
                     return false;
                 }
 
-                var snapshot = await Task.Run(
-                    () => builder.Finish(volumeSerial, journalId, (ulong)Math.Max(0, nextUsn), ct),
-                    ct).ConfigureAwait(false);
+                CompactNameIndex.Snapshot snapshot;
+                try
+                {
+                    snapshot = await Task.Run(
+                        () => builder.FinishToMappedFile(snapshotPath, volumeSerial, journalId, (ulong)Math.Max(0, nextUsn), ct),
+                        ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    LastError = ex.Message;
+                    return false;
+                }
+
                 var newIndex = new CompactNameIndex();
                 newIndex.SetSnapshot(snapshot);
-                var saved = SaveSnapshotQuiet(snapshotPath, newIndex, ct);
                 if (ct.IsCancellationRequested) { newIndex.Dispose(); ct.ThrowIfCancellationRequested(); }
-                if (saved) _rebuild.TryRemove(letter, out _);
-                _volumes[letter] = new VolumeRuntime(letter, newIndex) { Dirty = !saved };
+                _rebuild.TryRemove(letter, out _);
+                _volumes[letter] = new VolumeRuntime(letter, newIndex) { Dirty = false };
                 EnsureSyncLoopRunning();
                 return true;
             }
@@ -595,11 +654,22 @@ public sealed class WindowsNtfsIndexProvider : INtfsIndexProvider, IDisposable
 
     private static void FinalizeUnload(VolumeRuntime runtime, bool compact, bool save)
     {
+        var snap = runtime.Index.Current;
         var count = runtime.Index.Count;
-        if (save && runtime.Dirty && runtime.PendingRenames == null)
+        var wasMapped = snap?.IsMapped == true;
+        var managedBytes = snap?.EstimatedBytes ?? 0L;
+        var needsSortedFrnUpgrade = snap is { HasFrns: true, HasSortedFrnIndex: false };
+        var shouldSave = save && runtime.PendingRenames == null && (
+            needsSortedFrnUpgrade
+            || (runtime.Dirty && (
+                runtime.PendingMutations >= UnloadSaveMutationThreshold
+                || (snap != null && snap.TombstoneRatio > 0.05)
+                || Environment.TickCount64 - runtime.LastSavedTick >= SnapshotSaveDebounce.TotalMilliseconds)));
+        if (shouldSave)
             SaveSnapshotQuiet(GetSnapshotPath(runtime.DriveLetter), runtime.Index);
         runtime.Index.Dispose();
-        if (compact) MemoryPressureRelief.Current.NotifyLargeDirectoryLeft(count);
+        if (compact && (!wasMapped || managedBytes >= 4L * 1024 * 1024))
+            MemoryPressureRelief.Current.NotifyLargeDirectoryLeft(count);
     }
 
     private async Task<bool> RunElevatedServiceCommandAsync(string exePath, string arguments, CancellationToken ct)
@@ -693,8 +763,7 @@ public sealed class WindowsNtfsIndexProvider : INtfsIndexProvider, IDisposable
             if (idleMs >= FrnMapIdleTrimMs)
             {
                 runtime.SyncPausedForIdle = true;
-                if (runtime.Index.TrimFrnMap())
-                    MemoryPressureRelief.Current.NotifyLargeDirectoryLeft(runtime.Index.Count);
+                runtime.Index.TrimFrnMap();
                 continue;
             }
 
