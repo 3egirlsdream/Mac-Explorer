@@ -602,4 +602,167 @@ public sealed class MemoryPressureReliefTests
         now = now.AddSeconds(1);
         await compacted.Task.WaitAsync(TimeSpan.FromSeconds(3));
     }
+
+    [Fact]
+    public async Task PostCloseReclamationDoesNotDropRequestWhenOccludedDuringCooldown()
+    {
+        var now = new DateTime(2026, 12, 27, 10, 0, 0, DateTimeKind.Utc);
+        var workingSetTrims = new List<bool>();
+        var compactions = 0;
+
+        using var relief = new MemoryPressureRelief(
+            utcNow: () => now,
+            readMemory: () => new MemoryPressureSnapshot(900L * 1024 * 1024, 500L * 1024 * 1024, 80L * 1024 * 1024),
+            readWindows: () => Task.FromResult(new WindowCompactionReadiness(AllWindowsOccluded: true, AnyWindowBusy: false)),
+            trimCachesWithMode: _ => Task.CompletedTask,
+            releaseOccludedGraphics: () => Task.CompletedTask,
+            collectGc: compacting => { if (compacting) compactions++; },
+            trimWorkingSet: lowPriority => workingSetTrims.Add(lowPriority),
+            postCloseCooldown: TimeSpan.FromMinutes(2),
+            nonBlockingGcCooldown: TimeSpan.FromSeconds(30),
+            postCloseDebounce: TimeSpan.FromHours(1));
+
+        // First occluded close compacts and trims working set.
+        relief.NotifyTabClosed(closedTabs: 1);
+        Assert.True(await relief.RunPostCloseReclamationAsync());
+        Assert.Equal(1, compactions);
+        Assert.Equal([true], workingSetTrims);
+
+        // Immediately closing again while occluded and inside BOTH cooldowns must defer instead of dropping.
+        now = now.AddSeconds(5);
+        relief.NotifyTabClosed(closedTabs: 1);
+        Assert.False(await relief.RunPostCloseReclamationAsync());
+        Assert.Equal(1, relief.PendingClosedTabs);
+
+        // After cooldown expires, the preserved request compacts and trims working set.
+        now = now.AddMinutes(3);
+        Assert.True(await relief.RunPostCloseReclamationAsync());
+        Assert.Equal(0, relief.PendingClosedTabs);
+        Assert.Equal(2, compactions);
+        Assert.Equal([true, true], workingSetTrims);
+    }
+
+    [Fact]
+    public async Task IdleCompactionReleasesGraphicsAndTrimsWorkingSetWhenFootprintHighButFragmentationLow()
+    {
+        const long mib = 1024 * 1024;
+        var now = new DateTime(2026, 12, 27, 10, 0, 0, DateTimeKind.Utc);
+        var events = new List<string>();
+
+        using var relief = new MemoryPressureRelief(
+            utcNow: () => now,
+            readMemory: () => new MemoryPressureSnapshot(950 * mib, 100 * mib, 10 * mib),
+            readWindows: () => Task.FromResult(new WindowCompactionReadiness(AllWindowsOccluded: true, AnyWindowBusy: false)),
+            trimCachesWithMode: aggressive => { events.Add($"trim:{aggressive}"); return Task.CompletedTask; },
+            releaseOccludedGraphics: () => { events.Add("release"); return Task.CompletedTask; },
+            collectGc: _ => throw new InvalidOperationException("Should not run managed GC when fragmentation is low"),
+            trimWorkingSet: lowPriority => events.Add($"ws:{lowPriority}"));
+
+        // High native/GPU footprint with low fragmentation skips GC (returns false) but still releases graphics, trims caches, and trims working set.
+        Assert.False(await relief.TryIdleCompactionAsync());
+        Assert.Equal(["release", "trim:True", "ws:True"], events);
+
+        // Respects idle cooldown on immediate retry.
+        now = now.AddMinutes(5);
+        Assert.False(await relief.TryIdleCompactionAsync());
+        Assert.Equal(3, events.Count);
+
+        // Runs again after cooldown expires.
+        now = now.AddMinutes(6);
+        Assert.False(await relief.TryIdleCompactionAsync());
+        Assert.Equal(6, events.Count);
+    }
+
+    [Fact]
+    public async Task TrayResidentReclamationBypassesCooldownAndFragmentationInExactOrder()
+    {
+        const long mib = 1024 * 1024;
+        var now = new DateTime(2026, 12, 27, 10, 0, 0, DateTimeKind.Utc);
+        var events = new List<string>();
+
+        using var relief = new MemoryPressureRelief(
+            utcNow: () => now,
+            readMemory: () => new MemoryPressureSnapshot(120 * mib, 40 * mib, 2 * mib),
+            readWindows: () => Task.FromResult(new WindowCompactionReadiness(AllWindowsOccluded: true, AnyWindowBusy: false)),
+            trimCachesWithMode: aggressive => { events.Add($"trim:{aggressive}"); return Task.CompletedTask; },
+            releaseOccludedGraphics: () => { events.Add("release"); return Task.CompletedTask; },
+            collectGc: compacting => events.Add(compacting ? "gc:compact" : "gc:nonblocking"),
+            trimWorkingSet: lowPriority => events.Add($"ws:{lowPriority}"),
+            postCloseCooldown: TimeSpan.FromMinutes(10),
+            idleCooldown: TimeSpan.FromMinutes(10));
+
+        // First tray entry runs immediately despite tiny memory and fragmentation.
+        Assert.True(await relief.NotifyEnteredTrayResidentAsync());
+        Assert.Equal(["release", "trim:True", "gc:compact", "ws:True"], events);
+
+        // Second tray entry 1 second later still bypasses all cooldowns.
+        now = now.AddSeconds(1);
+        events.Clear();
+        Assert.True(await relief.NotifyEnteredTrayResidentAsync());
+        Assert.Equal(["release", "trim:True", "gc:compact", "ws:True"], events);
+    }
+
+    [Fact]
+    public async Task TrayResidentReclamationAbortsWhenWindowBecomesVisibleOrCancelled()
+    {
+        var occluded = false;
+        var events = new List<string>();
+        using var relief = new MemoryPressureRelief(
+            readMemory: () => new MemoryPressureSnapshot(800L * 1024 * 1024, 200L * 1024 * 1024, 80L * 1024 * 1024),
+            readWindows: () => Task.FromResult(new WindowCompactionReadiness(occluded, AnyWindowBusy: false)),
+            trimCachesWithMode: _ => { events.Add("trim"); return Task.CompletedTask; },
+            releaseOccludedGraphics: () => { events.Add("release"); return Task.CompletedTask; },
+            collectGc: _ => events.Add("gc"),
+            trimWorkingSet: _ => events.Add("ws"));
+
+        // Visible window: must abort cleanly.
+        Assert.False(await relief.NotifyEnteredTrayResidentAsync());
+        Assert.Empty(events);
+
+        // Cancelled mid-flow: must not compact or trim working set.
+        occluded = true;
+        using var cts = new CancellationTokenSource();
+        using var cancelRelief = new MemoryPressureRelief(
+            readMemory: () => new MemoryPressureSnapshot(800L * 1024 * 1024, 200L * 1024 * 1024, 80L * 1024 * 1024),
+            readWindows: () => Task.FromResult(new WindowCompactionReadiness(AllWindowsOccluded: true, AnyWindowBusy: false)),
+            trimCachesWithMode: _ =>
+            {
+                events.Add("trim");
+                cts.Cancel();
+                return Task.CompletedTask;
+            },
+            releaseOccludedGraphics: () => { events.Add("release"); return Task.CompletedTask; },
+            collectGc: _ => events.Add("gc"),
+            trimWorkingSet: _ => events.Add("ws"));
+
+        Assert.False(await cancelRelief.NotifyEnteredTrayResidentAsync(cts.Token));
+        Assert.Equal(["release", "trim"], events);
+    }
+
+    [Fact]
+    public async Task MemoryCacheMaintenanceTrimNowAsyncInvokesGpuPurgeWhenRequested()
+    {
+        var gpuCalls = new List<bool>();
+        var previous = MemoryCacheMaintenance.GpuPurgeOverrideForTesting;
+        MemoryCacheMaintenance.GpuPurgeOverrideForTesting = full =>
+        {
+            gpuCalls.Add(full);
+            return Task.CompletedTask;
+        };
+        try
+        {
+            await MemoryCacheMaintenance.TrimNowAsync(DateTime.UtcNow, purgeGpuCache: false, purgeFullGpuCache: false);
+            Assert.Empty(gpuCalls);
+
+            await MemoryCacheMaintenance.TrimNowAsync(DateTime.UtcNow, purgeGpuCache: true, purgeFullGpuCache: false);
+            Assert.Equal([false], gpuCalls);
+
+            await MemoryCacheMaintenance.TrimNowAsync(DateTime.UtcNow, purgeGpuCache: true, purgeFullGpuCache: true);
+            Assert.Equal([false, true], gpuCalls);
+        }
+        finally
+        {
+            MemoryCacheMaintenance.GpuPurgeOverrideForTesting = previous;
+        }
+    }
 }

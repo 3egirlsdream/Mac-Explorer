@@ -41,6 +41,16 @@ public sealed class WorkspacePaneGrid : Grid
         _group = group;
     }
 
+    internal void Reset()
+    {
+        foreach (var splitter in Children.OfType<GridSplitter>().ToArray())
+            Children.Remove(splitter);
+        RowDefinitions.Clear();
+        ColumnDefinitions.Clear();
+        RenderedLayout = null;
+        _group = null;
+    }
+
     private void AddSplitter(PaneSlotPlacement slot, GridResizeDirection direction)
     {
         var splitter = new GridSplitter

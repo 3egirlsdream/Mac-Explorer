@@ -619,10 +619,53 @@ public partial class MainWindow
         if (_copilotRunTask != null && !_copilotRunTask.IsCompleted)
         {
             if (_copilotPanelView == null || _copilotPanelView.StopButton.IsEnabled) _copilotRunCts?.Cancel();
-            await _copilotRunTask;
+            try { await _copilotRunTask; }
+            catch { }
         }
         _copilot?.Dispose();
         _copilot = null;
+    }
+
+    internal async Task ResetCopilotForTrayAsync()
+    {
+        await CloseCopilotAsync();
+        ReleaseCopilotHost();
+        _copilotAttachments.Clear();
+        _copilotRunCts = null;
+        _copilotRunTask = null;
+        _copilotBusy = false;
+        _copilotPreparingSend = false;
+        _copilotClosed = false;
+    }
+
+    private void ReleaseCopilotHost()
+    {
+        _copilotWidthAnim?.Dispose();
+        _copilotWidthAnim = null;
+        _copilotDismissGhost?.Dispose();
+        _copilotDismissGhost = null;
+        if (_copilotPanelView == null)
+            return;
+        CopilotPanelHost.Content = null;
+        CopilotPanelHost.IsVisible = false;
+        _copilotPanelView = null;
+        MutableOverlayNameScope.Unregister(this,
+            "CopilotPanel",
+            "CopilotHistoryPane",
+            "CopilotHistoryList",
+            "CopilotHistoryToggle",
+            "CopilotTranscriptScroll",
+            "CopilotTranscript",
+            "CopilotApprovalCard",
+            "CopilotApprovalText",
+            "CopilotApproveButton",
+            "CopilotAttachmentDropZone",
+            "CopilotAttachmentEmptyHint",
+            "CopilotAttachmentScroll",
+            "CopilotAttachmentList",
+            "CopilotInput",
+            "CopilotSendButton",
+            "CopilotStopButton");
     }
 
     internal async Task RunCopilotAsync(Func<Action<AgentResponseUpdate>, CancellationToken, Task<CopilotReply>> action,

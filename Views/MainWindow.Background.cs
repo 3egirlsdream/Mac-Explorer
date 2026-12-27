@@ -14,12 +14,14 @@ public partial class MainWindow
 
     internal void ShowAndActivate()
     {
+        OnWakingFromTrayResident();
         _activateWhenShown = true;
         Show();
     }
 
     public override void Show()
     {
+        OnWakingFromTrayResident();
         if (_initialWindowShow is { IsCompleted: false }) return;
         if (!_initialized) _initialWindowShow = ShowInitialWindowAsync();
         else _ = ShowWithBackgroundAsync();
@@ -70,10 +72,24 @@ public partial class MainWindow
 
     private Task ShowWithBackgroundAsync()
     {
+        if (_trayWorkspaceResetTask is { IsCompleted: false } pendingReset)
+            return ShowAfterTrayResetAsync(pendingReset);
         if (WindowBackgroundTheme.GetController(this) is { } background)
             return background.ShowWhenReadyAsync(ShowPreparedWindow);
         ShowPreparedWindow();
         return Task.CompletedTask;
+    }
+
+    private async Task ShowAfterTrayResetAsync(Task pendingReset)
+    {
+        try { await pendingReset; }
+        catch { }
+        if (_shutdownStarted || IsHiddenForTrayResident)
+            return;
+        if (WindowBackgroundTheme.GetController(this) is { } background)
+            await background.ShowWhenReadyAsync(ShowPreparedWindow);
+        else
+            ShowPreparedWindow();
     }
 
     private void ShowPreparedWindow()

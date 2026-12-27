@@ -538,6 +538,7 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         var fileListVisible = workspaceVisible && FileListHost.IsVisible;
         _fileListView?.SetWorkspaceVisible(fileListVisible);
         _tab?.FileList.SetWorkspaceVisible(fileListVisible);
+        (HomeViewHost.Content as HomeView)?.SetWindowVisible(workspaceVisible && HomeViewHost.IsVisible);
         SyncPluginSurfacesActivity(workspaceVisible);
     }
 

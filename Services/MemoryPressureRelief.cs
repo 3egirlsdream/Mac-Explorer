@@ -52,6 +52,8 @@ internal sealed class MemoryPressureRelief : IDisposable
     private readonly Func<bool, Task> _trimCaches;
     private readonly Func<Task> _releaseOccludedGraphics;
     private readonly Action<bool> _collectGc;
+    private readonly Action<bool> _trimWorkingSet;
+    private readonly bool _usesDefaultGc;
     private readonly Func<bool> _isEnabled;
     private readonly long _idleFootprintThresholdBytes;
     private readonly long _idleFragmentationThresholdBytes;
@@ -78,6 +80,7 @@ internal sealed class MemoryPressureRelief : IDisposable
     private long _lastUserActivityUtcTicks = DateTime.UtcNow.Ticks;
     private DateTime _lastCompactionUtc = DateTime.MinValue;
     private DateTime _lastNonBlockingGcUtc = DateTime.MinValue;
+    private DateTime _lastIdleNativeTrimUtc = DateTime.MinValue;
     private bool _stopped;
     private bool _disposed;
 
@@ -98,14 +101,17 @@ internal sealed class MemoryPressureRelief : IDisposable
         TimeSpan? nonBlockingGcCooldown = null,
         TimeSpan? postCloseDebounce = null,
         TimeSpan? postCloseUserIdle = null,
-        Func<bool, Task>? trimCachesWithMode = null)
+        Func<bool, Task>? trimCachesWithMode = null,
+        Action<bool>? trimWorkingSet = null)
     {
         _utcNow = utcNow ?? (() => DateTime.UtcNow);
         _readMemory = readMemory ?? ReadProcessMemory;
         _readWindows = readWindows ?? ReadWindowReadinessAsync;
         _trimCaches = trimCachesWithMode ?? (trimCaches != null ? _ => trimCaches() : TrimProcessCachesAsync);
         _releaseOccludedGraphics = releaseOccludedGraphics ?? ReleaseOccludedWindowGraphicsAsync;
+        _usesDefaultGc = collectGc == null;
         _collectGc = collectGc ?? RunGcCollection;
+        _trimWorkingSet = trimWorkingSet ?? MemoryDiagnostics.TrimPlatformWorkingSet;
         _isEnabled = isEnabled ?? ReadIsEnabledFromSettings;
         _idleFootprintThresholdBytes = idleFootprintThresholdBytes;
         _idleFragmentationThresholdBytes = idleFragmentationThresholdBytes;
@@ -207,6 +213,77 @@ internal sealed class MemoryPressureRelief : IDisposable
         }
     }
 
+    internal Task<bool> NotifyEnteredTrayResidentAsync(CancellationToken cancellationToken = default)
+        => RunTrayResidentReclamationAsync(cancellationToken);
+
+    internal void NotifyEnteredTrayResident()
+        => _ = RunTrayResidentReclamationAsync();
+
+    internal async Task<bool> RunTrayResidentReclamationAsync(CancellationToken cancellationToken = default)
+    {
+        if (!CanRun() || cancellationToken.IsCancellationRequested)
+            return false;
+
+        // Wait briefly if another reclamation pass is already running so tray entry is never dropped.
+        var waitDeadline = Stopwatch.GetTimestamp() + Stopwatch.Frequency * 5;
+        while (Interlocked.Exchange(ref _running, 1) != 0)
+        {
+            if (!CanRun() || cancellationToken.IsCancellationRequested || Stopwatch.GetTimestamp() >= waitDeadline)
+                return false;
+            try { await Task.Delay(50, cancellationToken).ConfigureAwait(false); }
+            catch (OperationCanceledException) { return false; }
+        }
+
+        try
+        {
+            lock (_gate)
+            {
+                if (_disposed || _stopped) return false;
+                _pendingClosedTabs = 0;
+                _pendingReclaimedSlots = 0;
+                _pendingLargeDirLeft = 0;
+                _pendingPreviewReleasedBytes = 0;
+                _pendingAllPreviewsClosed = false;
+                _postCloseDeferralCount = 0;
+            }
+
+            if (cancellationToken.IsCancellationRequested) return false;
+            var readiness = await _readWindows().ConfigureAwait(false);
+            if (!CanRun() || cancellationToken.IsCancellationRequested || !readiness.AllWindowsOccluded)
+                return false;
+
+            await _releaseOccludedGraphics().ConfigureAwait(false);
+            if (!CanRun() || cancellationToken.IsCancellationRequested) return false;
+
+            await _trimCaches(true).ConfigureAwait(false);
+            if (!CanRun() || cancellationToken.IsCancellationRequested) return false;
+
+            ExecuteCompaction("tray-resident", _readMemory(), drainFinalizers: _usesDefaultGc);
+            if (_usesDefaultGc && !cancellationToken.IsCancellationRequested)
+            {
+                try { await MemoryCacheMaintenance.PurgeGpuCachesAsync(full: true).ConfigureAwait(false); }
+                catch { }
+            }
+
+            if (!CanRun() || cancellationToken.IsCancellationRequested) return false;
+            var afterWindows = await _readWindows().ConfigureAwait(false);
+            if (!CanRun() || cancellationToken.IsCancellationRequested || !afterWindows.AllWindowsOccluded)
+                return false;
+
+            _trimWorkingSet(true);
+            lock (_gate) _lastIdleNativeTrimUtc = _utcNow();
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            Volatile.Write(ref _running, 0);
+        }
+    }
+
     internal async Task<bool> RunPostCloseReclamationAsync()
     {
         if (!CanRun() || !_isEnabled()) return false;
@@ -273,7 +350,7 @@ internal sealed class MemoryPressureRelief : IDisposable
                     if (!CanRun()) return false;
                     ExecuteCompaction("large-dir-left", _readMemory());
                     if (readiness.AllWindowsOccluded)
-                        MemoryDiagnostics.TrimPlatformWorkingSet(lowPriority: true);
+                        _trimWorkingSet(true);
                     return true;
                 }
                 if (!readiness.AllWindowsOccluded
@@ -311,9 +388,10 @@ internal sealed class MemoryPressureRelief : IDisposable
 
             if (!compactionEligible && !nonBlockingGcEligible)
             {
-                if (!readiness.AllWindowsOccluded && reclaimable >= fragThreshold && TryClaimDeferralSlot())
+                var idleRemaining = readiness.AllWindowsOccluded ? TimeSpan.Zero : _postCloseUserIdle - sinceUserInput;
+                if (reclaimable >= fragThreshold && TryClaimDeferralSlot())
                 {
-                    deferredDelay = ComputeDeferralDelay(_postCloseCooldown - sinceLastCompaction, _postCloseUserIdle - sinceUserInput);
+                    deferredDelay = ComputeDeferralDelay(_postCloseCooldown - sinceLastCompaction, idleRemaining);
                     deferredClosedTabs = closedTabs;
                     deferredReclaimedSlots = reclaimedSlots;
                     deferredPreviewReleased = previewReleased;
@@ -322,6 +400,11 @@ internal sealed class MemoryPressureRelief : IDisposable
                 return false;
             }
 
+            if (readiness.AllWindowsOccluded)
+            {
+                await _releaseOccludedGraphics().ConfigureAwait(false);
+                if (!CanRun()) return false;
+            }
             await _trimCaches(readiness.AllWindowsOccluded).ConfigureAwait(false);
             if (!CanRun()) return false;
             now = _utcNow();
@@ -341,19 +424,24 @@ internal sealed class MemoryPressureRelief : IDisposable
                 || sinceLastCompaction < _postCloseCooldown
                 || (!readiness.AllWindowsOccluded && sinceUserInput < _postCloseUserIdle))
             {
-                if (!readiness.AllWindowsOccluded && reclaimable >= fragThreshold && TryClaimDeferralSlot())
+                var idleRemaining = readiness.AllWindowsOccluded ? TimeSpan.Zero : _postCloseUserIdle - sinceUserInput;
+                if (reclaimable >= fragThreshold && TryClaimDeferralSlot())
                 {
-                    deferredDelay = ComputeDeferralDelay(_postCloseCooldown - sinceLastCompaction, _postCloseUserIdle - sinceUserInput);
+                    deferredDelay = ComputeDeferralDelay(_postCloseCooldown - sinceLastCompaction, idleRemaining);
                     deferredClosedTabs = closedTabs;
                     deferredReclaimedSlots = reclaimedSlots;
                     deferredPreviewReleased = previewReleased;
                     deferredAllPreviewsClosed = allPreviewsClosed;
                 }
+                if (readiness.AllWindowsOccluded)
+                    _trimWorkingSet(true);
                 return false;
             }
 
             if (!CanRun()) return false;
             ExecuteCompaction(reclaimedSlots > 0 ? "pane-shrink" : previewReleased > 0 || allPreviewsClosed ? "preview-close" : "tab-close", before);
+            if (readiness.AllWindowsOccluded)
+                _trimWorkingSet(true);
             return true;
         }
         catch
@@ -391,13 +479,20 @@ internal sealed class MemoryPressureRelief : IDisposable
         try
         {
             var now = _utcNow();
-            if (now - LastCompactionUtc < _idleCooldown) return false;
-
             var before = _readMemory();
             var footprintOk = before.FootprintBytes is { } fp
                 ? fp >= _idleFootprintThresholdBytes
                 : before.HeapBytes >= _idleFootprintThresholdBytes;
-            if (!footprintOk || before.FragmentedBytes < _idleFragmentationThresholdBytes)
+            if (!footprintOk)
+                return false;
+
+            var canCompactManaged = before.FragmentedBytes >= _idleFragmentationThresholdBytes
+                && now - LastCompactionUtc >= _idleCooldown;
+            bool canTrimNative;
+            lock (_gate)
+                canTrimNative = now - _lastIdleNativeTrimUtc >= _idleCooldown;
+
+            if (!canCompactManaged && !canTrimNative)
                 return false;
 
             var readiness = await _readWindows().ConfigureAwait(false);
@@ -408,9 +503,18 @@ internal sealed class MemoryPressureRelief : IDisposable
             if (!CanRun()) return false;
             await _trimCaches(true).ConfigureAwait(false);
             if (!CanRun()) return false;
-            ExecuteCompaction("idle-occluded", before);
-            MemoryDiagnostics.TrimPlatformWorkingSet(lowPriority: true);
-            return true;
+
+            if (canCompactManaged)
+            {
+                ExecuteCompaction("idle-occluded", before);
+                _trimWorkingSet(true);
+                lock (_gate) _lastIdleNativeTrimUtc = _utcNow();
+                return true;
+            }
+
+            _trimWorkingSet(true);
+            lock (_gate) _lastIdleNativeTrimUtc = _utcNow();
+            return false;
         }
         catch
         {
@@ -517,10 +621,15 @@ internal sealed class MemoryPressureRelief : IDisposable
             _postCloseTimer.Change(due, Timeout.InfiniteTimeSpan);
     }
 
-    private void ExecuteCompaction(string trigger, MemoryPressureSnapshot before)
+    private void ExecuteCompaction(string trigger, MemoryPressureSnapshot before, bool drainFinalizers = false)
     {
         var sw = Stopwatch.StartNew();
         _collectGc(true);
+        if (drainFinalizers)
+        {
+            GC.WaitForPendingFinalizers();
+            _collectGc(true);
+        }
         sw.Stop();
         var compactedAt = _utcNow();
         var after = _readMemory();
@@ -615,21 +724,24 @@ internal sealed class MemoryPressureRelief : IDisposable
 
     private static async Task TrimProcessCachesAsync(bool aggressive)
     {
+        Avalonia.Rendering.Composition.Compositor? compositor = null;
         try
         {
             if (Application.Current != null)
             {
-                DateTime? cutoff = aggressive ? DateTime.UtcNow : null;
-                await Dispatcher.UIThread.InvokeAsync(
-                    () => MemoryCacheMaintenance.TrimNow(cutoff, purgeGpuCache: aggressive, purgeFullGpuCache: aggressive),
-                    DispatcherPriority.Background).GetTask().ConfigureAwait(false);
+                DateTime? cutoff = aggressive ? DateTime.UtcNow.AddMinutes(1) : null;
+                compositor = await Dispatcher.UIThread.InvokeAsync(() =>
+                {
+                    MemoryCacheMaintenance.TrimRegisteredCaches(cutoff);
+                    return aggressive ? MemoryCacheMaintenance.ResolveCompositor() : null;
+                }, DispatcherPriority.Background).GetTask().ConfigureAwait(false);
             }
         }
         catch { }
 
         if (aggressive)
         {
-            try { SKGraphics.PurgeResourceCache(); }
+            try { await MemoryCacheMaintenance.PurgeGpuCachesAsync(full: true, compositor).ConfigureAwait(false); }
             catch { }
         }
     }

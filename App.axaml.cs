@@ -411,6 +411,11 @@ public partial class App : Application
                 ? Tools.Testing.FeatureAccessSmoke.PrepareManualExpiredAsync(smokeWindow)
                 : Tools.Testing.FeatureAccessSmoke.RunAsync(smokeWindow), TimeSpan.FromSeconds(1));
         }
+        if (RuntimePaths.TestRoot != null && Environment.GetEnvironmentVariable("MACEXPLORER_TRAY_RESIDENT_SMOKE") == "1" && mainWindow != null)
+        {
+            var smokeWindow = mainWindow;
+            DispatcherTimer.RunOnce(() => _ = Tools.Testing.TrayResidentSmoke.RunAsync(smokeWindow), TimeSpan.FromSeconds(1));
+        }
         if (RuntimePaths.TestRoot != null && Environment.GetEnvironmentVariable("MACEXPLORER_BACKGROUND_THEME_SMOKE") == "1" && mainWindow != null)
         {
             var smokeWindow = mainWindow;
@@ -758,7 +763,9 @@ public partial class App : Application
     internal static void SaveFolderTabSession()
     {
         if (_desktop == null) return;
-        var windows = _desktop.Windows.OfType<MainWindow>().Where(window => !window.IsClosingForSession).ToArray();
+        var windows = _desktop.Windows.OfType<MainWindow>()
+            .Where(window => !window.IsClosingForSession && !window.IsHiddenForTrayResident)
+            .ToArray();
         if (windows.Length == 0) return; // Keep the last individually closed window when quitting without windows.
         var active = Array.FindLastIndex(windows, window => window.IsActive);
         if (active < 0 && _lastActiveMainWindow?.TryGetTarget(out var lastActive) == true)
@@ -1123,9 +1130,13 @@ public partial class App : Application
 
                 var (path, revealInParent) = ParseLaunchTarget(args);
                 var hadVisibleWindow = _desktop.Windows.OfType<MainWindow>().Any(w => w.IsVisible);
+                var wasHiddenInTray = !hadVisibleWindow
+                    && _desktop.Windows.OfType<MainWindow>().LastOrDefault() is { IsHiddenForTrayResident: true };
                 var window = ShowMainWindow() as MainWindow;
                 if (window == null)
                     return;
+
+                await window.WaitForTrayResetAsync();
 
                 if (window.TryGetPlatformHandle() is { Handle: var hwnd } && hwnd != IntPtr.Zero)
                     Platforms.Windows.Native.WindowsWinEHook.BringWindowToFront(hwnd);
@@ -1143,12 +1154,19 @@ public partial class App : Application
 
                 if (VirtualPath.IsHomePath(path))
                 {
-                    await window.OpenNewTabAsync(VirtualPath.Home);
+                    if (!wasHiddenInTray || !window.IsSingleCleanHomeTab)
+                        await window.OpenNewTabAsync(VirtualPath.Home);
                     return;
                 }
 
                 if (revealInParent)
                     await window.RevealPathAsync(path);
+                else if (wasHiddenInTray && window.IsSingleCleanHomeTab)
+                {
+                    if (Directory.Exists(path))
+                        NotifyWindowsShellWindowNavigated(window, path);
+                    await window.NavigateToPathAsync(path);
+                }
                 else
                 {
                     if (Directory.Exists(path))

@@ -62,6 +62,8 @@ public partial class HomeDashboard : UserControl
     private int _collectionVisibleLimit = CollectionPageSize;
     private bool _attached;
     private bool _connected;
+    private bool _windowVisible = true;
+    private bool _needsVisibleRefresh;
 
     private bool _storageDirty = true;
     private bool _workspacesDirty = true;
@@ -92,6 +94,39 @@ public partial class HomeDashboard : UserControl
         DataContextChanged += (_, _) => { if (_attached) Connect(); };
     }
 
+    internal void SetWindowVisible(bool visible)
+    {
+        if (_windowVisible == visible)
+            return;
+        _windowVisible = visible;
+        if (!visible)
+        {
+            CancelLoads();
+            return;
+        }
+        if (_attached && _connected && _navigation?.IsHomePage == true
+            && (_needsVisibleRefresh || _storageDirty || _workspacesDirty || _inboxDirty || _collectionsDirty))
+        {
+            _needsVisibleRefresh = false;
+            _ = RefreshAfterWindowVisibleAsync();
+        }
+    }
+
+    private async Task RefreshAfterWindowVisibleAsync()
+    {
+        try
+        {
+            if (TopLevel.GetTopLevel(this) is Window window
+                && Avalonia.Rendering.Composition.ElementComposition.GetElementVisual(window)?.Compositor is { } compositor)
+                await compositor.RequestCommitAsync();
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        }
+        catch { }
+
+        if (_attached && _connected && _windowVisible && _navigation?.IsHomePage == true)
+            await RefreshDirtyAsync();
+    }
+
     private void Connect()
     {
         var next = DataContext as FileListViewModel;
@@ -112,7 +147,10 @@ public partial class HomeDashboard : UserControl
             _navigation.PropertyChanged += OnNavigationChanged;
             _actions?.UpdateNavigation(_navigation);
             if (_navigation.IsHomePage)
-                _ = RefreshDirtyAsync();
+            {
+                if (_windowVisible) _ = RefreshDirtyAsync();
+                else _needsVisibleRefresh = true;
+            }
             else
                 CancelLoads();
             return;
@@ -148,13 +186,18 @@ public partial class HomeDashboard : UserControl
         if (_volumes != null) _volumes.VolumesChanged += OnVolumesChanged;
         if (_pinned != null) _pinned.Changed += OnPinnedChanged;
 
+        _windowVisible = TopLevel.GetTopLevel(this) is not Window { IsVisible: false };
         MarkAllDirty();
         _prefs = _workspace.GetSectionPreferences();
         ApplySectionPreferences();
         if (_navigation.IsHomePage)
         {
             var renderedSnapshot = RestoreFromStartupSnapshot();
-            if (renderedSnapshot)
+            if (!_windowVisible)
+            {
+                _needsVisibleRefresh = true;
+            }
+            else if (renderedSnapshot)
                 _ = RefreshAfterInitialFrameAsync();
             else
                 _ = RefreshDirtyAsync();
@@ -248,13 +291,21 @@ public partial class HomeDashboard : UserControl
         => Dispatcher.UIThread.Post(() =>
         {
             MarkAllDirty();
-            if (_attached && _navigation?.IsHomePage == true) _ = RefreshDirtyAsync();
+            if (_attached && _navigation?.IsHomePage == true)
+            {
+                if (_windowVisible) _ = RefreshDirtyAsync();
+                else _needsVisibleRefresh = true;
+            }
         });
 
     private void OnNavigationChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName != nameof(FileListViewModel.IsHomePage)) return;
-        if (_navigation?.IsHomePage == true) _ = RefreshDirtyAsync();
+        if (_navigation?.IsHomePage == true)
+        {
+            if (_windowVisible) _ = RefreshDirtyAsync();
+            else _needsVisibleRefresh = true;
+        }
         else CancelLoads();
     }
 
@@ -264,7 +315,11 @@ public partial class HomeDashboard : UserControl
         Dispatcher.UIThread.Post(() =>
         {
             _collectionsDirty = true;
-            if (_attached && _navigation?.IsHomePage == true) _ = RefreshCollectionsAsync();
+            if (_attached && _navigation?.IsHomePage == true)
+            {
+                if (_windowVisible) _ = RefreshCollectionsAsync();
+                else _needsVisibleRefresh = true;
+            }
         });
     }
 
@@ -276,6 +331,7 @@ public partial class HomeDashboard : UserControl
             if (foldersChanged) _workspacesDirty = true;
             if (filesChanged) _inboxDirty = true;
             if (!_attached || _navigation?.IsHomePage != true) return;
+            if (!_windowVisible) { _needsVisibleRefresh = true; return; }
             if (foldersChanged) _ = RefreshWorkspacesAsync();
             if (filesChanged) _ = RefreshInboxAsync(debounce: true);
         });
@@ -305,7 +361,11 @@ public partial class HomeDashboard : UserControl
         Dispatcher.UIThread.Post(() =>
         {
             _workspacesDirty = true;
-            if (_attached && _navigation?.IsHomePage == true) _ = RefreshWorkspacesAsync();
+            if (_attached && _navigation?.IsHomePage == true)
+            {
+                if (_windowVisible) _ = RefreshWorkspacesAsync();
+                else _needsVisibleRefresh = true;
+            }
         });
     }
 
@@ -313,14 +373,22 @@ public partial class HomeDashboard : UserControl
         => Dispatcher.UIThread.Post(() =>
         {
             _storageDirty = true;
-            if (_attached && _navigation?.IsHomePage == true) _ = RefreshStorageAsync();
+            if (_attached && _navigation?.IsHomePage == true)
+            {
+                if (_windowVisible) _ = RefreshStorageAsync();
+                else _needsVisibleRefresh = true;
+            }
         });
 
     private void OnPinnedChanged(object? sender, EventArgs e)
         => Dispatcher.UIThread.Post(() =>
         {
             _workspacesDirty = true;
-            if (_attached && _navigation?.IsHomePage == true) _ = RefreshWorkspacesAsync();
+            if (_attached && _navigation?.IsHomePage == true)
+            {
+                if (_windowVisible) _ = RefreshWorkspacesAsync();
+                else _needsVisibleRefresh = true;
+            }
         });
 
     private void SetStatus(string text)

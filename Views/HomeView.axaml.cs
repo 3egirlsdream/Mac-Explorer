@@ -32,6 +32,8 @@ public partial class HomeView : UserControl, IWorkspaceTabChangeAware
         HomeSearchBox.SelectAll();
     }
 
+    internal void SetWindowVisible(bool visible) => Dashboard.SetWindowVisible(visible);
+
     private FileListViewModel? ViewModel => DataContext as FileListViewModel;
 
     private void OnHomeSearchGotFocus(object? sender, RoutedEventArgs e)

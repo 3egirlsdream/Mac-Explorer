@@ -1,5 +1,11 @@
 # 更新日志
 
+## [2.0.53] - 2026-12-27
+
+1. 优化 Windows 托盘后台常驻内存回收与复位体验：关闭最后一个主窗口进托盘前先确认未保存的 Markdown 编辑并保存页签会话；隐藏 2 秒防抖后自动释放所有页签、分屏工作区、预览宿主、Copilot、全局搜索与任务面板等视图，并在后台预建轻量单页首页，再次打开即回到干净启动页且保持瞬开，防抖期内重开自动取消释放，带路径唤起直接复用首页页签打开。
+2. 新增 `MemoryPressureRelief.NotifyEnteredTrayResidentAsync` 托盘深度回收入口：绕过冷却与碎片门槛，按释放隐藏图形与背景帧、激进清理缓存与 Skia CPU／GPU 缓存、阻塞压缩 GC（含终结器与 LOH 压缩）及 Windows 工作集裁剪与 EcoQoS 降权顺序执行，唤起窗口时立即恢复正常优先级。
+3. 修复内存回收管道四项问题：隐藏期间冷却内不再丢弃延后请求、高原生占用低碎片时释放隐藏图形缓存并裁剪工作集、关闭页签后全隐藏路径同步裁剪工作集，以及 `MemoryCacheMaintenance` 通过 `GRContext` 与 `IPlatformGraphicsContext.EnsureCurrent()` 真正执行 Skia GPU 缓存清理。
+
 ## [2.0.52] - 2026-12-26
 
 1. 优化搜索索引与 NTFS 冷构建内存管线：新增原生分段缓冲 `NativeBuffer`／`NativeChunkedArray`／`NativeChunkedBytes`，替换图校验、目录遍历、快照写回与子目录搜索中的大号 `ArrayPool` 租借，并将 `KeyTable` 查找位图与 `CompactFrnMap` 迁入非托管内存，活干完立即归还操作系统。

@@ -399,6 +399,16 @@ internal sealed class MemoryDiagnostics : IDisposable
         try
         {
             SetProcessWorkingSetSizeEx(GetCurrentProcess(), new IntPtr(-1), new IntPtr(-1), 0);
+            SetPlatformLowPriority(lowPriority);
+        }
+        catch { }
+    }
+
+    internal static void SetPlatformLowPriority(bool lowPriority)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        try
+        {
             var throttling = new PROCESS_POWER_THROTTLING_STATE
             {
                 Version = 1,

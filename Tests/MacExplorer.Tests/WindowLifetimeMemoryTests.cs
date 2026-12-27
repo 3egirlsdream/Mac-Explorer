@@ -387,4 +387,88 @@ public sealed class WindowLifetimeMemoryTests : FileListViewModelTestBase
             if (root.Exists) root.Delete(true);
         }
     }
+
+    [AvaloniaFact]
+    [Trait("Kind", "UI")]
+    public async Task MainWindowResetWorkspaceToCleanHomeReplacesTabsAndClearsTransientOverlays()
+    {
+        using var theme = new FastListTestTheme();
+        var previousServices = App.Services;
+        var root = Directory.CreateTempSubdirectory("mexplorer-tray-reset-");
+        var settings = new StartupSettings();
+        var files = new FakeFileService(root.FullName);
+        var notifier = new DirectoryChangeNotifier();
+        using var provider = new ServiceCollection()
+            .AddSingleton<ISettingsService>(settings)
+            .AddSingleton<IFileService>(files)
+            .AddSingleton<IBackgroundTaskManager, BackgroundTaskManager>()
+            .AddSingleton<IGlobalSearchScopeService, GlobalSearchScopeService>()
+            .AddSingleton<IDragDropBridge>(new MacDragDropBridge(files, notifier))
+            .AddScoped<MacExplorer.ViewModels.NavigationViewModel>(sp => new(sp.GetRequiredService<IFileService>()))
+            .AddScoped<MacExplorer.ViewModels.FileOpsViewModel>()
+            .AddScoped<MacExplorer.ViewModels.SearchViewModel>()
+            .AddScoped<MacExplorer.ViewModels.ArchiveViewModel>()
+            .AddScoped<MacExplorer.ViewModels.AiViewModel>()
+            .AddScoped<MacExplorer.ViewModels.PinnedFoldersViewModel>()
+            .AddScoped<MacExplorer.ViewModels.SortFilterViewModel>()
+            .AddScoped<MacExplorer.ViewModels.FileListViewModel>(sp => new(
+                sp.GetRequiredService<MacExplorer.ViewModels.NavigationViewModel>(),
+                sp.GetRequiredService<MacExplorer.ViewModels.FileOpsViewModel>(),
+                sp.GetRequiredService<MacExplorer.ViewModels.SearchViewModel>(),
+                sp.GetRequiredService<MacExplorer.ViewModels.ArchiveViewModel>(),
+                sp.GetRequiredService<MacExplorer.ViewModels.AiViewModel>(),
+                sp.GetRequiredService<MacExplorer.ViewModels.PinnedFoldersViewModel>(),
+                sp.GetRequiredService<MacExplorer.ViewModels.SortFilterViewModel>(),
+                sp.GetRequiredService<IFileService>(),
+                settingsService: sp.GetRequiredService<ISettingsService>()))
+            .AddScoped<MacExplorer.ViewModels.MainWindowViewModel>()
+            .BuildServiceProvider();
+        App.Services = provider;
+
+        var initialScope = provider.CreateScope();
+        var initialVm = initialScope.ServiceProvider.GetRequiredService<MacExplorer.ViewModels.MainWindowViewModel>();
+        var window = new MainWindow { Width = 960, Height = 640, DataContext = initialVm };
+        window.AttachScope(initialScope);
+        typeof(MainWindow).GetField("_initialized", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(window, true);
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+
+            await window.OpenNewTabAsync(root.FullName);
+            var oldTabs = initialVm.Tabs.ToArray();
+            Assert.Equal(2, oldTabs.Length);
+            _ = window.EnsureGlobalSearchOverlayForTesting();
+            _ = window.EnsureTaskOverlayForTesting();
+            _ = window.EnsurePaneLayoutPopupForTesting();
+            _ = window.EnsureSuperPreviewForTesting();
+            Dispatcher.UIThread.RunJobs();
+
+            window.Hide();
+            await window.ResetWorkspaceToCleanHomeAsync();
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.True(window.IsSingleCleanHomeTab);
+            var newVm = Assert.IsType<MacExplorer.ViewModels.MainWindowViewModel>(window.DataContext);
+            Assert.NotSame(initialVm, newVm);
+            Assert.Single(newVm.Tabs);
+            Assert.True(newVm.Tabs[0].FileList.IsHomePage);
+            Assert.Equal(MacExplorer.ViewModels.PaneLayout.Single, newVm.PaneLayout);
+            Assert.Empty(newVm.Groups);
+            Assert.Single(window.PaneSlots);
+            Assert.All(oldTabs, tab => Assert.True(tab.FileList.IsDisposed));
+
+            Assert.Null(window.FindControl<ContentControl>("GlobalSearchHost")!.Content);
+            Assert.Null(window.FindControl<ContentControl>("TaskOverlayHost")!.Content);
+            Assert.Null(window.FindControl<ContentControl>("PaneLayoutPopupHost")!.Content);
+            Assert.Null(window.FindControl<ContentControl>("SuperPreviewHost")!.Content);
+            Assert.Null(window.FindControl<ContentControl>("CopilotPanelHost")!.Content);
+        }
+        finally
+        {
+            await CloseWindowAndWaitAsync(window);
+            App.Services = previousServices;
+            try { if (root.Exists) root.Delete(true); } catch { }
+        }
+    }
 }

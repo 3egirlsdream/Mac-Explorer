@@ -92,10 +92,38 @@ internal static class MutableOverlayNameScope
         if (current == null || current.Find(name) == null)
             return;
 
-        NameScope.SetNameScope(owner, RebuildScope(owner, current, excludedName: name));
+        NameScope.SetNameScope(owner, RebuildScope(owner, current, excludedNames: [name]));
+    }
+
+    public static void Unregister(Control owner, params string[] names)
+    {
+        if (names.Length == 0)
+            return;
+
+        HashSet<string>? excluded = null;
+        var hasDynamicMap = DynamicNames.TryGetValue(owner, out var map);
+        var current = NameScope.GetNameScope(owner);
+        var needsRebuild = false;
+
+        foreach (var name in names)
+        {
+            if (string.IsNullOrEmpty(name)) continue;
+            if (hasDynamicMap) map!.Remove(name);
+            if (current != null && current.Find(name) != null)
+            {
+                needsRebuild = true;
+                (excluded ??= new HashSet<string>(StringComparer.Ordinal)).Add(name);
+            }
+        }
+
+        if (needsRebuild && current != null)
+            NameScope.SetNameScope(owner, RebuildScope(owner, current, excluded));
     }
 
     private static NameScope RebuildScope(Control owner, INameScope? previous, string? excludedName)
+        => RebuildScope(owner, previous, string.IsNullOrEmpty(excludedName) ? null : new HashSet<string>(StringComparer.Ordinal) { excludedName });
+
+    private static NameScope RebuildScope(Control owner, INameScope? previous, HashSet<string>? excludedNames)
     {
         var replacement = new NameScope();
         if (previous != null)
@@ -106,7 +134,7 @@ internal static class MutableOverlayNameScope
                 foreach (var named in root.GetSelfAndLogicalDescendants().OfType<INamed>())
                 {
                     if (!string.IsNullOrEmpty(named.Name)
-                        && !string.Equals(named.Name, excludedName, StringComparison.Ordinal)
+                        && (excludedNames == null || !excludedNames.Contains(named.Name))
                         && ReferenceEquals(previous.Find(named.Name), named)
                         && replacement.Find(named.Name) == null)
                     {
@@ -132,7 +160,7 @@ internal static class MutableOverlayNameScope
                     (deadKeys ??= []).Add(key);
                     continue;
                 }
-                if (string.Equals(key, excludedName, StringComparison.Ordinal))
+                if (excludedNames != null && excludedNames.Contains(key))
                     continue;
                 if (replacement.Find(key) == null)
                     replacement.Register(key, target);

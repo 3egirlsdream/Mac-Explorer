@@ -271,6 +271,16 @@ internal sealed class TabHibernationCoordinator : IDisposable
         }
     }
 
+    internal void ClearAll()
+    {
+        lock (_stateLock)
+        {
+            if (_disposed) return;
+            _wakingTabs.Clear();
+        }
+        _store.DeleteWindow(_windowSessionId);
+    }
+
     public void Dispose()
     {
         lock (_stateLock)

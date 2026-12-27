@@ -188,6 +188,7 @@ public partial class MainWindow : AppWindow
         preview.AttachFileListContext(null);
         preview.ReleaseDiagnosticLifetime();
         SuperPreviewHost.Content = null;
+        SuperPreviewHost.IsVisible = false;
         MutableOverlayNameScope.Unregister(this, "SuperPreviewControl");
     }
 
@@ -312,11 +313,21 @@ public partial class MainWindow : AppWindow
     private bool _shutdownStarted;
     private bool _shutdownCompleted;
     private bool _windowOccluded;
+    private bool _hidingForTray;
+    private CancellationTokenSource? _trayResidentCleanupCts;
+    private Task? _trayWorkspaceResetTask;
     private IDisposable? _occlusionObserver;
     private readonly CancellationTokenSource _hibernationCts = new();
     private FeatureAccessService? _subscribedFeatureAccess;
     private Services.Impl.AppUpdateMonitor? _updateMonitor;
     private VersionInfo? _availableUpdateVersion;
+
+    internal static TimeSpan TrayResidentResetDebounce { get; set; } = TimeSpan.FromSeconds(2);
+    internal bool IsHiddenForTrayResident { get; private set; }
+    internal bool IsSingleCleanHomeTab =>
+        _vm is { Tabs.Count: 1, PaneLayout: PaneLayout.Single, Groups.Count: 0 }
+        && _vm.SelectedTab?.FileList.IsHomePage == true;
+    internal Task WaitForTrayResetAsync() => _trayWorkspaceResetTask ?? Task.CompletedTask;
 
     internal IReadOnlyList<ExplorerWorkspaceView> PaneSlots => _paneSlots;
     internal TabHibernationCoordinator Hibernation => _hibernation;
@@ -364,6 +375,7 @@ public partial class MainWindow : AppWindow
     {
         SetWindowOccluded(true);
         SyncAllWorkspaceVisibility();
+        WindowBackgroundTheme.GetController(this)?.TrimMemory(DateTime.UtcNow.AddMinutes(1));
         foreach (var workspace in _paneSlots)
         {
             workspace.ReleaseBackdropBitmap(invalidate: false);
@@ -520,6 +532,12 @@ public partial class MainWindow : AppWindow
                 SetWindowOccluded(false);
             SyncAllWorkspaceVisibility();
         }
+    }
+
+    public override void Render(DrawingContext context)
+    {
+        base.Render(context);
+        MemoryCacheMaintenance.AttachGpuPurgeHook(context);
     }
 
     private void OnWindowPointerWheelChanged(object? sender, PointerWheelEventArgs e)
@@ -1315,6 +1333,7 @@ public partial class MainWindow : AppWindow
 
     private void OnActivated(object? sender, EventArgs e)
     {
+        MemoryDiagnostics.SetPlatformLowPriority(false);
         SetWindowOccluded(false);
         SyncAllWorkspaceVisibility();
         if (_vm == null) return;
@@ -1323,14 +1342,244 @@ public partial class MainWindow : AppWindow
         _ = ActivateSelectedWorkspaceAsync();
     }
 
-    private void HideForTrayResident()
+    private void OnWakingFromTrayResident()
     {
-        ActiveWorkspace?.CloseTransientUi(null);
-        ClosePaneLayoutPopup();
-        SetWindowOccluded(true);
-        SyncAllWorkspaceVisibility();
-        Hide();
-        MemoryPressureRelief.Current.NotifyTabClosed();
+        if (!IsHiddenForTrayResident && _trayResidentCleanupCts == null)
+            return;
+        CancelTrayResidentCleanup();
+        IsHiddenForTrayResident = false;
+        MemoryDiagnostics.SetPlatformLowPriority(false);
+    }
+
+    private void CancelTrayResidentCleanup()
+    {
+        var cts = _trayResidentCleanupCts;
+        _trayResidentCleanupCts = null;
+        if (cts == null) return;
+        try { cts.Cancel(); } catch { }
+        cts.Dispose();
+    }
+
+    private async Task HideForTrayResidentAsync()
+    {
+        if (_hidingForTray || _shutdownStarted)
+            return;
+        _hidingForTray = true;
+        try
+        {
+            if (!await CloseMarkdownEditorForShutdownAsync())
+                return;
+            if (_shutdownStarted || !App.ShouldHideInsteadOfClose(this))
+                return;
+
+            App.SaveLastWindowFolderTabs(this);
+            CloseHomeFolderImmediately();
+            ActiveWorkspace?.CloseTransientUi(null);
+            ClosePaneLayoutPopup();
+            CloseGlobalSearch(animate: false);
+            _superPreviewControl?.Close();
+            if (_storageOptimizationDialog?.IsVisible == true)
+            {
+                try { _storageOptimizationDialog.Close(); } catch { }
+            }
+
+            IsHiddenForTrayResident = true;
+            SetWindowOccluded(true);
+            SyncAllWorkspaceVisibility();
+            Hide();
+
+            ScheduleTrayResidentCleanup();
+        }
+        finally
+        {
+            _hidingForTray = false;
+        }
+    }
+
+    private void ScheduleTrayResidentCleanup()
+    {
+        CancelTrayResidentCleanup();
+        var cts = new CancellationTokenSource();
+        _trayResidentCleanupCts = cts;
+        _ = RunTrayResidentCleanupAsync(cts);
+    }
+
+    private async Task RunTrayResidentCleanupAsync(CancellationTokenSource cts)
+    {
+        var token = cts.Token;
+        try
+        {
+            var delay = TrayResidentResetDebounce;
+            if (delay > TimeSpan.Zero)
+                await Task.Delay(delay, token);
+
+            if (token.IsCancellationRequested || _shutdownStarted || !IsHiddenForTrayResident || IsVisible)
+                return;
+
+            var resetTask = ResetWorkspaceToCleanHomeAsync();
+            _trayWorkspaceResetTask = resetTask;
+            try
+            {
+                await resetTask;
+            }
+            finally
+            {
+                if (ReferenceEquals(_trayWorkspaceResetTask, resetTask))
+                    _trayWorkspaceResetTask = null;
+            }
+
+            if (token.IsCancellationRequested || _shutdownStarted || !IsHiddenForTrayResident || IsVisible)
+                return;
+
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            if (token.IsCancellationRequested || _shutdownStarted || !IsHiddenForTrayResident || IsVisible)
+                return;
+
+            await MemoryPressureRelief.Current.NotifyEnteredTrayResidentAsync(token);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Tray resident cleanup failed: {ex}");
+        }
+        finally
+        {
+            if (ReferenceEquals(_trayResidentCleanupCts, cts))
+            {
+                _trayResidentCleanupCts = null;
+                cts.Dispose();
+            }
+        }
+    }
+
+    internal async Task ResetWorkspaceToCleanHomeAsync()
+    {
+        if (_shutdownStarted)
+            return;
+
+        StopRestoringFolderTabs();
+        _preparedFolderTabs = null;
+        _initialFolderWindows = null;
+        _prefetchedInitialLoad = null;
+        _pendingDialogSources.Clear();
+        _restoreFileListOnActivation = false;
+        _hibernationTimer.Stop();
+        _hibernation.ClearAll();
+
+        _tabContextMenu?.Close();
+        _tabContextMenu = null;
+        _tabInteraction.Cancel();
+        _verticalTabInteraction?.Cancel();
+        _verticalTabBarControl?.ForceCollapseHover();
+        CloseHomeFolderImmediately();
+
+        var resetCleanup = Task.WhenAll(
+            ResetCopilotForTrayAsync(),
+            TearDownWorkspaceSlotsAndTabsAsync("tray-resident-reset", disposeCoordinator: false));
+        await AwaitCloseCleanupAsync(resetCleanup, TimeSpan.FromSeconds(3));
+
+        ReleaseTransientOverlaysForReset();
+        PaneLayoutRoot.Reset();
+        PaneLayoutHost.Classes.Set("split", false);
+        _initialFrameCommit = null;
+
+        if (_shutdownStarted)
+            return;
+
+        _singleSidebarOpen = WorkspaceSidebarPreferences.IsOpen(App.Services?.GetService<ISettingsService>());
+        var newScope = App.Services?.CreateScope();
+        var newVm = newScope?.ServiceProvider.GetService<MainWindowViewModel>();
+        if (newScope != null && newVm != null)
+        {
+            DataContext = newVm;
+            AttachScope(newScope);
+            SyncAllWorkspaceVisibility();
+        }
+        else
+        {
+            newScope?.Dispose();
+            DataContext = null;
+        }
+
+        if (_deferredHooksStarted && !_shutdownStarted)
+            _hibernationTimer.Start();
+    }
+
+    private void ReleaseTransientOverlaysForReset()
+    {
+        _taskRefreshTimer?.Dispose();
+        _taskRefreshTimer = null;
+        Interlocked.Exchange(ref _taskRefreshPending, 0);
+        _taskPanelMotion?.Dispose();
+        _taskPanelMotion = null;
+        _isTaskPanelAnimating = false;
+        _taskPanelAnchorWorkspace = null;
+        _fileTaskPresenter = null;
+        if (_taskOverlayView != null)
+        {
+            TaskOverlayHost.Content = null;
+            TaskOverlayHost.IsVisible = false;
+            _taskOverlayView = null;
+            MutableOverlayNameScope.Unregister(this,
+                "TaskOverlayPanel",
+                "TaskPanelMotionHost",
+                "TaskPanelTitle",
+                "TaskRunningCountText",
+                "ClearCompletedButton",
+                "ClosePanelButton",
+                "TaskListScrollViewer",
+                "TaskItemsPanel");
+        }
+
+        _globalQueryVersion++;
+        _globalQueryText = "";
+        _globalSearchCts?.Cancel();
+        _globalSearchCts?.Dispose();
+        _globalSearchCts = null;
+        _globalSearchDismissGhost?.Dispose();
+        _globalSearchDismissGhost = null;
+        _globalSearchMemoryLease?.Dispose();
+        _globalSearchMemoryLease = null;
+        DetachGlobalSearchProgress();
+        CloseGlobalSearchPreview();
+        _globalSearchPreview?.ReleaseDiagnosticLifetime();
+        _globalSearchPreview = null;
+        _globalSearchSuggestions = [];
+        if (_globalSearchView != null)
+        {
+            _globalSearchView.PreviewHost.Content = null;
+            GlobalSearchHost.Content = null;
+            GlobalSearchHost.IsVisible = false;
+            _globalSearchView = null;
+            MutableOverlayNameScope.Unregister(this,
+                "GlobalSearchOverlay",
+                "GlobalSearchPanel",
+                "GlobalSearchScopeCombo",
+                "GlobalSearchAddFolderButton",
+                "GlobalSearchBox",
+                "GlobalSearchEmptyHint",
+                "GlobalSearchResults",
+                "GlobalSearchPreviewPanel",
+                "GlobalSearchPreviewHeader",
+                "GlobalSearchPreviewHost",
+                "GlobalSearchResultCount");
+        }
+
+        if (_paneLayoutPopupView != null)
+        {
+            _paneLayoutPopupView.PopupControl.IsOpen = false;
+            PaneLayoutPopupHost.Content = null;
+            PaneLayoutPopupHost.IsVisible = false;
+            _paneLayoutPopupView = null;
+            MutableOverlayNameScope.Unregister(this, "PaneLayoutPopup");
+        }
+
+        DisposeMarkdownEditor();
+        if (_superPreviewControl != null)
+        {
+            _superPreviewControl.Close();
+            ReleaseSuperPreviewControl();
+        }
     }
 
     private async void OnClosing(object? sender, WindowClosingEventArgs e)
@@ -1343,7 +1592,7 @@ public partial class MainWindow : AppWindow
             && App.ShouldHideInsteadOfClose(this))
         {
             e.Cancel = true;
-            HideForTrayResident();
+            await HideForTrayResidentAsync();
             return;
         }
 
@@ -1351,6 +1600,7 @@ public partial class MainWindow : AppWindow
         if (_shutdownStarted)
             return;
         _shutdownStarted = true;
+        CancelTrayResidentCleanup();
         _globalSearchMemoryLease?.Dispose();
         _globalSearchMemoryLease = null;
         DetachGlobalSearchProgress();
@@ -1363,8 +1613,11 @@ public partial class MainWindow : AppWindow
         try
         {
             IsClosingForSession = true;
-            App.SaveLastWindowFolderTabs(this);
+            if (!IsHiddenForTrayResident)
+                App.SaveLastWindowFolderTabs(this);
             StopRestoringFolderTabs();
+            if (_trayWorkspaceResetTask is { IsCompleted: false } pendingReset)
+                await AwaitCloseCleanupAsync(pendingReset, TimeSpan.FromSeconds(3));
             var closeCleanup = Task.WhenAll(CloseCopilotAsync(), ShutdownWorkspaceStateAsync());
             await AwaitCloseCleanupAsync(closeCleanup, TimeSpan.FromSeconds(3));
         }
@@ -1409,17 +1662,23 @@ public partial class MainWindow : AppWindow
             TaskScheduler.Default);
     }
 
-    private async Task ShutdownWorkspaceStateAsync()
+    private Task ShutdownWorkspaceStateAsync()
     {
         _hibernationTimer.Stop();
         _hibernationTimer.Tick -= OnHibernationTimerTick;
         try { _hibernationCts.Cancel(); } catch { }
         _hibernation.Dispose();
-        if (_vm != null)
+        return TearDownWorkspaceSlotsAndTabsAsync("window-closing", disposeCoordinator: true);
+    }
+
+    private async Task TearDownWorkspaceSlotsAndTabsAsync(string reason, bool disposeCoordinator)
+    {
+        var vm = _vm;
+        if (vm != null)
         {
-            _vm.PropertyChanged -= OnMainWindowViewModelPropertyChanged;
-            _vm.VisiblePanes.CollectionChanged -= OnVisiblePanesChanged;
-            _vm.PaneLayoutUpdateCompleted -= SchedulePaneLayoutRebuild;
+            vm.PropertyChanged -= OnMainWindowViewModelPropertyChanged;
+            vm.VisiblePanes.CollectionChanged -= OnVisiblePanesChanged;
+            vm.PaneLayoutUpdateCompleted -= SchedulePaneLayoutRebuild;
         }
 
         try
@@ -1428,11 +1687,11 @@ public partial class MainWindow : AppWindow
             {
                 try
                 {
-                    await DetachWorkspaceSlotAsync(workspace, "window-closing");
+                    await DetachWorkspaceSlotAsync(workspace, reason);
                 }
                 catch (Exception ex)
                 {
-                    Debug.WriteLine($"Failed to detach workspace while closing: {ex}");
+                    Debug.WriteLine($"Failed to detach workspace during {reason}: {ex}");
                 }
             }
 
@@ -1444,20 +1703,26 @@ public partial class MainWindow : AppWindow
             if (deferredDisposals.Length > 0)
                 await Task.WhenAll(deferredDisposals);
 
-            try
+            if (disposeCoordinator)
             {
-                await _livePreviewCoordinator.DisposeAsync();
-            }
-            catch (Exception ex)
-            {
-                Debug.WriteLine($"Failed to dispose live preview coordinator: {ex}");
+                try
+                {
+                    await _livePreviewCoordinator.DisposeAsync();
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"Failed to dispose live preview coordinator: {ex}");
+                }
             }
         }
         finally
         {
             DeactivateFileList();
-            foreach (var tab in _vm?.Tabs ?? [])
+            foreach (var tab in vm?.Tabs.ToArray() ?? [])
+            {
                 tab.Dispose();
+                tab.FileList.Dispose();
+            }
             foreach (var scope in _tabScopes.Values)
                 scope?.Dispose();
             _tabScopes.Clear();
@@ -1468,6 +1733,8 @@ public partial class MainWindow : AppWindow
 
     private void OnClosed(object? sender, EventArgs e)
     {
+        CancelTrayResidentCleanup();
+        IsHiddenForTrayResident = false;
         _occlusionObserver?.Dispose();
         _occlusionObserver = null;
         SetWindowOccluded(false);
@@ -1481,49 +1748,8 @@ public partial class MainWindow : AppWindow
         CloseHomeFolderImmediately();
         if (Application.Current != null)
             Application.Current.ActualThemeVariantChanged -= OnActualThemeVariantChanged;
-        _taskPanelMotion?.Dispose();
-        _taskPanelMotion = null;
-        _taskRefreshTimer?.Dispose();
-        _globalSearchCts?.Cancel();
-        _globalSearchCts?.Dispose();
-        _globalSearchCts = null;
-        _globalSearchDismissGhost?.Dispose();
-        _globalSearchDismissGhost = null;
-        _copilotWidthAnim?.Dispose();
-        _copilotWidthAnim = null;
-        _copilotDismissGhost?.Dispose();
-        _copilotDismissGhost = null;
-        CloseGlobalSearchPreview();
-        _globalSearchPreview?.ReleaseDiagnosticLifetime();
-        _globalSearchPreview = null;
-        if (_globalSearchView != null)
-        {
-            _globalSearchView.PreviewHost.Content = null;
-            GlobalSearchHost.Content = null;
-            _globalSearchView = null;
-        }
-        if (_copilotPanelView != null)
-        {
-            CopilotPanelHost.Content = null;
-            _copilotPanelView = null;
-        }
-        if (_taskOverlayView != null)
-        {
-            TaskOverlayHost.Content = null;
-            _taskOverlayView = null;
-        }
-        if (_paneLayoutPopupView != null)
-        {
-            _paneLayoutPopupView.PopupControl.IsOpen = false;
-            PaneLayoutPopupHost.Content = null;
-            _paneLayoutPopupView = null;
-        }
-        DisposeMarkdownEditor();
-        if (_superPreviewControl != null)
-        {
-            _superPreviewControl.Close();
-            ReleaseSuperPreviewControl();
-        }
+        ReleaseCopilotHost();
+        ReleaseTransientOverlaysForReset();
         _taskManager.TasksChanged -= OnTasksChanged;
         if (_taskLocalization != null)
         {
@@ -2796,7 +3022,7 @@ public partial class MainWindow : AppWindow
         });
     }
 
-    private void CloseGlobalSearch()
+    private void CloseGlobalSearch(bool animate = true)
     {
         _globalQueryVersion++;
         if (_globalSearchView == null)
@@ -2818,7 +3044,7 @@ public partial class MainWindow : AppWindow
             _globalSearchPreview.ReleaseDiagnosticLifetime();
             _globalSearchPreview = null;
         }
-        if (wasVisible)
+        if (wasVisible && animate)
         {
             _globalSearchDismissGhost?.Dispose();
             _globalSearchDismissGhost = ViewMotion.PlayDismissGhost(MainShellGrid, GlobalSearchPanel, toY: -10, toScale: 0.97, durationMs: 140);
@@ -2831,7 +3057,7 @@ public partial class MainWindow : AppWindow
         _globalSearchMemoryLease?.Dispose();
         _globalSearchMemoryLease = null;
         DetachGlobalSearchProgress();
-        if (wasVisible) RequestFileListFocus();
+        if (wasVisible && animate) RequestFileListFocus();
     }
 
     private void OnGlobalSearchTextChanged(object? sender, TextChangedEventArgs e)
