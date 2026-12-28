@@ -200,11 +200,17 @@ sealed class Program
             })
             .With(new SkiaOptions
             {
-                MaxGpuResourceSizeBytes = 128L * 1024L * 1024L
+                // On macOS unified memory, Skia's GPU resource cache counts directly toward
+                // process phys_footprint. 64 MiB is ample for active Retina layers/icons without
+                // holding 128+ MiB of stale preview/scroll textures while idle.
+                MaxGpuResourceSizeBytes = OperatingSystem.IsMacOS()
+                    ? 64L * 1024L * 1024L
+                    : 128L * 1024L * 1024L
             })
             .AfterSetup(_ =>
             {
-                SKGraphics.SetResourceCacheTotalByteLimit(64 * 1024 * 1024);
+                SKGraphics.SetResourceCacheTotalByteLimit(
+                    OperatingSystem.IsMacOS() ? 32 * 1024 * 1024 : 64 * 1024 * 1024);
                 Services.Impl.StartupProfiler.Mark("after_setup_done", once: true);
             });
 #if DEBUG

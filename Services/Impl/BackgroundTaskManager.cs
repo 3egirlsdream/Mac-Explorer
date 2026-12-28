@@ -127,26 +127,35 @@ public sealed class BackgroundTaskManager : IBackgroundTaskManager, IIdleMemoryC
         }
         catch { return Path.GetFullPath(path); }
     }
-    internal static bool Overlaps(string left, string right)
+    internal static bool IsSameOrChildPath(string path, string root)
     {
-        if (VirtualPath.IsRemotePath(left) || VirtualPath.IsRemotePath(right))
+        if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(root))
+            return false;
+
+        if (VirtualPath.IsRemotePath(path) || VirtualPath.IsRemotePath(root))
         {
-            return string.Equals(left, right, StringComparison.Ordinal)
-                || left.StartsWith(right.TrimEnd('/') + "/", StringComparison.Ordinal)
-                || right.StartsWith(left.TrimEnd('/') + "/", StringComparison.Ordinal);
+            if (!VirtualPath.IsRemotePath(path) || !VirtualPath.IsRemotePath(root))
+                return false;
+
+            var (pathServer, pathRemote) = VirtualPath.ParseRemotePath(path);
+            var (rootServer, rootRemote) = VirtualPath.ParseRemotePath(root);
+            if (!string.Equals(pathServer, rootServer, StringComparison.Ordinal))
+                return false;
+
+            var normalizedPath = pathRemote == "/" ? "/" : pathRemote.TrimEnd('/');
+            var normalizedRoot = rootRemote == "/" ? "/" : rootRemote.TrimEnd('/');
+            return string.Equals(normalizedPath, normalizedRoot, StringComparison.Ordinal)
+                || normalizedRoot == "/"
+                || (normalizedPath.Length > normalizedRoot.Length
+                    && normalizedPath[normalizedRoot.Length] == '/'
+                    && normalizedPath.StartsWith(normalizedRoot, StringComparison.Ordinal));
         }
 
-        var comparison = Platforms.Abstractions.PlatformPath.Comparison;
-        var sep = Path.DirectorySeparatorChar;
-        var leftTrim = sep == '\\' ? left.TrimEnd('/', '\\') : left.TrimEnd('/');
-        var rightTrim = sep == '\\' ? right.TrimEnd('/', '\\') : right.TrimEnd('/');
-        if (string.Equals(leftTrim, rightTrim, comparison))
-            return true;
-
-        return left.StartsWith(rightTrim + sep, comparison)
-            || right.StartsWith(leftTrim + sep, comparison)
-            || (sep == '\\' && (left.StartsWith(rightTrim + '/', comparison) || right.StartsWith(leftTrim + '/', comparison)));
+        return Platforms.Abstractions.PlatformPath.IsSameOrChild(path, root);
     }
+
+    internal static bool Overlaps(string left, string right)
+        => IsSameOrChildPath(left, right) || IsSameOrChildPath(right, left);
     private static bool Conflicts(Entry left, Entry right) => left.Paths.Any(a => right.Paths.Any(b => Overlaps(a, b)));
 
     private async Task ExecuteEntryAsync(Entry entry)

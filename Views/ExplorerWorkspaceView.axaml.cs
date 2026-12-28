@@ -8,6 +8,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Rendering.Composition;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -555,6 +556,23 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         }
     }
 
+    private static void ReleaseHostedContent(ContentControl? host)
+    {
+        if (host == null) return;
+        var previous = host.Content as Visual;
+        var previousVisual = previous != null ? ElementComposition.GetElementVisual(previous) : null;
+        host.Content = null;
+        DetachChildCompositionVisual(host.Presenter, previousVisual);
+        DetachChildCompositionVisual(host, previousVisual);
+    }
+
+    private static void DetachChildCompositionVisual(Visual? parent, CompositionVisual? childVisual)
+    {
+        if (parent == null || childVisual == null) return;
+        if (ElementComposition.GetElementVisual(parent) is CompositionContainerVisual container)
+            container.Children.Remove(childVisual);
+    }
+
     internal void ReleaseUnusedPages(
         bool keepHome,
         bool keepAi,
@@ -569,34 +587,34 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         if (!keepHome && HomeViewHost.Content != null)
         {
             (HomeViewHost.Content as IWorkspaceTabChangeAware)?.OnTabChanging(_tab, null);
-            HomeViewHost.Content = null;
+            ReleaseHostedContent(HomeViewHost);
         }
         if (!keepAi && AiViewHost.Content != null)
         {
             (AiViewHost.Content as IWorkspaceTabChangeAware)?.OnTabChanging(_tab, null);
-            AiViewHost.Content = null;
+            ReleaseHostedContent(AiViewHost);
         }
         if (!keepNetwork && NetworkViewHost.Content != null)
         {
             (NetworkViewHost.Content as IWorkspaceTabChangeAware)?.OnTabChanging(_tab, null);
-            NetworkViewHost.Content = null;
+            ReleaseHostedContent(NetworkViewHost);
         }
         if (!keepDisk && _diskManagement != null)
         {
-            DiskManagementViewHost.Content = null;
+            ReleaseHostedContent(DiskManagementViewHost);
             _diskManagement.Dispose();
             _diskManagement = null;
         }
         if (!keepGit && _gitWorkspace != null)
         {
-            GitWorkspaceViewHost.Content = null;
+            ReleaseHostedContent(GitWorkspaceViewHost);
             _gitWorkspace.ViewModel.ActiveRepositoryNameChanged -= OnGitActiveRepositoryChanged;
             _gitWorkspace.Dispose();
             _gitWorkspace = null;
         }
         if (!keepSettings && _settingsView != null)
         {
-            SettingsViewHost.Content = null;
+            ReleaseHostedContent(SettingsViewHost);
             _settingsView.Dispose();
             _settingsView = null;
         }
@@ -1653,15 +1671,20 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         FinishSidebarResize();
         _memoryLifetime?.SetState(DiagnosticObjectState.Disposed);
         _infoPanel?.ReleaseDiagnosticLifetime();
-        if (_infoPanelHost != null) _infoPanelHost.Content = null;
-        FileListHost.Content = null;
-        HomeViewHost.Content = null;
-        AiViewHost.Content = null;
-        NetworkViewHost.Content = null;
-        DiskManagementViewHost.Content = null;
-        GitWorkspaceViewHost.Content = null;
-        PluginPageHost.Children.Clear();
-        SettingsViewHost.Content = null;
+        ReleaseHostedContent(_infoPanelHost);
+        ReleaseHostedContent(FileListHost);
+        ReleaseHostedContent(HomeViewHost);
+        ReleaseHostedContent(AiViewHost);
+        ReleaseHostedContent(NetworkViewHost);
+        ReleaseHostedContent(DiskManagementViewHost);
+        ReleaseHostedContent(GitWorkspaceViewHost);
+        foreach (var child in PluginPageHost.Children.ToArray())
+        {
+            var childVisual = ElementComposition.GetElementVisual(child);
+            PluginPageHost.Children.Remove(child);
+            DetachChildCompositionVisual(PluginPageHost, childVisual);
+        }
+        ReleaseHostedContent(SettingsViewHost);
         ReleaseBackdropBitmap();
         DisposeAllPluginSurfaceSlots();
         _diskManagement?.Dispose();
@@ -2082,9 +2105,17 @@ public partial class ExplorerWorkspaceView : UserControl, ILivePreviewWorkspace,
         if (!_pluginSurfaces.Remove(fileList, out var slot))
             return;
         if (slot.View != null)
+        {
+            var viewVisual = ElementComposition.GetElementVisual(slot.View);
             PluginPageHost.Children.Remove(slot.View);
+            DetachChildCompositionVisual(PluginPageHost, viewVisual);
+        }
         if (slot.Placeholder != null)
+        {
+            var placeholderVisual = ElementComposition.GetElementVisual(slot.Placeholder);
             PluginPageHost.Children.Remove(slot.Placeholder);
+            DetachChildCompositionVisual(PluginPageHost, placeholderVisual);
+        }
         DisposeDetachedPluginSurfaceSlot(slot);
     }
 

@@ -102,6 +102,33 @@ public sealed class WindowsMilestone2Tests
             Assert.True(maxPercent >= 99.9, $"Expected copy progress to reach 100%, got {maxPercent}");
             Assert.Equal(SHA256.HashData(payload), SHA256.HashData(File.ReadAllBytes(largeDst)));
 
+            // Nested folder copy to another directory and same parent directory (exercises directory metadata copy on Windows)
+            var nestedSourceRoot = Path.Combine(tempDir, "nested-src", "01法律尽调");
+            var reportDir = Path.Combine(nestedSourceRoot, "报告（定稿）");
+            var subDirA = Path.Combine(reportDir, "法律意见书");
+            var subDirB = Path.Combine(reportDir, "法律尽调报告");
+            Directory.CreateDirectory(subDirA);
+            Directory.CreateDirectory(subDirB);
+            File.WriteAllText(Path.Combine(subDirA, "opinion.txt"), "opinion-content", Encoding.UTF8);
+            File.WriteAllText(Path.Combine(subDirB, "report.txt"), "report-content", Encoding.UTF8);
+            var expectedDirTime = new DateTime(2025, 6, 15, 8, 30, 0, DateTimeKind.Utc);
+            Directory.SetLastWriteTimeUtc(subDirA, expectedDirTime);
+            Directory.SetLastWriteTimeUtc(subDirB, expectedDirTime);
+            Directory.SetLastWriteTimeUtc(reportDir, expectedDirTime);
+            Directory.SetLastWriteTimeUtc(nestedSourceRoot, expectedDirTime);
+
+            var copiedDifferentParent = LocalFileCopy.Copy(nestedSourceRoot, destDir, progress: null, CancellationToken.None);
+            Assert.Equal(Path.Combine(destDir, "01法律尽调"), copiedDifferentParent);
+            Assert.Equal("opinion-content", File.ReadAllText(Path.Combine(copiedDifferentParent, "报告（定稿）", "法律意见书", "opinion.txt"), Encoding.UTF8));
+            Assert.Equal("report-content", File.ReadAllText(Path.Combine(copiedDifferentParent, "报告（定稿）", "法律尽调报告", "report.txt"), Encoding.UTF8));
+            Assert.Equal(expectedDirTime, Directory.GetLastWriteTimeUtc(copiedDifferentParent));
+            Assert.Equal(expectedDirTime, Directory.GetLastWriteTimeUtc(Path.Combine(copiedDifferentParent, "报告（定稿）", "法律意见书")));
+
+            var sameParent = Path.GetDirectoryName(nestedSourceRoot)!;
+            var copiedSameParent = LocalFileCopy.Copy(nestedSourceRoot, sameParent, progress: null, CancellationToken.None);
+            Assert.Equal(Path.Combine(sameParent, "01法律尽调 副本"), copiedSameParent);
+            Assert.Equal("opinion-content", File.ReadAllText(Path.Combine(copiedSameParent, "报告（定稿）", "法律意见书", "opinion.txt"), Encoding.UTF8));
+
             // Self-subdirectory copy rejection
             var folderSrc = Path.Combine(tempDir, "parent");
             var nestedDir = Path.Combine(folderSrc, "nested");

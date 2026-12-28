@@ -15,6 +15,7 @@ namespace MacExplorer.Views;
 public partial class SuperPreviewView
 {
     private INativeEmbeddedPreviewView? _documentPreview;
+    private Action<PreviewOutcome>? _documentStateChangedHandler;
     private AppWindow? _documentWindow;
     private DialogHost? _documentDialog;
     private SubscriptionService? _documentSubscription;
@@ -78,8 +79,9 @@ public partial class SuperPreviewView
             }
 
             _documentPreview = view;
+            _documentStateChangedHandler = outcome => OnNativeDocumentStateChanged(view, path, entry, extension, token, version, outcome);
             view.KeyForwarded += OnNativePreviewKeyForwarded;
-            view.StateChanged += outcome => OnNativeDocumentStateChanged(view, path, entry, extension, token, version, outcome);
+            view.StateChanged += _documentStateChangedHandler;
             PreviewHost.Children.Add(view.View);
             PreviewPlaceholder.IsVisible = false;
             PreviewImage.IsVisible = false;
@@ -163,6 +165,11 @@ public partial class SuperPreviewView
         _documentDialog = null;
         if (_documentPreview == null) return;
         _documentPreview.KeyForwarded -= OnNativePreviewKeyForwarded;
+        if (_documentStateChangedHandler != null)
+        {
+            _documentPreview.StateChanged -= _documentStateChangedHandler;
+            _documentStateChangedHandler = null;
+        }
         var view = _documentPreview;
         _documentPreview = null;
         view.Dispose();

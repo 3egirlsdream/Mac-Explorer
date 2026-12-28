@@ -71,7 +71,7 @@ public sealed partial class CompositeFileService
         if (entry.IsDirectory && !entry.IsSymbolicLink)
         {
             var realSource = BackgroundTaskManager.Normalize(source); var realDirectory = BackgroundTaskManager.Normalize(directory);
-            if (realDirectory == realSource || realDirectory.StartsWith(realSource.TrimEnd('/') + "/", StringComparison.Ordinal))
+            if (BackgroundTaskManager.IsSameOrChildPath(realDirectory, realSource))
                 throw new IOException(LocalizationText.Get("conflict.self-copy"));
         }
         if (plan.Action == FileConflictAction.Skip)

@@ -1,5 +1,6 @@
 #include <libproc.h>
 #include <mach/mach.h>
+#include <malloc/malloc.h>
 #include <stdint.h>
 #include <string.h>
 #include <unistd.h>
@@ -13,6 +14,14 @@ int64_t me_memory_footprint() {
     if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&info, &count) != KERN_SUCCESS
         || count < TASK_VM_INFO_REV1_COUNT) return -1;
     return (int64_t)info.phys_footprint;
+}
+
+extern "C" __attribute__((visibility("default")))
+void me_memory_trim_native() {
+    @autoreleasepool {
+        [[NSURLCache sharedURLCache] removeAllCachedResponses];
+    }
+    malloc_zone_pressure_relief(NULL, 0);
 }
 
 extern "C" __attribute__((visibility("default")))

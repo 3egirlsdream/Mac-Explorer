@@ -81,8 +81,8 @@ public sealed partial class CompositeFileService
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                var failed = request.Sources.FirstOrDefault(path => context.Task.CurrentFile == path ||
-                    context.Task.CurrentFile.StartsWith(path.TrimEnd('/') + "/", StringComparison.Ordinal));
+                var failed = request.Sources.FirstOrDefault(path =>
+                    BackgroundTaskManager.IsSameOrChildPath(context.Task.CurrentFile, path));
                 var permissionDenied = FileOperationErrors.IsPermissionDenied(ex);
                 var itemError = permissionDenied ? FileOperationErrors.AdminPermissionMessage : ex.Message;
                 if (permissionDenied)

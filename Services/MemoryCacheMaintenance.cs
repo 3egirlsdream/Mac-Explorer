@@ -25,9 +25,12 @@ internal static class MemoryCacheMaintenance
     private static int _hasObservedGrContext;
     // 0 = none, 1 = scratch only, 2 = full
     private static int _pendingDeferredGpuPurge;
+    private static TaskCompletionSource<bool>? _pendingDeferredGpuPurgeTcs;
+    private static long _gpuPurgeExecutionCount;
 
     internal static Func<bool, Task>? GpuPurgeOverrideForTesting { get; set; }
     internal static bool LastGpuPurgeTouchedGrContext { get; private set; }
+    internal static long GpuPurgeExecutionCount => Volatile.Read(ref _gpuPurgeExecutionCount);
     internal static long LastGpuCacheBytesBefore { get; private set; }
     internal static long LastGpuCacheBytesAfter { get; private set; }
     internal static long TotalGpuCacheBytesFreed { get; private set; }
@@ -156,6 +159,12 @@ internal static class MemoryCacheMaintenance
             if (await TryPurgeObservedGrContextAsync(compositor, full).ConfigureAwait(false))
                 return;
 
+            // On macOS Metal, IOpenGlTextureSharingRenderInterfaceContextFeature is unavailable and
+            // CreateCompositionVisualSnapshot renders on a software surface (GrContext == null).
+            // Triggering a real window render pass runs GpuObserverDrawOperation on the actual Metal GRContext.
+            if (await TryPurgeViaWindowRenderPassAsync(compositor, full).ConfigureAwait(false))
+                return;
+
             await PurgeCompositorGpuCacheAsync(compositor, full).ConfigureAwait(false);
         }
         catch { }
@@ -217,6 +226,7 @@ internal static class MemoryCacheMaintenance
     private static void PurgeGrContextCore(GRContext grContext, bool full)
     {
         LastGpuPurgeTouchedGrContext = true;
+        Interlocked.Increment(ref _gpuPurgeExecutionCount);
         grContext.GetResourceCacheUsage(out _, out var beforeBytes);
         LastGpuCacheBytesBefore = beforeBytes;
 
@@ -227,8 +237,14 @@ internal static class MemoryCacheMaintenance
         }
         else
         {
+            // Evict textures unused for >= 30s and scratch render targets while preserving
+            // active glyph atlases and currently visible thumbnails (zero UI stutter).
+            grContext.PurgeUnusedResources(30_000);
             grContext.PurgeUnlockedResources(scratchResourcesOnly: true);
         }
+
+        // Flush so Skia submits pending texture/resource releases to Metal/OpenGL promptly.
+        grContext.Flush();
 
         grContext.GetResourceCacheUsage(out _, out var afterBytes);
         LastGpuCacheBytesAfter = afterBytes;
@@ -236,10 +252,69 @@ internal static class MemoryCacheMaintenance
             TotalGpuCacheBytesFreed += beforeBytes - afterBytes;
     }
 
+    private static async Task<bool> TryPurgeViaWindowRenderPassAsync(Compositor compositor, bool full)
+    {
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var previous = Interlocked.Exchange(ref _pendingDeferredGpuPurgeTcs, tcs);
+        previous?.TrySetResult(false);
+        RequestDeferredGpuPurge(full);
+
+        try
+        {
+            var invalidated = await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                var window = FindVisibleMainWindow();
+                if (window == null)
+                    return false;
+                window.InvalidateVisual();
+                return true;
+            }, DispatcherPriority.Background).GetTask().ConfigureAwait(false);
+
+            if (!invalidated)
+                return false;
+
+            try
+            {
+                var commit = compositor.RequestCommitAsync();
+                await Task.WhenAny(commit, Task.Delay(400)).ConfigureAwait(false);
+            }
+            catch { }
+
+            var completed = await Task.WhenAny(tcs.Task, Task.Delay(500)).ConfigureAwait(false);
+            return ReferenceEquals(completed, tcs.Task) && await tcs.Task.ConfigureAwait(false);
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            Interlocked.CompareExchange(ref _pendingDeferredGpuPurgeTcs, null, tcs);
+        }
+    }
+
+    private static Avalonia.Controls.Window? FindVisibleMainWindow()
+    {
+        if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop)
+            return null;
+
+        Avalonia.Controls.Window? fallback = null;
+        foreach (var window in desktop.Windows)
+        {
+            if (!window.IsVisible)
+                continue;
+            if (window is MacExplorer.Views.MainWindow)
+                return window;
+            fallback ??= window;
+        }
+        return fallback;
+    }
+
     private static async Task PurgeCompositorGpuCacheAsync(Compositor compositor, bool full)
     {
         CompositionContainerVisual? host = null;
         CompositionCustomVisual? visual = null;
+        var handler = new GpuCachePurgeVisualHandler(full);
         try
         {
             (host, visual) = await Dispatcher.UIThread.InvokeAsync(() =>
@@ -248,9 +323,10 @@ internal static class MemoryCacheMaintenance
                 if (container == null)
                     return ((CompositionContainerVisual?)null, (CompositionCustomVisual?)null);
 
-                var custom = container.Compositor.CreateCustomVisual(new GpuCachePurgeVisualHandler(full));
+                var custom = container.Compositor.CreateCustomVisual(handler);
                 custom.Size = new Vector(1, 1);
-                custom.Opacity = 0;
+                // Keep Opacity = 1 so the compositor does not cull OnRender; the handler draws nothing.
+                custom.Opacity = 1;
                 container.Children.Add(custom);
                 return (container, custom);
             }, DispatcherPriority.Background).GetTask().ConfigureAwait(false);
@@ -267,6 +343,8 @@ internal static class MemoryCacheMaintenance
             {
                 using var snapshot = await snapshotTask.ConfigureAwait(false);
             }
+            if (!handler.TouchedGrContext)
+                RequestDeferredGpuPurge(full);
         }
         catch
         {
@@ -336,12 +414,17 @@ internal static class MemoryCacheMaintenance
 
             var pendingPurge = Interlocked.Exchange(ref _pendingDeferredGpuPurge, 0);
             if (pendingPurge != 0)
+            {
                 PurgeGrContextCore(grContext, full: pendingPurge == 2);
+                Interlocked.Exchange(ref _pendingDeferredGpuPurgeTcs, null)?.TrySetResult(true);
+            }
         }
     }
 
     private sealed class GpuCachePurgeVisualHandler(bool full) : CompositionCustomVisualHandler
     {
+        internal bool TouchedGrContext { get; private set; }
+
         public override void OnRender(ImmediateDrawingContext drawingContext)
         {
             if (drawingContext.TryGetFeature<ISkiaSharpApiLeaseFeature>() is not { } leaseFeature)
@@ -351,6 +434,7 @@ internal static class MemoryCacheMaintenance
             if (lease.GrContext is not { } grContext)
                 return;
 
+            TouchedGrContext = true;
             if (_observedGrContext?.TryGetTarget(out var existing) != true || !ReferenceEquals(existing, grContext))
                 _observedGrContext = new WeakReference<GRContext>(grContext);
             Volatile.Write(ref _hasObservedGrContext, 1);

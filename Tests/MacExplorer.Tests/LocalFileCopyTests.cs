@@ -142,6 +142,24 @@ public sealed class LocalFileCopyTests : IDisposable
     }
 
     [Fact]
+    public async Task CopyPreservesNestedDirectoryTimestampsAcrossDifferentParents()
+    {
+        var source = DirectoryAt("nested-src/root");
+        var leaf = DirectoryAt("nested-src/root/sub/leaf");
+        await File.WriteAllTextAsync(Path.Combine(leaf, "doc.txt"), "hello");
+        var expectedTime = new DateTime(2025, 6, 15, 8, 30, 0, DateTimeKind.Utc);
+        Directory.SetLastWriteTimeUtc(leaf, expectedTime);
+        Directory.SetLastWriteTimeUtc(Path.GetDirectoryName(leaf)!, expectedTime);
+        Directory.SetLastWriteTimeUtc(source, expectedTime);
+
+        var destination = await _files.CopyWithProgressAsync(source, DirectoryAt("different-target"));
+
+        Assert.Equal("hello", await File.ReadAllTextAsync(Path.Combine(destination, "sub", "leaf", "doc.txt")));
+        Assert.Equal(expectedTime, Directory.GetLastWriteTimeUtc(destination));
+        Assert.Equal(expectedTime, Directory.GetLastWriteTimeUtc(Path.Combine(destination, "sub", "leaf")));
+    }
+
+    [Fact]
     public async Task CopyInSameParentKeepsDirectoryExtensionAndExistingContents()
     {
         var source = DirectoryAt("project.v1");

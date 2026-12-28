@@ -21,12 +21,14 @@ public partial class AiView : UserControl, IWorkspaceTabChangeAware
         {
             _language = Services.Impl.LocalizationService.Current;
             if (_language != null) _language.LanguageChanged += RefreshLanguage;
+            AttachViewModel(ViewModel);
             RefreshLanguage();
         };
         DetachedFromVisualTree += (_, _) =>
         {
             if (_language != null) _language.LanguageChanged -= RefreshLanguage;
             _language = null;
+            DetachViewModel();
         };
     }
 
@@ -46,25 +48,36 @@ public partial class AiView : UserControl, IWorkspaceTabChangeAware
 
     protected override void OnDataContextChanged(EventArgs e)
     {
-        if (_subscribedViewModel != null)
-        {
-            _subscribedViewModel.TextTokens.CollectionChanged -= OnTextTokensChanged;
-            _subscribedViewModel.PropertyChanged -= OnViewModelPropertyChanged;
-        }
-
         base.OnDataContextChanged(e);
-        _subscribedViewModel = ViewModel;
-        if (_subscribedViewModel != null)
-        {
-            _subscribedViewModel.TextTokens.CollectionChanged += OnTextTokensChanged;
-            _subscribedViewModel.PropertyChanged += OnViewModelPropertyChanged;
-        }
+        AttachViewModel(ViewModel);
         var activeQuery = _subscribedViewModel?.CurrentTextSearchQuery ?? string.Empty;
         _hasSearched = !string.IsNullOrWhiteSpace(activeQuery);
         if (!string.Equals(AiSearchBox.Text, activeQuery, StringComparison.Ordinal))
             AiSearchBox.Text = activeQuery;
         UpdateTextTokens();
         UpdateState();
+    }
+
+    private void AttachViewModel(FileListViewModel? next)
+    {
+        if (ReferenceEquals(_subscribedViewModel, next))
+            return;
+        DetachViewModel();
+        _subscribedViewModel = next;
+        if (_subscribedViewModel != null)
+        {
+            _subscribedViewModel.TextTokens.CollectionChanged += OnTextTokensChanged;
+            _subscribedViewModel.PropertyChanged += OnViewModelPropertyChanged;
+        }
+    }
+
+    private void DetachViewModel()
+    {
+        if (_subscribedViewModel == null)
+            return;
+        _subscribedViewModel.TextTokens.CollectionChanged -= OnTextTokensChanged;
+        _subscribedViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        _subscribedViewModel = null;
     }
 
     void IWorkspaceTabChangeAware.OnTabChanging(ExplorerTabViewModel? oldTab, ExplorerTabViewModel? newTab)

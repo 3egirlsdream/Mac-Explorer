@@ -3,12 +3,15 @@ using MacExplorer.Services.Subscriptions;
 using System;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Input;
 using Avalonia.Markup.Xaml;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using MacExplorer.Views;
 using MacExplorer.Indexing;
 using MacExplorer.Services;
@@ -807,8 +810,95 @@ public partial class App : Application
         }
     }
 
+    private static readonly object MacResidentCleanupGate = new();
+    private static CancellationTokenSource? _macResidentCleanupCts;
+    internal static TimeSpan MacZeroWindowResidentDelay { get; set; } = TimeSpan.FromSeconds(2);
+
+    [UnsafeAccessor(UnsafeAccessorKind.StaticField, Name = "_inputElement")]
+    private static extern ref IInputElement? GetAvaloniaEditInputElement(AvaloniaEdit.RoutedCommand? _);
+
+    /// <summary>
+    /// AvaloniaEdit.RoutedCommand caches the last focused IInputElement in a static field without clearing it on LostFocus/Closed.
+    /// Clear that reference when a window closes so closed windows (and their Metal/IOSurface backing stores) are immediately collectible.
+    /// </summary>
+    internal static void ReleaseAvaloniaEditFocusedElement(Window? closedWindow)
+    {
+        try
+        {
+            ref var focused = ref GetAvaloniaEditInputElement(null);
+            var current = focused;
+            if (current == null)
+                return;
+
+            if (ReferenceEquals(current, closedWindow)
+                || (current is Visual visual
+                    && (!visual.IsAttachedToVisualTree()
+                        || (closedWindow != null && ReferenceEquals(TopLevel.GetTopLevel(visual), closedWindow)))))
+            {
+                focused = null;
+            }
+        }
+        catch { }
+    }
+
+    internal static bool HasOtherMainWindows(Window closingWindow)
+        => _desktop?.Windows.OfType<MainWindow>()
+            .Any(w => !ReferenceEquals(w, closingWindow) && !w.IsClosingForSession) == true;
+
+    internal static void CancelMacZeroWindowResidentCleanup()
+    {
+        CancellationTokenSource? previous;
+        lock (MacResidentCleanupGate)
+        {
+            previous = _macResidentCleanupCts;
+            _macResidentCleanupCts = null;
+        }
+        if (previous == null) return;
+        try { previous.Cancel(); } catch { }
+        previous.Dispose();
+    }
+
+    internal static void ScheduleMacZeroWindowResidentCleanup(Func<CancellationToken, Task>? actionOverride = null)
+    {
+        CancelMacZeroWindowResidentCleanup();
+        var cts = new CancellationTokenSource();
+        lock (MacResidentCleanupGate)
+            _macResidentCleanupCts = cts;
+        var delay = MacZeroWindowResidentDelay;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                if (delay > TimeSpan.Zero)
+                    await Task.Delay(delay, cts.Token).ConfigureAwait(false);
+                if (cts.IsCancellationRequested || IsShuttingDown || IsExplicitExitRequested)
+                    return;
+                if (actionOverride != null)
+                {
+                    await actionOverride(cts.Token).ConfigureAwait(false);
+                    return;
+                }
+                if (_desktop != null && _desktop.Windows.OfType<MainWindow>().Any())
+                    return;
+                await MemoryPressureRelief.Current.NotifyEnteredTrayResidentAsync(cts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) { }
+            catch { }
+            finally
+            {
+                lock (MacResidentCleanupGate)
+                {
+                    if (ReferenceEquals(_macResidentCleanupCts, cts))
+                        _macResidentCleanupCts = null;
+                }
+                cts.Dispose();
+            }
+        });
+    }
+
     private static MainWindow CreateWindow(string? path, bool isPrimary, MainWindow? source = null, FolderTabSession? folderTabs = null, bool revealInParent = false)
     {
+        CancelMacZeroWindowResidentCleanup();
         var scope = Services.CreateScope();
         var window = new MainWindow { InitialNavigationPath = path, InitialRevealInParent = revealInParent, RestoreFolderTabsOnOpen = isPrimary, InitialFolderTabSession = folderTabs };
         var model = scope.ServiceProvider.GetRequiredService<MainWindowViewModel>();
@@ -835,6 +925,15 @@ public partial class App : Application
             NotifyWindowsShellWindowClosed(window);
 #endif
             ReleaseClosedMainWindow(_desktop, window);
+            ReleaseAvaloniaEditFocusedElement(window);
+            if (OperatingSystem.IsMacOS()
+                && !IsShuttingDown
+                && !IsExplicitExitRequested
+                && _desktop != null
+                && !_desktop.Windows.OfType<MainWindow>().Any(w => !ReferenceEquals(w, window)))
+            {
+                ScheduleMacZeroWindowResidentCleanup();
+            }
 #if WINDOWS
             // Exit cleanly when the last MainWindow closes unless optional tray resident mode is enabled.
             if (!IsShuttingDown && _desktop != null
@@ -1071,6 +1170,7 @@ public partial class App : Application
 
     internal static void RequestExplicitExit()
     {
+        CancelMacZeroWindowResidentCleanup();
         IsExplicitExitRequested = true;
         _desktop?.Shutdown();
     }

@@ -19,6 +19,7 @@ public sealed class FileDeliveryController(IServiceProvider services, FileDelive
 #endif
     private FileDeliveryWindow? _window;
     private FileDeliveryDropWindow? _dropWindow;
+    private CancellationTokenSource? _dropWindowReleaseCts;
     private bool _incomingDrag;
     private FileListViewModel? _files;
     private IQuickLookService? _preview;
@@ -97,6 +98,44 @@ public sealed class FileDeliveryController(IServiceProvider services, FileDelive
         return paths.Length > 0;
     }
 
+    private void CancelDropWindowRelease()
+    {
+        var cts = Interlocked.Exchange(ref _dropWindowReleaseCts, null);
+        if (cts == null) return;
+        try { cts.Cancel(); } catch { }
+        try { cts.Dispose(); } catch { }
+    }
+
+    private void ScheduleDropWindowRelease()
+    {
+        CancelDropWindowRelease();
+        if (_disposed || _dropWindow == null) return;
+        var cts = new CancellationTokenSource();
+        _dropWindowReleaseCts = cts;
+        var token = cts.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(15), token).ConfigureAwait(false);
+                await Dispatcher.UIThread.InvokeAsync(() =>
+                {
+                    if (token.IsCancellationRequested || _disposed || _incomingDrag || _dropWindow == null || _dropWindow.IsVisible)
+                        return;
+                    _dropWindow.Close();
+                    _dropWindow = null;
+                }, DispatcherPriority.Background).GetTask().ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) { }
+            catch { }
+            finally
+            {
+                if (Interlocked.CompareExchange(ref _dropWindowReleaseCts, null, cts) == cts)
+                    cts.Dispose();
+            }
+        }, CancellationToken.None);
+    }
+
     private void OnFileDragChanged(bool dragging)
     {
         _incomingDrag = dragging;
@@ -104,9 +143,11 @@ public sealed class FileDeliveryController(IServiceProvider services, FileDelive
         {
             _dropWindow?.SetDropHover(false);
             _dropWindow?.Hide();
+            ScheduleDropWindowRelease();
             if (!delivery.Enabled) UpdateEnabled();
             return;
         }
+        CancelDropWindowRelease();
         if (_disposed || !delivery.Enabled || !FeatureAccess.CanUse(PremiumFeature.FileDelivery)) return;
         if (_window?.IsVisible == true)
         {
@@ -239,6 +280,7 @@ public sealed class FileDeliveryController(IServiceProvider services, FileDelive
 
     private void ReleasePanel()
     {
+        CancelDropWindowRelease();
         _dropWindow?.Close();
         _dropWindow = null;
         _incomingDrag = false;

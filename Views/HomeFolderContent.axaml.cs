@@ -50,6 +50,8 @@ public partial class HomeFolderContent : UserControl
             _tags.TagsChanged -= OnTagsChanged; _tags.TagRenamed -= OnTagRenamed;
             _loadCancellation?.Cancel(); _loadCancellation?.Dispose();
             _pageCancellation?.Cancel(); _pageCancellation?.Dispose();
+            ContextMenu = null;
+            _actions.Dispose();
         };
         DragDrop.SetAllowDrop(this, true);
         AddHandler(DragDrop.DragOverEvent, (_, e) =>

@@ -393,8 +393,29 @@ internal sealed class MemoryDiagnostics : IDisposable
         return null;
     }
 
+    [DllImport("libMacExplorerNativeDrag", EntryPoint = "me_memory_trim_native")]
+    private static extern void NativeTrimMemory();
+
+    /// <summary>
+    /// Foreground-safe native allocator relief: on macOS calls malloc_zone_pressure_relief(NULL, 0)
+    /// which only releases already-freed empty pages via MADV_FREE (&lt;1 ms, zero paging of active memory).
+    /// No-op on Windows so visible windows never incur SetProcessWorkingSetSizeEx paging stutter.
+    /// </summary>
+    internal static void TrimNativeHeapIfSupported()
+    {
+        if (!OperatingSystem.IsMacOS()) return;
+        try { NativeTrimMemory(); }
+        catch (DllNotFoundException) { }
+        catch (EntryPointNotFoundException) { }
+    }
+
     internal static void TrimPlatformWorkingSet(bool lowPriority)
     {
+        if (OperatingSystem.IsMacOS())
+        {
+            TrimNativeHeapIfSupported();
+            return;
+        }
         if (!OperatingSystem.IsWindows()) return;
         try
         {

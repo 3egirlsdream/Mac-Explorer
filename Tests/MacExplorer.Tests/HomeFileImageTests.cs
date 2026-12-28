@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
@@ -5,13 +6,15 @@ using MacExplorer.Controls;
 using MacExplorer.Models;
 using MacExplorer.Services;
 using MacExplorer.Services.Impl;
+using MacExplorer.ViewModels;
+using MacExplorer.Views;
 using Xunit;
 
 namespace MacExplorer.Tests;
 
 [Trait("Kind", "UI")]
 [Trait("Area", "Home")]
-public sealed class HomeFileImageTests
+public sealed class HomeFileImageTests : FileListViewModelTestBase
 {
     [AvaloniaFact(Explicit = true)]
     public void FolderStyleChangesRefreshAttachedHomeIconsAndPreserveTheDefaultCache()
@@ -98,6 +101,83 @@ public sealed class HomeFileImageTests
             Assert.NotNull(folder.Source);
         }
         finally { window.Close(); }
+    }
+
+    [AvaloniaFact(Explicit = true)]
+    public async Task HomeItemActionsDisposeReleasesNavigationAcrossRootAndChildEvenWhileHomeFileImageLives()
+    {
+        var rootDir = Directory.CreateTempSubdirectory("MacExplorer_HomeActionsGc_").FullName;
+        var db = new DatabaseConnectionFactory(Path.Combine(rootDir, "test.db"));
+        using (var conn = db.GetConnection())
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                CREATE TABLE app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                CREATE TABLE frequent_folders (path TEXT PRIMARY KEY, name TEXT, visit_count INTEGER, last_visited INTEGER);
+                """;
+            cmd.ExecuteNonQuery();
+        }
+        using var settings = new SettingsService(db);
+        using var tags = new FileTagService(db);
+        using var workspace = new HomeWorkspaceService(db, settings, tags);
+        var files = new FakeFileService(rootDir);
+        var runner = new HomeScriptRunner();
+        var rootOwner = new Border();
+        var childOwner = new Border();
+        var entry = new FileSystemEntry { Name = "photo.png", FullPath = Path.Combine(rootDir, "photo.png") };
+
+        try
+        {
+            var (weakVm, rootActions, childActions, rootImage, childImage) =
+                CreateAndDisposeActionsGraph(rootOwner, childOwner, files, tags, workspace, runner, entry);
+
+            for (var i = 0; i < 6; i++)
+            {
+                await Task.Delay(30);
+                Dispatcher.UIThread.RunJobs();
+                GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
+                GC.WaitForPendingFinalizers();
+                GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
+            }
+
+            Assert.False(weakVm.TryGetTarget(out _));
+
+            // Invoking actions after Dispose must be a safe no-op rather than throwing.
+            await rootActions.OpenEntryAsync(entry);
+            await childActions.RevealEntryAsync(entry);
+            GC.KeepAlive(rootImage);
+            GC.KeepAlive(childImage);
+            GC.KeepAlive(rootActions);
+            GC.KeepAlive(childActions);
+        }
+        finally
+        {
+            try { Directory.Delete(rootDir, recursive: true); } catch { }
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static (WeakReference<FileListViewModel> WeakVm, HomeItemActions Root, HomeItemActions Child, Control RootImage, Control ChildImage)
+        CreateAndDisposeActionsGraph(
+            Control rootOwner,
+            Control childOwner,
+            FakeFileService files,
+            IFileTagService tags,
+            HomeWorkspaceService workspace,
+            HomeScriptRunner runner,
+            FileSystemEntry entry)
+    {
+        var vm = CreateViewModel(files);
+        var root = new HomeItemActions(rootOwner, vm, files, tags, workspace, runner, _ => { });
+        var child = root.ForOwner(childOwner, _ => { });
+        var rootImage = root.CreateFileIcon(entry, 24);
+        var childImage = child.CreateFileIcon(entry, 24);
+        var weakVm = new WeakReference<FileListViewModel>(vm);
+
+        root.Dispose();
+        child.Dispose();
+        vm.Dispose();
+        return (weakVm, root, child, rootImage, childImage);
     }
 
 }

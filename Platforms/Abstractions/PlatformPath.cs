@@ -64,7 +64,22 @@ public static class PlatformPath
         if (string.Equals(normalizedPath, normalizedRoot, Comparison))
             return true;
 
-        return normalizedPath.StartsWith(EnsureTrailingSeparator(normalizedRoot), Comparison);
+        try
+        {
+            var relative = Path.GetRelativePath(normalizedRoot, normalizedPath);
+            if (relative == ".")
+                return true;
+            if (Path.IsPathRooted(relative))
+                return false;
+
+            var firstSeparator = relative.AsSpan().IndexOfAny(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var firstSegment = firstSeparator < 0 ? relative.AsSpan() : relative.AsSpan(0, firstSeparator);
+            return !firstSegment.SequenceEqual("..");
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
     }
 
     public static string GetParentPath(string path)

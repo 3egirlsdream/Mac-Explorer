@@ -24,7 +24,10 @@ public sealed class PlatformAbstractionsTests
             Assert.True(PlatformPath.IsDriveOrRootPath(@"C:\"));
             Assert.False(PlatformPath.IsDriveOrRootPath(@"C:\Users"));
             Assert.True(PlatformPath.IsSameOrChild(@"c:\users\demo\file.txt", @"C:\Users\Demo"));
+            Assert.True(PlatformPath.IsSameOrChild(@"C:\Users\Demo\..hidden\file.txt", @"C:\Users\Demo"));
+            Assert.True(PlatformPath.IsSameOrChild(@"C:\Users\Demo", @"C:\"));
             Assert.False(PlatformPath.IsSameOrChild(@"C:\Users\Demo2\file.txt", @"C:\Users\Demo"));
+            Assert.False(PlatformPath.IsSameOrChild(@"D:\Users\Demo\file.txt", @"C:\Users\Demo"));
             Assert.Equal(@"C:\", PlatformPath.GetParentPath(@"C:\Users"));
             Assert.Equal(string.Empty, PlatformPath.GetParentPath(@"C:\"));
         }
@@ -33,8 +36,16 @@ public sealed class PlatformAbstractionsTests
             Assert.Equal("/", PlatformPath.Normalize("/"));
             Assert.True(PlatformPath.IsDriveOrRootPath("/"));
             Assert.True(PlatformPath.IsSameOrChild("/tmp/demo/file.txt", "/tmp/demo"));
+            Assert.True(PlatformPath.IsSameOrChild("/tmp/demo/..hidden/file.txt", "/tmp/demo"));
+            Assert.True(PlatformPath.IsSameOrChild("/tmp/demo", "/"));
             Assert.False(PlatformPath.IsSameOrChild("/tmp/demo2/file.txt", "/tmp/demo"));
+            Assert.False(PlatformPath.IsSameOrChild("/", "/tmp/demo"));
         }
+
+        Assert.True(BackgroundTaskManager.IsSameOrChildPath("__remote:s1:/a/b", "__remote:s1:/a"));
+        Assert.True(BackgroundTaskManager.IsSameOrChildPath("__remote:s1:/a", "__remote:s1:/"));
+        Assert.False(BackgroundTaskManager.IsSameOrChildPath("__remote:s1:/ab", "__remote:s1:/a"));
+        Assert.False(BackgroundTaskManager.IsSameOrChildPath("__remote:s2:/a/b", "__remote:s1:/a"));
     }
 
     [Fact]

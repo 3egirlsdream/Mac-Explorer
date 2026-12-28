@@ -576,6 +576,100 @@ public sealed class TabWorkspaceCacheViewModelTests : FileListViewModelTestBase
         Assert.Same(rightSearchBox, fixture.Window.FocusManager?.GetFocusedElement());
     }
 
+    [AvaloniaFact(Explicit = true)]
+    public async Task ReleaseUnusedPagesClearsHiddenHostedViewAndAllowsCleanReopen()
+    {
+        using var theme = new FastListTestTheme();
+        await using var fixture = await TabCacheFixture.CreateAsync();
+        var tab = fixture.Model.SelectedTab!;
+        var workspace = fixture.Workspaces[tab];
+
+        await tab.FileList.NavigateToAsync(VirtualPath.Home);
+        Dispatcher.UIThread.RunJobs();
+        fixture.Window.UpdateLayout();
+
+        var homeHost = workspace.FindControl<ContentControl>("HomeViewHost")!;
+        Assert.True(homeHost.IsVisible);
+        Assert.True(homeHost.Content is HomeView);
+
+        await tab.FileList.NavigateToAsync(fixture.Files.HomeDirectory);
+        Dispatcher.UIThread.RunJobs();
+        fixture.Window.UpdateLayout();
+        Assert.False(homeHost.IsVisible);
+
+        var weakHome = ReleaseHiddenHomeView(workspace);
+        AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+        if (Avalonia.Rendering.Composition.ElementComposition.GetElementVisual(fixture.Window)?.Compositor is { } compositor)
+            await compositor.RequestCommitAsync();
+        for (var i = 0; i < 4; i++)
+        {
+            Dispatcher.UIThread.RunJobs();
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+            GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
+            GC.WaitForPendingFinalizers();
+            GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
+        }
+
+        Assert.Null(homeHost.Content);
+        Assert.False(weakHome.TryGetTarget(out _));
+
+        // Re-navigating back to Home must cleanly recreate and render HomeView.
+        await tab.FileList.NavigateToAsync(VirtualPath.Home);
+        Dispatcher.UIThread.RunJobs();
+        fixture.Window.UpdateLayout();
+        Assert.True(homeHost.IsVisible);
+        Assert.IsType<HomeView>(homeHost.Content);
+    }
+
+    [AvaloniaFact(Explicit = true)]
+    public void ReleaseAvaloniaEditFocusedElementClearsClosedWindowStaticRoot()
+    {
+        _ = AvaloniaEdit.ApplicationCommands.Copy;
+        var weakWindow = CreateFocusAndCloseWindow();
+        for (var i = 0; i < 4; i++)
+        {
+            Dispatcher.UIThread.RunJobs();
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+            GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
+            GC.WaitForPendingFinalizers();
+            GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
+        }
+
+        Assert.False(weakWindow.TryGetTarget(out _));
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static WeakReference<Window> CreateFocusAndCloseWindow()
+    {
+        var input = new TextBox { Text = "focus-target" };
+        var window = new Window { Width = 320, Height = 200, Content = input };
+        var weak = new WeakReference<Window>(window);
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        input.Focus();
+        Dispatcher.UIThread.RunJobs();
+        window.Close();
+        Dispatcher.UIThread.RunJobs();
+        App.ReleaseAvaloniaEditFocusedElement(window);
+        return weak;
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static WeakReference<HomeView> ReleaseHiddenHomeView(ExplorerWorkspaceView workspace)
+    {
+        var homeHost = workspace.FindControl<ContentControl>("HomeViewHost")!;
+        var weak = new WeakReference<HomeView>((HomeView)homeHost.Content!);
+        workspace.ReleaseUnusedPages(
+            keepHome: false,
+            keepAi: false,
+            keepNetwork: false,
+            keepDisk: false,
+            keepGit: false,
+            keepSettings: false,
+            keepPluginRoutes: null);
+        return weak;
+    }
+
 }
 
 public abstract partial class FileListViewModelTestBase

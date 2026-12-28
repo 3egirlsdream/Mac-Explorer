@@ -240,7 +240,7 @@ internal static class LocalFileCopy
                         }
                     }
 
-                    if (!metadataAlreadyCopied) CopyMetadata(entry.Path, destination);
+                    if (!metadataAlreadyCopied) CopyMetadata(entry.Path, destination, isDirectory: false);
                     context?.Batch?.ReportBytes(entry.Path, entry.Length);
                 }
             }
@@ -275,7 +275,7 @@ internal static class LocalFileCopy
                 { Snapshot = FileIdentitySnapshot.Capture(destination, false) });
                 if (identity != null && identity.Snapshot != FileIdentitySnapshot.Capture(destination, false))
                     throw new IOException(MacExplorer.Services.Impl.LocalizationText.Get("暂存文件已变化，无法继续。"));
-                CopyMetadata(entry.Path, destination);
+                CopyMetadata(entry.Path, destination, isDirectory: true);
                 // copyfile also restores birth time, which is part of the native identity.
                 if (identity != null) identity.Snapshot = FileIdentitySnapshot.Capture(destination, false);
             }
@@ -339,8 +339,9 @@ internal static class LocalFileCopy
             if (Platforms.Windows.Native.WindowsFileSystemNative.TryCopyFile2(
                 entry.Path, workingPath, entry.Length, bytes =>
                 {
+                    var delta = bytes - state.Offset;
                     state.Offset = bytes;
-                    onBytesCopied(bytes);
+                    if (delta > 0) onBytesCopied(delta);
                 }, ct))
             {
                 state.Created = true;
@@ -704,7 +705,18 @@ internal static class LocalFileCopy
     private static void DeleteIfOwned(string path, string? identity)
     {
         if (identity != null && FileIdentitySnapshot.Capture(path, false)?.Identity == identity && File.Exists(path))
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                var attrs = File.GetAttributes(path);
+                if (attrs.HasFlag(FileAttributes.ReadOnly) && !attrs.HasFlag(FileAttributes.ReparsePoint))
+                {
+                    var writable = attrs & ~FileAttributes.ReadOnly;
+                    File.SetAttributes(path, writable == 0 ? FileAttributes.Normal : writable);
+                }
+            }
             File.Delete(path);
+        }
     }
 
     private static MacSandboxNative.VolumeCopyCaps ResolveVolumeCaps(string directory)
@@ -775,7 +787,7 @@ internal static class LocalFileCopy
     [DllImport("libc", EntryPoint = "mkdir", SetLastError = true)]
     private static extern int Mkdir(string path, uint mode);
 
-    private static void CopyMetadata(string source, string destination)
+    private static void CopyMetadata(string source, string destination, bool isDirectory)
     {
         if (OperatingSystem.IsMacOS())
         {
@@ -785,7 +797,10 @@ internal static class LocalFileCopy
                 throw new IOException($"无法复制文件属性：{source}", new Win32Exception(Marshal.GetLastPInvokeError()));
             return;
         }
-        File.SetLastWriteTimeUtc(destination, File.GetLastWriteTimeUtc(source));
+        if (isDirectory)
+            Directory.SetLastWriteTimeUtc(destination, Directory.GetLastWriteTimeUtc(source));
+        else
+            File.SetLastWriteTimeUtc(destination, File.GetLastWriteTimeUtc(source));
         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(destination, File.GetUnixFileMode(source));
     }
 

@@ -30,7 +30,7 @@ public sealed class MemoryPressureReliefTests
             releaseOccludedGraphics: () => Task.CompletedTask,
             collectGc: _ => throw new InvalidOperationException());
         Assert.False(await relief.TryIdleCompactionAsync());
-        memory = new MemoryPressureSnapshot(500 * mib, 300 * mib, 160 * mib);
+        memory = new MemoryPressureSnapshot(180 * mib, 140 * mib, 120 * mib);
         Assert.False(await relief.TryIdleCompactionAsync());
     }
 
@@ -763,6 +763,155 @@ public sealed class MemoryPressureReliefTests
         finally
         {
             MemoryCacheMaintenance.GpuPurgeOverrideForTesting = previous;
+        }
+    }
+
+    [Fact]
+    public async Task ForegroundIdleRunsNonBlockingReliefWithoutBlockingCompaction()
+    {
+        const long mib = 1024 * 1024;
+        var now = new DateTime(2026, 12, 28, 10, 0, 0, DateTimeKind.Utc);
+        var trims = new List<bool>();
+        var gcCalls = new List<bool>();
+        using var relief = new MemoryPressureRelief(
+            utcNow: () => now,
+            readMemory: () => new MemoryPressureSnapshot(420 * mib, 200 * mib, 40 * mib),
+            readWindows: () => Task.FromResult(new WindowCompactionReadiness(AllWindowsOccluded: false, AnyWindowBusy: false)),
+            trimCachesWithMode: aggressive => { trims.Add(aggressive); return Task.CompletedTask; },
+            releaseOccludedGraphics: () => throw new InvalidOperationException("Visible window must not release occluded graphics"),
+            collectGc: compacting => gcCalls.Add(compacting));
+
+        // User just interacted: skips foreground relief.
+        relief.NotifyUserActivity();
+        Assert.False(await relief.TryIdleCompactionAsync());
+        Assert.Empty(trims);
+        Assert.Empty(gcCalls);
+
+        // User idle >= 45s while visible: trims gently and triggers non-blocking Gen2 only (never blocking compaction).
+        now = now.AddSeconds(50);
+        Assert.False(await relief.TryIdleCompactionAsync());
+        Assert.Equal([false], trims);
+        Assert.Equal([false], gcCalls);
+
+        // Inside 2-minute cooldown: skips repeat foreground relief.
+        now = now.AddSeconds(30);
+        Assert.False(await relief.TryIdleCompactionAsync());
+        Assert.Single(trims);
+        Assert.Single(gcCalls);
+    }
+
+    [Fact]
+    public async Task ForegroundPreviewCloseTrimsNativeHeapEvenWhenManagedFragmentationIsLow()
+    {
+        const long mib = 1024 * 1024;
+        var now = new DateTime(2026, 12, 28, 16, 0, 0, DateTimeKind.Utc);
+        var gcCalls = new List<bool>();
+        var workingSetTrims = 0;
+        var nativeHeapTrims = 0;
+        using var relief = new MemoryPressureRelief(
+            utcNow: () => now,
+            readMemory: () => new MemoryPressureSnapshot(382 * mib, 86 * mib, 8 * mib, 91 * mib),
+            readWindows: () => Task.FromResult(new WindowCompactionReadiness(AllWindowsOccluded: false, AnyWindowBusy: false)),
+            trimCachesWithMode: _ => Task.CompletedTask,
+            releaseOccludedGraphics: () => throw new InvalidOperationException("Visible window must not release occluded graphics"),
+            collectGc: compacting => gcCalls.Add(compacting),
+            trimWorkingSet: _ => workingSetTrims++,
+            trimNativeHeap: () => nativeHeapTrims++);
+
+        // Pure DocumentPreview close (0 managed bitmap bytes, low managed fragmentation, high native MALLOC empty pages).
+        relief.NotifyPreviewClosed(releasedBitmapBytes: 0, allPreviewsClosed: true);
+        Assert.False(await relief.RunPostCloseReclamationAsync());
+        Assert.Equal([false], gcCalls);
+        Assert.Equal(0, workingSetTrims);
+        Assert.Equal(1, nativeHeapTrims);
+
+        // Even inside the 30s non-blocking GC cooldown, closing another document preview still trims native empty pages.
+        now = now.AddSeconds(5);
+        relief.NotifyPreviewClosed(releasedBitmapBytes: 0, allPreviewsClosed: true);
+        Assert.False(await relief.RunPostCloseReclamationAsync());
+        Assert.Single(gcCalls);
+        Assert.Equal(0, workingSetTrims);
+        Assert.Equal(2, nativeHeapTrims);
+    }
+
+    [Fact]
+    public async Task ForegroundIdleInNativeAotGrayZoneTrimsNativeHeapAndNonBlockingGc()
+    {
+        const long mib = 1024 * 1024;
+        var now = new DateTime(2026, 12, 28, 16, 0, 0, DateTimeKind.Utc);
+        var trims = new List<bool>();
+        var gcCalls = new List<bool>();
+        var workingSetTrims = 0;
+        var nativeHeapTrims = 0;
+        using var relief = new MemoryPressureRelief(
+            utcNow: () => now,
+            readMemory: () => new MemoryPressureSnapshot(325 * mib, 117 * mib, 24 * mib, 128 * mib),
+            readWindows: () => Task.FromResult(new WindowCompactionReadiness(AllWindowsOccluded: false, AnyWindowBusy: false)),
+            trimCachesWithMode: aggressive => { trims.Add(aggressive); return Task.CompletedTask; },
+            releaseOccludedGraphics: () => throw new InvalidOperationException("Visible window must not release occluded graphics"),
+            collectGc: compacting => gcCalls.Add(compacting),
+            trimWorkingSet: _ => workingSetTrims++,
+            trimNativeHeap: () => nativeHeapTrims++);
+
+        relief.NotifyUserActivity();
+        now = now.AddSeconds(50);
+        Assert.False(await relief.TryIdleCompactionAsync());
+        Assert.Equal([false], trims);
+        Assert.Equal([false], gcCalls);
+        Assert.Equal(0, workingSetTrims);
+        Assert.Equal(1, nativeHeapTrims);
+    }
+
+    [Fact]
+    public void PreviewCoordinatorPreservesReleasedBitmapBytesEvenWhenClearedBeforeNotify()
+    {
+        using var coord = new MacExplorer.Services.Preview.PreviewSessionCoordinator();
+        coord.SetHostActive(true);
+        // Simulate SuperPreviewView.Close(): bitmap is loaded (+16 MiB), then CloseResources() clears it (-16 MiB)
+        // BEFORE NotifyPreviewClosed() runs.
+        coord.TrackBitmapBytes(16L * 1024 * 1024);
+        coord.TrackBitmapBytes(-16L * 1024 * 1024);
+        coord.NotifyPreviewClosed(releasePoolIfIdle: false);
+        Assert.Equal(16L * 1024 * 1024, coord.LastClosedReleasedBytes);
+        Assert.True(coord.LastClosedNotifiedRelief);
+        Assert.Equal(0, MacExplorer.Services.Preview.PreviewSessionCoordinator.ActiveHostCount);
+
+        // Simulate pure DocumentPreview (no tracked bitmap bytes): closing the last active host still notifies relief.
+        coord.SetHostActive(true);
+        coord.NotifyPreviewClosed(releasePoolIfIdle: false);
+        Assert.Equal(0L, coord.LastClosedReleasedBytes);
+        Assert.True(coord.LastClosedNotifiedRelief);
+    }
+
+    [Fact]
+    public async Task MacZeroWindowResidentCleanupRunsAfterDelayAndCancelsWhenReopened()
+    {
+        var previousDelay = App.MacZeroWindowResidentDelay;
+        App.MacZeroWindowResidentDelay = TimeSpan.FromMilliseconds(40);
+        try
+        {
+            var cancelledRuns = 0;
+            App.ScheduleMacZeroWindowResidentCleanup(_ =>
+            {
+                Interlocked.Increment(ref cancelledRuns);
+                return Task.CompletedTask;
+            });
+            App.CancelMacZeroWindowResidentCleanup();
+            await Task.Delay(100);
+            Assert.Equal(0, Volatile.Read(ref cancelledRuns));
+
+            var ran = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            App.ScheduleMacZeroWindowResidentCleanup(_ =>
+            {
+                ran.TrySetResult();
+                return Task.CompletedTask;
+            });
+            await ran.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        }
+        finally
+        {
+            App.CancelMacZeroWindowResidentCleanup();
+            App.MacZeroWindowResidentDelay = previousDelay;
         }
     }
 }

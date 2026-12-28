@@ -30,14 +30,16 @@ internal readonly record struct WindowCompactionReadiness(
 internal sealed class MemoryPressureRelief : IDisposable
 {
     internal const string EnabledSettingKey = "memory_pressure_relief_enabled";
-    internal const long DefaultIdleFootprintThresholdBytes = 700L * 1024 * 1024;
-    internal const long DefaultIdleFragmentationThresholdBytes = 128L * 1024 * 1024;
-    internal const long DefaultPostCloseFragmentationThresholdBytes = 64L * 1024 * 1024;
-    internal const long DefaultPaneShrinkFragmentationThresholdBytes = 32L * 1024 * 1024;
+    internal const long DefaultIdleFootprintThresholdBytes = 220L * 1024 * 1024;
+    internal const long DefaultIdleFragmentationThresholdBytes = 16L * 1024 * 1024;
+    internal const long DefaultPostCloseFragmentationThresholdBytes = 24L * 1024 * 1024;
+    internal const long DefaultPaneShrinkFragmentationThresholdBytes = 24L * 1024 * 1024;
     internal const long DefaultCommittedExcessFloorBytes = 256L * 1024 * 1024;
     internal const int MaxPostCloseDeferrals = 6;
 
     internal static readonly TimeSpan DefaultIdleCooldown = TimeSpan.FromMinutes(10);
+    internal static readonly TimeSpan DefaultForegroundIdleUserThreshold = TimeSpan.FromSeconds(45);
+    internal static readonly TimeSpan DefaultForegroundIdleCooldown = TimeSpan.FromMinutes(2);
     internal static readonly TimeSpan DefaultPostCloseCooldown = TimeSpan.FromMinutes(2);
     internal static readonly TimeSpan DefaultNonBlockingGcCooldown = TimeSpan.FromSeconds(30);
     internal static readonly TimeSpan DefaultPostCloseDebounce = TimeSpan.FromMilliseconds(2500);
@@ -53,7 +55,9 @@ internal sealed class MemoryPressureRelief : IDisposable
     private readonly Func<Task> _releaseOccludedGraphics;
     private readonly Action<bool> _collectGc;
     private readonly Action<bool> _trimWorkingSet;
+    private readonly Action _trimNativeHeap;
     private readonly bool _usesDefaultGc;
+    private readonly bool _usesDefaultTrim;
     private readonly Func<bool> _isEnabled;
     private readonly long _idleFootprintThresholdBytes;
     private readonly long _idleFragmentationThresholdBytes;
@@ -81,6 +85,7 @@ internal sealed class MemoryPressureRelief : IDisposable
     private DateTime _lastCompactionUtc = DateTime.MinValue;
     private DateTime _lastNonBlockingGcUtc = DateTime.MinValue;
     private DateTime _lastIdleNativeTrimUtc = DateTime.MinValue;
+    private DateTime _lastForegroundIdleReliefUtc = DateTime.MinValue;
     private bool _stopped;
     private bool _disposed;
 
@@ -102,16 +107,19 @@ internal sealed class MemoryPressureRelief : IDisposable
         TimeSpan? postCloseDebounce = null,
         TimeSpan? postCloseUserIdle = null,
         Func<bool, Task>? trimCachesWithMode = null,
-        Action<bool>? trimWorkingSet = null)
+        Action<bool>? trimWorkingSet = null,
+        Action? trimNativeHeap = null)
     {
         _utcNow = utcNow ?? (() => DateTime.UtcNow);
         _readMemory = readMemory ?? ReadProcessMemory;
         _readWindows = readWindows ?? ReadWindowReadinessAsync;
+        _usesDefaultTrim = trimCachesWithMode == null && trimCaches == null;
         _trimCaches = trimCachesWithMode ?? (trimCaches != null ? _ => trimCaches() : TrimProcessCachesAsync);
         _releaseOccludedGraphics = releaseOccludedGraphics ?? ReleaseOccludedWindowGraphicsAsync;
         _usesDefaultGc = collectGc == null;
         _collectGc = collectGc ?? RunGcCollection;
         _trimWorkingSet = trimWorkingSet ?? MemoryDiagnostics.TrimPlatformWorkingSet;
+        _trimNativeHeap = trimNativeHeap ?? MemoryDiagnostics.TrimNativeHeapIfSupported;
         _isEnabled = isEnabled ?? ReadIsEnabledFromSettings;
         _idleFootprintThresholdBytes = idleFootprintThresholdBytes;
         _idleFragmentationThresholdBytes = idleFragmentationThresholdBytes;
@@ -351,6 +359,8 @@ internal sealed class MemoryPressureRelief : IDisposable
                     ExecuteCompaction("large-dir-left", _readMemory());
                     if (readiness.AllWindowsOccluded)
                         _trimWorkingSet(true);
+                    else
+                        _trimNativeHeap();
                     return true;
                 }
                 if (!readiness.AllWindowsOccluded
@@ -368,6 +378,8 @@ internal sealed class MemoryPressureRelief : IDisposable
                         if (!CanRun()) return false;
                         _collectGc(false);
                     }
+                    if (!readiness.AllWindowsOccluded)
+                        _trimNativeHeap();
                     return false;
                 }
             }
@@ -397,6 +409,8 @@ internal sealed class MemoryPressureRelief : IDisposable
                     deferredPreviewReleased = previewReleased;
                     deferredAllPreviewsClosed = allPreviewsClosed;
                 }
+                if (allPreviewsClosed || previewReleased > 0)
+                    _trimNativeHeap();
                 return false;
             }
 
@@ -407,6 +421,13 @@ internal sealed class MemoryPressureRelief : IDisposable
             }
             await _trimCaches(readiness.AllWindowsOccluded).ConfigureAwait(false);
             if (!CanRun()) return false;
+            if (!readiness.AllWindowsOccluded && _usesDefaultTrim && (allPreviewsClosed || previewReleased > 0))
+            {
+                // Release expired/scratch preview GPU textures without evicting active UI frames.
+                try { await MemoryCacheMaintenance.PurgeGpuCachesAsync(full: false).ConfigureAwait(false); }
+                catch { }
+                if (!CanRun()) return false;
+            }
             now = _utcNow();
             if (TryClaimNonBlockingGc(now))
             {
@@ -435,6 +456,8 @@ internal sealed class MemoryPressureRelief : IDisposable
                 }
                 if (readiness.AllWindowsOccluded)
                     _trimWorkingSet(true);
+                else if (allPreviewsClosed || previewReleased > 0 || closedTabs > 0 || reclaimedSlots > 0)
+                    _trimNativeHeap();
                 return false;
             }
 
@@ -442,6 +465,8 @@ internal sealed class MemoryPressureRelief : IDisposable
             ExecuteCompaction(reclaimedSlots > 0 ? "pane-shrink" : previewReleased > 0 || allPreviewsClosed ? "preview-close" : "tab-close", before);
             if (readiness.AllWindowsOccluded)
                 _trimWorkingSet(true);
+            else
+                _trimNativeHeap();
             return true;
         }
         catch
@@ -489,14 +514,45 @@ internal sealed class MemoryPressureRelief : IDisposable
             var canCompactManaged = before.FragmentedBytes >= _idleFragmentationThresholdBytes
                 && now - LastCompactionUtc >= _idleCooldown;
             bool canTrimNative;
+            bool canForegroundRelief;
             lock (_gate)
+            {
                 canTrimNative = now - _lastIdleNativeTrimUtc >= _idleCooldown;
+                canForegroundRelief = _lastForegroundIdleReliefUtc == DateTime.MinValue
+                    || now - _lastForegroundIdleReliefUtc >= DefaultForegroundIdleCooldown;
+            }
 
-            if (!canCompactManaged && !canTrimNative)
+            if (!canCompactManaged && !canTrimNative && !canForegroundRelief)
                 return false;
 
             var readiness = await _readWindows().ConfigureAwait(false);
-            if (!CanRun() || !readiness.AllWindowsOccluded || readiness.AnyWindowBusy)
+            if (!CanRun() || readiness.AnyWindowBusy)
+                return false;
+
+            if (!readiness.AllWindowsOccluded)
+            {
+                // Visible idle window: never run blocking compaction; only trim expired caches,
+                // stale GPU scratch textures, and a non-blocking Gen2 pass after sustained inactivity.
+                var sinceInput = now - new DateTime(Interlocked.Read(ref _lastUserActivityUtcTicks), DateTimeKind.Utc);
+                if (!canForegroundRelief || sinceInput < DefaultForegroundIdleUserThreshold)
+                    return false;
+
+                lock (_gate) _lastForegroundIdleReliefUtc = now;
+                await _trimCaches(false).ConfigureAwait(false);
+                if (!CanRun()) return false;
+                if (_usesDefaultTrim)
+                {
+                    try { await MemoryCacheMaintenance.PurgeGpuCachesAsync(full: false).ConfigureAwait(false); }
+                    catch { }
+                    if (!CanRun()) return false;
+                }
+                if (before.FragmentedBytes >= _idleFragmentationThresholdBytes && TryClaimNonBlockingGc(now))
+                    _collectGc(false);
+                _trimNativeHeap();
+                return false;
+            }
+
+            if (!canCompactManaged && !canTrimNative)
                 return false;
 
             await _releaseOccludedGraphics().ConfigureAwait(false);

@@ -315,6 +315,7 @@ public partial class MainWindow : AppWindow
     private bool _windowOccluded;
     private bool _hidingForTray;
     private CancellationTokenSource? _trayResidentCleanupCts;
+    private CancellationTokenSource? _occlusionReleaseCts;
     private Task? _trayWorkspaceResetTask;
     private IDisposable? _occlusionObserver;
     private readonly CancellationTokenSource _hibernationCts = new();
@@ -363,12 +364,57 @@ public partial class MainWindow : AppWindow
 
     internal void RestoreVisibleGraphicsIfNeeded()
     {
+        CancelOcclusionRelease();
         if (!_windowOccluded || _shutdownStarted || !IsVisible || WindowState == WindowState.Minimized)
             return;
         SetWindowOccluded(false);
         SyncAllWorkspaceVisibility();
         foreach (var workspace in _paneSlots)
             workspace.InvalidateBackdrop();
+    }
+
+    private void CancelOcclusionRelease()
+    {
+        var cts = Interlocked.Exchange(ref _occlusionReleaseCts, null);
+        if (cts == null) return;
+        try { cts.Cancel(); } catch { }
+        try { cts.Dispose(); } catch { }
+    }
+
+    private void ScheduleOccludedGraphicsRelease()
+    {
+        CancelOcclusionRelease();
+        if (_shutdownStarted) return;
+        var cts = new CancellationTokenSource();
+        _occlusionReleaseCts = cts;
+        var token = cts.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5), token).ConfigureAwait(false);
+                await Dispatcher.UIThread.InvokeAsync(() =>
+                {
+                    if (token.IsCancellationRequested || _shutdownStarted || IsActive || !_windowOccluded)
+                        return;
+                    if (!Platforms.MacOS.MacWindowOcclusion.IsWindowOccluded(this))
+                        return;
+                    ReleaseHiddenGraphicsCaches();
+                }, DispatcherPriority.Background).GetTask().ConfigureAwait(false);
+
+                if (token.IsCancellationRequested || _shutdownStarted) return;
+                await MemoryCacheMaintenance.PurgeGpuCachesAsync(full: true).ConfigureAwait(false);
+                if (token.IsCancellationRequested || _shutdownStarted) return;
+                await MemoryPressureRelief.Current.TryIdleCompactionAsync().ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) { }
+            catch { }
+            finally
+            {
+                if (Interlocked.CompareExchange(ref _occlusionReleaseCts, null, cts) == cts)
+                    cts.Dispose();
+            }
+        }, CancellationToken.None);
     }
 
     internal void ReleaseHiddenGraphicsCaches()
@@ -519,6 +565,7 @@ public partial class MainWindow : AppWindow
             {
                 SetWindowOccluded(true);
                 SyncAllWorkspaceVisibility();
+                ScheduleOccludedGraphicsRelease();
             }
         });
     }
@@ -1620,6 +1667,15 @@ public partial class MainWindow : AppWindow
                 await AwaitCloseCleanupAsync(pendingReset, TimeSpan.FromSeconds(3));
             var closeCleanup = Task.WhenAll(CloseCopilotAsync(), ShutdownWorkspaceStateAsync());
             await AwaitCloseCleanupAsync(closeCleanup, TimeSpan.FromSeconds(3));
+            if (OperatingSystem.IsMacOS()
+                && !App.IsShuttingDown
+                && !IsHiddenForTrayResident
+                && !App.HasOtherMainWindows(this))
+            {
+                await AwaitCloseCleanupAsync(
+                    MemoryCacheMaintenance.PurgeGpuCachesAsync(full: true),
+                    TimeSpan.FromMilliseconds(500));
+            }
         }
         catch (Exception ex)
         {
@@ -1734,6 +1790,7 @@ public partial class MainWindow : AppWindow
     private void OnClosed(object? sender, EventArgs e)
     {
         CancelTrayResidentCleanup();
+        CancelOcclusionRelease();
         IsHiddenForTrayResident = false;
         _occlusionObserver?.Dispose();
         _occlusionObserver = null;
@@ -1762,6 +1819,7 @@ public partial class MainWindow : AppWindow
             _updateMonitor = null;
         }
         if (_taskHistory != null) _taskHistory.HistoryChanged -= OnTasksChanged;
+        App.ReleaseAvaloniaEditFocusedElement(this);
     }
 
     private void OnActualThemeVariantChanged(object? sender, EventArgs e) => ApplyAppearanceSettings();

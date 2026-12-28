@@ -18,10 +18,15 @@ namespace MacExplorer.Views;
 /// <summary>Shared item behavior for homepage previews and expanded folders. Capture paths, never mutable selection.</summary>
 public sealed class HomeItemActions : IDisposable
 {
+    private sealed class NavigationSlot
+    {
+        public volatile FileListViewModel? Current;
+    }
+
     private readonly MacExplorer.Controls.HomeThumbnailCache _thumbnails;
     private readonly bool _ownsThumbnails;
-    private readonly Control _owner;
-    private volatile FileListViewModel _navigation;
+    private Control? _owner;
+    private readonly NavigationSlot _navigationSlot;
     private readonly IFileService _files;
     private readonly IFileTagService _tags;
     private readonly HomeWorkspaceService _workspace;
@@ -30,25 +35,41 @@ public sealed class HomeItemActions : IDisposable
 
     public HomeItemActions(Control owner, FileListViewModel navigation, IFileService files, IFileTagService tags,
         HomeWorkspaceService workspace, HomeScriptRunner runner, Action<string> status, MacExplorer.Controls.HomeThumbnailCache? thumbnails = null)
+        : this(owner, new NavigationSlot { Current = navigation }, files, tags, workspace, runner, status, thumbnails)
+    {
+    }
+
+    private HomeItemActions(Control owner, NavigationSlot navigationSlot, IFileService files, IFileTagService tags,
+        HomeWorkspaceService workspace, HomeScriptRunner runner, Action<string> status, MacExplorer.Controls.HomeThumbnailCache? thumbnails)
     {
         _thumbnails = thumbnails ?? new();
         _ownsThumbnails = thumbnails == null;
-        (_owner, _navigation, _files, _tags, _workspace, _runner, _status) =
-            (owner, navigation, files, tags, workspace, runner, status);
+        (_owner, _navigationSlot, _files, _tags, _workspace, _runner, _status) =
+            (owner, navigationSlot, files, tags, workspace, runner, status);
     }
 
-    public void Dispose() { if (_ownsThumbnails) _thumbnails.Dispose(); }
+    private FileListViewModel? ActiveNavigation => _navigationSlot.Current is { IsDisposed: false } nav ? nav : null;
 
-    internal void UpdateNavigation(FileListViewModel navigation) => _navigation = navigation;
+    public void Dispose()
+    {
+        if (_ownsThumbnails)
+        {
+            _navigationSlot.Current = null;
+            _thumbnails.Dispose();
+        }
+        _owner = null;
+    }
+
+    internal void UpdateNavigation(FileListViewModel? navigation) => _navigationSlot.Current = navigation;
 
     public HomeItemActions ForOwner(Control owner, Action<string> status)
-        => new(owner, _navigation, _files, _tags, _workspace, _runner, status, _thumbnails);
+        => new(owner, _navigationSlot, _files, _tags, _workspace, _runner, status, _thumbnails);
 
     public Control CreateFileIcon(FileSystemEntry entry, double size)
         => new MacExplorer.Controls.HomeFileImage(entry, size,
-            (item, px, ct) => _navigation.GetListThumbnailAsync(item, px, ct),
+            (item, px, ct) => ActiveNavigation is { } nav ? nav.GetListThumbnailAsync(item, px, ct) : Task.FromResult<ThumbnailResult?>(null),
             _thumbnails,
-            (item, px, ct) => _navigation.GetListThumbnailCachePathAsync(item, px, ct))
+            (item, px, ct) => ActiveNavigation is { } nav ? nav.GetListThumbnailCachePathAsync(item, px, ct) : Task.FromResult<string?>(null))
         {
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
@@ -59,17 +80,18 @@ public sealed class HomeItemActions : IDisposable
 
     public async Task RevealEntryAsync(FileSystemEntry entry, Action? beforeOpen = null)
     {
+        if (ActiveNavigation is not { } nav) return;
         if (!await Task.Run(() => _files.ExistsAsync(entry.FullPath)))
             throw new FileNotFoundException(MacExplorer.Services.Impl.LocalizationText.Get("项目已移动、删除或暂时不可访问。"), entry.FullPath);
         beforeOpen?.Invoke();
-        await _navigation.RevealFileAsync(entry);
+        await nav.RevealFileAsync(entry);
     }
 
     public async Task PreviewEntryAsync(FileSystemEntry entry)
     {
         if (!await Task.Run(() => _files.ExistsAsync(entry.FullPath)))
             throw new FileNotFoundException(MacExplorer.Services.Impl.LocalizationText.Get("项目已移动、删除或暂时不可访问。"), entry.FullPath);
-        if (TopLevel.GetTopLevel(_owner) is MainWindow window)
+        if (_owner is { } ownerControl && TopLevel.GetTopLevel(ownerControl) is MainWindow window)
             await window.OpenSuperPreviewForEntryAsync(entry);
     }
 
@@ -77,10 +99,10 @@ public sealed class HomeItemActions : IDisposable
     {
         if (!await Task.Run(() => _files.ExistsAsync(directoryPath)))
             throw new DirectoryNotFoundException(MacExplorer.Services.Impl.LocalizationText.Get("项目已移动、删除或暂时不可访问。"));
-        if (TopLevel.GetTopLevel(_owner) is MainWindow window)
+        if (_owner is { } ownerControl && TopLevel.GetTopLevel(ownerControl) is MainWindow window)
             await window.OpenNewTabAsync(directoryPath);
-        else
-            await _navigation.NavigateToAsync(directoryPath);
+        else if (ActiveNavigation is { } nav)
+            await nav.NavigateToAsync(directoryPath);
     }
 
     public Task RunScriptCommandAsync(string path, HomeScriptCommand command)
@@ -88,7 +110,7 @@ public sealed class HomeItemActions : IDisposable
 
     public async Task CreateTagAsync()
     {
-        if (TopLevel.GetTopLevel(_owner) is not Window owner) return;
+        if (_owner is not { } ownerControl || TopLevel.GetTopLevel(ownerControl) is not Window owner) return;
         var name = await new HomeNameDialog(MacExplorer.Services.Impl.LocalizationText.Get("home.tag.create_title"), "").ShowDialog<string?>(owner);
         if (!string.IsNullOrWhiteSpace(name))
             await Task.Run(() => _tags.CreateTagAsync(name));
@@ -140,7 +162,11 @@ public sealed class HomeItemActions : IDisposable
     {
         try { await action(); }
         catch (OperationCanceledException) { }
-        catch (Exception ex) { _status(ex.Message); _navigation.StatusText = ex.Message; }
+        catch (Exception ex)
+        {
+            _status(ex.Message);
+            if (ActiveNavigation is { } nav) nav.StatusText = ex.Message;
+        }
     }
 
     public Button CreateItemButton(FileSystemEntry entry, FileTag? tag = null, bool compact = false,
@@ -149,11 +175,14 @@ public sealed class HomeItemActions : IDisposable
         var button = new AppButton { DataContext = entry, Classes = { "ghost", compact ? "home-recent-item" : "home-grid-item" },
             Opacity = entry.IsReadable ? 1 : 0.5 };
         var image = new MacExplorer.Controls.HomeFileImage(entry, compact ? 30 : 48,
-            (item, px, ct) => _navigation.GetListThumbnailAsync(item, px, ct),
+            (item, px, ct) => ActiveNavigation is { } nav ? nav.GetListThumbnailAsync(item, px, ct) : Task.FromResult<ThumbnailResult?>(null),
             _thumbnails,
-            (item, px, ct) => _navigation.GetListThumbnailCachePathAsync(item, px, ct))
+            (item, px, ct) => ActiveNavigation is { } nav ? nav.GetListThumbnailCachePathAsync(item, px, ct) : Task.FromResult<string?>(null))
         { HorizontalAlignment = HorizontalAlignment.Center };
-        var name = AppTypography.BindFontSize(new FileNameText { Text = InterfaceLocationNames.Get(entry.FullPath, _navigation.HomeDirectory) ?? entry.DisplayName,
+        var displayName = ActiveNavigation?.HomeDirectory is { } homeDirectory
+            ? InterfaceLocationNames.Get(entry.FullPath, homeDirectory)
+            : null;
+        var name = AppTypography.BindFontSize(new FileNameText { Text = displayName ?? entry.DisplayName,
             VerticalAlignment = VerticalAlignment.Center }, AppTypography.Label);
         if (compact)
         {
@@ -207,11 +236,12 @@ public sealed class HomeItemActions : IDisposable
 
     private async Task OpenAsync(FileSystemEntry entry, Action? beforeOpen)
     {
+        if (ActiveNavigation is not { } nav) return;
         if (!await Task.Run(() => _files.ExistsAsync(entry.FullPath)))
             throw new FileNotFoundException(MacExplorer.Services.Impl.LocalizationText.Get("项目已移动、删除或暂时不可访问。"), entry.FullPath);
         beforeOpen?.Invoke();
         // Preserve the app's bundle/archive/normal-file activation behavior instead of invoking a shell here.
-        await _navigation.OpenEntryAsync(entry);
+        await nav.OpenEntryAsync(entry);
     }
 
     private MenuItem ActionItem(string title, Func<Task> action, bool enabled = true, string? icon = null)
@@ -232,8 +262,9 @@ public sealed class HomeItemActions : IDisposable
         menu.Items.Add(ActionItem(MacExplorer.Services.Impl.LocalizationText.Get("打开"), () => OpenAsync(entry, beforeOpen), entry.IsReadable));
         menu.Items.Add(ActionItem(MacExplorer.Services.Impl.LocalizationText.Get("在文件列表中显示"), async () =>
         {
+            if (ActiveNavigation is not { } nav) return;
             beforeOpen?.Invoke();
-            await _navigation.RevealFileAsync(entry);
+            await nav.RevealFileAsync(entry);
         }, entry.IsReadable));
 
         if (!entry.IsDirectory && Path.IsPathFullyQualified(entry.FullPath))
@@ -278,8 +309,9 @@ public sealed class HomeItemActions : IDisposable
         menu.Items.Add(ActionItem(MacExplorer.Services.Impl.LocalizationText.Get("添加文件夹…"), () => AddAsync(tag, folders: true), icon: Icons.NewFolder));
         menu.Items.Add(ActionItem(MacExplorer.Services.Impl.LocalizationText.Get("在文件列表中打开"), async () =>
         {
+            if (ActiveNavigation is not { } nav) return;
             beforeNavigate?.Invoke();
-            await _navigation.NavigateToAsync(tag.VirtualPath);
+            await nav.NavigateToAsync(tag.VirtualPath);
         }, icon: Icons.Open));
         menu.Items.Add(new Separator());
         menu.Items.Add(ActionItem(MacExplorer.Services.Impl.LocalizationText.Get("重置收藏夹大小"), () =>
@@ -290,7 +322,7 @@ public sealed class HomeItemActions : IDisposable
         if (tag.IsCustom)
             menu.Items.Add(ActionItem(MacExplorer.Services.Impl.LocalizationText.Get("重命名标签…"), async () =>
             {
-                if (TopLevel.GetTopLevel(_owner) is not Window owner) return;
+                if (_owner is not { } ownerControl || TopLevel.GetTopLevel(ownerControl) is not Window owner) return;
                 var name = await new HomeNameDialog(MacExplorer.Services.Impl.LocalizationText.Get("重命名标签"), tag.Name).ShowDialog<string?>(owner);
                 if (name != null) await Task.Run(() => _tags.RenameTagAsync(tag, name));
             }, icon: Icons.Rename));
@@ -299,7 +331,7 @@ public sealed class HomeItemActions : IDisposable
 
     public async Task AddAsync(FileTag tag, bool folders)
     {
-        if (TopLevel.GetTopLevel(_owner) is not { } top) return;
+        if (_owner is not { } ownerControl || TopLevel.GetTopLevel(ownerControl) is not { } top) return;
         IReadOnlyList<IStorageItem> items;
         if (folders)
             items = await top.StorageProvider.OpenAuthorizedFolderPickerAsync(new FolderPickerOpenOptions
@@ -321,7 +353,7 @@ public sealed class HomeItemActions : IDisposable
 
     public async Task EditCommandsAsync(string path)
     {
-        if (TopLevel.GetTopLevel(_owner) is Window owner)
+        if (_owner is { } ownerControl && TopLevel.GetTopLevel(ownerControl) is Window owner)
             await new HomeScriptCommandsDialog(path, _workspace).ShowDialog(owner);
     }
 

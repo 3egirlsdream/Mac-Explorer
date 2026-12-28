@@ -469,11 +469,8 @@ public sealed partial class CompositeFileService : IFileService, IBatchTrashFile
     private Stream Read(string path, FileTaskContext context) => VirtualPath.IsRemotePath(path)
         ? Client(path, context).OpenRead(VirtualPath.ParseRemotePath(path).RemotePath) : File.OpenRead(path);
     private static bool HasSkippedItems(string source, FileTaskContext context)
-    {
-        var prefix = source.TrimEnd('/') + "/";
-        return context.Results.Any(item => item.State == FileTaskItemState.Skipped
-            && (item.Source == source || item.Source.StartsWith(prefix, StringComparison.Ordinal)));
-    }
+        => context.Results.Any(item => item.State == FileTaskItemState.Skipped
+            && BackgroundTaskManager.IsSameOrChildPath(item.Source, source));
 
     // File operations need the physical children and any enumeration error.
     // The browser listing can be partial and can include a second Applications directory.

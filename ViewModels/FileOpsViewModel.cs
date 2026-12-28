@@ -331,9 +331,7 @@ public partial class FileOpsViewModel : ObservableObject
     {
         foreach (var sourcePath in sourcePaths)
         {
-            if (string.Equals(sourcePath, targetDirectory, StringComparison.Ordinal))
-                return true;
-            if (IsDescendantPath(targetDirectory, sourcePath))
+            if (Services.Impl.BackgroundTaskManager.IsSameOrChildPath(targetDirectory, sourcePath))
                 return true;
         }
         return false;
@@ -341,25 +339,11 @@ public partial class FileOpsViewModel : ObservableObject
 
     private static bool PathsEqual(string first, string second)
     {
-        try
-        {
-            return string.Equals(
-                Path.TrimEndingDirectorySeparator(Path.GetFullPath(first)),
-                Path.TrimEndingDirectorySeparator(Path.GetFullPath(second)),
-                StringComparison.Ordinal);
-        }
-        catch
-        {
+        if (VirtualPath.IsRemotePath(first) || VirtualPath.IsRemotePath(second))
             return string.Equals(first, second, StringComparison.Ordinal);
-        }
-    }
-
-    private static bool IsDescendantPath(string candidatePath, string ancestorPath)
-    {
-        var normalizedAncestor = ancestorPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        return normalizedAncestor.Length > 0
-            && candidatePath.Length > normalizedAncestor.Length
-            && candidatePath.StartsWith(normalizedAncestor + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+        return Platforms.Abstractions.PlatformPath.PathsEqual(
+            Platforms.Abstractions.PlatformPath.Normalize(first),
+            Platforms.Abstractions.PlatformPath.Normalize(second));
     }
 
     public Task RenameEntryAsync(FileSystemEntry entry, string newName, bool isAiView, Action<string>? setStatus = null)

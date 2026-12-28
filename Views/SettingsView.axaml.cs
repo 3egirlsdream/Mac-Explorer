@@ -159,6 +159,16 @@ public partial class SettingsView : UserControl, IDisposable
         base.OnDetachedFromVisualTree(e);
     }
 
+    protected override void OnDataContextChanged(EventArgs e)
+    {
+        base.OnDataContextChanged(e);
+        if (_disposed) return;
+        if (IsPageLoaded("sidebar"))
+            AttachSidebarConfigViewModel();
+        else if (ViewModel == null)
+            DetachSidebarConfigViewModel();
+    }
+
     public void Dispose()
     {
         if (_disposed) return;

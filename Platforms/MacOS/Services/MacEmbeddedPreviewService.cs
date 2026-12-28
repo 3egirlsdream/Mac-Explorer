@@ -158,6 +158,8 @@ internal sealed class MacEmbeddedPreviewService : INativeEmbeddedPreviewService
         {
             if (_disposed) return;
             _disposed = true;
+            KeyForwarded = null;
+            StateChanged = null;
             host.Dispose();
         }
     }
@@ -215,6 +217,8 @@ internal sealed class MacEmbeddedPreviewService : INativeEmbeddedPreviewService
         {
             if (_disposed) return;
             _disposed = true;
+            KeyForwarded = null;
+            StateChanged = null;
             host.Dispose();
         }
     }

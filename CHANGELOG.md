@@ -1,5 +1,12 @@
 # 更新日志
 
+## [2.0.54] - 2026-12-28
+
+1. 优化 macOS 内存占用与后台回收管线：新增原生 `me_memory_trim_native`（清理 `NSURLCache` 并调用 `malloc_zone_pressure_relief`），在零窗口常驻、窗口持续被遮挡及前台长时间空闲时自动释放隐藏图形、过期 GPU 纹理与原生堆；将 macOS 下 Skia GPU 与 CPU 资源缓存上限分别调整为 64 MiB 和 32 MiB，完善 Metal 环境下通过真实渲染帧执行 `GRContext` 清理与 `Flush()`，并下调空闲、关页签与分屏收缩的回收门槛。
+2. 修复窗口、视图与预览关闭后的内存滞留：窗口关闭时清理 `AvaloniaEdit.RoutedCommand` 静态焦点引用；`ExplorerWorkspaceView` 释放宿主页面与插件画布时同步解绑 `CompositionVisual`；补齐 `AiView`、`SettingsView`、`SuperPreviewView`、`MacEmbeddedPreviewService`、`HomeFolderContent` 与 `HomeItemActions` 的事件与导航释放；文件投递拖拽窗隐藏 15 秒后自动释放；`PreviewSessionCoordinator` 累计会话释放位图字节并在最后预览关闭时通知回收。
+3. 修复跨平台路径边界与文件复制细节：改用 `Path.GetRelativePath` 实现 `PlatformPath.IsSameOrChild` 并统一接入 `BackgroundTaskManager`、`CompositeFileService` 与 `FileOpsViewModel`；修复 `LocalFileCopy` 的目录修改时间复制、Windows `CopyFile2` 进度增量回调及清理只读暂存文件前的属性解除；为 macOS 原生桥接库编译补齐 `-std=c++17`。
+4. 补充内存压力回收、页签工作区缓存、首页缩略图引用释放、本地文件复制及跨平台路径边界单元测试。
+
 ## [2.0.53] - 2026-12-27
 
 1. 优化 Windows 托盘后台常驻内存回收与复位体验：关闭最后一个主窗口进托盘前先确认未保存的 Markdown 编辑并保存页签会话；隐藏 2 秒防抖后自动释放所有页签、分屏工作区、预览宿主、Copilot、全局搜索与任务面板等视图，并在后台预建轻量单页首页，再次打开即回到干净启动页且保持瞬开，防抖期内重开自动取消释放，带路径唤起直接复用首页页签打开。

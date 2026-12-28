@@ -15,6 +15,7 @@ internal sealed class PreviewSessionCoordinator : IDisposable
     private CancellationTokenSource? _activeCts;
     private int _generation;
     private long _trackedBitmapBytes;
+    private long _sessionReleasedBitmapBytes;
     private bool _isHostActive;
     private bool _disposed;
 
@@ -80,7 +81,11 @@ internal sealed class PreviewSessionCoordinator : IDisposable
     }
 
     public void TrackBitmapBytes(long deltaBytes)
-        => Interlocked.Add(ref _trackedBitmapBytes, deltaBytes);
+    {
+        Interlocked.Add(ref _trackedBitmapBytes, deltaBytes);
+        if (deltaBytes < 0)
+            Interlocked.Add(ref _sessionReleasedBitmapBytes, -deltaBytes);
+    }
 
     /// <summary>
     /// Cleans up temporary archive extracts AFTER callers have disposed native views and decoded bitmaps.
@@ -98,15 +103,23 @@ internal sealed class PreviewSessionCoordinator : IDisposable
             DeleteTemporaryFileSafe(path);
     }
 
+    internal long LastClosedReleasedBytes { get; private set; }
+    internal bool LastClosedNotifiedRelief { get; private set; }
+
     public void NotifyPreviewClosed(bool releasePoolIfIdle = true)
     {
-        var released = Interlocked.Exchange(ref _trackedBitmapBytes, 0);
+        var remainingTracked = Math.Max(0L, Interlocked.Exchange(ref _trackedBitmapBytes, 0));
+        var priorReleased = Math.Max(0L, Interlocked.Exchange(ref _sessionReleasedBitmapBytes, 0));
+        var released = remainingTracked + priorReleased;
+        var wasActive = _isHostActive;
         SetHostActive(false);
         DeleteTrackedTemporaryFiles();
         var remainingHosts = Math.Max(0, Volatile.Read(ref _activeHostCount));
         if (releasePoolIfIdle && remainingHosts == 0)
             PreviewCloseHooks.NotifyAllPreviewHostsClosed();
-        if (released > 0)
+        LastClosedReleasedBytes = released;
+        LastClosedNotifiedRelief = released > 0 || (wasActive && remainingHosts == 0);
+        if (LastClosedNotifiedRelief)
             MemoryPressureRelief.Current.NotifyPreviewClosed(released, remainingHosts == 0);
     }
 
