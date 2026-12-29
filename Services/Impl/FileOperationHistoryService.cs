@@ -32,11 +32,11 @@ public sealed class FileOperationHistoryService : IFileOperationHistoryService
             size.Visit(BackupSnapshot, depth);
         }
     }
-    private static ReplacementBaseline GetReplacementBaseline(FileTaskContext context, string target)
-        => context.Remember("replacement-baseline:" + target, () => new ReplacementBaseline());
-    internal static void PrepareReplacementBaseline(FileTaskContext context, string target, FileIdentitySnapshot snapshot, FileIdentitySnapshot backupSnapshot)
+    private static ReplacementBaseline GetReplacementBaseline(FileTaskContext context, string backup)
+        => context.Remember("replacement-baseline:" + backup, () => new ReplacementBaseline());
+    internal static void PrepareReplacementBaseline(FileTaskContext context, string backup, FileIdentitySnapshot snapshot, FileIdentitySnapshot backupSnapshot)
     {
-        var baseline = GetReplacementBaseline(context, target);
+        var baseline = GetReplacementBaseline(context, backup);
         baseline.Snapshot = snapshot; baseline.BackupSnapshot = backupSnapshot;
     }
     public event Action? HistoryChanged;
@@ -64,10 +64,13 @@ public sealed class FileOperationHistoryService : IFileOperationHistoryService
     public async Task RecordReplacementAsync(string source, string target, string backup, string ownerDirectory)
     {
         var taskId = FileTaskContext.Current?.Task.Id;
-        var existing = Records.SelectMany(r => r.Children.Prepend(r)).FirstOrDefault(r => r.TaskId == taskId && r.Kind == FileOperationKind.Replace && r.CurrentPath == target);
+        // Publication and source removal share a backup. Later replacements at
+        // the same path have distinct backups and must be undone separately.
+        var existing = Records.SelectMany(r => r.Children.Prepend(r)).FirstOrDefault(r =>
+            r.TaskId == taskId && r.Kind == FileOperationKind.Replace && r.BackupPath == backup);
         if (existing != null) { if (source.Length > 0) existing.OriginalPath = source; return; }
         var context = FileTaskContext.Current;
-        var baseline = context == null ? null : GetReplacementBaseline(context, target);
+        var baseline = context == null ? null : GetReplacementBaseline(context, backup);
         var token = context?.CancellationToken ?? CancellationToken.None;
         var record = new FileOperationRecord { Kind = FileOperationKind.Replace, OriginalPath = source, CurrentPath = target,
             BackupPath = backup, BackupDirectory = ownerDirectory,
@@ -104,6 +107,8 @@ public sealed class FileOperationHistoryService : IFileOperationHistoryService
             }
             catch (Exception ex) { record.UnavailableReason = ex.Message; }
         }
+        bool SameOperation(FileOperationRecord other) => other.Kind == kind &&
+            other.OriginalPath == original && other.CurrentPath == current && other.BackupPath == record.BackupPath;
         lock (_lock)
         {
             var parent = record.TaskId == null ? null : _records.LastOrDefault(r => r.TaskId == record.TaskId);
@@ -112,9 +117,9 @@ public sealed class FileOperationHistoryService : IFileOperationHistoryService
             {
                 parent.Kind = record.Kind; parent.OriginalPath = original; parent.Snapshot = record.Snapshot;
             }
-            else if (parent.Kind != record.Kind || parent.OriginalPath != original || parent.CurrentPath != current)
+            else if (!SameOperation(parent))
             {
-                if (!parent.Children.Any(r => r.Kind == kind && r.OriginalPath == original && r.CurrentPath == current))
+                if (!parent.Children.Any(SameOperation))
                     parent.Children.Add(record);
                 // A mixed task may still contain reversible items.
             }

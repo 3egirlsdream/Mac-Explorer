@@ -137,7 +137,7 @@ public sealed partial class CompactNameIndex
                 {
                     if ((i & 255) == 0) ct.ThrowIfCancellationRequested();
                     var f = snap.GetFlag(i);
-                    if ((f & FlagDeleted) != 0) continue;
+                    if ((f & (FlagDeleted | FlagExcluded)) != 0) continue;
                     if (scope != null)
                     {
                         var word = i >> 5;
@@ -419,7 +419,7 @@ public sealed partial class CompactNameIndex
             for (int i = 1; i < snap.Count; i++)
             {
                 if ((i & 2047) == 0) ct.ThrowIfCancellationRequested();
-                if (known[i] != 0 || (snap.GetFlag(i) & FlagDeleted) != 0) continue;
+                if (known[i] != 0 || (snap.GetFlag(i) & (FlagDeleted | FlagExcluded)) != 0) continue;
                 int j = i;
                 while (known[j] == 0) j = (int)snap.GetParentIndex(j);
                 var state = known[j];
@@ -511,7 +511,7 @@ public sealed partial class CompactNameIndex
             {
                 if ((i & 4095) == 0) ct.ThrowIfCancellationRequested();
                 var f = snap.GetFlag(i);
-                if ((f & FlagDeleted) != 0 || snap.GetParentIndex(i) != curParent || (f & FlagDirectory) == 0) continue;
+                if ((f & (FlagDeleted | FlagExcluded)) != 0 || snap.GetParentIndex(i) != curParent || (f & FlagDirectory) == 0) continue;
                 if (Utf8Equals(snap.GetNameBytes(i), seg, comparison))
                 {
                     found = i;

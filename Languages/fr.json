@@ -5,6 +5,8 @@
     "order": 3,
     "fallback": "en",
     "strings": {
+        "plugin.uninstall.title": "Désinstaller le plugin",
+        "plugin.uninstall.confirm": "Désinstaller « {0} » ? Les paramètres locaux du plugin seront conservés.",
         "plugin.table.copy": "Copier",
         "plugin.table.markdown": "Copier au format tableau Markdown",
         "plugin.table.row": "Copier la ligne",

@@ -388,9 +388,11 @@ public sealed class WindowLifetimeMemoryTests : FileListViewModelTestBase
         }
     }
 
-    [AvaloniaFact]
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
     [Trait("Kind", "UI")]
-    public async Task MainWindowResetWorkspaceToCleanHomeReplacesTabsAndClearsTransientOverlays()
+    public async Task MainWindowResetWorkspaceToCleanHomeReplacesTabsAndClearsTransientOverlays(bool delayedDisposal)
     {
         using var theme = new FastListTestTheme();
         var previousServices = App.Services;
@@ -428,6 +430,7 @@ public sealed class WindowLifetimeMemoryTests : FileListViewModelTestBase
         var initialScope = provider.CreateScope();
         var initialVm = initialScope.ServiceProvider.GetRequiredService<MacExplorer.ViewModels.MainWindowViewModel>();
         var window = new MainWindow { Width = 960, Height = 640, DataContext = initialVm };
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         window.AttachScope(initialScope);
         typeof(MainWindow).GetField("_initialized", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(window, true);
         try
@@ -445,6 +448,8 @@ public sealed class WindowLifetimeMemoryTests : FileListViewModelTestBase
             Dispatcher.UIThread.RunJobs();
 
             window.Hide();
+            var oldDisposals = window.DeferredDisposals;
+            if (delayedDisposal) oldDisposals.Track(release.Task);
             await window.ResetWorkspaceToCleanHomeAsync();
             Dispatcher.UIThread.RunJobs();
 
@@ -456,6 +461,22 @@ public sealed class WindowLifetimeMemoryTests : FileListViewModelTestBase
             Assert.Equal(MacExplorer.ViewModels.PaneLayout.Single, newVm.PaneLayout);
             Assert.Empty(newVm.Groups);
             Assert.Single(window.PaneSlots);
+            if (delayedDisposal)
+            {
+                var list = newVm.FileList;
+                Assert.NotSame(oldDisposals, window.DeferredDisposals);
+                Assert.True(window.DeferredDisposals.WaitAsync().IsCompletedSuccessfully);
+                Assert.All(oldTabs, tab => Assert.False(tab.FileList.IsDisposed));
+                Assert.False(list.IsDisposed);
+                release.SetResult();
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                while (oldTabs.Any(tab => !tab.FileList.IsDisposed))
+                    await Task.Delay(10, timeout.Token);
+                Assert.False(list.IsDisposed);
+                await window.OpenNewTabAsync(root.FullName);
+                Assert.Equal(2, newVm.Tabs.Count);
+                Assert.False(list.IsDisposed);
+            }
             Assert.All(oldTabs, tab => Assert.True(tab.FileList.IsDisposed));
 
             Assert.Null(window.FindControl<ContentControl>("GlobalSearchHost")!.Content);
@@ -466,6 +487,7 @@ public sealed class WindowLifetimeMemoryTests : FileListViewModelTestBase
         }
         finally
         {
+            release.TrySetResult();
             await CloseWindowAndWaitAsync(window);
             App.Services = previousServices;
             try { if (root.Exists) root.Delete(true); } catch { }

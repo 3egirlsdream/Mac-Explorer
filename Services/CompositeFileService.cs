@@ -496,9 +496,12 @@ public sealed partial class CompositeFileService : IFileService, IBatchTrashFile
         }, token);
     }
 
-    private async Task RemoveMoveSourceAsync(string source, FileTaskContext context)
+    private async Task RemoveMoveSourceAsync(string source, FileTaskContext context, string? verifyAgainst = null)
     {
         await context.CheckpointAsync();
+        // Publication, history callbacks and pauses can all allow another save.
+        // Check bytes even when both length and modification time are unchanged.
+        if (verifyAgainst != null) await VerifyCopyAsync(source, verifyAgainst, context);
         var service = Resolve(source);
         if (service is Platforms.MacCatalyst.Services.MacFileService or SftpFileService &&
             context.Batch?.Sources.GetValueOrDefault(source) is { Entry.IsDirectory: true } item)
@@ -506,7 +509,13 @@ public sealed partial class CompositeFileService : IFileService, IBatchTrashFile
             // Stop between children and retain their transfer destinations in the results.
             await DeleteInventoryAsync(item, context, reportDeletion: false);
         }
-        else await service.DeleteAsync(source, false);
+        else
+        {
+            if (context.Batch?.Sources.GetValueOrDefault(source) is { Entry.IsDirectory: false } file &&
+                !Matches(new TargetSnapshot(file.Entry, file.Identity), await SnapshotAsync(source)))
+                throw new IOException(LocalizationText.Get("源项目已变化，请重新创建任务。"));
+            await service.DeleteAsync(source, false);
+        }
     }
 
     private async Task VerifyCopyAsync(string source, string destination, FileTaskContext context)

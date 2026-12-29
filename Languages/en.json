@@ -5,6 +5,8 @@
     "order": 2,
     "fallback": "zh-CN",
     "strings": {
+        "plugin.uninstall.title": "Uninstall Plugin",
+        "plugin.uninstall.confirm": "Uninstall “{0}”? The plugin’s local settings will be kept.",
         "plugin.table.copy": "Copy",
         "plugin.table.markdown": "Copy as Markdown table",
         "plugin.table.row": "Copy row",

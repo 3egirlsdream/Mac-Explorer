@@ -169,7 +169,14 @@ public sealed partial class CompositeFileService
                 var original = originals.GetValueOrDefault(target);
                 var existing = fromBatch ? prior.Node.Entry : original?.Entry;
                 FileConflictAction? action = null;
-                if (existing != null && !(request.Kind == BackgroundTaskKind.Move && entry.FullPath == target))
+                if (request.Kind == BackgroundTaskKind.Move && (entry.FullPath == target ||
+                    original != null && item.Identity == original.Identity && IsSameLocalEntry(entry.FullPath, target)))
+                {
+                    // A directory alias can name the source itself. Do not plan a merge or replacement.
+                    batch.Choices[key] = new(entry.FullPath, null, original, false);
+                    return;
+                }
+                if (existing != null)
                 {
                     var choice = remaining;
                     if (entry.IsDirectory != existing.IsDirectory && choice?.Action is FileConflictAction.Replace or FileConflictAction.ReplaceOlder)
@@ -268,6 +275,21 @@ public sealed partial class CompositeFileService
             }
             return item;
         }
+    }
+
+    private static bool IsSameLocalEntry(string source, string target)
+    {
+        if (VirtualPath.IsRemotePath(source) || VirtualPath.IsRemotePath(target)) return false;
+        var left = Path.GetDirectoryName(source)!;
+        var right = Path.GetDirectoryName(target)!;
+        if (!RenameNameComparer.ForDirectory(right).Equals(Path.GetFileName(source), Path.GetFileName(target)))
+            return false;
+        // Follow links in the parents only. A link at the leaf is itself a movable item,
+        // and hard links in distinct directories must remain distinct directory entries.
+        left = Directory.ResolveLinkTarget(left, true)?.FullName ?? left;
+        right = Directory.ResolveLinkTarget(right, true)?.FullName ?? right;
+        return Platforms.Abstractions.PlatformPath.PathsEqual(left, right) ||
+            FileIdentitySnapshot.Capture(left, false) is { } parent && parent == FileIdentitySnapshot.Capture(right, false);
     }
 
     private static FileSystemEntry AtPath(FileSystemEntry source, string path) => new()

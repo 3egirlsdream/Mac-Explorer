@@ -4,6 +4,8 @@
     "culture": "zh-CN",
     "order": 0,
     "strings": {
+        "plugin.uninstall.title": "卸载插件",
+        "plugin.uninstall.confirm": "确定要卸载「{0}」吗？插件的本地配置数据会保留。",
         "plugin.table.copy": "复制",
         "plugin.table.markdown": "复制为 Markdown 表格",
         "plugin.table.row": "复制整行",
@@ -2774,6 +2776,8 @@
         "storage.optimize.done_rebuild": "优化完成。下次搜索将首次建立精简索引（仅需一次）。"
     },
     "literalKeys": [
+        "plugin.uninstall.title",
+        "plugin.uninstall.confirm",
         "tasks.literal.000",
         "tasks.literal.001",
         "tasks.literal.002",

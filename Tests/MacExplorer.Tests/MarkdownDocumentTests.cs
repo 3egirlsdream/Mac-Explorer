@@ -50,6 +50,26 @@ public sealed class MarkdownDocumentTests : IDisposable
         Assert.Empty(Directory.EnumerateFiles(_root, ".mac-explorer-md-*.tmp"));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LocalSaveLimitCountsBomAndMultibyteText(bool saveAs)
+    {
+        var source = FilePath();
+        var target = saveAs ? FilePath("copy.md") : source;
+        await File.WriteAllTextAsync(source, "original", new UTF8Encoding(true));
+        if (saveAs) await File.WriteAllTextAsync(target, "existing");
+        var doc = await MarkdownDocument.OpenAsync(source);
+        var exact = "文" + new string('a', MarkdownDocument.MaxReadBytes - 6);
+        Task<MarkdownDocument> Save(string text) => saveAs ? doc.SaveCopyAsync(target, text) : doc.SaveAsync(text);
+        await Assert.ThrowsAsync<IOException>(() => Save(exact + "a"));
+        Assert.Equal(saveAs ? "existing" : "original", await File.ReadAllTextAsync(target));
+        Assert.Empty(Directory.EnumerateFiles(_root, "*.fkfinder-tmp"));
+        await Save(exact);
+        Assert.Equal(MarkdownDocument.MaxReadBytes, new FileInfo(target).Length);
+        Assert.Equal(exact, (await MarkdownDocument.OpenAsync(target)).Text);
+    }
+
     [Fact]
     public async Task ExternalModificationWithSameLengthAndTimestampIsNotOverwritten()
     {

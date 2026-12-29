@@ -87,18 +87,16 @@ public sealed partial class CompactNameIndex
                 if ((reason & (NtfsIndexProtocol.ReasonFileCreate | NtfsIndexProtocol.ReasonRenamedNewName)) != 0)
                 {
                     var exists = TryResolveFrn(snap, frnMap, frn48, out var existingIdx);
-                    if (isDir && ExcludedDirNames.Contains(rec.Name) ||
-                        !TryResolveFrn(snap, frnMap, parent48, out var parentIdx) ||
-                        (snap.GetFlag(parentIdx) & (FlagDeleted | FlagDirectory)) != FlagDirectory)
+                    var knownParent = TryResolveFrn(snap, frnMap, parent48, out var parentIdx) &&
+                        (snap.GetFlag(parentIdx) & (FlagDeleted | FlagDirectory)) == FlagDirectory;
+                    var excluded = !knownParent || isDir && ExcludedDirNames.Contains(rec.Name);
+                    if (excluded && !exists) continue;
+                    if (!knownParent)
                     {
-                        if (exists)
-                        {
-                            MarkEntryDeleted(snap, existingIdx, frnMap, useSortedMmapLookup);
-                            if (isDir) (removed ??= []).Add(existingIdx);
-                            invalidateAllScopes = true;
-                            indexMutated = true;
-                        }
-                        continue;
+                        // Keep the graph rooted while the actual parent is outside the index.
+                        // The next NEW_NAME record supplies the real parent on return.
+                        parentIdx = 0;
+                        invalidateAllScopes = true;
                     }
 
                     var isHidden = (rec.Attributes & (uint)FileAttributes.Hidden) != 0 || rec.Name.StartsWith('.');
@@ -116,6 +114,7 @@ public sealed partial class CompactNameIndex
                         byte flags = isDir ? FlagDirectory : (byte)0;
                         if (isHidden) flags |= FlagHidden;
                         if (isSymlink) flags |= FlagSymlink;
+                        if (excluded || (snap.GetFlag(parentIdx) & FlagExcluded) != 0) flags |= FlagExcluded;
                         if (SystemNames.Contains(rec.Name)) flags |= FlagSystemFile;
                         if ((snap.GetFlag(parentIdx) & (FlagHidden | FlagHiddenAncestor)) != 0) flags |= FlagHiddenAncestor;
                         if (!Ascii.IsValid(rec.Name)) flags |= FlagNonAscii;
@@ -399,14 +398,23 @@ public sealed partial class CompactNameIndex
         for (int k = 0; k < roots.Count; k++)
         {
             int parent = roots[k];
-            var hidden = (snap.GetFlag(parent) & (FlagHidden | FlagHiddenAncestor)) != 0;
+            var parentFlags = snap.GetFlag(parent);
+            var hidden = (parentFlags & (FlagHidden | FlagHiddenAncestor)) != 0;
+            var excluded = (parentFlags & FlagExcluded) != 0;
             for (int i = first[parent]; i != 0; i = next[i])
             {
                 var flags = snap.GetFlag(i);
                 if ((flags & FlagDeleted) != 0) continue;
                 if (delete) MarkEntryDeleted(snap, i, map, trackFrnOverlay);
-                else if (hidden != ((flags & FlagHiddenAncestor) != 0))
-                    (snap.FlagOverrides ??= [])[i] = (byte)(flags ^ FlagHiddenAncestor);
+                else
+                {
+                    var updated = flags & ~(FlagHiddenAncestor | FlagExcluded);
+                    if (hidden) updated |= FlagHiddenAncestor;
+                    if (excluded || (flags & (FlagExcluded | FlagDirectory)) == (FlagExcluded | FlagDirectory)
+                        && ExcludedDirNames.Contains(snap.GetName(i)))
+                        updated |= FlagExcluded;
+                    if (updated != flags) (snap.FlagOverrides ??= [])[i] = (byte)updated;
+                }
                 if ((flags & FlagDirectory) != 0) roots.Add(i);
             }
         }
@@ -460,8 +468,12 @@ public sealed partial class CompactNameIndex
         if (isHidden) flags |= FlagHidden;
         if (isSymlink) flags |= FlagSymlink;
         if (SystemNames.Contains(name)) flags |= FlagSystemFile;
-        if (parentIndex < (uint)snap.Count && ((snap.GetFlag((int)parentIndex) & (FlagHidden | FlagHiddenAncestor)) != 0))
-            flags |= FlagHiddenAncestor;
+        if (parentIndex < (uint)snap.Count)
+        {
+            var parentFlags = snap.GetFlag((int)parentIndex);
+            if ((parentFlags & (FlagHidden | FlagHiddenAncestor)) != 0) flags |= FlagHiddenAncestor;
+            if ((parentFlags & FlagExcluded) != 0) flags |= FlagExcluded;
+        }
 
         var isAscii = Ascii.IsValid(name);
         if (!isAscii) flags |= FlagNonAscii;

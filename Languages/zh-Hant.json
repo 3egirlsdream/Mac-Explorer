@@ -11,6 +11,8 @@
         "zh-CHT"
     ],
     "strings": {
+        "plugin.uninstall.title": "解除安裝外掛程式",
+        "plugin.uninstall.confirm": "確定要解除安裝「{0}」嗎？將保留外掛程式的本機設定。",
         "plugin.table.copy": "複製",
         "plugin.table.markdown": "複製為 Markdown 表格",
         "plugin.table.row": "複製整列",

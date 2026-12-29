@@ -36,6 +36,9 @@ public sealed partial class CompactNameIndex : IDisposable
     private const byte FlagSystemFile = 1 << 4;
     private const byte FlagDeleted = 1 << 5;
     private const byte FlagNonAscii = 1 << 6;
+    // A previously indexed directory can leave and re-enter scope without any
+    // USN events for its children. Keep their FRNs live but out of all searches.
+    private const byte FlagExcluded = 1 << 7;
 
     private static readonly HashSet<string> SystemNames = new(StringComparer.OrdinalIgnoreCase)
     {

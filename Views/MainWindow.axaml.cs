@@ -65,7 +65,7 @@ public partial class MainWindow : AppWindow
     private readonly Dictionary<ExplorerTabViewModel, IServiceScope?> _tabScopes = [];
     private readonly List<ExplorerWorkspaceView> _paneSlots = [];
     private readonly Dictionary<ExplorerWorkspaceView, Task> _workspaceDetachTasks = [];
-    private readonly HashSet<Task> _deferredWorkspaceDisposalTasks = [];
+    internal WorkspaceDisposals DeferredDisposals { get; private set; } = new();
     private const int PaneShrinkPreviewTimeoutMs = 2000;
     private readonly TabHibernationCoordinator _hibernation = new();
     private readonly DispatcherTimer _hibernationTimer = new() { Interval = TimeSpan.FromSeconds(60) };
@@ -1737,27 +1737,29 @@ public partial class MainWindow : AppWindow
             vm.PaneLayoutUpdateCompleted -= SchedulePaneLayoutRebuild;
         }
 
+        // A tray reset can time out and attach a new VM while preview release is
+        // still pending. Detach all old slots and take ownership before yielding.
+        DeactivateFileList();
+        var oldScope = _scope;
+        _scope = null;
+        var oldTabScopes = _tabScopes.Values.ToArray();
+        _tabScopes.Clear();
+        var oldTabs = vm?.Tabs.ToArray() ?? [];
         try
         {
+            var pending = new List<Task>(_workspaceDetachTasks.Values);
             foreach (var workspace in _paneSlots.ToArray())
             {
-                try
-                {
-                    await DetachWorkspaceSlotAsync(workspace, reason);
-                }
-                catch (Exception ex)
-                {
-                    Debug.WriteLine($"Failed to detach workspace during {reason}: {ex}");
-                }
+                try { pending.Add(DetachWorkspaceSlotAsync(workspace, reason)); }
+                catch (Exception ex) { Debug.WriteLine($"Failed to detach workspace during {reason}: {ex}"); }
             }
-
-            await Task.WhenAll(_workspaceDetachTasks.Values.ToArray());
-
-            Task[] deferredDisposals;
-            lock (_deferredWorkspaceDisposalTasks)
-                deferredDisposals = _deferredWorkspaceDisposalTasks.ToArray();
-            if (deferredDisposals.Length > 0)
-                await Task.WhenAll(deferredDisposals);
+            // An in-flight pane shrink can still register a deferred release. Its
+            // callback belongs to this group even if the next home is already open.
+            var oldDisposals = DeferredDisposals;
+            DeferredDisposals = new();
+            try { await Task.WhenAll(pending); }
+            catch (Exception ex) { Debug.WriteLine($"Failed to release workspace during {reason}: {ex}"); }
+            await oldDisposals.WaitAsync();
 
             if (disposeCoordinator)
             {
@@ -1773,17 +1775,14 @@ public partial class MainWindow : AppWindow
         }
         finally
         {
-            DeactivateFileList();
-            foreach (var tab in vm?.Tabs.ToArray() ?? [])
+            foreach (var tab in oldTabs)
             {
                 tab.Dispose();
                 tab.FileList.Dispose();
             }
-            foreach (var scope in _tabScopes.Values)
+            foreach (var scope in oldTabScopes)
                 scope?.Dispose();
-            _tabScopes.Clear();
-            _scope?.Dispose();
-            _scope = null;
+            oldScope?.Dispose();
         }
     }
 
@@ -2893,7 +2892,7 @@ public partial class MainWindow : AppWindow
             },
             previewReleaseTimeoutMs,
             reason,
-            TrackDeferredWorkspaceDisposal);
+            DeferredDisposals.Track);
 
     internal static async Task DetachWorkspaceWithTimeoutAsync(
         Func<Task> releaseAction,
@@ -2970,20 +2969,25 @@ public partial class MainWindow : AppWindow
         }
     }
 
-    private void TrackDeferredWorkspaceDisposal(Task task)
+    internal sealed class WorkspaceDisposals
     {
-        lock (_deferredWorkspaceDisposalTasks)
-            _deferredWorkspaceDisposalTasks.Add(task);
-        _ = RemoveDeferredDisposalWhenCompleteAsync(task);
-    }
+        private readonly HashSet<Task> _tasks = [];
 
-    private async Task RemoveDeferredDisposalWhenCompleteAsync(Task task)
-    {
-        try { await task; }
-        finally
+        internal void Track(Task task)
         {
-            lock (_deferredWorkspaceDisposalTasks)
-                _deferredWorkspaceDisposalTasks.Remove(task);
+            lock (_tasks) _tasks.Add(task);
+            _ = RemoveWhenCompleteAsync(task);
+        }
+
+        internal Task WaitAsync()
+        {
+            lock (_tasks) return Task.WhenAll(_tasks);
+        }
+
+        private async Task RemoveWhenCompleteAsync(Task task)
+        {
+            try { await task; }
+            finally { lock (_tasks) _tasks.Remove(task); }
         }
     }
 

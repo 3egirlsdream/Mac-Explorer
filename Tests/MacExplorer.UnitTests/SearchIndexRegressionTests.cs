@@ -264,7 +264,7 @@ public sealed class SearchIndexRegressionTests : IDisposable
     }
 
     [Fact]
-    public void RenameIntoUnindexedParentMarksTreeDeletedAndAdvancesCheckpoint()
+    public void RenameIntoUnindexedParentHidesTreeAndAdvancesCheckpoint()
     {
         var builder = new C.StreamingMftBuilder(_dir);
         builder.AddRecord(10, 5, Folder, "author");
@@ -275,6 +275,46 @@ public sealed class SearchIndexRegressionTests : IDisposable
         index.ApplyUsnChanges([new(10, 99, "unresolved", Folder, P.ReasonRenamedNewName, 0)], 43);
         Assert.Equal(43UL, index.Current!.Checkpoint);
         Assert.Empty(index.Search(_dir, SearchQuery.Parse("paper"), _options, 1));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RestoringExcludedDirectoryRecoversOnlyLiveDescendants(bool unknownParent)
+    {
+        var file = Path.Combine(_dir, "restored.mxi");
+        using var builder = new C.StreamingMftBuilder(_dir);
+        builder.AddRecord(10, 5, Folder, "docs");
+        builder.AddRecord(11, 10, Folder, "nested");
+        builder.AddRecord(12, 11, 0, "paper.txt");
+        builder.AddRecord(13, 11, 0, "removed.txt");
+        builder.AddRecord(15, 11, Folder, "dependencies");
+        builder.AddRecord(16, 15, 0, "package.js");
+        using var index = new C();
+        index.SetSnapshot(builder.FinishToMappedFile(file, 1, 2, 3));
+        var parent = unknownParent ? 99UL : 5UL;
+        var excluded = unknownParent ? "docs" : "node_modules";
+        Assert.Single(index.Search(_dir, SearchQuery.Parse("paper"), _options, 5));
+        index.ApplyUsnChanges([new(10, parent, excluded, Folder, P.ReasonRenamedNewName, 0)], 4);
+        Assert.Empty(index.Search(_dir, SearchQuery.Parse("paper"), _options, 5));
+        Assert.False(index.HasDirectory(Path.Combine(_dir, excluded)));
+        Assert.True(index.SaveSnapshot(file));
+        index.ApplyUsnChanges([
+            new(13, 11, "removed.txt", 0, P.ReasonFileDelete, 0),
+            new(15, 11, "node_modules", Folder, P.ReasonRenamedNewName, 0),
+            new(14, 11, "added.txt", 0, P.ReasonFileCreate, 0)], 5);
+        Assert.Empty(index.Search(_dir, SearchQuery.Parse("added"), _options, 5));
+        index.ApplyUsnChanges([new(10, 5, "docs", Folder, P.ReasonRenamedNewName, 0)], 6);
+        Assert.True(index.SaveSnapshot(file));
+        using var reloaded = new C();
+        reloaded.SetSnapshot(C.TryLoadMappedSnapshot(file)!);
+        var nested = Path.Combine(_dir, "docs", "nested");
+        Assert.Equal(Path.Combine(nested, "paper.txt"), Assert.Single(reloaded.Search(nested, SearchQuery.Parse("paper"), _options, 5)).Path);
+        Assert.Single(reloaded.Search(nested, SearchQuery.Parse("added"), _options, 5));
+        Assert.Empty(reloaded.Search(_dir, SearchQuery.Parse("removed"), _options, 5));
+        Assert.Empty(reloaded.Search(_dir, SearchQuery.Parse("package"), _options, 5));
+        reloaded.ApplyUsnChanges([new(15, 11, "dependencies", Folder, P.ReasonRenamedNewName, 0)], 7);
+        Assert.Single(reloaded.Search(nested, SearchQuery.Parse("package"), _options, 5));
     }
 
     [Fact]

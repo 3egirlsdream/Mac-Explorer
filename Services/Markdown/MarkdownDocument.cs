@@ -126,12 +126,10 @@ internal sealed class MarkdownDocument
             if (File.Exists(writePath) && (File.GetAttributes(writePath) & FileAttributes.ReadOnly) != 0)
                 throw new UnauthorizedAccessException("文件为只读，请使用“另存为”。");
 
-            var preamble = _encoding.GetPreamble();
-            var payload = _encoding.GetBytes(text);
+            var payload = Encode(text);
             await using (var output = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None,
                 64 * 1024, FileOptions.Asynchronous))
             {
-                await output.WriteAsync(preamble, cancellationToken).ConfigureAwait(false);
                 await output.WriteAsync(payload, cancellationToken).ConfigureAwait(false);
                 await output.FlushAsync(cancellationToken).ConfigureAwait(false);
                 output.Flush(flushToDisk: true);
@@ -154,10 +152,7 @@ internal sealed class MarkdownDocument
             File.Move(tempPath, writePath, overwrite: expectedFingerprint != null);
             committed = true;
             // A cancellation after the rename must not turn a successful save into a reported failure.
-            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            hash.AppendData(preamble);
-            hash.AppendData(payload);
-            return new MarkdownDocument(displayPath, writePath, text, _encoding, hash.GetHashAndReset());
+            return new MarkdownDocument(displayPath, writePath, text, _encoding, SHA256.HashData(payload));
         }
         finally
         {

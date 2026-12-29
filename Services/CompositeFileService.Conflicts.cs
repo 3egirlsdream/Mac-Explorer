@@ -30,7 +30,12 @@ public sealed partial class CompositeFileService
         var plan = batch.Choices[(source, CombinePath(directory, Path.GetFileName(source)))];
         context.Task.CurrentFile = source;
         var target = plan.Target;
-        if (source == target && move) return target;
+        if (source == target && move)
+        {
+            batch.Finish(source);
+            context.ReportItem(source, target, FileTaskItemState.Completed);
+            return target;
+        }
         return await context.StepAsync("approved:" + source + "\0" + target, async () =>
         {
             var output = await ExecuteTransferAsync(source, directory, move, context, progress, plan);
@@ -50,7 +55,7 @@ public sealed partial class CompositeFileService
         {
             if (publication.Snapshot != await Task.Run(() => FileIdentitySnapshot.Capture(target, true, context.CancellationToken), context.CancellationToken))
                 throw new IOException(LocalizationText.Get("conflict.changed"));
-            if (move && !publication.SourceRemoved)
+            if (move && !publication.SourceRemoved && batch.Sources[source].Entry.IsDirectory)
             {
                 if (publication.SourceIdentity is { } identity && identity != FileIdentitySnapshot.Capture(source, false, context.CancellationToken))
                     throw new IOException(LocalizationText.Get("源项目已变化，请重新创建任务。"));
@@ -211,7 +216,7 @@ public sealed partial class CompositeFileService
             if (move) await VerifyCopyAsync(source, staged, context);
             var published = await Task.Run(() => FileIdentitySnapshot.Capture(staged, true, context.CancellationToken), context.CancellationToken)
                 ?? throw new IOException(LocalizationText.Get("conflict.changed"));
-            FileOperationHistoryService.PrepareReplacementBaseline(context, target, published, original);
+            FileOperationHistoryService.PrepareReplacementBaseline(context, backup, published, original);
             await context.CheckpointAsync();
             if (await Task.Run(() => FileIdentitySnapshot.Capture(target, true, context.CancellationToken), context.CancellationToken) != original)
                 throw new IOException(LocalizationText.Get("conflict.changed"));
@@ -238,7 +243,10 @@ public sealed partial class CompositeFileService
         {
             if (!publication.SourceRemoved)
             {
-                await RemoveMoveSourceAsync(source, context);
+                var isFile = !context.Batch!.Sources[source].Entry.IsDirectory;
+                if (isFile && publication.SourceIdentity != FileIdentitySnapshot.Capture(source, false, context.CancellationToken))
+                    throw new IOException(LocalizationText.Get("源项目已变化，请重新创建任务。"));
+                await RemoveMoveSourceAsync(source, context, verifyAgainst: isFile ? target : null);
                 publication.SourceRemoved = true;
             }
             await SyncPlannedMetadataAsync(source, target, true);

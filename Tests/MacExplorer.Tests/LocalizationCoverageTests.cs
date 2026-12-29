@@ -12,6 +12,20 @@ namespace MacExplorer.Tests;
 [Trait("Area", "Localization")]
 public sealed class LocalizationCoverageTests
 {
+    [Theory]
+    [InlineData("zh-CN")]
+    [InlineData("zh-Hant")]
+    [InlineData("en")]
+    [InlineData("fr")]
+    public void PluginUninstallConfirmationIncludesThePluginNameInEachLanguage(string id)
+    {
+        var strings = LocalizationCatalog.GetPack(id).Strings;
+        Assert.False(string.IsNullOrWhiteSpace(strings["plugin.uninstall.title"]));
+        var message = string.Format(strings["plugin.uninstall.confirm"], "DemoPlugin");
+        Assert.Contains("DemoPlugin", message);
+        if (id == "en") Assert.Equal("Uninstall Plugin", strings["plugin.uninstall.title"]);
+    }
+
     [Fact]
     public void ChineseLiteralLookupsHaveEnglishTranslations()
     {
