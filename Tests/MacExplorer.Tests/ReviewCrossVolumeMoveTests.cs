@@ -97,6 +97,23 @@ public sealed class ReviewCrossVolumeMoveTests : IDisposable
     }
 
     [Fact]
+    public async Task FileArrivingAfterCopyIsNeverRecursivelyDeleted()
+    {
+        var source = Directory.CreateDirectory(Path.Combine(Source, "folder")).FullName;
+        File.WriteAllText(Path.Combine(source, "memo"), "initial");
+        var late = Path.Combine(source, "late");
+        var progress = new InlineProgress(p =>
+        {
+            if (p.Percentage is >= 99.9 and < 100 && !File.Exists(late))
+                File.WriteAllText(late, "new");
+        });
+        await Assert.ThrowsAnyAsync<IOException>(() => _files.MoveWithProgressAsync([source], Target, progress));
+        Assert.Equal("new", File.ReadAllText(late));
+        Assert.True(File.Exists(Path.Combine(source, "memo")) || File.Exists(Path.Combine(Target, "folder", "memo")));
+        AssertNoStaging();
+    }
+
+    [Fact]
     public async Task CompleteDirectoryMovesWithItsNestedContents()
     {
         var source = Directory.CreateDirectory(Path.Combine(Source, "folder")).FullName;

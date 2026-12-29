@@ -453,12 +453,7 @@ end tell");
     public async Task<string> CreateFolderAsync(string parentPath, string name)
     {
         DirectoryAccess.Current.EnsureAccess(parentPath);
-        return await Task.Run(() =>
-        {
-            var fullPath = Path.Combine(parentPath, name);
-            Directory.CreateDirectory(fullPath);
-            return fullPath;
-        });
+        return await Task.Run(() => NewFileWriter.CreateFolder(parentPath, name));
     }
 
     public Task<string> CreateFileAsync(string parentPath, string name)

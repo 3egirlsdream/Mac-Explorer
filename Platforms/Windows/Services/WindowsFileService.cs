@@ -177,13 +177,7 @@ public sealed class WindowsFileService : IFileService, IBatchTrashFileService
 
     public Task<string> CreateFolderAsync(string parentPath, string name)
     {
-        return Task.Run(() =>
-        {
-            var target = CombinePath(parentPath, name);
-            var unique = EnsureUniquePath(target);
-            Directory.CreateDirectory(unique);
-            return unique;
-        });
+        return Task.Run(() => NewFileWriter.CreateFolder(parentPath, name));
     }
 
     public Task<string> CreateFileAsync(string parentPath, string name)

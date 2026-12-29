@@ -15,6 +15,51 @@ public sealed class ReviewPluginBoundaryTests : IDisposable
 
     [Theory]
     [Trait("Kind", "Unit")]
+    [InlineData("same-size")]
+    [InlineData("deleted")]
+    [InlineData("replaced")]
+    [InlineData("unchanged")]
+    public async Task ModifiedPluginInputOnlyReplacesTheStagedVersion(string change)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var source = Path.Combine(_root, "memo.md");
+        File.WriteAllText(source, "A");
+        var stamp = File.GetLastWriteTimeUtc(source);
+        var work = Path.Combine(_root, "work");
+        var manifest = new PluginManifest { Id = "test", Permissions = [PluginPermissions.FilesModifyInPlace] };
+        var descriptor = new StoredPluginDescriptor(manifest, _root, null, _root, "test", "", false, true);
+        await using var session = new WasmPluginSession(descriptor, [new PluginFile(source)], work,
+            new PluginStorageService(Path.Combine(_root, "store.db")));
+        session.StageInputs(token);
+        var staged = Path.Combine(work, ".inputs", "0", "memo.md");
+        File.WriteAllText(staged, "plugin");
+        var result = new PluginResult([], []) { ModifiedPaths = ["/in/0/memo.md"] };
+        if (change == "unchanged")
+        {
+            await session.FinalizeResultForHostAsync(result, token);
+            Assert.Equal("plugin", File.ReadAllText(source));
+            File.WriteAllText(staged, "second");
+            await session.FinalizeResultForHostAsync(result, token);
+            Assert.Equal("second", File.ReadAllText(source));
+        }
+        else
+        {
+            if (change == "deleted") File.Delete(source);
+            else
+            {
+                if (change == "replaced") File.Move(source, source + ".old");
+                File.WriteAllText(source, change == "replaced" ? "A" : "B");
+                File.SetLastWriteTimeUtc(source, stamp);
+            }
+            await Assert.ThrowsAnyAsync<IOException>(() => session.FinalizeResultForHostAsync(result, token));
+            if (change == "deleted") Assert.False(File.Exists(source));
+            else Assert.Equal(change == "replaced" ? "A" : "B", File.ReadAllText(source));
+        }
+        Assert.Empty(Directory.EnumerateFiles(_root, "*.fkfinder-tmp"));
+    }
+
+    [Theory]
+    [Trait("Kind", "Unit")]
     [InlineData("report.")]
     [InlineData(".env")]
     [InlineData("report.tar.gz")]

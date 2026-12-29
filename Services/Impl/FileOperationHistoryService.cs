@@ -357,8 +357,14 @@ public sealed class FileOperationHistoryService : IFileOperationHistoryService
                 await Task.Run(() => CompositeFileService.MoveOwnedPath(record.CurrentPath, discarded));
                 try { await Task.Run(() => CompositeFileService.MoveOwnedPath(record.BackupPath, record.CurrentPath)); }
                 catch { await Task.Run(() => CompositeFileService.MoveOwnedPath(discarded, record.CurrentPath)); throw; }
-                if (_tags != null) await _tags.DeletePathAsync(record.CurrentPath);
-                if (_analysis != null) await _analysis.DeleteAnalysisForPathPrefixAsync(record.CurrentPath);
+                // The file has been restored. A metadata failure must not strand this
+                // undo halfway through or prevent restoring the other metadata.
+                if (_tags != null)
+                    try { await _tags.DeletePathAsync(record.CurrentPath); } catch (Exception ex) { warnings.Add(ex.Message); }
+                if (_ratings != null)
+                    try { await _ratings.DeletePathAsync(record.CurrentPath); } catch (Exception ex) { warnings.Add(ex.Message); }
+                if (_analysis != null)
+                    try { await _analysis.DeleteAnalysisForPathPrefixAsync(record.CurrentPath); } catch (Exception ex) { warnings.Add(ex.Message); }
             }
             if (record.OriginalPath.Length > 0) await Task.Run(() => CompositeFileService.MoveOwnedPath(record.BackupPath, record.CurrentPath));
             foreach (var action in MetadataActions(record.BackupPath, record.CurrentPath))
@@ -413,7 +419,11 @@ public sealed class FileOperationHistoryService : IFileOperationHistoryService
         }
         else
         {
-            if (await _files.ExistsAsync(record.OriginalPath)) throw new IOException(LocalizationText.Get("恢复位置已被占用，未覆盖现有项目。"));
+            if (await _files.ExistsAsync(record.OriginalPath) &&
+                !(record.Kind == FileOperationKind.Rename && record.Snapshot != null &&
+                  CompositeFileService.IsSameLocalEntry(record.CurrentPath, record.OriginalPath) &&
+                  record.Snapshot == FileIdentitySnapshot.Capture(record.OriginalPath, false, token)))
+                throw new IOException(LocalizationText.Get("恢复位置已被占用，未覆盖现有项目。"));
             var parent = Path.GetDirectoryName(record.OriginalPath)!;
             if (!await _files.ExistsAsync(parent)) throw new DirectoryNotFoundException(LocalizationText.Get("恢复目录已不存在。"));
             var previousPath = record.CurrentPath;

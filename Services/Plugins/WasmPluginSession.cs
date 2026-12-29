@@ -37,6 +37,7 @@ internal sealed class WasmPluginSession : IAsyncDisposable
     private readonly bool _isPreviewMode;
 
     private readonly List<VirtualMountInfo> _mounts = [];
+    private readonly Dictionary<string, FileIdentitySnapshot> _writeVersions = new(PlatformPath.Comparer);
     private readonly Dictionary<string, string> _virtualToRealInput = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _realToVirtualInput = new(PlatformPath.Comparer);
     private readonly ConcurrentDictionary<int, TaskCompletionSource<JsonElement?>> _pendingHostRequests = new();
@@ -557,7 +558,7 @@ internal sealed class WasmPluginSession : IAsyncDisposable
 
             Directory.CreateDirectory(_workDirectory);
             Directory.CreateDirectory(_descriptor.DataDirectory);
-            StageInputs();
+            await Task.Run(() => StageInputs(token), token).ConfigureAwait(false);
 
             _dispatcher = new PluginHostApiDispatcher(
                 _descriptor.Manifest,
@@ -619,25 +620,20 @@ internal sealed class WasmPluginSession : IAsyncDisposable
         }
     }
 
-    private void StageInputs()
+    internal void StageInputs(CancellationToken token)
     {
-        if (_isPreviewMode)
-        {
-            _mounts.Clear();
-            _virtualToRealInput.Clear();
-            _realToVirtualInput.Clear();
-            return;
-        }
-
+        _writeVersions.Clear();
         _mounts.Clear();
         _virtualToRealInput.Clear();
         _realToVirtualInput.Clear();
+        if (_isPreviewMode) return;
 
         var inputsRoot = Path.Combine(_workDirectory, ".inputs");
         bool canModify = _descriptor.Manifest.Permissions.Contains(PluginPermissions.FilesModifyInPlace, StringComparer.Ordinal);
 
         for (int i = 0; i < _files.Length; i++)
         {
+            token.ThrowIfCancellationRequested();
             var file = _files[i];
             var realPath = Path.GetFullPath(file.Path);
             var prefix = $"/in/{i}";
@@ -654,6 +650,9 @@ internal sealed class WasmPluginSession : IAsyncDisposable
                 var stageDir = Path.Combine(inputsRoot, i.ToString());
                 Directory.CreateDirectory(stageDir);
                 var stagedFile = Path.Combine(stageDir, fileName);
+                if (canModify)
+                    _writeVersions[prefix] = FileIdentitySnapshot.Capture(realPath, true, token)
+                        ?? throw new FileNotFoundException(realPath);
                 StageSingleFile(realPath, stagedFile);
 
                 var virtualFile = $"{prefix}/{fileName}";
@@ -756,31 +755,53 @@ internal sealed class WasmPluginSession : IAsyncDisposable
         return result with { Outputs = outputs, ModifiedPaths = modified, Warnings = result.Warnings ?? [] };
     }
 
-    private async Task<PluginResult> FinalizeResultForHostAsync(PluginResult raw, CancellationToken token)
+    internal async Task<PluginResult> FinalizeResultForHostAsync(PluginResult raw, CancellationToken token)
     {
         bool canModify = _descriptor.Manifest.Permissions.Contains(PluginPermissions.FilesModifyInPlace, StringComparer.Ordinal);
         if (raw.ModifiedPaths is { Length: > 0 })
         {
             if (!canModify)
                 throw new UnauthorizedAccessException($"插件未声明 {PluginPermissions.FilesModifyInPlace} 权限，禁止原地修改文件。");
+            var processed = new HashSet<string>(StringComparer.Ordinal);
             foreach (var vpath in raw.ModifiedPaths)
             {
                 var mount = _mounts.FirstOrDefault(m => !m.IsDirectory &&
                     (vpath == m.VirtualPrefix || vpath == $"{m.VirtualPrefix}/{m.FileName}"));
-                if (mount != null)
+                if (mount != null && processed.Add(mount.VirtualPrefix))
                 {
-                    var staged = Path.Combine(mount.StagedWasiPath, mount.FileName!);
-                    if (File.Exists(staged))
-                    {
-                        var tempTarget = mount.RealHostPath + ".mep-tmp-" + Guid.NewGuid().ToString("N");
-                        File.Copy(staged, tempTarget, overwrite: true);
-                        File.Move(tempTarget, mount.RealHostPath, overwrite: true);
-                    }
+                    await Task.Run(() => CommitModifiedInput(mount, token), token).ConfigureAwait(false);
                 }
             }
         }
-        await Task.CompletedTask;
         return RewriteResultForHost(raw);
+    }
+
+    private void CommitModifiedInput(VirtualMountInfo mount, CancellationToken token)
+    {
+        var original = mount.RealHostPath;
+        var staged = Path.Combine(mount.StagedWasiPath, mount.FileName!);
+        if (new FileInfo(staged).LinkTarget != null || new FileInfo(original).LinkTarget != null)
+            throw new IOException(LocalizationText.Get("conflict.changed"));
+        var temp = Path.Combine(Path.GetDirectoryName(original)!, $"mep-{Guid.NewGuid():N}.fkfinder-tmp");
+        File.Copy(staged, temp, overwrite: false);
+        try
+        {
+            // Capture our own new version before publishing. A later surface event must
+            // compare against this write, never against a subsequent external save.
+            var next = FileIdentitySnapshot.Capture(temp, true, token);
+            if (next == null || !_writeVersions.TryGetValue(mount.VirtualPrefix, out var expected) ||
+                FileIdentitySnapshot.Capture(original, true, token) != expected)
+                throw new IOException(LocalizationText.Get("conflict.changed"));
+            token.ThrowIfCancellationRequested();
+            File.Move(temp, original, overwrite: true);
+            _writeVersions[mount.VirtualPrefix] = next;
+        }
+        catch
+        {
+            try { File.Delete(temp); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Debug.WriteLine(ex); }
+            throw;
+        }
     }
 
     private async Task<JsonElement?> InvokeActionAsync(string action, JsonElement payload, TimeSpan timeout, CancellationToken token)

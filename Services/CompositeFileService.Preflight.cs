@@ -277,7 +277,7 @@ public sealed partial class CompositeFileService
         }
     }
 
-    private static bool IsSameLocalEntry(string source, string target)
+    internal static bool IsSameLocalEntry(string source, string target)
     {
         if (VirtualPath.IsRemotePath(source) || VirtualPath.IsRemotePath(target)) return false;
         var left = Path.GetDirectoryName(source)!;

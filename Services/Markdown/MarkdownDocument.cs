@@ -105,7 +105,8 @@ internal sealed class MarkdownDocument
                 return await SaveAsync(text, cancellationToken).ConfigureAwait(false);
             var writePath = ResolveWritePath(fullPath);
             // A symlink chosen in the save picker may point back to the original file.
-            if (string.Equals(writePath, _writePath, StringComparison.Ordinal))
+            if (string.Equals(writePath, _writePath, StringComparison.Ordinal) ||
+                _writePath.Length != 0 && CompositeFileService.IsSameLocalEntry(writePath, _writePath))
                 return await SaveAsync(text, cancellationToken).ConfigureAwait(false);
             var expected = File.Exists(writePath)
                 ? await FingerprintAsync(writePath, cancellationToken).ConfigureAwait(false)

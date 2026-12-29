@@ -8,6 +8,34 @@ namespace MacExplorer.Services.Impl;
 /// <summary>Stage locally, then publish without replacing an existing entry; unsupported volumes use an exclusive copy.</summary>
 internal static class NewFileWriter
 {
+    internal static string CreateFolder(string parent, string name)
+    {
+        for (var index = 1; ; index++)
+        {
+            FileTaskContext.Checkpoint();
+            var path = Path.Combine(parent, index == 1 ? name : $"{name} {index}");
+            if (TryCreateDirectory(path)) return path;
+        }
+    }
+
+    // Directory.CreateDirectory also succeeds for an existing directory. Only a new
+    // directory owned by this operation may be registered for undo.
+    internal static bool TryCreateDirectory(string path)
+    {
+        var windows = OperatingSystem.IsWindows();
+        if (windows ? CreateDirectoryW(path, IntPtr.Zero) : Mkdir(path, 0x1ff) == 0) return true;
+        var error = Marshal.GetLastPInvokeError();
+        if (windows ? error is 80 or 183 : error == 17) return false;
+        var cause = new Win32Exception(error);
+        throw new IOException($"{path}: {cause.Message}", cause);
+    }
+
+    [DllImport("libc", EntryPoint = "mkdir", SetLastError = true)]
+    private static extern int Mkdir(string path, uint mode);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern bool CreateDirectoryW(string path, IntPtr securityAttributes);
+
     internal static string CandidateName(string name, int index)
     {
         if (index == 1) return name;

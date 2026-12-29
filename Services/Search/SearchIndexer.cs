@@ -516,6 +516,8 @@ public sealed partial class SearchIndexer : IAsyncDisposable
                     if (state.Stopped || state.Generations.Any(g => g.FullScan) || state.Pending.HasUrgentRoot)
                         return;
                     state.Pending.Add(new(state.Root, SearchWorkKind.Recursive, reason));
+                    // The idle delay is non-blocking. Once queued, stay busy through the checkpoint write.
+                    state.Status = state.Status with { Phase = SearchIndexPhase.Building };
                     Pulse(state);
                     Queue(state);
                     return;

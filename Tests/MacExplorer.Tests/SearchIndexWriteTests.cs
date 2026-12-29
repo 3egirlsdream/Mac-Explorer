@@ -1261,8 +1261,13 @@ public sealed class SearchIndexWriteTests : IDisposable
         Assert.Equal(0, indexer.GetStatistics().FullScans);
         Assert.Equal(1, indexer.GetStatistics().DeferredRoots);
 
-        clock.Advance(TimeSpan.FromMinutes(2));
-        await Eventually(() => Task.FromResult(indexer.GetStatistics().FullScans == 1));
+        // Hold the writer so the scan cannot finish before we observe its running phase.
+        using (await catalog.AcquireExclusiveMaintenanceAsync(_cancellation))
+        {
+            clock.Advance(TimeSpan.FromMinutes(2));
+            await Eventually(() => Task.FromResult(indexer.GetStatistics().FullScans == 1));
+            Assert.True(indexer.Observe(Root).Status.IsBusy);
+        }
         await Ready(indexer, Root);
 
         Assert.Equal(1, indexer.GetStatistics().FullScanReasons["ScheduledReconcile"]);

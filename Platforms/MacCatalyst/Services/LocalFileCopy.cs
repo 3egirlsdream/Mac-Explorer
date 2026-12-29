@@ -61,6 +61,10 @@ internal static class LocalFileCopy
 
     public static string Copy(string sourcePath, string destinationDirectory,
         IProgress<FileOperationProgress>? progress, CancellationToken ct)
+        => Copy(sourcePath, destinationDirectory, progress, ct, out _);
+
+    internal static string Copy(string sourcePath, string destinationDirectory,
+        IProgress<FileOperationProgress>? progress, CancellationToken ct, out IReadOnlyList<CopyEntry> copied)
     {
         MacExplorer.Services.DirectoryAccess.Current.EnsureAccess(sourcePath);
         MacExplorer.Services.DirectoryAccess.Current.EnsureAccess(destinationDirectory);
@@ -179,12 +183,8 @@ internal static class LocalFileCopy
                 }
                 else if (entry.IsDirectory)
                 {
-                    if (context?.ExactCopyTarget != null && OperatingSystem.IsMacOS())
-                    {
-                        if (Mkdir(destination, 0x1ff) != 0) throw new IOException(destination,
-                            new Win32Exception(Marshal.GetLastPInvokeError()));
-                    }
-                    else Directory.CreateDirectory(destination);
+                    if (!NewFileWriter.TryCreateDirectory(destination))
+                        throw new IOException(LocalizationText.Get("conflict.changed"));
                 }
                 else
                 {
@@ -289,6 +289,7 @@ internal static class LocalFileCopy
         if (errors.Count > 0)
             throw new AggregateException($"复制未完整完成，{errors.Count} 项失败。目标中保留了已复制的文件。", errors);
         progress?.Report(new FileOperationProgress { Percentage = 100, CurrentFile = sourcePath, SkippedCount = skipped });
+        copied = entries;
         return destinationPath;
     }
 
@@ -783,9 +784,6 @@ internal static class LocalFileCopy
         return new CopyEntry(path, isDirectory, target,
             isDirectory || target != null ? 0 : ((FileInfo)info).Length, info.LastWriteTimeUtc, FileIdentitySnapshot.Capture(path, false)?.Identity);
     }
-
-    [DllImport("libc", EntryPoint = "mkdir", SetLastError = true)]
-    private static extern int Mkdir(string path, uint mode);
 
     private static void CopyMetadata(string source, string destination, bool isDirectory)
     {

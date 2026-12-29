@@ -54,13 +54,31 @@ public sealed class RemoteFileEditService : IRemoteFileEditService, IDisposable
         return new(a.Size, a.LastWriteTimeUtc, Convert.ToHexString(digest.GetHashAndReset()).ToLowerInvariant());
     }
 
+    // Stopped sessions retain their local copy (possibly unsynced), but no watcher slot.
+    private void EnsureCapacityLocked()
+    {
+        if (_sessions.Values.Count(s => s.State != RemoteEditState.Stopped) >= 64)
+            throw new IOException(LocalizationText.Get("remote-edit.limit"));
+    }
+
+    internal void RegisterDownloadedFile(string local, string remote, string server, long size, DateTime modified, string? hash)
+    {
+        lock (_sync)
+        {
+            // Concurrent downloads may have filled the last slot during the transfer.
+            EnsureCapacityLocked();
+            _sessions.Add(local, new(local, remote, server, new(size, modified, hash)));
+        }
+        Notify();
+    }
+
     public async Task<string> DownloadForEditAsync(string remotePath, string serverId)
     {
         Session? existing;
         lock (_sync)
         {
             existing = _sessions.Values.FirstOrDefault(s => s.Remote == remotePath && s.Server == serverId && File.Exists(s.Local));
-            if (existing == null && _sessions.Count >= 64) throw new IOException(LocalizationText.Get("remote-edit.limit"));
+            if (existing == null) EnsureCapacityLocked();
         }
         if (existing != null) { await ResumeStoppedSessionAsync(existing); return existing.Local; }
         var source = VirtualPath.BuildRemotePath(serverId, remotePath);
@@ -73,9 +91,9 @@ public sealed class RemoteFileEditService : IRemoteFileEditService, IDisposable
             var output = await SftpTransfer.CopyAsync(source, directory, context, p => Client(p, context), null);
             if (await Task.Run(() => Version(client, remotePath), context.CancellationToken) != version)
                 throw new IOException(LocalizationText.Get("remote-edit.changed"));
-            version = version with { Hash = await FileHashCalculator.ComputeAsync(output, context.CancellationToken) };
-            lock (_sync) _sessions[output] = new(output, remotePath, serverId, version);
-            Notify(); return output;
+            var hash = await FileHashCalculator.ComputeAsync(output, context.CancellationToken);
+            RegisterDownloadedFile(output, remotePath, serverId, version.Size, version.Modified, hash);
+            return output;
         });
     }
 
@@ -100,6 +118,7 @@ public sealed class RemoteFileEditService : IRemoteFileEditService, IDisposable
         Task pump;
         lock (_sync)
         {
+            if (_disposed || session.State == RemoteEditState.Stopped) return;
             session.Generation++;
             session.State = RemoteEditState.Pending;
             pump = StartPump(session);
@@ -123,6 +142,7 @@ public sealed class RemoteFileEditService : IRemoteFileEditService, IDisposable
         lock (_sync)
         {
             if (session.State != RemoteEditState.Stopped || _disposed) return;
+            EnsureCapacityLocked();
             session.Lifetime.Dispose(); session.Lifetime = new();
             session.State = session.Generation > session.Uploaded ? RemoteEditState.Pending : RemoteEditState.Synced;
         }
@@ -136,7 +156,12 @@ public sealed class RemoteFileEditService : IRemoteFileEditService, IDisposable
         if (!overwriteRemote) { StopWatching(localPath); return; }
         using var client = await _connections.LeaseClientAsync(session.Server);
         var version = await Task.Run(() => Version(client, session.Remote, true));
-        lock (_sync) { session.Baseline = version; session.State = RemoteEditState.Pending; }
+        lock (_sync)
+        {
+            if (_disposed || session.State == RemoteEditState.Stopped) return;
+            session.Baseline = version;
+            session.State = RemoteEditState.Pending;
+        }
         await RetryAsync(localPath);
     }
     private Task StartPump(Session session)
@@ -176,6 +201,7 @@ public sealed class RemoteFileEditService : IRemoteFileEditService, IDisposable
                     lock (_sync)
                     {
                         session.Uploaded = generation;
+                        if (session.State == RemoteEditState.Stopped) break;
                         if (session.Generation == generation) { session.SyncedLocalWrite = after.LastWriteTimeUtc; session.State = RemoteEditState.Synced; session.Error = null; break; }
                         session.State = RemoteEditState.Pending;
                     }
@@ -236,6 +262,7 @@ public sealed class RemoteFileEditService : IRemoteFileEditService, IDisposable
         lock (_sync)
         {
             var session = _sessions[localTempPath];
+            if (_disposed || session.State == RemoteEditState.Stopped) return;
             session.Watcher?.Dispose();
             var watcher = new FileSystemWatcher(Path.GetDirectoryName(localTempPath)!)
             { NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.FileName };
@@ -267,7 +294,13 @@ public sealed class RemoteFileEditService : IRemoteFileEditService, IDisposable
     }
     private void SetState(Session session, RemoteEditState state, string? error = null, Exception? exception = null)
     {
-        lock (_sync) { session.State = state; session.Error = error; session.FailureReason = FailureReason(exception); }
+        lock (_sync)
+        {
+            if (session.State == RemoteEditState.Stopped) return;
+            session.State = state;
+            session.Error = error;
+            session.FailureReason = FailureReason(exception);
+        }
         Notify();
     }
     internal static RemoteEditFailureReason FailureReason(Exception? exception)

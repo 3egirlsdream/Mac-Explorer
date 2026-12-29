@@ -94,6 +94,21 @@ public sealed class MarkdownDocumentTests : IDisposable
     }
 
     [Fact]
+    public async Task SaveCopyViaDirectoryLinkReusesOriginalRevision()
+    {
+        Assert.SkipWhen(!OperatingSystem.IsMacOS(), "Requires directory links.");
+        var directory = Directory.CreateDirectory(FilePath("docs")).FullName;
+        var path = Path.Combine(directory, "memo.md");
+        var alias = Directory.CreateSymbolicLink(FilePath("alias"), directory);
+        File.WriteAllText(path, "before");
+        var document = await MarkdownDocument.OpenAsync(path);
+        File.WriteAllText(path, "external");
+        await Assert.ThrowsAsync<MarkdownFileChangedException>(() =>
+            document.SaveCopyAsync(Path.Combine(alias.FullName, "memo.md"), "my edit"));
+        Assert.Equal("external", File.ReadAllText(path));
+    }
+
+    [Fact]
     public async Task SaveCopyDoesNotChangeTheOriginal()
     {
         await File.WriteAllTextAsync(FilePath(), "original");

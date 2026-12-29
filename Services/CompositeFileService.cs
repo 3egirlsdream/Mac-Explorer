@@ -1,4 +1,5 @@
 using MacExplorer.Models;
+using MacExplorer.Platforms.MacCatalyst.Services;
 using MacExplorer.Services.Impl;
 using Renci.SshNet;
 
@@ -205,7 +206,7 @@ public sealed partial class CompositeFileService : IFileService, IBatchTrashFile
         });
     }
     private async Task DeleteInventoryAsync(InventoryItem item, FileTaskContext context, bool reportDeletion = true,
-        IReadOnlySet<string>? siblingNames = null)
+        IReadOnlySet<string>? siblingNames = null, string? copiedPath = null)
     {
         var path = item.Entry.FullPath;
         await context.StepAsync("delete:" + path, async () =>
@@ -229,8 +230,24 @@ public sealed partial class CompositeFileService : IFileService, IBatchTrashFile
                 childNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var child in item.Children) childNames.Add(Path.GetFileName(child.Entry.FullPath));
             }
-            foreach (var child in item.Children) await DeleteInventoryAsync(child, context, reportDeletion, childNames);
+            if (copiedPath != null && current.IsDirectory && !current.IsSymbolicLink &&
+                await PhysicalEntryAsync(copiedPath) is not { IsDirectory: true, IsSymbolicLink: false })
+                throw Changed();
+            foreach (var child in item.Children)
+                await DeleteInventoryAsync(child, context, reportDeletion, childNames,
+                    copiedPath == null ? null : CombinePath(copiedPath, Path.GetFileName(child.Entry.FullPath)));
             await context.CheckpointAsync();
+            if (copiedPath != null)
+            {
+                if (!current.IsDirectory || current.IsSymbolicLink)
+                {
+                    await VerifyCopyAsync(path, copiedPath, context);
+                    if (!Matches(new TargetSnapshot(item.Entry, item.Identity), await SnapshotAsync(path))) throw Changed();
+                }
+                else if (item.Identity != FileIdentitySnapshot.Capture(path, false) ||
+                         await PhysicalEntryAsync(copiedPath) is not { IsDirectory: true, IsSymbolicLink: false })
+                    throw Changed();
+            }
             context.Task.CurrentFile = path;
             if (VirtualPath.IsRemotePath(path))
             {
@@ -239,8 +256,7 @@ public sealed partial class CompositeFileService : IFileService, IBatchTrashFile
                 if (current.IsDirectory && !current.IsSymbolicLink) await client.DeleteDirectoryAsync(raw, context.CancellationToken);
                 else await client.DeleteFileAsync(raw, context.CancellationToken);
             }
-            else if (current.IsDirectory && !current.IsSymbolicLink) Directory.Delete(path, recursive: false);
-            else File.Delete(path);
+            else LocalFileMove.DeleteEntry(path, current.IsDirectory, current.IsSymbolicLink);
             if (reportDeletion) context.ReportItem(path, null, FileTaskItemState.Completed);
             return true;
         });
@@ -427,18 +443,22 @@ public sealed partial class CompositeFileService : IFileService, IBatchTrashFile
                     && VirtualPath.ParseRemotePath(sourcePath).ServerId != VirtualPath.ParseRemotePath(destinationDirectory).ServerId)
                 {
                     if (existed) throw new IOException(LocalizationText.Get("跨卷移动的目标已存在，请选择其他位置。"));
+                    if (context.Batch == null && !VirtualPath.IsRemotePath(sourcePath) && !VirtualPath.IsRemotePath(destinationDirectory))
+                    {
+                        // Undo has no preflight batch. Use the copy engine's own manifest.
+                        await _localService.MoveWithProgressAsync([sourcePath], destinationDirectory, ct: context.CancellationToken);
+                        return true;
+                    }
                     var copied = await context.StepAsync("move-copy:" + sourcePath, async () =>
                     {
                         if (!VirtualPath.IsRemotePath(sourcePath) && !VirtualPath.IsRemotePath(destinationDirectory))
                             return await _localService.CopyWithProgressAsync(sourcePath, destinationDirectory, null, context.CancellationToken);
                         return await TransferAsync(sourcePath, destinationDirectory, context, null);
                     });
-                    await RecordAsync(h => h.RecordCreatedAsync(copied, true));
                     if (HasSkippedItems(sourcePath, context))
                         throw new IOException(LocalizationText.Get("来源包含未复制的项目，已保留源文件。"));
                     if (copied != output) throw new IOException(LocalizationText.Get("目标位置发生冲突，请检查已复制的文件。"));
-                    await VerifyCopyAsync(sourcePath, copied, context);
-                    await RemoveMoveSourceAsync(sourcePath, context);
+                    await RemoveMoveSourceAsync(sourcePath, context, copied);
                 }
                 else await Resolve(sourcePath).MoveAsync(sourcePath, destinationDirectory, overwrite);
                 return true;
@@ -496,56 +516,47 @@ public sealed partial class CompositeFileService : IFileService, IBatchTrashFile
         }, token);
     }
 
-    private async Task RemoveMoveSourceAsync(string source, FileTaskContext context, string? verifyAgainst = null)
+    private async Task RemoveMoveSourceAsync(string source, FileTaskContext context, string copiedPath)
     {
         await context.CheckpointAsync();
-        // Publication, history callbacks and pauses can all allow another save.
-        // Check bytes even when both length and modification time are unchanged.
-        if (verifyAgainst != null) await VerifyCopyAsync(source, verifyAgainst, context);
-        var service = Resolve(source);
-        if (service is Platforms.MacCatalyst.Services.MacFileService or SftpFileService &&
-            context.Batch?.Sources.GetValueOrDefault(source) is { Entry.IsDirectory: true } item)
+        var item = context.Batch?.Sources.GetValueOrDefault(source) ?? throw Changed();
+        if (item.Entry.IsDirectory)
         {
-            // Stop between children and retain their transfer destinations in the results.
-            await DeleteInventoryAsync(item, context, reportDeletion: false);
+            // Delete only the approved inventory on every platform, never the live tree.
+            await DeleteInventoryAsync(item, context, reportDeletion: false, copiedPath: copiedPath);
+            return;
         }
-        else
-        {
-            if (context.Batch?.Sources.GetValueOrDefault(source) is { Entry.IsDirectory: false } file &&
-                !Matches(new TargetSnapshot(file.Entry, file.Identity), await SnapshotAsync(source)))
-                throw new IOException(LocalizationText.Get("源项目已变化，请重新创建任务。"));
-            await service.DeleteAsync(source, false);
-        }
+        await VerifyCopyAsync(source, copiedPath, context);
+        if (!Matches(new TargetSnapshot(item.Entry, item.Identity), await SnapshotAsync(source))) throw Changed();
+        await Resolve(source).DeleteAsync(source, false);
     }
 
     private async Task VerifyCopyAsync(string source, string destination, FileTaskContext context)
     {
-        var sourceEntry = await GetEntryAsync(source) ?? throw new FileNotFoundException(source);
-        if (sourceEntry.IsDirectory && !sourceEntry.IsSymbolicLink)
-        {
-            foreach (var child in await GetOperationChildPathsAsync(source, context.CancellationToken))
-                await VerifyCopyAsync(child, CombinePath(destination, Path.GetFileName(child)), context);
-        }
-        else if (sourceEntry.IsSymbolicLink)
+        var sourceEntry = await PhysicalEntryAsync(source) ?? throw new FileNotFoundException(source);
+        var target = await SnapshotAsync(destination);
+        var targetEntry = target?.Entry;
+        if (targetEntry == null || sourceEntry.IsSymbolicLink != targetEntry.IsSymbolicLink ||
+            !sourceEntry.IsSymbolicLink && sourceEntry.IsDirectory != targetEntry.IsDirectory)
+            throw Changed();
+        if (sourceEntry.IsSymbolicLink)
         {
             if (VirtualPath.IsRemotePath(source) || VirtualPath.IsRemotePath(destination)
                 || new FileInfo(source).LinkTarget != new FileInfo(destination).LinkTarget)
                 throw new IOException(LocalizationText.Get("复制校验失败，已保留源文件。"));
         }
+        else if (sourceEntry.IsDirectory)
+        {
+            foreach (var child in await GetOperationChildPathsAsync(source, context.CancellationToken))
+                await VerifyCopyAsync(child, CombinePath(destination, Path.GetFileName(child)), context);
+        }
         else
         {
-            using var left = Read(source, context); using var right = Read(destination, context);
-            var targetEntry = await GetEntryAsync(destination);
-            if (targetEntry?.Size != sourceEntry.Size) throw new IOException(LocalizationText.Get("复制校验失败，已保留源文件。"));
-            var a = new byte[128 * 1024]; var b = new byte[a.Length];
-            while (true)
-            {
-                await context.CheckpointAsync();
-                var count = left.Read(a); if (count == 0) break;
-                right.ReadExactly(b.AsSpan(0, count));
-                if (!a.AsSpan(0, count).SequenceEqual(b.AsSpan(0, count)))
-                    throw new IOException(LocalizationText.Get("复制校验失败，已保留源文件。"));
-            }
+            if (targetEntry.Size != sourceEntry.Size) throw Changed();
+            using var left = Read(source, context);
+            using var right = Read(destination, context);
+            await LocalFileMove.VerifyContentsAsync(left, right, sourceEntry.Size, context);
+            if (!Matches(target, await SnapshotAsync(destination))) throw Changed();
         }
     }
     private async Task<string> TransferAsync(string source, string directory, FileTaskContext context, IProgress<FileOperationProgress>? progress)

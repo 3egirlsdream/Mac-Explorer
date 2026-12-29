@@ -11,6 +11,31 @@ namespace MacExplorer.Tests;
 
 public sealed partial class FeatureUpgradeTests
 {
+    [Fact]
+    public async Task StoppedRemoteEditsReleaseCapacityWithoutLosingUnsyncedCopies()
+    {
+        using var connections = new RemoteConnectionService(Path.Combine(_root, "servers.json"),
+            new PrivacySecurityFollowupTests.MemoryCredentials());
+        using var edits = new RemoteFileEditService(connections);
+        string Register(int i)
+        {
+            var path = At($"local/{i}/memo", "A");
+            edits.RegisterDownloadedFile(path, $"/{i}", "test", 1, DateTime.UtcNow, null);
+            return path;
+        }
+        var paths = Enumerable.Range(0, 64).Select(Register).ToArray();
+        Assert.Throws<IOException>(() => Register(64));
+        File.WriteAllText(paths[0], "local edit");
+        edits.StopWatching(paths[0]);
+        Register(64);
+        await Assert.ThrowsAsync<IOException>(() => edits.DownloadForEditAsync("/0", "test"));
+        foreach (var session in edits.Sessions) edits.StopWatching(session.LocalPath);
+        Register(65);
+        Assert.Equal(paths[0], await edits.DownloadForEditAsync("/0", "test"));
+        Assert.Equal("local edit", File.ReadAllText(paths[0]));
+        Assert.True(edits.HasPendingChanges);
+    }
+
     [Theory]
     [InlineData(System.Net.Sockets.SocketError.ConnectionRefused, RemoteEditFailureReason.ConnectionRefused)]
     [InlineData(System.Net.Sockets.SocketError.TimedOut, RemoteEditFailureReason.TimedOut)]

@@ -55,12 +55,6 @@ public sealed partial class CompositeFileService
         {
             if (publication.Snapshot != await Task.Run(() => FileIdentitySnapshot.Capture(target, true, context.CancellationToken), context.CancellationToken))
                 throw new IOException(LocalizationText.Get("conflict.changed"));
-            if (move && !publication.SourceRemoved && batch.Sources[source].Entry.IsDirectory)
-            {
-                if (publication.SourceIdentity is { } identity && identity != FileIdentitySnapshot.Capture(source, false, context.CancellationToken))
-                    throw new IOException(LocalizationText.Get("源项目已变化，请重新创建任务。"));
-                await VerifyCopyAsync(source, target, context);
-            }
             return await CompleteLocalReplacementAsync(source, target, move, publication, context);
         }
         var item = batch.Sources[source];
@@ -126,7 +120,7 @@ public sealed partial class CompositeFileService
                     var now = client.GetAttributes(raw); if (now.Size != attributes.Size || now.LastWriteTimeUtc != attributes.LastWriteTimeUtc)
                         throw new IOException(LocalizationText.Get("conflict.changed"));
                 });
-            if (move) { await VerifyCopyAsync(source, output, context); await RemoveMoveSourceAsync(source, context); }
+            if (move) await RemoveMoveSourceAsync(source, context, output);
             await SyncPlannedMetadataAsync(source, output, move);
             await RecordAsync(h => h.RecordIrreversibleAsync(output, LocalizationText.Get("远程修改不可撤销。")));
             context.ReportItem(source, output, FileTaskItemState.Completed); return output;
@@ -141,7 +135,11 @@ public sealed partial class CompositeFileService
         {
             if (move && !VirtualPath.IsRemotePath(source) && !IsCrossVolume(source, directory))
             {
-                if (_localService is Platforms.MacCatalyst.Services.MacFileService)
+                if (_localService is Platforms.MacCatalyst.Services.MacFileService
+#if WINDOWS
+                    or Platforms.Windows.Services.WindowsFileService
+#endif
+                    )
                 {
                     try
                     {
@@ -171,7 +169,7 @@ public sealed partial class CompositeFileService
             {
                 if (HasSkippedItems(source, context))
                     throw new IOException(LocalizationText.Get("来源包含未复制的项目，已保留源文件。"));
-                await VerifyCopyAsync(source, copied, context); await RemoveMoveSourceAsync(source, context);
+                await RemoveMoveSourceAsync(source, context, copied);
             }
             return copied;
         });
@@ -243,10 +241,16 @@ public sealed partial class CompositeFileService
         {
             if (!publication.SourceRemoved)
             {
-                var isFile = !context.Batch!.Sources[source].Entry.IsDirectory;
-                if (isFile && publication.SourceIdentity != FileIdentitySnapshot.Capture(source, false, context.CancellationToken))
+                if (publication.SourceIdentity != FileIdentitySnapshot.Capture(source, false, context.CancellationToken))
                     throw new IOException(LocalizationText.Get("源项目已变化，请重新创建任务。"));
-                await RemoveMoveSourceAsync(source, context, verifyAgainst: isFile ? target : null);
+                if (context.Batch!.Sources[source].Entry is { IsDirectory: true, IsSymbolicLink: false })
+                {
+                    // Catch late additions before deleting any children. Once deletion begins,
+                    // undo must never discard the destination as a mere copy, even on failure.
+                    await VerifyCopyAsync(source, target, context);
+                    await RecordAsync(h => h.RecordReplacementAsync(source, target, publication.Backup, publication.Root));
+                }
+                await RemoveMoveSourceAsync(source, context, target);
                 publication.SourceRemoved = true;
             }
             await SyncPlannedMetadataAsync(source, target, true);
