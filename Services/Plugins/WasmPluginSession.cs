@@ -728,12 +728,46 @@ internal sealed class WasmPluginSession : IAsyncDisposable
             if (guest.Parameters != null)
             {
                 w.WritePropertyName("parameters");
-                JsonSerializer.Serialize(w, guest.Parameters, PluginJsonContext.Default.DictionaryStringJsonElement);
+                JsonSerializer.Serialize(w, RewriteGuestParameters(guest.Parameters),
+                    PluginJsonContext.Default.DictionaryStringJsonElement);
             }
             w.WriteEndObject();
         }
         using var doc = JsonDocument.Parse(ms.ToArray());
         return doc.RootElement.Clone();
+    }
+
+    private Dictionary<string, JsonElement> RewriteGuestParameters(Dictionary<string, JsonElement> parameters)
+    {
+        if (!parameters.TryGetValue("orderedSourcePaths", out var raw) ||
+            raw.ValueKind != JsonValueKind.Array)
+            return parameters;
+
+        var ordered = new List<string>();
+        foreach (var item in raw.EnumerateArray())
+        {
+            // Match only mounted inputs. Never normalize an untrusted alias or follow a symlink.
+            if (item.ValueKind == JsonValueKind.String && item.GetString() is { } value)
+            {
+                if (_realToVirtualInput.TryGetValue(value, out var mapped))
+                {
+                    ordered.Add(mapped);
+                    continue;
+                }
+                if (_virtualToRealInput.ContainsKey(value))
+                {
+                    ordered.Add(value);
+                    continue;
+                }
+            }
+            ordered.Clear();
+            break;
+        }
+        return new Dictionary<string, JsonElement>(parameters, StringComparer.Ordinal)
+        {
+            ["orderedSourcePaths"] = JsonSerializer.SerializeToElement(
+                ordered.ToArray(), PluginJsonContext.Default.StringArray)
+        };
     }
 
     private PluginResult RewriteResultForHost(PluginResult result)

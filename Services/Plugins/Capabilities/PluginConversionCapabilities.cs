@@ -135,10 +135,9 @@ internal sealed class PluginConversionCapabilities
             var list = new List<string>();
             foreach (var item in ordEl.EnumerateArray())
             {
-                if (item.ValueKind == JsonValueKind.String && item.GetString() is { Length: > 0 } s)
-                {
-                    list.Add(s.StartsWith('/') ? TryResolve(s, resolveVirtualPath) : s);
-                }
+                if (item.ValueKind != JsonValueKind.String || item.GetString() is not { Length: > 0 } s)
+                    throw new InvalidDataException("排序路径无效。");
+                list.Add(resolveVirtualPath(s, false));
             }
             if (list.Count > 0) ordered = list.ToArray();
         }
@@ -166,15 +165,6 @@ internal sealed class PluginConversionCapabilities
             AudioBitrateKbps = IntOrNull("audioBitrateKbps"),
             OutputToSubfolder = BoolOr("outputToSubfolder", false)
         };
-    }
-
-    private static string TryResolve(string path, Func<string, bool, string> resolveVirtualPath)
-    {
-        if (path.StartsWith("/in/", StringComparison.Ordinal) ||
-            path.StartsWith("/work/", StringComparison.Ordinal) ||
-            path.StartsWith("/data/", StringComparison.Ordinal))
-            return resolveVirtualPath(path, false);
-        return path;
     }
 
     private static JsonElement SerializeConversionResult(FileConversionResult res, Func<string, string> toWorkVirtualPath) =>

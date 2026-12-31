@@ -163,19 +163,15 @@ public sealed class ConversionPlugin : IFileActionPlugin
 
         if (isMultiInputMerge)
         {
-            var orderedPaths = options?.OrderedSourcePaths is { Length: > 0 } ordered
-                ? ordered.Where(p => invocation.Files.Any(f => string.Equals(f.Path, p, StringComparison.Ordinal))).ToArray()
-                : invocation.Files.Select(f => f.Path).ToArray();
-            if (orderedPaths.Length != invocation.Files.Length)
-                orderedPaths = invocation.Files.Select(f => f.Path).ToArray();
-
+            var sources = invocation.Files.Select(f => f.Path).ToArray();
+            var orderedPaths = PdfConversionEngine.ValidateOrder(sources, options?.OrderedSourcePaths);
             var anchorPath = orderedPaths[0];
             var anchorName = Path.GetFileNameWithoutExtension(anchorPath);
             progress.Report(new(L("conversion.processing", Path.GetFileName(anchorPath)), 0) { ShowInTaskPanel = showInTaskPanel });
             var req = new FileConversionRequest(anchorPath, format, explicitSize)
             {
                 Options = options,
-                SourcePaths = orderedPaths
+                SourcePaths = sources
             };
             var result = await _service.ConvertAsync(req, Path.Combine(invocation.WorkDirectory, "merged"),
                 pct => progress.Report(new(L("conversion.processing", Path.GetFileName(anchorPath)), pct) { ShowInTaskPanel = showInTaskPanel }),
@@ -332,7 +328,11 @@ public sealed class ConversionPlugin : IFileActionPlugin
         if (!dict.TryGetValue(key, out var val) || val.ValueKind != JsonValueKind.Array) return null;
         var list = new List<string>();
         foreach (var item in val.EnumerateArray())
-            if (item.ValueKind == JsonValueKind.String && item.GetString() is { Length: > 0 } s) list.Add(s);
+        {
+            if (item.ValueKind != JsonValueKind.String || item.GetString() is not { Length: > 0 } s)
+                return null;
+            list.Add(s);
+        }
         return list.Count > 0 ? list.ToArray() : null;
     }
 
