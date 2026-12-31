@@ -67,6 +67,8 @@ public sealed class MacNativeContextMenuHost : IDisposable
     }
 
     private bool _isOpen;
+    private bool _previewOcclusionRequired;
+    private bool _mouseWasDown;
     private bool _disposed;
     private bool _sawAppActive;
     private int _initialFrontmostPid;
@@ -80,6 +82,7 @@ public sealed class MacNativeContextMenuHost : IDisposable
     private global::AwAUI.Rect _parentScreenRect;
 
     public bool IsOpen => _isOpen;
+    public bool RequiresPreviewOcclusion => _previewOcclusionRequired;
     public global::AwAUI.Rect LastMenuScreenRect =>
         new(_menuScreenX, _menuScreenY, _menuContentW, _menuContentH);
 
@@ -180,7 +183,8 @@ public sealed class MacNativeContextMenuHost : IDisposable
         IReadOnlyList<ContextMenuEntry> items,
         global::AwAUI.Point parentWindowPoint,
         Action? onDismiss,
-        Action<global::AwAUI.Point>? onRightClickElsewhere)
+        Action<global::AwAUI.Point>? onRightClickElsewhere,
+        Action? onPreviewOcclusionChanged = null)
     {
         if (!OperatingSystem.IsMacOS() || _disposed || items.Count == 0) return;
 
@@ -192,22 +196,24 @@ public sealed class MacNativeContextMenuHost : IDisposable
         }
         catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException)
         {
-            // Older helpers cannot protect a visible preview. Use the in-window fallback.
-            _dismissInput = null;
-            return;
+            // Older helpers cannot protect a visible preview, but can still host an
+            // independent menu window. Use the original preview-occluding behavior.
+            _input = IntPtr.Zero;
         }
         if (_input == IntPtr.Zero)
         {
             _dismissInput = null;
-            return;
+            _previewOcclusionRequired = true;
         }
         try
         {
+            if (_previewOcclusionRequired) onPreviewOcclusionChanged?.Invoke();
             ShowCore(parentWindow, items, parentWindowPoint, onDismiss, onRightClickElsewhere);
         }
         catch
         {
             Hide();
+            onPreviewOcclusionChanged?.Invoke();
             throw;
         }
     }
@@ -293,6 +299,8 @@ public sealed class MacNativeContextMenuHost : IDisposable
             dark);
 
         _isOpen = true;
+        if (_previewOcclusionRequired)
+            _mouseWasDown = (MacWindowChromeBridge.GetPressedMouseButtons() & 3) != 0;
         EnsurePollTimer();
     }
 
@@ -386,6 +394,7 @@ public sealed class MacNativeContextMenuHost : IDisposable
 
     public void Hide()
     {
+        _previewOcclusionRequired = false;
         if (_input == IntPtr.Zero && !_isOpen && _menuWindow?.IsVisible != true && !AnySubmenuOpen())
         {
             _parentSnapshot?.Dispose();
@@ -1134,11 +1143,56 @@ public sealed class MacNativeContextMenuHost : IDisposable
         if (!_sawAppActive && isAppActive)
             _sawAppActive = true;
 
-        // A physical press can precede AppKit dispatch by several ticks. Only the
-        // delivered mouseDown knows where it began, so never infer clicks here.
         if (ShouldDismissOnPoll(_sawAppActive, isAppActive, _initialFrontmostPid, MacWindowChromeBridge.GetFrontmostApplicationPid()))
+        {
             Hide();
+            return;
+        }
+
+        // A protected native preview must wait for the original event. Only use the
+        // legacy physical-button fallback when the preview has been occluded.
+        if (!_previewOcclusionRequired) return;
+
+        var buttons = MacWindowChromeBridge.GetPressedMouseButtons();
+        var isDown = (buttons & 3) != 0;
+        if (isDown && !_mouseWasDown)
+        {
+            var pt = MacWindowChromeBridge.CurrentMouseScreenCg();
+            var inMenu = ContainsPoint(_menuScreenX, _menuScreenY, _menuContentW, _menuContentH, pt.X, pt.Y);
+            var inSub = false;
+            for (var i = 0; i < _submenus.Count; i++)
+            {
+                var s = _submenus[i];
+                if (s.IsOpen && ContainsPoint(s.ScreenX, s.ScreenY, s.ContentW, s.ContentH, pt.X, pt.Y))
+                {
+                    inSub = true;
+                    break;
+                }
+            }
+            if (!inMenu && !inSub)
+            {
+                var isRight = (buttons & 2) != 0;
+                if (isRight && _parentWindow != null && _onRightClickElsewhere != null)
+                {
+                    var parentFrame = MacWindowChromeBridge.GetWindowFrameScreenCg(_parentWindow);
+                    if (ContainsPoint(parentFrame.X, parentFrame.Y, parentFrame.Width, parentFrame.Height, pt.X, pt.Y))
+                    {
+                        var local = new global::AwAUI.Point(pt.X - parentFrame.X, pt.Y - parentFrame.Y);
+                        var reopen = _onRightClickElsewhere;
+                        Hide();
+                        reopen(local);
+                        return;
+                    }
+                }
+                Hide();
+                return;
+            }
+        }
+        _mouseWasDown = isDown;
     }
+
+    private static bool ContainsPoint(float rx, float ry, float rw, float rh, float px, float py)
+        => px >= rx && px <= rx + rw && py >= ry && py <= ry + rh;
 
     private void ShowAndRevealPopupWindow(
         global::AwAUI.UI.Window popupWindow,

@@ -166,8 +166,8 @@
     <None Include="../Plugins/FileConversion/plugin.json" TargetPath="BuiltInConversion/plugin.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="../Plugins/FileConversionWasm/dist/plugin.json" TargetPath="BuiltInPlugins/com.macexplorer.file-conversion/plugin.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('../Plugins/FileConversionWasm/dist/plugin.json')" />
     <None Include="../Plugins/FileConversionWasm/dist/file_conversion.wasm" TargetPath="BuiltInPlugins/com.macexplorer.file-conversion/file_conversion.wasm" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('../Plugins/FileConversionWasm/dist/file_conversion.wasm')" />
-    <None Include="../bin/$(Configuration)/net10.0/$(RuntimeIdentifier)/libMacExplorerNativeDrag.dylib" TargetPath="libMacExplorerNativeDrag.dylib" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('../bin/$(Configuration)/net10.0/$(RuntimeIdentifier)/libMacExplorerNativeDrag.dylib')" />
-    <None Include="../bin/Debug/net10.0/$(RuntimeIdentifier)/libMacExplorerNativeDrag.dylib" TargetPath="libMacExplorerNativeDrag.dylib" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="!Exists('../bin/$(Configuration)/net10.0/$(RuntimeIdentifier)/libMacExplorerNativeDrag.dylib') and Exists('../bin/Debug/net10.0/$(RuntimeIdentifier)/libMacExplorerNativeDrag.dylib')" />
+    <None Include="../bin/$(Configuration)/net10.0/$(RuntimeIdentifier)/libMacExplorerNativeDrag.dylib" TargetPath="libMacExplorerNativeDrag.dylib" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="('$(SkipMacOSNativeHelpers)' == 'true' or !$([MSBuild]::IsOSPlatform('osx'))) and Exists('../bin/$(Configuration)/net10.0/$(RuntimeIdentifier)/libMacExplorerNativeDrag.dylib')" />
+    <None Include="../bin/Debug/net10.0/$(RuntimeIdentifier)/libMacExplorerNativeDrag.dylib" TargetPath="libMacExplorerNativeDrag.dylib" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="('$(SkipMacOSNativeHelpers)' == 'true' or !$([MSBuild]::IsOSPlatform('osx'))) and !Exists('../bin/$(Configuration)/net10.0/$(RuntimeIdentifier)/libMacExplorerNativeDrag.dylib') and Exists('../bin/Debug/net10.0/$(RuntimeIdentifier)/libMacExplorerNativeDrag.dylib')" />
     <None Include="../bin/$(Configuration)/net10.0/$(RuntimeIdentifier)/MacExplorer.PluginWorker" TargetPath="MacExplorer.PluginWorker" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('../bin/$(Configuration)/net10.0/$(RuntimeIdentifier)/MacExplorer.PluginWorker')" />
     <None Include="../bin/Debug/net10.0/$(RuntimeIdentifier)/MacExplorer.PluginWorker" TargetPath="MacExplorer.PluginWorker" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="!Exists('../bin/$(Configuration)/net10.0/$(RuntimeIdentifier)/MacExplorer.PluginWorker') and Exists('../bin/Debug/net10.0/$(RuntimeIdentifier)/MacExplorer.PluginWorker')" />
     <None Include="../bin/$(Configuration)/net10.0/$(RuntimeIdentifier)/MacExplorer.Thumbnail" TargetPath="MacExplorer.Thumbnail" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('../bin/$(Configuration)/net10.0/$(RuntimeIdentifier)/MacExplorer.Thumbnail')" />
@@ -191,6 +191,32 @@
     <ItemGroup>
       <Compile Include="$(_LocalizationCatalog)" />
       <FileWrites Include="$(_LocalizationCatalog)" />
+    </ItemGroup>
+  </Target>
+
+  <!-- Do not depend on the timestamp of a library built by the legacy Avalonia project.
+       A normal AwAUI build and publish must carry the symbols from the same checkout. -->
+  <ItemGroup Condition="'$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx')) and '$(SkipMacOSNativeHelpers)' != 'true'">
+    <_MacNativeDragSource Include="../Platforms/MacOS/AirDropBridge.mm;../Platforms/MacOS/NativeFileDrag.mm;../Platforms/MacOS/FileDropBridge.mm;../Platforms/MacOS/FileDeliveryStatusItem.mm;../Platforms/MacOS/KeyboardMonitor.mm;../Platforms/MacOS/FolderIcon.mm;../Platforms/MacOS/SandboxAccess.mm;../Platforms/MacOS/DocumentPreview.mm;../Platforms/MacOS/DocumentPreviewScrollbars.mm;../Platforms/MacOS/VideoPreview.mm;../Platforms/MacOS/NetworkBridge.mm;../Platforms/MacOS/DiskInformation.mm;../Platforms/MacOS/WindowShadow.mm;../Platforms/MacOS/MemoryDiagnostics.mm" />
+    <UpToDateCheckInput Include="@(_MacNativeDragSource);../Platforms/MacOS/DocumentPreviewScrollbars.h" />
+  </ItemGroup>
+  <Target Name="BuildAwMacOSNativeDragHelper"
+          DependsOnTargets="PrepareMacOSNativeOptions"
+          BeforeTargets="AssignTargetPaths;GetCopyToOutputDirectoryItems"
+          Condition="'$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx')) and '$(SkipMacOSNativeHelpers)' != 'true'"
+          Inputs="@(_MacNativeDragSource);../Platforms/MacOS/DocumentPreviewScrollbars.h;MacExplorer.AwAUI.csproj;../Directory.Build.props;$(IntermediateOutputPath)macos-native-options.txt"
+          Outputs="$(IntermediateOutputPath)native/libMacExplorerNativeDrag.dylib">
+    <MakeDir Directories="$(IntermediateOutputPath)native" />
+    <Exec Command="clang++ -std=c++17 -fobjc-arc -dynamiclib -arch $(_NativeArchitecture) -mmacosx-version-min=$(MacOSMinimumVersion) @(_MacNativeDragSource-&gt;'&quot;%(FullPath)&quot;', ' ') -framework DiskArbitration -framework Network -framework NetFS -framework AppKit -framework Foundation -framework Security -framework Quartz -framework WebKit -framework AVKit -framework AVFoundation -framework CoreMedia -framework CoreServices -install_name @rpath/libMacExplorerNativeDrag.dylib -o &quot;$(IntermediateOutputPath)native/libMacExplorerNativeDrag.dylib&quot;" />
+  </Target>
+  <Target Name="IncludeAwMacOSNativeDragHelper"
+          DependsOnTargets="BuildAwMacOSNativeDragHelper"
+          BeforeTargets="AssignTargetPaths;GetCopyToOutputDirectoryItems"
+          Condition="'$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx')) and '$(SkipMacOSNativeHelpers)' != 'true'">
+    <ItemGroup>
+      <None Include="$(IntermediateOutputPath)native/libMacExplorerNativeDrag.dylib"
+            Link="libMacExplorerNativeDrag.dylib" TargetPath="libMacExplorerNativeDrag.dylib"
+            CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>
   </Target>
 

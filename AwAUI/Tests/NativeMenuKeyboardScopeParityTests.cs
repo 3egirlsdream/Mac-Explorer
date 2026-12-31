@@ -457,6 +457,25 @@ public sealed class NativeMenuKeyboardScopeParityTests : IDisposable
     }
 
     [Fact]
+    public async Task NativeMenuWithoutInputProtection_StaysNativeAndOccludesPreview()
+    {
+        await using var fixture = await CreateShellAsync();
+        var host = new FakeNativeMenuHost { OccludePreview = true };
+        var controller = new FakeShortcutController();
+        OpenNativeMenu(fixture, host, controller);
+
+        var computeOccluded = typeof(MainShellView).GetMethod(
+            "ComputeInfoPanelOccluded", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        Assert.True(host.IsOpen);
+        Assert.Null(fixture.Shell.ContextMenuForTests);
+        Assert.True((bool)computeOccluded.Invoke(fixture.Shell, null)!);
+
+        fixture.Shell.DismissContextMenuForTests();
+        Assert.False(host.IsOpen);
+        Assert.False((bool)computeOccluded.Invoke(fixture.Shell, null)!);
+    }
+
+    [Fact]
     public async Task InWindowMenuFallback_StillOccludesPreview_ToAvoidNativeOverlayClipping()
     {
         await using var fixture = await CreateShellAsync();
@@ -642,6 +661,8 @@ public sealed class NativeMenuKeyboardScopeParityTests : IDisposable
     private sealed class FakeNativeMenuHost : MainShellView.INativeContextMenuHostForTests
     {
         public bool IsOpen { get; private set; }
+        public bool OccludePreview { get; init; }
+        public bool RequiresPreviewOcclusion => IsOpen && OccludePreview;
         public IReadOnlyList<ContextMenuEntry> Items { get; private set; } = [];
         public List<string> HandledKeys { get; } = [];
         public Func<KeyEvent, bool>? OnKey { get; set; }

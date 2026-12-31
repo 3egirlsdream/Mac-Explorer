@@ -392,6 +392,7 @@ public sealed partial class MainShellView : ReactiveViewComponent
     internal interface INativeContextMenuHostForTests
     {
         bool IsOpen { get; }
+        bool RequiresPreviewOcclusion => false;
         void Show(
             IReadOnlyList<ContextMenuEntry> items,
             global::AwAUI.Point pos,
@@ -2885,6 +2886,16 @@ public sealed partial class MainShellView : ReactiveViewComponent
         return false;
     }
 
+    private bool NativeMenuRequiresPreviewOcclusion =>
+        NativeContextMenuHostForTests != null
+            ? NativeContextMenuHostForTests.RequiresPreviewOcclusion
+            :
+#if WINDOWS
+            false;
+#else
+            _nativeContextMenu?.RequiresPreviewOcclusion == true;
+#endif
+
     private bool ComputeInfoPanelOccluded()
         => (IsMounted && AwModalHost.HasOpenModal)
            || _showSubscription
@@ -2895,6 +2906,7 @@ public sealed partial class MainShellView : ReactiveViewComponent
            || _showGroupPresetsPopup
            || _showFileDelivery
            || _contextMenu != null
+           || NativeMenuRequiresPreviewOcclusion
            || HasEditorOverlay
            || HasOpenWorkspacePopupForInfoPanel()
            || !IsShellWindowVisibleForPreview();
@@ -6823,7 +6835,7 @@ public sealed partial class MainShellView : ReactiveViewComponent
             && Root?.Host?.Window is global::AwAUI.MacOS.MacWindow mainMac)
         {
             _nativeContextMenu ??= new MacNativeContextMenuHost();
-            _nativeContextMenu.Show(mainMac, items, pos, onDismiss, onRightClickElsewhere);
+            _nativeContextMenu.Show(mainMac, items, pos, onDismiss, onRightClickElsewhere, SyncAllInfoPanelStates);
         }
 #endif
     }
