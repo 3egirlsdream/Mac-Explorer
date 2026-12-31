@@ -953,11 +953,10 @@ public static class AwContextMenuBuilder
             }
         }
 
-        items.Add(ContextMenuEntry.Separator());
-
         // 6. Pin / Tags (submenu only, NO inline 7 color dots row) / Git
         if (!isRemote && primary.IsDirectory)
         {
+            items.Add(ContextMenuEntry.Separator());
             var isPinned = ctx.FileList.PinnedFolders.Any(p => string.Equals(p.FolderPath, primary.FullPath, StringComparison.OrdinalIgnoreCase));
             items.Add(new(isPinned ? "取消固定" : "固定到常用位置", AppIcons.Pin, () =>
             {

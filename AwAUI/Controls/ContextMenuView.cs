@@ -56,11 +56,11 @@ public sealed class AwContextMenuView : global::AwAUI.UI.Component
     private const string StyleSheetName = "macexplorer.context-menu";
     private const string SubmenuChevronPath =
         "M1.074 0.19L4.824 4.065A0.625 0.625 0 0 1 4.824 4.935L1.074 8.81A0.625 0.625 0 0 1 0.176 7.94L3.505 4.5L0.176 1.06A0.625 0.625 0 0 1 1.074 0.19Z";
-    private const float BaseMinMenuWidth = 200f;
+    private const float BaseMinMenuWidth = 190f;
     private const float EstimatedMenuWidth = 232f;
     private const float ViewportMargin = 16f;
-    internal const float QuickRowHeight = 48f; // 2px top + 44px tile + 2px bottom
-    internal const float MenuRowHeight = 30f;
+    internal const float QuickRowHeight = 56f; // 8px top + 44px tile + 4px bottom
+    internal const float MenuRowHeight = 31f;
     internal const float SeparatorHeight = 9f; // 4px top + 1px line + 4px bottom
     internal const float OuterVerticalPadding = 12f; // 6px top + 6px bottom
     internal const byte NativeLightTintAlpha = 36;
@@ -249,7 +249,7 @@ public sealed class AwContextMenuView : global::AwAUI.UI.Component
 .ctx-menu-surface {
   position: relative;
   z-index: 3;
-  min-width: 200px;
+  min-width: 190px;
   max-width: 320px;
   padding: 6px;
   border-radius: 10px;
@@ -266,7 +266,7 @@ public sealed class AwContextMenuView : global::AwAUI.UI.Component
   display: grid;
   align-items: center;
   justify-items: center;
-  padding: 2px 4px 2px 4px;
+  padding: 8px 4px 4px 4px;
   gap: 0;
   margin: 0;
   box-sizing: border-box;
@@ -311,9 +311,9 @@ public sealed class AwContextMenuView : global::AwAUI.UI.Component
 }
 .ctx-menu-row {
   position: relative;
-  height: 30px;
-  min-height: 30px;
-  max-height: 30px;
+  height: 31px;
+  min-height: 31px;
+  max-height: 31px;
   display: flex;
   flex-direction: row;
   align-items: center;
@@ -381,9 +381,9 @@ public sealed class AwContextMenuView : global::AwAUI.UI.Component
   background: rgba(255, 255, 255, 0.10);
 }
 .ctx-tag-row {
-  height: 30px;
-  min-height: 30px;
-  max-height: 30px;
+  height: 31px;
+  min-height: 31px;
+  max-height: 31px;
   display: flex;
   flex-direction: row;
   align-items: center;
@@ -453,7 +453,7 @@ public sealed class AwContextMenuView : global::AwAUI.UI.Component
         var hasIcon = MenuHasAnyLeadingIcon(standard);
         var maxRowW = BaseMinMenuWidth;
         if (quick.Count > 0)
-            maxRowW = MathF.Max(maxRowW, quick.Count * 48f + 20f);
+            maxRowW = MathF.Max(maxRowW, quick.Count * 44f + 20f);
 
         for (var i = 0; i < standard.Count; i++)
         {
@@ -483,6 +483,14 @@ public sealed class AwContextMenuView : global::AwAUI.UI.Component
 
     private static float EstimateMenuHeight(IReadOnlyList<ContextMenuEntry> items)
         => EstimateMenuDimensions(items, isSubmenu: false).Height;
+
+    /// <summary>
+    /// 190px is only the shared minimum for compact file menus. Real Open With roots/submenus
+    /// (and any other long-label menu) must grow with their content instead of being hard-limited
+    /// to 190px; the inline max-width:none override then lets measured content exceed 320px too.
+    /// </summary>
+    internal static float ComputeMenuMinWidth(IReadOnlyList<ContextMenuEntry> items, bool isSubmenu)
+        => MathF.Max(BaseMinMenuWidth, EstimateMenuDimensions(items, isSubmenu).Width);
 
     internal bool TryGetMeasuredSurfaceSize(out float width, out float height)
     {
@@ -711,9 +719,7 @@ public sealed class AwContextMenuView : global::AwAUI.UI.Component
             _focusScopes[currentScopeId] = [];
         var (quickActions, standardItems) = PartitionAndCleanItems(items, isSubmenu);
         var reserveIconSlot = MenuHasAnyLeadingIcon(standardItems);
-        var minWidth = quickActions.Count > 0
-            ? Math.Max(BaseMinMenuWidth, quickActions.Count * 44f + 20f)
-            : BaseMinMenuWidth;
+        var minWidth = ComputeMenuMinWidth(items, isSubmenu);
 
         var host = new Div
         {

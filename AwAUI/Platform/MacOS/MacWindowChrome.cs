@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using AwAUI.MacOS;
 
@@ -611,6 +612,249 @@ public static class MacWindowChromeBridge
 
     public static global::AwAUI.Rect GetWindowFrameScreenCg(MacWindow window)
         => WindowRectToScreenCg(window, new global::AwAUI.Rect(0, 0, (float)window.ClientSize.Width, (float)window.ClientSize.Height));
+
+    /// <summary>
+    /// Returns visible native preview NSView rectangles in the main window's top-left logical
+    /// client coordinates. AwAUI hosts macOS PDF/QuickLook/AVKit previews inside a NativeViewHost
+    /// clip wrapper (<c>ViewHandle → clipView → MEDocumentPreview → PDFView/QLPreviewView</c>).
+    /// The wrapper may stay visible while the actual preview is hidden/occluded, so this walks the
+    /// real preview views, verifies every ancestor's hidden state and effective alpha, intersects
+    /// the preview with all ancestor clip bounds and converts the result into root coordinates.
+    /// CGWindowListCreateImage composites visible native previews into the window bitmap, so
+    /// callers can exclude only those regions before deriving glass slices.
+    /// </summary>
+    public static global::AwAUI.Rect[] GetNativePreviewClientRects(MacWindow window)
+    {
+        if (!OperatingSystem.IsMacOS())
+            return [];
+        var root = window.ViewHandle;
+        if (root == IntPtr.Zero)
+            return [];
+
+        try
+        {
+            var rootWindow = SendIntPtr(root, "window");
+            if (rootWindow == IntPtr.Zero)
+                return [];
+
+            var rects = new List<global::AwAUI.Rect>();
+            var visited = 0;
+            CollectVisibleNativePreviewRects(root, root, rootWindow, 0, ref visited, rects);
+            return rects.ToArray();
+        }
+        catch
+        {
+            return [];
+        }
+    }
+
+    internal readonly record struct NativePreviewViewGeometry(
+        double FrameX,
+        double FrameY,
+        double FrameWidth,
+        double FrameHeight,
+        double BoundsWidth,
+        double BoundsHeight,
+        bool Flipped,
+        bool Hidden,
+        double Alpha);
+
+    /// <summary>
+    /// Pure geometry/visibility step: converts the preview view's visible bounds up through
+    /// <paramref name="chainFromPreviewToRoot"/> (preview first, root last) into top-left root
+    /// coordinates. Any hidden node, non-positive alpha product, empty bounds or clip-out
+    /// returns <c>default</c>, so hidden/occluded previews are never sanitized.
+    /// </summary>
+    internal static global::AwAUI.Rect ComputeVisibleNativePreviewClientRect(
+        IReadOnlyList<NativePreviewViewGeometry> chainFromPreviewToRoot)
+    {
+        if (chainFromPreviewToRoot == null || chainFromPreviewToRoot.Count == 0)
+            return default;
+
+        var preview = chainFromPreviewToRoot[0];
+        if (preview.Hidden
+            || preview.Alpha <= 0.01
+            || preview.BoundsWidth <= 0.5
+            || preview.BoundsHeight <= 0.5)
+        {
+            return default;
+        }
+
+        var alpha = preview.Alpha;
+        var left = 0.0;
+        var top = 0.0;
+        var right = preview.BoundsWidth;
+        var bottom = preview.BoundsHeight;
+
+        for (var i = 1; i < chainFromPreviewToRoot.Count; i++)
+        {
+            var parent = chainFromPreviewToRoot[i];
+            var child = chainFromPreviewToRoot[i - 1];
+            if (parent.Hidden || parent.Alpha <= 0.01)
+                return default;
+            alpha *= parent.Alpha;
+            if (alpha <= 0.01
+                || parent.BoundsWidth <= 0.5
+                || parent.BoundsHeight <= 0.5)
+            {
+                return default;
+            }
+
+            var scaleX = child.BoundsWidth > 0.5 ? child.FrameWidth / child.BoundsWidth : 1.0;
+            var scaleY = child.BoundsHeight > 0.5 ? child.FrameHeight / child.BoundsHeight : 1.0;
+            var rectW = (right - left) * scaleX;
+            var rectH = (bottom - top) * scaleY;
+            var rectX = left * scaleX + child.FrameX;
+            var rectY = parent.Flipped
+                ? top * scaleY + child.FrameY
+                : parent.BoundsHeight - (child.FrameY + child.FrameHeight) + top * scaleY;
+
+            var clippedLeft = Math.Max(0.0, rectX);
+            var clippedTop = Math.Max(0.0, rectY);
+            var clippedRight = Math.Min(parent.BoundsWidth, rectX + rectW);
+            var clippedBottom = Math.Min(parent.BoundsHeight, rectY + rectH);
+            if (clippedRight - clippedLeft <= 0.5 || clippedBottom - clippedTop <= 0.5)
+                return default;
+
+            left = clippedLeft;
+            top = clippedTop;
+            right = clippedRight;
+            bottom = clippedBottom;
+        }
+
+        return new global::AwAUI.Rect(
+            (float)left,
+            (float)top,
+            (float)(right - left),
+            (float)(bottom - top));
+    }
+
+    private static void CollectVisibleNativePreviewRects(
+        IntPtr root,
+        IntPtr view,
+        IntPtr rootWindow,
+        int depth,
+        ref int visited,
+        List<global::AwAUI.Rect> rects)
+    {
+        if (view == IntPtr.Zero || depth > 12 || visited >= 512)
+            return;
+        var subviews = SendIntPtr(view, "subviews");
+        if (subviews == IntPtr.Zero)
+            return;
+
+        var count = objc_msgSend_nuint_get(subviews, sel_registerName("count"));
+        for (nuint i = 0; i < count && i < 64 && visited < 512; i++)
+        {
+            var child = objc_msgSend_nuint_ret(subviews, sel_registerName("objectAtIndex:"), i);
+            if (child == IntPtr.Zero)
+                continue;
+            visited++;
+
+            var isPreview = IsNativePreviewContainerView(child) || IsNativePreviewContentView(child);
+            if (isPreview)
+            {
+                if (SendIntPtr(child, "window") == rootWindow)
+                {
+                    var chain = BuildNativePreviewAncestorChain(child, root);
+                    if (chain != null)
+                    {
+                        var rect = ComputeVisibleNativePreviewClientRect(chain);
+                        if (rect.Width > 0.5f && rect.Height > 0.5f)
+                            rects.Add(rect);
+                    }
+                }
+                // Inner PDFView/QLPreviewView/AVPlayerView belong to the same preview host;
+                // never descend into a preview view and emit duplicate overlapping rectangles.
+                continue;
+            }
+
+            CollectVisibleNativePreviewRects(root, child, rootWindow, depth + 1, ref visited, rects);
+        }
+    }
+
+    private static List<NativePreviewViewGeometry>? BuildNativePreviewAncestorChain(IntPtr view, IntPtr root)
+    {
+        var chain = new List<NativePreviewViewGeometry>();
+        var current = view;
+        var guard = 0;
+        while (current != IntPtr.Zero && guard++ < 32)
+        {
+            var frame = objc_msgSend_nsrect(current, sel_registerName("frame"));
+            var bounds = objc_msgSend_nsrect(current, sel_registerName("bounds"));
+            var flipped = objc_msgSend_bool(current, sel_registerName("isFlipped")) != 0;
+            var hidden = objc_msgSend_bool(current, sel_registerName("isHiddenOrHasHiddenAncestor")) != 0;
+            var alpha = objc_msgSend_double(current, sel_registerName("alphaValue"));
+            chain.Add(new NativePreviewViewGeometry(
+                frame.X,
+                frame.Y,
+                frame.Width,
+                frame.Height,
+                bounds.Width,
+                bounds.Height,
+                flipped,
+                hidden,
+                alpha));
+            if (current == root)
+                return chain;
+            current = SendIntPtr(current, "superview");
+        }
+        return null;
+    }
+
+    internal static global::AwAUI.Rect NormalizeNativePreviewClientRect(
+        double frameX,
+        double frameY,
+        double frameWidth,
+        double frameHeight,
+        double rootX,
+        double rootY,
+        double rootWidth,
+        double rootHeight,
+        bool rootFlipped)
+    {
+        if (rootWidth <= 0.5 || rootHeight <= 0.5 || frameWidth <= 0.5 || frameHeight <= 0.5)
+            return default;
+
+        var relX = frameX - rootX;
+        var relY = frameY - rootY;
+        var top = rootFlipped ? relY : rootHeight - relY - frameHeight;
+        var left = Math.Max(0.0, relX);
+        var clampedTop = Math.Max(0.0, top);
+        var right = Math.Min(rootWidth, relX + frameWidth);
+        var bottom = Math.Min(rootHeight, top + frameHeight);
+        if (right - left <= 0.5 || bottom - clampedTop <= 0.5)
+            return default;
+
+        return new global::AwAUI.Rect(
+            (float)left,
+            (float)clampedTop,
+            (float)(right - left),
+            (float)(bottom - clampedTop));
+    }
+
+    private static bool IsNativePreviewContainerView(IntPtr view)
+        => IsViewKindOf(view, "MEDocumentPreview") || IsViewKindOf(view, "MEVideoPreview");
+
+    private static bool IsNativePreviewContentView(IntPtr view)
+        => IsViewKindOf(view, "QLPreviewView") || IsViewKindOf(view, "PDFView") || IsViewKindOf(view, "AVPlayerView");
+
+    private static bool IsViewKindOf(IntPtr view, string className)
+    {
+        var cls = object_getClass(view);
+        for (var depth = 0; cls != IntPtr.Zero && depth < 12; depth++)
+        {
+            var namePtr = class_getName(cls);
+            if (namePtr != IntPtr.Zero)
+            {
+                var name = Marshal.PtrToStringUTF8(namePtr);
+                if (string.Equals(name, className, StringComparison.Ordinal))
+                    return true;
+            }
+            cls = class_getSuperclass(cls);
+        }
+        return false;
+    }
 
     public static void SetWindowFrameScreenCg(MacWindow window, double cgX, double cgY, double width, double height)
     {
@@ -1334,6 +1578,9 @@ public static class MacWindowChromeBridge
 
     [DllImport(LibObjC)]
     private static extern IntPtr class_getName(IntPtr cls);
+
+    [DllImport(LibObjC)]
+    private static extern IntPtr class_getSuperclass(IntPtr cls);
 
     [DllImport(LibObjC)]
     private static extern IntPtr class_replaceMethod(IntPtr cls, IntPtr sel, IntPtr imp, string types);

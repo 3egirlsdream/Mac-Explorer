@@ -320,18 +320,19 @@ public sealed class ParityRegressionTests : IDisposable
     [Fact]
     public void ContextMenu_CompactMetrics_FrostedGlass_AndNonEmojiReturnShortcut()
     {
-        // 1. Compact CSS metrics matching Avalonia (zero flex gap, 30px rows, 44px quick tiles, 9px separators)
+        // 1. Compact CSS metrics matching Avalonia (190px min width, 31px rows, 56px quick row, 9px separators)
         var css = AwContextMenuView.MenuStyleSheetCss;
         Assert.DoesNotContain("gap: 1px;", css);
         Assert.Contains("gap: 0;", css);
-        Assert.Contains("padding: 2px 4px 2px 4px;", css);
-        Assert.Contains("height: 30px;\n  min-height: 30px;\n  max-height: 30px;", css);
+        Assert.Contains("min-width: 190px;", css);
+        Assert.Contains("padding: 8px 4px 4px 4px;", css);
+        Assert.Contains("height: 31px;\n  min-height: 31px;\n  max-height: 31px;", css);
         Assert.Contains("padding: 0 10px;", css);
         Assert.Contains("line-height: 18px;", css);
         Assert.Contains("margin: 4px 6px;", css);
         Assert.Contains("width: 44px;\n  height: 44px;", css);
 
-        // 2. EstimateMenuDimensions: 3 quick actions + auto sep + 14 rows + 6 internal seps (7 seps total) == 543px (< 597px)
+        // 2. EstimateMenuDimensions: 3 quick actions + auto sep + 14 rows + 6 internal seps (7 seps total) == 565px
         var fullMenu = new List<ContextMenuEntry>
         {
             new("拷贝", null, () => { }, Shortcut: "⌘C", IsQuickAction: true),
@@ -359,10 +360,9 @@ public sealed class ParityRegressionTests : IDisposable
             new("扩展", null, () => { })
         };
         var (_, estH) = AwContextMenuView.EstimateMenuDimensions(fullMenu, isSubmenu: false);
-        Assert.Equal(543f, estH);
-        Assert.True(estH < 597f);
+        Assert.Equal(565f, estH);
 
-        // Submenu uses the exact same compact metrics: 12 + 3*30 + 9 = 111px
+        // Submenu uses the exact same compact metrics: 12 + 3*31 + 9 = 114px
         var subItems = new List<ContextMenuEntry>
         {
             new("项一", null, () => { }),
@@ -370,7 +370,7 @@ public sealed class ParityRegressionTests : IDisposable
             new("项二", null, () => { }),
             new("项三", null, () => { })
         };
-        Assert.Equal(111f, AwContextMenuView.EstimateMenuDimensions(subItems, isSubmenu: true).Height);
+        Assert.Equal(114f, AwContextMenuView.EstimateMenuDimensions(subItems, isSubmenu: true).Height);
 
         // 3. Shortcut font avoids Apple Color Emoji so ↩ renders cleanly in Menlo
         Assert.Contains("font-family: var(--font-shortcut);", css);

@@ -21,8 +21,13 @@ namespace MacExplorer.AwAUI.Platform.MacOS;
 public sealed class MacNativeContextMenuHost : IDisposable
 {
     public const float ShadowMargin = 0f;
+    public const float CardClickOffset = 12f;
     private const float ScreenEdgeMargin = 8f;
     private const float MenuCornerRadius = 10f;
+    internal static readonly SKColor LightNativePreviewFallback = new(243, 244, 246, 255);
+    internal static readonly SKColor DarkNativePreviewFallback = new(38, 41, 48, 255);
+    internal static readonly SKColor ThemedLightNativePreviewToken = new(255, 255, 255, 87); // rgba(255,255,255,0.34)
+    internal static readonly SKColor ThemedDarkNativePreviewToken = new(34, 37, 44, 97); // rgba(34,37,44,0.38)
 
     private sealed class SubmenuState
     {
@@ -43,7 +48,24 @@ public sealed class MacNativeContextMenuHost : IDisposable
     private Action? _onDismiss;
     private Action<global::AwAUI.Point>? _onRightClickElsewhere;
     private DispatcherTimer? _pollTimer;
-    private bool _mouseWasDown;
+    // Root the reverse P/Invoke delegate until AppKit has removed both monitors.
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate void DismissInput();
+    private DismissInput? _dismissInput;
+    private IntPtr _input;
+    private const string NativeLibraryName = "libMacExplorerNativeDrag.dylib";
+    [DllImport(NativeLibraryName)] private static extern IntPtr me_menu_input_begin(IntPtr root, DismissInput dismiss);
+    [DllImport(NativeLibraryName)] private static extern void me_menu_input_end(IntPtr scope);
+
+    private void EndInput()
+    {
+        var scope = _input;
+        _input = IntPtr.Zero;
+        if (scope != IntPtr.Zero) me_menu_input_end(scope);
+        GC.KeepAlive(_dismissInput);
+        _dismissInput = null;
+    }
+
     private bool _isOpen;
     private bool _disposed;
     private bool _sawAppActive;
@@ -76,18 +98,28 @@ public sealed class MacNativeContextMenuHost : IDisposable
         }
         if (standard.Count > 0 && standard[^1].IsSeparator) standard.RemoveAt(standard.Count - 1);
 
-        var y = 6f;
-        if (quickCount > 0) y += 48f + (standard.Count > 0 ? 9f : 0f);
+        var y = AwContextMenuView.OuterVerticalPadding / 2f;
+        if (quickCount > 0)
+            y += AwContextMenuView.QuickRowHeight + (standard.Count > 0 ? AwContextMenuView.SeparatorHeight : 0f);
         for (var i = 0; i < standard.Count; i++)
         {
             var e = standard[i];
-            if (e.IsSeparator) { y += 9f; continue; }
+            if (e.IsSeparator) { y += AwContextMenuView.SeparatorHeight; continue; }
             if (string.Equals(e.Label, label, StringComparison.Ordinal) && e.SubMenuItems is { Count: > 0 } sub)
             {
-                OpenSubmenuAtLevel(0, i, new global::AwAUI.Rect(6f, y, MathF.Max(180f, _menuContentW - 12f), 30f), sub);
+                var rowLeft = AwContextMenuView.OuterVerticalPadding / 2f;
+                OpenSubmenuAtLevel(
+                    0,
+                    i,
+                    new global::AwAUI.Rect(
+                        rowLeft,
+                        y,
+                        MathF.Max(178f, _menuContentW - AwContextMenuView.OuterVerticalPadding),
+                        AwContextMenuView.MenuRowHeight),
+                    sub);
                 return true;
             }
-            y += 30f;
+            y += AwContextMenuView.MenuRowHeight;
         }
         return false;
     }
@@ -110,6 +142,21 @@ public sealed class MacNativeContextMenuHost : IDisposable
         var maxY = MathF.Max(minY, screenBounds.Bottom - contentHeight - edgeMargin);
         return (Math.Clamp(anchorX, minX, maxX), Math.Clamp(anchorY, minY, maxY));
     }
+
+    public static (float X, float Y) ComputeContextMenuPosition(
+        global::AwAUI.Rect screenBounds,
+        float clickX,
+        float clickY,
+        float contentWidth,
+        float contentHeight,
+        float edgeMargin = ScreenEdgeMargin)
+        => ComputePopupPosition(
+            screenBounds,
+            clickX + CardClickOffset,
+            clickY + CardClickOffset,
+            contentWidth,
+            contentHeight,
+            edgeMargin);
 
     public static (float X, float Y) ComputeSubmenuPosition(
         global::AwAUI.Rect screenBounds,
@@ -137,6 +184,41 @@ public sealed class MacNativeContextMenuHost : IDisposable
     {
         if (!OperatingSystem.IsMacOS() || _disposed || items.Count == 0) return;
 
+        if (_isOpen) Hide();
+        _dismissInput = Hide;
+        try
+        {
+            _input = me_menu_input_begin(parentWindow.ViewHandle, _dismissInput);
+        }
+        catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException)
+        {
+            // Older helpers cannot protect a visible preview. Use the in-window fallback.
+            _dismissInput = null;
+            return;
+        }
+        if (_input == IntPtr.Zero)
+        {
+            _dismissInput = null;
+            return;
+        }
+        try
+        {
+            ShowCore(parentWindow, items, parentWindowPoint, onDismiss, onRightClickElsewhere);
+        }
+        catch
+        {
+            Hide();
+            throw;
+        }
+    }
+
+    private void ShowCore(
+        MacWindow parentWindow,
+        IReadOnlyList<ContextMenuEntry> items,
+        global::AwAUI.Point parentWindowPoint,
+        Action? onDismiss,
+        Action<global::AwAUI.Point>? onRightClickElsewhere)
+    {
         HideSubmenu();
         _parentWindow = parentWindow;
         _onDismiss = onDismiss;
@@ -151,7 +233,7 @@ public sealed class MacNativeContextMenuHost : IDisposable
         _activeScreenBounds = MacWindowChromeBridge.GetScreenVisibleFrameCgForPoint(screenCg.X, screenCg.Y);
 
         var (estW, estH) = AwContextMenuView.EstimateMenuDimensions(items, isSubmenu: false);
-        var (menuX, menuY) = ComputePopupPosition(_activeScreenBounds, screenCg.X, screenCg.Y, estW, estH);
+        var (menuX, menuY) = ComputeContextMenuPosition(_activeScreenBounds, screenCg.X, screenCg.Y, estW, estH);
         _menuScreenX = menuX;
         _menuScreenY = menuY;
         _menuContentW = estW;
@@ -162,16 +244,7 @@ public sealed class MacNativeContextMenuHost : IDisposable
         _parentSnapshot?.Dispose();
         _parentSnapshot = null;
         _parentScreenRect = MacWindowChromeBridge.GetWindowFrameScreenCg(parentWindow);
-        try
-        {
-            using var captured = parentWindow.CaptureContent();
-            if (captured != null)
-                _parentSnapshot = CopyAwBitmapToSkBitmap(captured);
-        }
-        catch
-        {
-            _parentSnapshot = null;
-        }
+        _parentSnapshot = CaptureParentSnapshot(parentWindow, dark);
 
         if (_menuWindow == null || _menuView == null)
         {
@@ -220,7 +293,6 @@ public sealed class MacNativeContextMenuHost : IDisposable
             dark);
 
         _isOpen = true;
-        _mouseWasDown = (MacWindowChromeBridge.GetPressedMouseButtons() & 3) != 0;
         EnsurePollTimer();
     }
 
@@ -314,7 +386,7 @@ public sealed class MacNativeContextMenuHost : IDisposable
 
     public void Hide()
     {
-        if (!_isOpen && _menuWindow?.IsVisible != true && !AnySubmenuOpen())
+        if (_input == IntPtr.Zero && !_isOpen && _menuWindow?.IsVisible != true && !AnySubmenuOpen())
         {
             _parentSnapshot?.Dispose();
             _parentSnapshot = null;
@@ -326,6 +398,7 @@ public sealed class MacNativeContextMenuHost : IDisposable
         _initialFrontmostPid = 0;
         _openedAtTickMs = 0;
         StopPollTimer();
+        EndInput();
         HideSubmenu();
 
         if (_menuWindow != null)
@@ -343,6 +416,8 @@ public sealed class MacNativeContextMenuHost : IDisposable
 
         var dismiss = _onDismiss;
         _onDismiss = null;
+        _onRightClickElsewhere = null;
+        _parentWindow = null;
         dismiss?.Invoke();
     }
 
@@ -559,7 +634,289 @@ public sealed class MacNativeContextMenuHost : IDisposable
         view.SetNativeBackdrop(slice, overlapRect);
     }
 
+    private static SKBitmap? CaptureParentSnapshot(MacWindow parentWindow, bool isDark)
+    {
+        try
+        {
+            using var captured = parentWindow.CaptureContent();
+            if (captured == null)
+                return null;
+
+            var snapshot = CopyAwBitmapToMutableSkBitmap(captured);
+            if (snapshot == null)
+                return null;
+
+            try
+            {
+                // CaptureContent uses CGWindowListCreateImage, which composites native NSView
+                // previews into the bitmap. The real GPU framebuffer is unavailable without
+                // switching MacSurface out of CAMetalLayer mode, so sanitize only the known
+                // native preview subview rectangles before blurring. This keeps marker pixels
+                // from bleeding into the menu glass while leaving the live preview visible.
+                var previewRects = MacWindowChromeBridge.GetNativePreviewClientRects(parentWindow);
+                SanitizeNativePreviewRegions(
+                    snapshot,
+                    (float)parentWindow.ClientSize.Width,
+                    (float)parentWindow.ClientSize.Height,
+                    previewRects,
+                    isDark,
+                    ThemeStylesheet.IsThemedBackdrop);
+                snapshot.SetImmutable();
+                return snapshot;
+            }
+            catch
+            {
+                snapshot.Dispose();
+                return null;
+            }
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    internal static SKRectI MapClientRectToSnapshotPixels(
+        global::AwAUI.Rect clientRect,
+        float clientWidth,
+        float clientHeight,
+        int snapshotWidth,
+        int snapshotHeight)
+    {
+        if (clientWidth <= 0.5f
+            || clientHeight <= 0.5f
+            || snapshotWidth <= 0
+            || snapshotHeight <= 0)
+        {
+            return default;
+        }
+
+        var scaleX = snapshotWidth / clientWidth;
+        var scaleY = snapshotHeight / clientHeight;
+        var left = Math.Clamp((int)MathF.Floor(clientRect.Left * scaleX), 0, snapshotWidth);
+        var top = Math.Clamp((int)MathF.Floor(clientRect.Top * scaleY), 0, snapshotHeight);
+        var right = Math.Clamp((int)MathF.Ceiling(clientRect.Right * scaleX), 0, snapshotWidth);
+        var bottom = Math.Clamp((int)MathF.Ceiling(clientRect.Bottom * scaleY), 0, snapshotHeight);
+        return right > left && bottom > top
+            ? new SKRectI(left, top, right, bottom)
+            : default;
+    }
+
+    internal static int SanitizeNativePreviewRegions(
+        SKBitmap snapshot,
+        float clientWidth,
+        float clientHeight,
+        IReadOnlyList<global::AwAUI.Rect> nativePreviewClientRects,
+        bool isDark,
+        bool isThemedBackdrop)
+    {
+        if (snapshot == null || nativePreviewClientRects.Count == 0)
+            return 0;
+
+        var pixelRects = new List<SKRectI>(nativePreviewClientRects.Count);
+        for (var i = 0; i < nativePreviewClientRects.Count; i++)
+        {
+            var pixelRect = MapClientRectToSnapshotPixels(
+                nativePreviewClientRects[i],
+                clientWidth,
+                clientHeight,
+                snapshot.Width,
+                snapshot.Height);
+            if (pixelRect.Right > pixelRect.Left && pixelRect.Bottom > pixelRect.Top)
+                pixelRects.Add(pixelRect);
+        }
+        if (pixelRects.Count == 0)
+            return 0;
+
+        var renderScale = clientWidth > 0.5f ? snapshot.Width / clientWidth : 1f;
+        if (!float.IsFinite(renderScale) || renderScale <= 0f)
+            renderScale = 1f;
+
+        // Resolve every fill from the untouched snapshot first so one sanitized preview cannot
+        // influence the sampled composited backdrop of another preview.
+        var fills = new SKColor[pixelRects.Count];
+        for (var i = 0; i < pixelRects.Count; i++)
+        {
+            fills[i] = ResolveNativePreviewFallbackColor(
+                snapshot,
+                pixelRects[i],
+                isDark,
+                isThemedBackdrop,
+                renderScale,
+                pixelRects);
+        }
+
+        using var canvas = new SKCanvas(snapshot);
+        using var paint = new SKPaint
+        {
+            Style = SKPaintStyle.Fill,
+            BlendMode = SKBlendMode.Src
+        };
+        for (var i = 0; i < pixelRects.Count; i++)
+        {
+            var pixelRect = pixelRects[i];
+            paint.Color = fills[i];
+            canvas.DrawRect(
+                new SKRect(pixelRect.Left, pixelRect.Top, pixelRect.Right, pixelRect.Bottom),
+                paint);
+        }
+        canvas.Flush();
+        return pixelRects.Count;
+    }
+
+    internal static SKColor ResolveNativePreviewFallbackColor(
+        SKBitmap snapshot,
+        SKRectI pixelRect,
+        bool isDark,
+        bool isThemedBackdrop,
+        float renderScale = 1f,
+        IReadOnlyList<SKRectI>? allPreviewPixelRects = null)
+    {
+        var opaqueFallback = isDark ? DarkNativePreviewFallback : LightNativePreviewFallback;
+        if (!isThemedBackdrop)
+            return opaqueFallback;
+
+        // Under the background theme --workspace-preview-bg is translucent
+        // (light rgba(255,255,255,0.34) / dark rgba(34,37,44,0.38)) over the live wallpaper.
+        // Sample the actual composited backdrop from the captured window pixels adjacent to the
+        // preview (and its rounded corners when they reveal the preview surface), instead of
+        // painting an opaque neutral block that does not match the old Avalonia background.
+        var ring = SamplePreviewBorderColor(snapshot, pixelRect, allPreviewPixelRects);
+        if (ring.HasValue)
+        {
+            var corner = SamplePreviewCornerColor(snapshot, pixelRect, renderScale, allPreviewPixelRects);
+            if (corner.HasValue && ColorDistance(corner.Value, ring.Value) <= 96)
+                return corner.Value;
+            return ring.Value;
+        }
+
+        // No adjacent background pixels (preview covers the whole snapshot): composite the
+        // translucent token over the non-themed preview surface token as a documented fallback.
+        return CompositeOver(
+            isDark ? ThemedDarkNativePreviewToken : ThemedLightNativePreviewToken,
+            opaqueFallback);
+    }
+
+    private static SKColor? SamplePreviewCornerColor(
+        SKBitmap snapshot,
+        SKRectI rect,
+        float renderScale,
+        IReadOnlyList<SKRectI>? allPreviewPixelRects)
+    {
+        var width = rect.Right - rect.Left;
+        var height = rect.Bottom - rect.Top;
+        if (width < 4 || height < 4)
+            return null;
+        var inset = Math.Clamp(
+            (int)MathF.Round(2f * renderScale),
+            1,
+            Math.Max(1, Math.Min(width, height) / 3));
+        var samples = new List<SKColor>(4);
+        AddPreviewSample(snapshot, rect.Left + inset, rect.Top + inset, rect, allPreviewPixelRects, samples);
+        AddPreviewSample(snapshot, rect.Right - 1 - inset, rect.Top + inset, rect, allPreviewPixelRects, samples);
+        AddPreviewSample(snapshot, rect.Left + inset, rect.Bottom - 1 - inset, rect, allPreviewPixelRects, samples);
+        AddPreviewSample(snapshot, rect.Right - 1 - inset, rect.Bottom - 1 - inset, rect, allPreviewPixelRects, samples);
+        return samples.Count == 0 ? null : MedianColor(samples);
+    }
+
+    private static SKColor? SamplePreviewBorderColor(
+        SKBitmap snapshot,
+        SKRectI rect,
+        IReadOnlyList<SKRectI>? allPreviewPixelRects)
+    {
+        var samples = new List<SKColor>(64);
+        var strideX = Math.Max(1, (rect.Right - rect.Left) / 24);
+        var strideY = Math.Max(1, (rect.Bottom - rect.Top) / 16);
+        for (var x = rect.Left; x < rect.Right; x += strideX)
+        {
+            AddPreviewSample(snapshot, x, rect.Top - 1, rect, allPreviewPixelRects, samples);
+            AddPreviewSample(snapshot, x, rect.Bottom, rect, allPreviewPixelRects, samples);
+        }
+        for (var y = rect.Top; y < rect.Bottom; y += strideY)
+        {
+            AddPreviewSample(snapshot, rect.Left - 1, y, rect, allPreviewPixelRects, samples);
+            AddPreviewSample(snapshot, rect.Right, y, rect, allPreviewPixelRects, samples);
+        }
+        return samples.Count == 0 ? null : MedianColor(samples);
+    }
+
+    private static void AddPreviewSample(
+        SKBitmap snapshot,
+        int x,
+        int y,
+        SKRectI ownerRect,
+        IReadOnlyList<SKRectI>? allPreviewPixelRects,
+        List<SKColor> samples)
+    {
+        if (x < 0 || y < 0 || x >= snapshot.Width || y >= snapshot.Height)
+            return;
+        if (allPreviewPixelRects != null)
+        {
+            for (var i = 0; i < allPreviewPixelRects.Count; i++)
+            {
+                var other = allPreviewPixelRects[i];
+                if (other.Equals(ownerRect))
+                    continue;
+                if (x >= other.Left && x < other.Right && y >= other.Top && y < other.Bottom)
+                    return;
+            }
+        }
+        samples.Add(snapshot.GetPixel(x, y));
+    }
+
+    private static SKColor MedianColor(List<SKColor> samples)
+    {
+        var reds = new byte[samples.Count];
+        var greens = new byte[samples.Count];
+        var blues = new byte[samples.Count];
+        var alphas = new byte[samples.Count];
+        for (var i = 0; i < samples.Count; i++)
+        {
+            reds[i] = samples[i].Red;
+            greens[i] = samples[i].Green;
+            blues[i] = samples[i].Blue;
+            alphas[i] = samples[i].Alpha;
+        }
+        Array.Sort(reds);
+        Array.Sort(greens);
+        Array.Sort(blues);
+        Array.Sort(alphas);
+        var mid = samples.Count / 2;
+        return new SKColor(reds[mid], greens[mid], blues[mid], alphas[mid]);
+    }
+
+    private static int ColorDistance(SKColor a, SKColor b)
+    {
+        var dr = a.Red - b.Red;
+        var dg = a.Green - b.Green;
+        var db = a.Blue - b.Blue;
+        return (int)MathF.Sqrt(dr * dr + dg * dg + db * db);
+    }
+
+    internal static SKColor CompositeOver(SKColor source, SKColor destination)
+    {
+        var sa = source.Alpha / 255f;
+        var da = destination.Alpha / 255f;
+        var outA = sa + da * (1f - sa);
+        if (outA <= 0.0001f)
+            return new SKColor(0, 0, 0, 0);
+        byte Blend(byte s, byte d)
+            => (byte)Math.Clamp((int)MathF.Round((s * sa + d * da * (1f - sa)) / outA), 0, 255);
+        return new SKColor(
+            Blend(source.Red, destination.Red),
+            Blend(source.Green, destination.Green),
+            Blend(source.Blue, destination.Blue),
+            (byte)Math.Clamp((int)MathF.Round(outA * 255f), 0, 255));
+    }
+
     internal static SKBitmap? CopyAwBitmapToSkBitmap(global::AwAUI.Graphics.Bitmap? src)
+    {
+        var dst = CopyAwBitmapToMutableSkBitmap(src);
+        dst?.SetImmutable();
+        return dst;
+    }
+
+    internal static SKBitmap? CopyAwBitmapToMutableSkBitmap(global::AwAUI.Graphics.Bitmap? src)
     {
         if (src == null || src.IsDisposed || src.Width <= 0 || src.Height <= 0)
             return null;
@@ -613,7 +970,6 @@ public sealed class MacNativeContextMenuHost : IDisposable
             }
         }
 
-        dst.SetImmutable();
         return dst;
     }
 
@@ -778,52 +1134,11 @@ public sealed class MacNativeContextMenuHost : IDisposable
         if (!_sawAppActive && isAppActive)
             _sawAppActive = true;
 
+        // A physical press can precede AppKit dispatch by several ticks. Only the
+        // delivered mouseDown knows where it began, so never infer clicks here.
         if (ShouldDismissOnPoll(_sawAppActive, isAppActive, _initialFrontmostPid, MacWindowChromeBridge.GetFrontmostApplicationPid()))
-        {
             Hide();
-            return;
-        }
-
-        var buttons = MacWindowChromeBridge.GetPressedMouseButtons();
-        var isDown = (buttons & 3) != 0;
-        if (isDown && !_mouseWasDown)
-        {
-            var pt = MacWindowChromeBridge.CurrentMouseScreenCg();
-            var inMenu = ContainsPoint(_menuScreenX, _menuScreenY, _menuContentW, _menuContentH, pt.X, pt.Y);
-            var inSub = false;
-            for (var i = 0; i < _submenus.Count; i++)
-            {
-                var s = _submenus[i];
-                if (s.IsOpen && ContainsPoint(s.ScreenX, s.ScreenY, s.ContentW, s.ContentH, pt.X, pt.Y))
-                {
-                    inSub = true;
-                    break;
-                }
-            }
-            if (!inMenu && !inSub)
-            {
-                var isRight = (buttons & 2) != 0;
-                if (isRight && _parentWindow != null && _onRightClickElsewhere != null)
-                {
-                    var parentFrame = MacWindowChromeBridge.GetWindowFrameScreenCg(_parentWindow);
-                    if (ContainsPoint(parentFrame.X, parentFrame.Y, parentFrame.Width, parentFrame.Height, pt.X, pt.Y))
-                    {
-                        var local = new global::AwAUI.Point(pt.X - parentFrame.X, pt.Y - parentFrame.Y);
-                        var reopen = _onRightClickElsewhere;
-                        Hide();
-                        reopen(local);
-                        return;
-                    }
-                }
-                Hide();
-                return;
-            }
-        }
-        _mouseWasDown = isDown;
     }
-
-    private static bool ContainsPoint(float rx, float ry, float rw, float rh, float px, float py)
-        => px >= rx && px <= rx + rw && py >= ry && py <= ry + rh;
 
     private void ShowAndRevealPopupWindow(
         global::AwAUI.UI.Window popupWindow,
@@ -931,6 +1246,8 @@ public sealed class MacNativeContextMenuHost : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        _onDismiss = null;
+        Hide();
         StopPollTimer();
         HideSubmenu();
         _menuView?.SetNativeBackdrop(null, default);

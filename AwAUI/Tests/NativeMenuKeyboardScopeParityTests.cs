@@ -50,6 +50,50 @@ public sealed class NativeMenuKeyboardScopeParityTests : IDisposable
         }
     }
 
+#if !WINDOWS
+    [Fact]
+    public async Task RealNativeHost_RootArrowsReturnSpaceEscape_OnlyActivateMenu()
+    {
+        await using var fixture = await CreateShellAsync();
+        const BindingFlags fields = BindingFlags.NonPublic | BindingFlags.Instance;
+        using var host = new MacExplorer.AwAUI.Platform.MacOS.MacNativeContextMenuHost();
+        typeof(MainShellView).GetField("_nativeContextMenu", fields)!.SetValue(fixture.Shell, host);
+        foreach (var key in new[] { "Return", "NumpadEnter", "Space", "Escape" })
+        {
+            var actions = new List<string>();
+            var dismissed = 0;
+            var menu = new AwContextMenuView
+            {
+                IsNativePopupHost = true,
+                Items = [new("A", null, () => actions.Add("A")), new("B", null, () => actions.Add("B"))],
+                OnDismiss = host.Hide
+            };
+            var root = new UIRoot();
+            try
+            {
+                root.Mount(menu);
+                host.GetType().GetField("_menuView", fields)!.SetValue(host, menu);
+                host.GetType().GetField("_isOpen", fields)!.SetValue(host, true);
+                host.GetType().GetField("_onDismiss", fields)!.SetValue(host, (Action)(() => dismissed++));
+                foreach (var arrow in new[] { "ArrowDown", "ArrowUp", "ArrowDown" })
+                {
+                    var input = PressRootKey(fixture.Shell, arrow);
+                    Assert.True(input.DefaultPrevented && input.IsPropagationStopped);
+                    Assert.Equal(arrow == "ArrowUp" ? "r:0" : "r:1", menu.FocusedKeyForTest);
+                }
+                var activate = PressRootKey(fixture.Shell, key);
+                Assert.True(activate.DefaultPrevented && activate.IsPropagationStopped);
+                Assert.False(host.IsOpen);
+                host.Hide();
+                Assert.Equal(1, dismissed);
+                if (key == "Escape") Assert.Empty(actions);
+                else Assert.Equal(["B"], actions);
+            }
+            finally { root.Unmount(); }
+        }
+    }
+#endif
+
     [Fact]
     public async Task NativeMenuNavigation_RoutesToTestHost_AndDoesNotReachBackgroundController()
     {
@@ -388,6 +432,47 @@ public sealed class NativeMenuKeyboardScopeParityTests : IDisposable
         var fired = Assert.Single(controller.Events);
         Assert.Equal(ShortcutIds.Delete, fired.Action);
         Assert.False(fired.MenuOpenAtInvocation);
+    }
+
+    [Fact]
+    public async Task NativeMenuOpen_DoesNotOccludeInfoPanelPreview_AndKeepsMenuKeyScope()
+    {
+        await using var fixture = await CreateShellAsync();
+        var host = new FakeNativeMenuHost();
+        var controller = new FakeShortcutController();
+        OpenNativeMenu(fixture, host, controller);
+
+        var computeOccluded = typeof(MainShellView).GetMethod(
+            "ComputeInfoPanelOccluded",
+            BindingFlags.Instance | BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException("ComputeInfoPanelOccluded not found.");
+        Assert.False((bool)computeOccluded.Invoke(fixture.Shell, null)!);
+
+        var down = PressRootKey(fixture.Shell, "ArrowDown");
+        Assert.True(down.DefaultPrevented);
+        Assert.True(down.IsPropagationStopped);
+        Assert.True(host.IsOpen);
+        Assert.Empty(controller.Events);
+        Assert.False((bool)computeOccluded.Invoke(fixture.Shell, null)!);
+    }
+
+    [Fact]
+    public async Task InWindowMenuFallback_StillOccludesPreview_ToAvoidNativeOverlayClipping()
+    {
+        await using var fixture = await CreateShellAsync();
+        fixture.Shell.ShowContextMenuForTests(
+            [new ContextMenuEntry("打开", null, () => { })],
+            new global::AwAUI.Point(10, 10),
+            entryMenu: true);
+
+        var computeOccluded = typeof(MainShellView).GetMethod(
+            "ComputeInfoPanelOccluded",
+            BindingFlags.Instance | BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException("ComputeInfoPanelOccluded not found.");
+        Assert.True((bool)computeOccluded.Invoke(fixture.Shell, null)!);
+
+        fixture.Shell.DismissContextMenuForTests();
+        Assert.False((bool)computeOccluded.Invoke(fixture.Shell, null)!);
     }
 
     private async Task<ShellFixture> CreateShellAsync(IShortcutService? shortcuts = null)

@@ -69,6 +69,12 @@ public sealed class ShortcutsTabsAndMenusUiTests : IDisposable
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) => null;
     }
 
+    private class EnabledProxy : DispatchProxy
+    {
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+            => targetMethod?.ReturnType == typeof(bool) ? true : null;
+    }
+
     private static KeyModifiers PrimaryMod
         => OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
 
@@ -899,6 +905,12 @@ public sealed class ShortcutsTabsAndMenusUiTests : IDisposable
 
         var tags = Assert.Single(menu, m => m.Label == "标签");
         Assert.Contains(tags.SubMenuItems!, t => t.IconColor == "#FF3B30");
+        var terminalIndex = menu.FindIndex(m => m.Label == "在终端中打开");
+        var tagsIndex = menu.FindIndex(m => m.Label == "标签");
+        Assert.True(terminalIndex >= 0 && tagsIndex > terminalIndex);
+        Assert.DoesNotContain(
+            menu.Skip(terminalIndex + 1).Take(tagsIndex - terminalIndex - 1),
+            m => m.IsSeparator);
 
         var git = Assert.Single(menu, m => m.Label == "Git");
         Assert.Contains(git.SubMenuItems!, g => g.IconBase64 == tinyPngBase64);
@@ -920,6 +932,97 @@ public sealed class ShortcutsTabsAndMenusUiTests : IDisposable
         var stageHost = Assert.Single(gNodes, n => (string?)n.Key == "gallery-stage-host");
         Assert.Contains("margin:4px 6px 0px 8px", stageHost.Style.Text, StringComparison.Ordinal);
         Assert.Contains("border-radius:10px", stageHost.Style.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RealFileMenuBuilder_Produces190x494_AndOpenWithWidthsAdaptToContent()
+    {
+        var tinyPngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+        var services = new ServiceCollection()
+            .AddSingleton<ISettingsService>(new FakeSettingsService())
+            .AddSingleton<IFileService>(DispatchProxy.Create<IFileService, NullProxy>())
+            .AddSingleton<IApplicationLauncherService>(DispatchProxy.Create<IApplicationLauncherService, NullProxy>())
+            .AddSingleton<IGitStatusService>(DispatchProxy.Create<IGitStatusService, NullProxy>())
+            .AddSingleton<ILocalSendService>(DispatchProxy.Create<ILocalSendService, EnabledProxy>())
+            .BuildServiceProvider();
+        var vm = CreateMinimalFileListVm(services, _tempRoot);
+        var pinnedDir = Path.Combine(_tempRoot, "pinned");
+        Directory.CreateDirectory(pinnedDir);
+        vm.PinnedFolders.Add(new PinnedFolder { Id = 1, FolderPath = pinnedDir, DisplayName = "Pinned" });
+        var samplePath = Path.Combine(_tempRoot, "photo.png");
+        File.WriteAllText(samplePath, "x");
+        var entry = new FileSystemEntry
+        {
+            Name = "photo.png",
+            FullPath = samplePath,
+            Extension = ".png",
+            IsDirectory = false
+        };
+
+        List<ContextMenuEntry> Build(string topLevelApp, string submenuApp)
+            => AwContextMenuBuilder.BuildFileMenu(new ContextMenuContext
+            {
+                FileList = vm,
+                Services = services,
+                TargetEntry = entry,
+                SelectedEntries = [entry],
+                OpenWithHydrated = true,
+                BuiltInOpenWithStates = (true, true),
+                DefaultAppIconGroup = new ContextMenuIconGroup([tinyPngBase64, tinyPngBase64], HasMore: true),
+                FinderIconBase64 = tinyPngBase64,
+                TerminalIconBase64 = tinyPngBase64,
+                TopLevelOpenWithApps = [new ResolvedOpenWithItem(topLevelApp, "com.microsoft.VSCode", tinyPngBase64, [samplePath])],
+                RecommendedOpenWithApps = [new ResolvedOpenWithItem(submenuApp, "com.apple.Preview", tinyPngBase64, [samplePath])],
+                AllTags = [new FileTag("红色", "#FF3B30", FileTagKind.FinderColor, ColorId: 6)],
+                AppliedTagNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+                GitContext = null
+            });
+
+        var standard = Build("VS Code", "预览");
+        Assert.Equal(3, standard.Count(m => m.IsQuickAction && !m.IsSeparator));
+        Assert.Equal(12, standard.Count(m => !m.IsQuickAction && !m.IsSeparator));
+        Assert.Equal(5, standard.Count(m => m.IsSeparator));
+        var (standardW, standardH) = AwContextMenuView.EstimateMenuDimensions(standard, isSubmenu: false);
+        Assert.Equal(190f, standardW);
+        Assert.Equal(494f, standardH);
+        Assert.Equal(190f, AwContextMenuView.ComputeMenuMinWidth(standard, isSubmenu: false));
+
+        var terminalIndex = standard.FindIndex(m => m.Label == "在终端中打开");
+        var tagsIndex = standard.FindIndex(m => m.Label == "标签");
+        Assert.True(terminalIndex >= 0 && tagsIndex > terminalIndex);
+        Assert.DoesNotContain(
+            standard.Skip(terminalIndex + 1).Take(tagsIndex - terminalIndex - 1),
+            m => m.IsSeparator);
+
+        var openWith = Assert.Single(standard, m => m.Label == "打开方式");
+        Assert.NotNull(openWith.SubMenuItems);
+        Assert.Contains(openWith.SubMenuItems!, s => s.Label == "预览");
+
+        var longMenu = Build("Visual Studio Code", "Adobe Photoshop 2026");
+        var (longRootW, longRootH) = AwContextMenuView.EstimateMenuDimensions(longMenu, isSubmenu: false);
+        Assert.Equal(494f, longRootH);
+        Assert.True(longRootW > 190f, $"real Open With root width should grow with content, got {longRootW}");
+        Assert.True(AwContextMenuView.ComputeMenuMinWidth(longMenu, isSubmenu: false) > 190f);
+
+        var longOpenWith = Assert.Single(longMenu, m => m.Label == "打开方式");
+        var (subW, _) = AwContextMenuView.EstimateMenuDimensions(longOpenWith.SubMenuItems!, isSubmenu: true);
+        Assert.True(subW > 190f, $"real Open With submenu width should grow with app names, got {subW}");
+        Assert.Equal(subW, AwContextMenuView.ComputeMenuMinWidth(longOpenWith.SubMenuItems!, isSubmenu: true));
+
+        var standardElements = new List<ElementNode>();
+        CollectElements(InvokeBuild(new AwContextMenuView { Items = standard }), standardElements);
+        var standardSurface = Assert.Single(standardElements, el => el.Class.Text.Contains("ctx-menu-surface", StringComparison.Ordinal));
+        Assert.DoesNotContain("max-width:none", standardSurface.Style.Text, StringComparison.Ordinal);
+
+        var longElements = new List<ElementNode>();
+        CollectElements(InvokeBuild(new AwContextMenuView { Items = longMenu }), longElements);
+        var longSurface = Assert.Single(longElements, el => el.Class.Text.Contains("ctx-menu-surface", StringComparison.Ordinal));
+        Assert.Contains($"min-width:{longRootW:0.#}px;max-width:none;", longSurface.Style.Text, StringComparison.Ordinal);
+
+        var subElements = new List<ElementNode>();
+        CollectElements(InvokeBuild(new AwContextMenuView { Items = longOpenWith.SubMenuItems!, IsSubmenuWindow = true }), subElements);
+        var subSurface = Assert.Single(subElements, el => el.Class.Text.Contains("ctx-menu-surface", StringComparison.Ordinal));
+        Assert.Contains($"min-width:{subW:0.#}px;max-width:none;", subSurface.Style.Text, StringComparison.Ordinal);
     }
 
     // 10. 3D Frosted Folder live bleed pixels remain unclipped across all themes

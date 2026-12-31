@@ -230,3 +230,90 @@ void me_document_preview_destroy(void *handle) {
     [view removeFromSuperview];
 }
 }
+
+// Non-activating menu windows leave keyboard dispatch on the owner's AwAUI view.
+// Keep the preview rendered, but intercept input before dispatch to PDF/QL/AV.
+static BOOL MEIsMenuPreview(NSResponder *target, NSView *root) {
+    if (!root || ![target isKindOfClass:NSView.class]) return NO;
+    BOOL preview = NO;
+    for (NSView *v = (NSView *)target; v; v = v.superview) {
+        if (v == root) return preview;
+        if ([v isKindOfClass:MEDocumentPreview.class] || [v isKindOfClass:NSClassFromString(@"MEVideoPreview")])
+            preview = YES;
+    }
+    return NO;
+}
+
+typedef void (*MEMenuDismiss)(void);
+@interface MEMenuInput : NSObject
+@property(nonatomic, weak) NSWindow *owner;
+@property(nonatomic, weak) NSView *root;
+@property(nonatomic, weak) NSView *previous;
+@property(nonatomic, strong) id monitor;
+@property(nonatomic) MEMenuDismiss dismiss;
+@end
+
+@implementation MEMenuInput
+- (BOOL)takeFocus {
+    NSWindow *owner = self.owner;
+    NSView *root = self.root;
+    if (!owner || root.window != owner) return NO;
+    NSResponder *target = owner.firstResponder;
+    if (!MEIsMenuPreview(target, root)) return YES;
+    self.previous = (NSView *)target;
+    return [owner makeFirstResponder:root] && owner.firstResponder == root;
+}
+- (BOOL)hitsPreview:(NSPoint)point {
+    NSView *root = self.root;
+    if (!root || root.window != self.owner) return NO;
+    return MEIsMenuPreview([root hitTest:[root.superview convertPoint:point fromView:nil]], root);
+}
+- (NSEvent *)filter:(NSEvent *)event {
+    if (!self.dismiss || !self.owner || event.window != self.owner ||
+        ![self hitsPreview:event.locationInWindow]) return event;
+    if (event.type != NSEventTypeScrollWheel) self.dismiss();
+    return nil;
+}
+- (void)ownerEnded:(NSNotification *)note {
+    if (note.object != self.owner || !self.dismiss) return;
+    if ([note.name isEqual:NSWindowWillCloseNotification]) self.previous = nil;
+    self.dismiss();
+}
+- (void)finish {
+    self.dismiss = nullptr;
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+    if (self.monitor) [NSEvent removeMonitor:self.monitor];
+    self.monitor = nil;
+    NSWindow *owner = self.owner;
+    NSView *previous = self.previous;
+    self.previous = nil;
+    if (owner && owner.firstResponder == self.root && self.root.window == owner &&
+        previous.window == owner && MEIsMenuPreview(previous, self.root) && !previous.hiddenOrHasHiddenAncestor)
+        [owner makeFirstResponder:previous];
+}
+@end
+
+extern "C" void *me_menu_input_begin(void *handle, MEMenuDismiss dismiss) {
+    MEMenuInput *scope = [MEMenuInput new];
+    scope.root = (__bridge NSView *)handle;
+    scope.owner = scope.root.window;
+    if (![scope takeFocus]) { [scope finish]; return nullptr; }
+    scope.dismiss = dismiss;
+    __weak MEMenuInput *weakScope = scope;
+    scope.monitor = [NSEvent addLocalMonitorForEventsMatchingMask:
+        NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown | NSEventMaskOtherMouseDown | NSEventMaskScrollWheel
+        handler:^NSEvent *(NSEvent *event) {
+            MEMenuInput *live = weakScope;
+            return live ? [live filter:event] : event;
+        }];
+    if (!scope.monitor) { [scope finish]; return nullptr; }
+    for (NSString *name in @[NSWindowWillCloseNotification, NSWindowDidResignKeyNotification,
+                             NSWindowWillMiniaturizeNotification])
+        [NSNotificationCenter.defaultCenter addObserver:scope selector:@selector(ownerEnded:) name:name object:scope.owner];
+    return (__bridge_retained void *)scope;
+}
+
+extern "C" void me_menu_input_end(void *token) {
+    MEMenuInput *scope = (__bridge_transfer MEMenuInput *)token;
+    [scope finish];
+}

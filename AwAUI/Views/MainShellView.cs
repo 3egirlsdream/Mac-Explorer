@@ -2895,7 +2895,6 @@ public sealed partial class MainShellView : ReactiveViewComponent
            || _showGroupPresetsPopup
            || _showFileDelivery
            || _contextMenu != null
-           || IsNativeContextMenuOpen
            || HasEditorOverlay
            || HasOpenWorkspacePopupForInfoPanel()
            || !IsShellWindowVisibleForPreview();
@@ -7077,22 +7076,24 @@ public sealed partial class MainShellView : ReactiveViewComponent
                 SidebarKind: sidebarKind,
                 SidebarPathOrId: sidebarPathOrId);
             _activeContextMenuSession = nativeSession;
+            SyncAllInfoPanelStates();
             ShowNativeContextMenu(
                 items,
                 pos,
                 onDismiss: () => OnContextMenuDismissed(generation, expectedMenu: null),
                 onRightClickElsewhere: HandleContextMenuRightClickElsewhere);
-            if (!IsNativeContextMenuOpen)
+            if (IsNativeContextMenuOpen)
             {
-                if (ReferenceEquals(_activeContextMenuSession, nativeSession))
-                    _activeContextMenuSession = null;
-                return null;
+                _lastContextMenuOpenTickMs = Environment.TickCount64;
+                _lastContextMenuOpenPos = pos;
+                SyncAllInfoPanelStates();
+                Invalidate();
+                return nativeSession;
             }
-            _lastContextMenuOpenTickMs = Environment.TickCount64;
-            _lastContextMenuOpenPos = pos;
-            SyncAllInfoPanelStates();
-            Invalidate();
-            return nativeSession;
+            if (!ReferenceEquals(_activeContextMenuSession, nativeSession))
+                return null;
+            // Focus transfer or input shielding failed. Fall back to the occluding menu.
+            _activeContextMenuSession = null;
         }
 
         HideNativeContextMenu();
