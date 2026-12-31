@@ -56,4 +56,49 @@ public sealed class ArchiveServiceTests
         }
     }
 
+    [Fact]
+    public async Task PreviewExtractionFailure_PreservesOriginalErrorAndKeepsFailedCleanupTracked()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "MacExplorer-archive-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var archivePath = Path.Combine(root, "unsafe.tar");
+        try
+        {
+            using (var output = File.Create(archivePath))
+            using (var tar = new TarWriter(output, TarEntryFormat.Pax, leaveOpen: true))
+            {
+                tar.WriteEntry(new PaxTarEntry(TarEntryType.RegularFile, "../outside.txt")
+                {
+                    DataStream = new MemoryStream(Encoding.UTF8.GetBytes("unsafe"))
+                });
+            }
+
+            var failDelete = true;
+            string? temporaryRoot = null;
+            var service = new ArchiveService(null, null, null, verifiedRoot =>
+            {
+                temporaryRoot = verifiedRoot;
+                if (failDelete)
+                    throw new IOException("temporary root is busy");
+                if (Directory.Exists(verifiedRoot))
+                    Directory.Delete(verifiedRoot, recursive: true);
+            });
+
+            var error = await Assert.ThrowsAsync<IOException>(() =>
+                service.ExtractEntryToTempAsync(archivePath, "../outside.txt"));
+            Assert.Equal(LocalizationText.Get("压缩包包含越界路径。"), error.Message);
+            Assert.NotNull(temporaryRoot);
+            Assert.True(Directory.Exists(temporaryRoot));
+
+            failDelete = false;
+            Assert.True(service.TryReleaseTemporaryPreviewFile(temporaryRoot!));
+            Assert.False(Directory.Exists(temporaryRoot));
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
+    }
+
 }

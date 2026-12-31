@@ -1,6 +1,8 @@
+using System.Collections.Concurrent;
 using System.Text;
 using MacExplorer.Indexing;
 using MacExplorer.Models;
+using MacExplorer.Platforms.Abstractions;
 using SharpCompress.Common;
 using SharpCompress.Readers;
 using SharpCompress.Writers;
@@ -12,9 +14,19 @@ public partial class ArchiveService : IArchiveService
     private readonly IBackgroundTaskManager? _tasks;
     private readonly IFileConflictResolver? _conflicts;
     private readonly ArchivePasswordVault? _passwords;
+    private readonly ConcurrentDictionary<string, byte> _temporaryPreviewRoots =
+        new(PlatformPath.Comparer);
+    private readonly Action<string> _deleteTemporaryPreviewRoot = DeleteTemporaryPreviewRoot;
     public ArchiveService(IBackgroundTaskManager? tasks = null) { _tasks = tasks; }
-    internal ArchiveService(IBackgroundTaskManager? tasks, IFileConflictResolver? conflicts, ArchivePasswordVault? passwords)
-        : this(tasks) { _conflicts = conflicts; _passwords = passwords; }
+    internal ArchiveService(IBackgroundTaskManager? tasks, IFileConflictResolver? conflicts, ArchivePasswordVault? passwords,
+        Action<string>? deleteVerifiedTemporaryRoot = null)
+        : this(tasks)
+    {
+        _conflicts = conflicts;
+        _passwords = passwords;
+        if (deleteVerifiedTemporaryRoot != null)
+            _deleteTemporaryPreviewRoot = deleteVerifiedTemporaryRoot;
+    }
     public bool IsArchiveFile(string filePath) => ArchiveFormats.IsArchive(filePath);
 
     public bool IsEncrypted(string archivePath)
@@ -120,6 +132,65 @@ public partial class ArchiveService : IArchiveService
         => await ExtractTemporaryEntryAsync(archivePath, entryKey, password, thumbnail: false, ct).ConfigureAwait(false)
             ?? throw new FileNotFoundException(LocalizationText.Get("archive.entry_missing", entryKey));
 
+    public bool TryReleaseTemporaryPreviewFile(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path))
+            return false;
+
+        string fullPath;
+        try { fullPath = Path.GetFullPath(path); }
+        catch { return false; }
+
+        string? root = null;
+        if (_temporaryPreviewRoots.TryRemove(fullPath, out _))
+        {
+            root = fullPath;
+        }
+        else
+        {
+            var parent = Path.GetDirectoryName(fullPath);
+            if (parent != null && _temporaryPreviewRoots.TryRemove(parent, out _))
+            {
+                if (!ArchiveTemporaryPath.Contains(parent, fullPath))
+                {
+                    _temporaryPreviewRoots.TryAdd(parent, 0);
+                    return false;
+                }
+                root = parent;
+            }
+        }
+
+        if (root == null)
+            return false;
+        if (!ArchiveTemporaryPath.IsOwnedGuidRoot(root, RuntimePaths.TemporaryDirectory))
+        {
+            _temporaryPreviewRoots.TryAdd(root, 0);
+            return false;
+        }
+
+        try
+        {
+            _deleteTemporaryPreviewRoot(root);
+            return true;
+        }
+        catch (IOException)
+        {
+            _temporaryPreviewRoots.TryAdd(root, 0);
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            _temporaryPreviewRoots.TryAdd(root, 0);
+            return false;
+        }
+    }
+
+    private static void DeleteTemporaryPreviewRoot(string root)
+    {
+        if (Directory.Exists(root))
+            Directory.Delete(root, recursive: true);
+    }
+
     internal Task<string?> ExtractThumbnailSourceAsync(string archivePath, string entryKey, CancellationToken ct)
         => ExtractTemporaryEntryAsync(archivePath, entryKey, null, thumbnail: true, ct);
 
@@ -140,9 +211,10 @@ public partial class ArchiveService : IArchiveService
                 if (entry.IsDirectory || entry.Key.TrimEnd('/') != normalizedKey) continue;
                 if (thumbnail && (entry.IsEncrypted || entry.Size is not (>= 0 and <= ThumbnailSourceLimit)))
                     return (Path: (string?)null, Verified: false);
-                var sessionDir = Path.Combine(RuntimePaths.TemporaryDirectory, "MacExplorer-archive-temp", Guid.NewGuid().ToString("N"));
+                var sessionDir = ArchiveTemporaryPath.CreateRoot(RuntimePaths.TemporaryDirectory);
                 if (OperatingSystem.IsWindows()) Directory.CreateDirectory(sessionDir);
                 else Directory.CreateDirectory(sessionDir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                _temporaryPreviewRoots[sessionDir] = 0;
                 try
                 {
                     ValidateEntry(sessionDir, entry);
@@ -155,8 +227,8 @@ public partial class ArchiveService : IArchiveService
                 }
                 catch
                 {
-                    archive.StopReading();
-                    Directory.Delete(sessionDir, recursive: true);
+                    try { archive.StopReading(); } catch { }
+                    TryReleaseTemporaryPreviewFile(sessionDir);
                     throw;
                 }
             }
@@ -171,7 +243,8 @@ public partial class ArchiveService : IArchiveService
         }
         catch
         {
-            if (result.Path != null) Directory.Delete(Path.GetDirectoryName(result.Path)!, recursive: true);
+            if (result.Path != null)
+                TryReleaseTemporaryPreviewFile(result.Path);
             throw;
         }
     }

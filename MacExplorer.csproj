@@ -68,6 +68,9 @@
     <EmbeddedResource Include="Assets/FolderArtwork/*.png" LogicalName="MacExplorer.FolderArtwork.%(Filename)%(Extension)" />
     <Compile Remove="Plugins/**/*.cs" />
     <Compile Remove="Tests/**/*.cs" />
+    <Compile Remove="AwAUI/**/*.cs" />
+    <AvaloniaResource Remove="AwAUI/**" />
+    <None Remove="AwAUI/**" />
     <Compile Remove="Tools/Performance/**/*.cs" />
     <Compile Remove="Tools/Design/**/*.cs" />
     <Compile Remove="Tools/GlassDemo/**/*.cs" />

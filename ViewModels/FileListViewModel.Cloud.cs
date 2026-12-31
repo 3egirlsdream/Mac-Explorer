@@ -81,8 +81,22 @@ public partial class FileListViewModel
             foreach (var entry in col.Entries)
                 Apply(entry);
 
-        if (updated)
+        if (updated || state == CloudItemState.Local)
             CloudVisualStateChanged?.Invoke();
+    }
+
+    internal void SyncActiveCloudDownloadStates(IEnumerable<FileSystemEntry> entries)
+    {
+        if (!CloudDrive.IsSupported) return;
+        foreach (var entry in entries)
+        {
+            if (entry.IsDirectory || string.IsNullOrEmpty(entry.FullPath)) continue;
+            if (CloudDrive.IsDownloading(entry.FullPath))
+            {
+                entry.IsCloudDownloading = true;
+                entry.IsCloudOnly = true;
+            }
+        }
     }
 
     private bool ShouldBlockCloudAction(FileSystemEntry entry, CloudFileAction action)

@@ -290,12 +290,19 @@ internal static class WindowsPreviewHandlerHost
     /// <summary>
     /// Avalonia NativeControlHost hosting a WS_CHILD container HWND filled by an out-of-proc IPreviewHandler.
     /// </summary>
+#if AWAUI
+    internal sealed class WindowsPreviewHandlerView : Control, INativeEmbeddedPreviewView
+#else
     internal sealed class WindowsPreviewHandlerView : NativeControlHost, INativeEmbeddedPreviewView
+#endif
     {
         private readonly Guid _clsid;
         private readonly string _filePath;
         private readonly bool _navigationKeysEnabled;
         private readonly PreviewStaWorker _sta;
+#if AWAUI
+        private IntPtr _parentHwnd;
+#endif
         private IntPtr _hwnd;
         private IntPtr _handler;
         private IntPtr _stream;
@@ -330,22 +337,40 @@ internal static class WindowsPreviewHandlerHost
             _initialWidthPx = Math.Max(1, initialWidthPx);
             _initialHeightPx = Math.Max(1, initialHeightPx);
             _sta = new PreviewStaWorker();
+#if !AWAUI
             Focusable = false;
             SizeChanged += (_, e) => UpdateViewport(e.NewSize.Width, e.NewSize.Height, TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0);
+#endif
         }
 
         internal void RaiseForwardedKey(Key key)
         {
+#if AWAUI
+            if (!_disposed && !_occluded)
+#else
             if (!_disposed && IsEffectivelyVisible)
+#endif
                 KeyForwarded?.Invoke(key);
         }
 
+#if AWAUI
+        internal IntPtr NativeHwnd => _hwnd;
+
+        internal IPlatformHandle CreateNativeControlCore(IPlatformHandle parent)
+#else
         protected override IPlatformHandle CreateNativeControlCore(IPlatformHandle parent)
+#endif
         {
             EnsureWindowClass();
+#if AWAUI
+            _parentHwnd = parent.Handle;
+            var initW = 0;
+            var initH = 0;
+#else
             var scaling = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0;
             var initW = Bounds.Width > 1 ? Math.Max(1, (int)Math.Ceiling(Bounds.Width * scaling)) : 0;
             var initH = Bounds.Height > 1 ? Math.Max(1, (int)Math.Ceiling(Bounds.Height * scaling)) : 0;
+#endif
             if ((initW <= 0 || initH <= 0) && parent.Handle != IntPtr.Zero && GetClientRect(parent.Handle, out var parentRect))
             {
                 if (initW <= 0 && parentRect.Right > parentRect.Left) initW = parentRect.Right - parentRect.Left;
@@ -564,7 +589,9 @@ internal static class WindowsPreviewHandlerHost
         public void SetOccluded(bool occluded)
         {
             _occluded = occluded;
+#if !AWAUI
             IsVisible = !occluded;
+#endif
             if (_hwnd != IntPtr.Zero && !_disposed)
                 ShowWindow(_hwnd, occluded ? SW_HIDE : SW_SHOW);
         }
@@ -577,6 +604,21 @@ internal static class WindowsPreviewHandlerHost
         private void SyncCurrentViewportToHandler()
         {
             if (_disposed || _hwnd == IntPtr.Zero) return;
+#if AWAUI
+            if (_parentHwnd != IntPtr.Zero && GetClientRect(_parentHwnd, out var parentRect)
+                && parentRect.Right > parentRect.Left && parentRect.Bottom > parentRect.Top)
+            {
+                var w = parentRect.Right - parentRect.Left;
+                var h = parentRect.Bottom - parentRect.Top;
+                _lastWidthPx = w;
+                _lastHeightPx = h;
+                MoveWindow(_hwnd, 0, 0, w, h, true);
+            }
+            else if (_lastWidthPx > 0 && _lastHeightPx > 0)
+            {
+                MoveWindow(_hwnd, 0, 0, _lastWidthPx, _lastHeightPx, true);
+            }
+#else
             var scaling = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0;
             if (Bounds.Width > 1 && Bounds.Height > 1)
             {
@@ -586,6 +628,7 @@ internal static class WindowsPreviewHandlerHost
                 _lastHeightPx = h;
                 MoveWindow(_hwnd, 0, 0, w, h, true);
             }
+#endif
             PostSetRect();
         }
 
@@ -628,7 +671,11 @@ internal static class WindowsPreviewHandlerHost
         public void NavigateTo(int page, string? query) { }
         public void Play() { }
 
+#if AWAUI
+        internal void DestroyNativeControlCore(IPlatformHandle control)
+#else
         protected override void DestroyNativeControlCore(IPlatformHandle control)
+#endif
         {
             UnloadOnStaBestEffort();
             if (_hwnd != IntPtr.Zero)
@@ -639,11 +686,13 @@ internal static class WindowsPreviewHandlerHost
             _attached = false;
         }
 
+#if !AWAUI
         protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
         {
             Dispose();
             base.OnDetachedFromVisualTree(e);
         }
+#endif
 
         private void UnloadOnStaBestEffort()
         {
@@ -682,11 +731,20 @@ internal static class WindowsPreviewHandlerHost
             _disposed = true;
             _ready = false;
             UnloadOnStaBestEffort();
+#if AWAUI
+            if (_hwnd != IntPtr.Zero)
+            {
+                DestroyWindow(_hwnd);
+                _hwnd = IntPtr.Zero;
+            }
+            _attached = false;
+#else
             if (!_attached && _hwnd != IntPtr.Zero)
             {
                 DestroyWindow(_hwnd);
                 _hwnd = IntPtr.Zero;
             }
+#endif
             _sta.Dispose();
         }
     }

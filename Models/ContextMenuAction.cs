@@ -12,7 +12,7 @@ public class ContextMenuAction
     private string _shortcutText = string.Empty;
     public string ShortcutText
     {
-        get => ShortcutId == null ? _shortcutText : Services.Impl.ShortcutService.Resolve().GetDisplay(ShortcutId);
+        get => ShortcutId == null ? _shortcutText : (Services.Impl.ShortcutService.Resolve()?.GetDisplay(ShortcutId) ?? _shortcutText);
         init => _shortcutText = value;
     }
     public bool IsEnabled { get; init; } = true;

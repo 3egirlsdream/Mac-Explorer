@@ -190,11 +190,14 @@ static CGImageRef MECreateNineSliceShadowImage(CGFloat cornerRadius, CGFloat sha
     }
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
+    layer.opaque = NO;
+    layer.backgroundColor = NSColor.clearColor.CGColor;
     layer.contents = (__bridge id)self.cachedImage;
     layer.contentsScale = self.cachedScale;
     CGFloat norm = self.cachedSize > 0 ? self.cachedCap / self.cachedSize : 0.45;
     layer.contentsCenter = CGRectMake(norm, norm, MAX(1.0 - norm * 2.0, 0.01), MAX(1.0 - norm * 2.0, 0.01));
     [CATransaction commit];
+    self.needsDisplay = NO;
 }
 - (void)updateLayer { [self refreshShadowLayer]; }
 - (void)viewDidChangeBackingProperties {
@@ -287,7 +290,7 @@ static CGImageRef MECreateNineSliceShadowImage(CGFloat cornerRadius, CGFloat sha
         self.surface.shadowAlpha = alpha;
         self.surface.needsDisplay = YES;
     }
-    if (!self.surface.cachedImage) [self.surface refreshShadowLayer];
+    if (!self.surface.cachedImage || self.surface.needsDisplay) [self.surface refreshShadowLayer];
     if (self.window.parentWindow != owner) {
         [owner addChildWindow:self.window ordered:NSWindowBelow];
     }
@@ -319,6 +322,68 @@ void me_window_shadow_update(void *viewPointer, double cornerRadius, bool enable
         }
         shadow.enabled = enabled;
         [shadow update];
+    }
+}
+
+typedef void (*MEWindowKeyEventCallback)(void);
+
+@interface MEWindowKeyObserver : NSObject
+@property(nonatomic, weak) NSWindow *window;
+@property(nonatomic, strong) id resignObserver;
+@property(nonatomic, strong) id closeObserver;
+@property(nonatomic) MEWindowKeyEventCallback callback;
+@end
+
+@implementation MEWindowKeyObserver
+- (void)dealloc {
+    if (self.resignObserver) [NSNotificationCenter.defaultCenter removeObserver:self.resignObserver];
+    if (self.closeObserver) [NSNotificationCenter.defaultCenter removeObserver:self.closeObserver];
+}
+@end
+
+extern "C" __attribute__((visibility("default")))
+void *me_window_resign_key_observe(void *viewPointer, MEWindowKeyEventCallback callback) {
+    if (!viewPointer || !callback || !NSThread.isMainThread) return nullptr;
+    @autoreleasepool {
+        @try {
+            NSView *view = (__bridge NSView *)viewPointer;
+            NSWindow *window = view.window;
+            if (!window) return nullptr;
+            MEWindowKeyObserver *holder = [MEWindowKeyObserver new];
+            holder.window = window;
+            holder.callback = callback;
+            __weak MEWindowKeyObserver *weakHolder = holder;
+            holder.resignObserver = [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidResignKeyNotification
+                object:window queue:nil usingBlock:^(NSNotification *notification) {
+                    MEWindowKeyObserver *current = weakHolder;
+                    if (!current || !current.window || !current.callback) return;
+                    current.callback();
+                }];
+            holder.closeObserver = [NSNotificationCenter.defaultCenter addObserverForName:NSWindowWillCloseNotification
+                object:window queue:nil usingBlock:^(NSNotification *notification) {
+                    MEWindowKeyObserver *current = weakHolder;
+                    if (!current || !current.callback) return;
+                    current.callback();
+                }];
+            return (__bridge_retained void *)holder;
+        } @catch (NSException *exception) {
+            return nullptr;
+        }
+    }
+}
+
+extern "C" __attribute__((visibility("default")))
+void me_window_resign_key_unobserve(void *handle) {
+    if (!handle) return;
+    MEWindowKeyObserver *holder = (__bridge_transfer MEWindowKeyObserver *)handle;
+    holder.callback = nullptr;
+    if (holder.resignObserver) {
+        [NSNotificationCenter.defaultCenter removeObserver:holder.resignObserver];
+        holder.resignObserver = nil;
+    }
+    if (holder.closeObserver) {
+        [NSNotificationCenter.defaultCenter removeObserver:holder.closeObserver];
+        holder.closeObserver = nil;
     }
 }
 

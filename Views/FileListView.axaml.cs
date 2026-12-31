@@ -204,6 +204,9 @@ public partial class FileListView : UserControl
     }
 
     private FileListViewModel? ViewModel => DataContext as FileListViewModel;
+    internal FastFileList BenchFastList => FastList;
+    internal System.Threading.Tasks.Task BenchOpenContextMenuAsync(FileSystemEntry? entry) => ShowMenuAsync(FastList, entry);
+    internal void BenchCloseContextMenu() => CloseCurrentMenu();
     private bool _workspaceVisible = true;
 
     private bool _sidebarOpen = true;

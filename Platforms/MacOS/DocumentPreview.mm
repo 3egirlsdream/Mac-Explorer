@@ -10,12 +10,40 @@ typedef void (*DocumentKeyCallback)(unsigned short key);
 @property(nonatomic, strong) id keyMonitor;
 @property(nonatomic) DocumentKeyCallback callback;
 @property(nonatomic) BOOL navigationKeys;
+@property(nonatomic) BOOL occluded;
+@property(nonatomic) BOOL hostHidden;
 @property(nonatomic) CGFloat documentWidth;
 @property(nonatomic, strong) MEDocumentScrollStyle *scrollStyle;
 - (void)clearDocument;
 - (void)fitWidth;
+- (void)applyOcclusion;
 @end
 @implementation MEDocumentPreview
+- (void)setHidden:(BOOL)hidden {
+    self.hostHidden = hidden;
+    [super setHidden:(hidden || self.occluded)];
+}
+- (NSView *)hitTest:(NSPoint)point {
+    if (self.occluded || self.hidden) return nil;
+    return [super hitTest:point];
+}
+- (void)applyOcclusion {
+    BOOL occluded = self.occluded;
+    if (occluded) {
+        NSWindow *window = self.window;
+        NSResponder *responder = window.firstResponder;
+        if (window && [responder isKindOfClass:NSView.class] && [(NSView *)responder isDescendantOf:self]) {
+            NSView *target = (self.superview && self.superview.window == window)
+                ? self.superview
+                : window.contentView;
+            if (target && target != self && ![target isDescendantOf:self])
+                [window makeFirstResponder:target];
+        }
+    }
+    self.pdf.hidden = occluded;
+    self.quickLook.hidden = occluded;
+    [super setHidden:(self.hostHidden || occluded)];
+}
 - (void)fitWidth {
     if (!self.pdf.document || self.bounds.size.width <= 16) return;
     if (self.documentWidth > 0)
@@ -63,7 +91,7 @@ void *me_document_preview_create(DocumentKeyCallback callback, bool navigationKe
     __weak MEDocumentPreview *weakView = view;
     view.keyMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *event) {
         MEDocumentPreview *current = weakView;
-        if (!current || current.hiddenOrHasHiddenAncestor || !current.callback || event.window != current.window) return event;
+        if (!current || current.occluded || current.hiddenOrHasHiddenAncestor || !current.callback || event.window != current.window) return event;
         NSResponder *responder = current.window.firstResponder;
         if (![responder isKindOfClass:NSView.class] || ![(NSView *)responder isDescendantOf:current]) return event;
         NSEventModifierFlags modifiers = event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagShift);
@@ -122,6 +150,7 @@ int me_document_preview_load(void *handle, const char *path, bool pdf) {
                 view.documentWidth = MAX(view.documentWidth, width);
             }
             view.pdf.document = document;
+            view.pdf.hidden = view.occluded;
             [view addSubview:view.pdf];
             [view fitWidth];
             PDFPage *firstPage = [document pageAtIndex:0];
@@ -133,20 +162,42 @@ int me_document_preview_load(void *handle, const char *path, bool pdf) {
             if (!view.quickLook) return 0;
             view.quickLook.shouldCloseWithWindow = NO;
             view.quickLook.autostarts = NO;
+            view.quickLook.hidden = view.occluded;
             [view addSubview:view.quickLook];
             view.quickLook.previewItem = url;
         }
         [view.scrollStyle prepareContent:view.pdf ?: view.quickLook];
+        [view applyOcclusion];
         return 1;
     }
 }
-void me_document_preview_restore_focus(void *handle, void *rootHandle) {
+void me_document_preview_set_occluded(void *handle, bool occluded) {
+    if (!handle) return;
     MEDocumentPreview *view = (__bridge MEDocumentPreview *)handle;
-    NSView *root = (__bridge NSView *)rootHandle;
-    NSResponder *responder = view.window.firstResponder;
-    if (view.window && view.window == root.window && [responder isKindOfClass:NSView.class]
-        && [(NSView *)responder isDescendantOf:view])
-        [view.window makeFirstResponder:root];
+    view.occluded = occluded ? YES : NO;
+    [view applyOcclusion];
+}
+void me_document_preview_restore_focus(void *handle, void *rootHandle) {
+    if (!handle) return;
+    MEDocumentPreview *view = (__bridge MEDocumentPreview *)handle;
+    NSWindow *window = view.window;
+    if (!window) return;
+    NSResponder *responder = window.firstResponder;
+    if (![responder isKindOfClass:NSView.class] || ![(NSView *)responder isDescendantOf:view])
+        return;
+    if (rootHandle) {
+        id candidate = (__bridge id)rootHandle;
+        if (![candidate isKindOfClass:NSView.class]) return;
+        NSView *root = (NSView *)candidate;
+        if (root.window != window) return;
+        [window makeFirstResponder:root];
+        return;
+    }
+    NSView *target = (view.superview && view.superview.window == window)
+        ? view.superview
+        : window.contentView;
+    if (target && target != view && ![target isDescendantOf:view])
+        [window makeFirstResponder:target];
 }
 void me_document_preview_appearance(void *handle, bool dark, double radius) {
     MEDocumentPreview *view = (__bridge MEDocumentPreview *)handle;

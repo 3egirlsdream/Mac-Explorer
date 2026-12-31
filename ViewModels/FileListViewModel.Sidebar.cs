@@ -192,7 +192,9 @@ public partial class FileListViewModel
 
     internal void RefreshLocalDiskTreeItems()
     {
-        var previous = LocalDiskTreeItems.ToDictionary(item => PlatformPath.Normalize(item.Path), PlatformPath.Comparer);
+        var previous = new Dictionary<string, SidebarDiskTreeItem>(PlatformPath.Comparer);
+        foreach (var item in LocalDiskTreeItems)
+            previous.TryAdd(PlatformPath.Normalize(item.Path), item);
         var next = new List<SidebarDiskTreeItem>();
 
         var systemRoot = PlatformPath.Normalize(
@@ -209,11 +211,12 @@ public partial class FileListViewModel
             OnPropertyChanged(nameof(SystemDiskTreeItem));
         }
         next.Add(systemItem);
+        var nextPaths = new HashSet<string>(PlatformPath.Comparer) { systemRoot };
 
         foreach (var vol in LocalVolumes)
         {
             var norm = PlatformPath.Normalize(vol.Path);
-            if (PlatformPath.PathsEqual(norm, systemRoot)) continue;
+            if (!nextPaths.Add(norm)) continue;
             var item = CreateOrReuseDiskItem(previous, norm, vol.DisplayName, isSystemDisk: false);
             item.IsVisibleInSidebar = IsVolumeVisibleInSidebar(norm);
             next.Add(item);

@@ -30,6 +30,7 @@ public partial class AiViewModel : ObservableObject
     internal static bool IsSupportedOnCurrentPlatform => !OperatingSystem.IsWindows();
 
     private string? _currentTextSearchQuery;
+    private int _textSearchGeneration;
 
     private static readonly HashSet<string> ImageExtensionsForAi = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -120,11 +121,9 @@ public partial class AiViewModel : ObservableObject
         if (_aiTagService == null) return;
         var info = AiPathHelper.Parse(sentinelPath);
 
-        if (info.Mode == AiViewMode.TextSearch && info.IsTopLevel)
-        {
-            // TextSearch: clear saved query so we return to hot-words view
-            _currentTextSearchQuery = null;
-        }
+        // Clear saved text search query whenever navigating to an AI route
+        Interlocked.Increment(ref _textSearchGeneration);
+        SetCurrentTextSearchQuery(null);
         IsAiView = true;
         AiViewMode = info.Mode;
 
@@ -161,7 +160,25 @@ public partial class AiViewModel : ObservableObject
         }
     }
 
-    public async Task HandleAiNavigationAsync(
+    private static Task RunOnUiThreadAsync(Action action)
+    {
+        if (Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
+        {
+            action();
+            return Task.CompletedTask;
+        }
+        return Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(action).GetTask();
+    }
+
+    private static void PostOnUiThread(Action action)
+    {
+        if (Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
+            action();
+        else
+            Avalonia.Threading.Dispatcher.UIThread.Post(action);
+    }
+
+    public Task HandleAiNavigationAsync(
         string sentinelPath,
         Action<string> setCurrentPath,
         Action updateBreadcrumbs,
@@ -169,125 +186,231 @@ public partial class AiViewModel : ObservableObject
         Action<string> setStatus,
         Action<bool> setLoading,
         Action? onEntriesUpdated = null)
+        => HandleAiNavigationAsync(
+            sentinelPath,
+            setCurrentPath,
+            updateBreadcrumbs,
+            applyEntries,
+            setStatus,
+            setLoading,
+            onEntriesUpdated,
+            canCommit: null);
+
+    internal async Task HandleAiNavigationAsync(
+        string sentinelPath,
+        Action<string> setCurrentPath,
+        Action updateBreadcrumbs,
+        Action<ObservableCollection<FileSystemEntry>> applyEntries,
+        Action<string> setStatus,
+        Action<bool> setLoading,
+        Action? onEntriesUpdated,
+        Func<bool>? canCommit)
     {
         FeatureAccess.Require(FeatureAccess.ForPath(sentinelPath));
         if (_aiTagService == null) return;
+        bool CanCommit() => canCommit?.Invoke() ?? true;
+        if (!CanCommit()) return;
         var info = AiPathHelper.Parse(sentinelPath);
 
-        if (info.Mode == AiViewMode.TextSearch && info.IsTopLevel)
-        {
-            _currentTextSearchQuery = null;
-        }
+        Interlocked.Increment(ref _textSearchGeneration);
 
-        setCurrentPath(sentinelPath);
-        IsAiView = true;
-        AiViewMode = info.Mode;
-        setLoading(true);
+        await RunOnUiThreadAsync(() =>
+        {
+            if (!CanCommit()) return;
+            SetCurrentTextSearchQuery(null);
+            setCurrentPath(sentinelPath);
+            IsAiView = true;
+            AiViewMode = info.Mode;
+            setLoading(true);
+        });
+        if (!CanCommit()) return;
 
         try
         {
             if (info.IsTopLevel)
             {
-                CurrentFaceClusterId = null;
-                CurrentAiContextLabel = null;
-                await LoadAiTopLevelAsync(info.Mode, applyEntries, setStatus, onEntriesUpdated);
+                await RunOnUiThreadAsync(() =>
+                {
+                    if (!CanCommit()) return;
+                    CurrentFaceClusterId = null;
+                    CurrentAiContextLabel = null;
+                });
+                if (!CanCommit()) return;
+                await LoadAiTopLevelAsync(info.Mode, applyEntries, setStatus, onEntriesUpdated, canCommit);
             }
             else if (info.IsFaceDetail)
             {
                 if (FaceClusters.Count == 0 && _aiTagService != null)
                 {
                     var clusters = await _aiTagService.GetAllFaceClustersAsync();
-                    FaceClusters.Clear();
-                    foreach (var c in clusters) FaceClusters.Add(c);
+                    if (!CanCommit()) return;
+                    await RunOnUiThreadAsync(() =>
+                    {
+                        if (!CanCommit()) return;
+                        FaceClusters.Clear();
+                        foreach (var c in clusters) FaceClusters.Add(c);
+                    });
                 }
+                if (!CanCommit()) return;
                 await LoadFaceClusterEntriesAsync(info.FaceClusterId!.Value, applyEntries, setStatus);
             }
             else
             {
-                CurrentFaceClusterId = null;
-                CurrentAiContextLabel = info.TagValue;
+                await RunOnUiThreadAsync(() =>
+                {
+                    if (!CanCommit()) return;
+                    CurrentFaceClusterId = null;
+                    CurrentAiContextLabel = info.TagValue;
+                });
+                if (!CanCommit()) return;
                 await LoadAiCategoryEntriesAsync(info.TagType!, info.TagValue!, applyEntries, setStatus);
             }
 
-            updateBreadcrumbs();
+            if (!CanCommit()) return;
+            await RunOnUiThreadAsync(() =>
+            {
+                if (!CanCommit()) return;
+                updateBreadcrumbs();
+            });
         }
         catch (Exception ex)
         {
-            setStatus($"加载 AI 视图失败: {ex.Message}");
+            if (!CanCommit()) return;
+            await RunOnUiThreadAsync(() =>
+            {
+                if (!CanCommit()) return;
+                setStatus($"加载 AI 视图失败: {ex.Message}");
+            });
         }
         finally
         {
-            setLoading(false);
+            if (CanCommit())
+            {
+                await RunOnUiThreadAsync(() =>
+                {
+                    if (CanCommit()) setLoading(false);
+                });
+            }
         }
     }
 
-    public async Task LoadAiTopLevelAsync(AiViewMode mode, Action<ObservableCollection<FileSystemEntry>>? applyEntries = null, Action<string>? setStatus = null, Action? onEntriesUpdated = null)
+    public Task LoadAiTopLevelAsync(
+        AiViewMode mode,
+        Action<ObservableCollection<FileSystemEntry>>? applyEntries = null,
+        Action<string>? setStatus = null,
+        Action? onEntriesUpdated = null)
+        => LoadAiTopLevelAsync(mode, applyEntries, setStatus, onEntriesUpdated, canCommit: null);
+
+    internal async Task LoadAiTopLevelAsync(
+        AiViewMode mode,
+        Action<ObservableCollection<FileSystemEntry>>? applyEntries,
+        Action<string>? setStatus,
+        Action? onEntriesUpdated,
+        Func<bool>? canCommit)
     {
+        bool CanCommit() => canCommit?.Invoke() ?? true;
+        if (!CanCommit()) return;
+
         switch (mode)
         {
             case AiViewMode.People:
                 if (_aiTagService == null) return;
                 var clusters = await _aiTagService.GetAllFaceClustersAsync();
-                FaceClusters.Clear();
-                foreach (var c in clusters) FaceClusters.Add(c);
+                if (!CanCommit()) return;
                 var peopleEntries = clusters.Select(CreateVirtualEntry).ToList();
-                applyEntries?.Invoke(new ObservableCollection<FileSystemEntry>(peopleEntries));
-                setStatus?.Invoke($"{clusters.Count} 个人物");
-                _ = ResolveFaceThumbnailsAsync(clusters, peopleEntries, onEntriesUpdated);
+                await RunOnUiThreadAsync(() =>
+                {
+                    if (!CanCommit()) return;
+                    FaceClusters.Clear();
+                    foreach (var c in clusters) FaceClusters.Add(c);
+                    applyEntries?.Invoke(new ObservableCollection<FileSystemEntry>(peopleEntries));
+                    setStatus?.Invoke($"{clusters.Count} 个人物");
+                });
+                if (CanCommit())
+                    _ = ResolveFaceThumbnailsAsync(clusters, peopleEntries, onEntriesUpdated);
                 break;
 
             case AiViewMode.Categories:
                 if (_aiTagService == null) return;
-                AiCategories.Clear();
                 var allCats = new List<AiCategory>();
                 foreach (var type in new[] { "scene", "object", "animal" })
                 {
+                    if (!CanCommit()) return;
                     var cats = await _aiTagService.GetCategoriesByTypeAsync(type);
-                    foreach (var c in cats)
-                    {
-                        AiCategories.Add(c);
-                        allCats.Add(c);
-                    }
+                    allCats.AddRange(cats);
                 }
+                if (!CanCommit()) return;
                 var catEntries = allCats.Select(CreateVirtualEntry).ToList();
-                applyEntries?.Invoke(new ObservableCollection<FileSystemEntry>(catEntries));
-                setStatus?.Invoke($"{allCats.Count} 个分类");
+                await RunOnUiThreadAsync(() =>
+                {
+                    if (!CanCommit()) return;
+                    AiCategories.Clear();
+                    foreach (var c in allCats) AiCategories.Add(c);
+                    applyEntries?.Invoke(new ObservableCollection<FileSystemEntry>(catEntries));
+                    setStatus?.Invoke($"{allCats.Count} 个分类");
+                });
                 break;
 
             case AiViewMode.Locations:
                 if (_aiTagService == null) return;
-                AiCategories.Clear();
                 var locations = await _aiTagService.GetCategoriesByTypeAsync("location");
-                foreach (var l in locations) AiCategories.Add(l);
+                if (!CanCommit()) return;
                 var locEntries = locations
                     .OrderByDescending(l => l.FileCount)
                     .Select(CreateVirtualEntry).ToList();
-                applyEntries?.Invoke(new ObservableCollection<FileSystemEntry>(locEntries));
-                setStatus?.Invoke($"{locations.Count} 个地点");
+                await RunOnUiThreadAsync(() =>
+                {
+                    if (!CanCommit()) return;
+                    AiCategories.Clear();
+                    foreach (var l in locations) AiCategories.Add(l);
+                    applyEntries?.Invoke(new ObservableCollection<FileSystemEntry>(locEntries));
+                    setStatus?.Invoke($"{locations.Count} 个地点");
+                });
                 break;
 
             case AiViewMode.Dates:
                 if (_aiTagService == null) return;
-                AiCategories.Clear();
                 var dates = await _aiTagService.GetCategoriesByTypeAsync("date");
-                foreach (var d in dates) AiCategories.Add(d);
+                if (!CanCommit()) return;
                 var dateEntries = dates
                     .OrderByDescending(d => d.TagValue)
                     .Select(CreateVirtualEntry).ToList();
-                applyEntries?.Invoke(new ObservableCollection<FileSystemEntry>(dateEntries));
-                setStatus?.Invoke($"{dates.Count} 个日期");
+                await RunOnUiThreadAsync(() =>
+                {
+                    if (!CanCommit()) return;
+                    AiCategories.Clear();
+                    foreach (var d in dates) AiCategories.Add(d);
+                    applyEntries?.Invoke(new ObservableCollection<FileSystemEntry>(dateEntries));
+                    setStatus?.Invoke($"{dates.Count} 个日期");
+                });
                 break;
 
             case AiViewMode.TextSearch:
-                _currentTextSearchQuery = null;
-                applyEntries?.Invoke(new ObservableCollection<FileSystemEntry>());
-                TextTokens.Clear();
-                if (_aiTagService != null)
+                var topLevelGeneration = Interlocked.Increment(ref _textSearchGeneration);
+                bool CanCommitTextTopLevel() =>
+                    Volatile.Read(ref _textSearchGeneration) == topLevelGeneration
+                    && CanCommit();
+                if (!CanCommitTextTopLevel()) return;
+                await RunOnUiThreadAsync(() =>
                 {
-                    var tokens = await _aiTagService.GetPopularTextTagsAsync();
+                    if (!CanCommitTextTopLevel()) return;
+                    SetCurrentTextSearchQuery(null);
+                    CurrentAiContextLabel = null;
+                });
+                IReadOnlyList<AiCategory> tokens = _aiTagService != null
+                    ? await _aiTagService.GetPopularTextTagsAsync()
+                    : [];
+                if (!CanCommitTextTopLevel()) return;
+                await RunOnUiThreadAsync(() =>
+                {
+                    if (!CanCommitTextTopLevel()) return;
+                    SetCurrentTextSearchQuery(null);
+                    CurrentAiContextLabel = null;
+                    applyEntries?.Invoke(new ObservableCollection<FileSystemEntry>());
+                    TextTokens.Clear();
                     foreach (var t in tokens) TextTokens.Add(t);
-                }
-                setStatus?.Invoke(TextTokens.Count > 0 ? $"{TextTokens.Count} 个热门文字标签" : "");
+                    setStatus?.Invoke(TextTokens.Count > 0 ? $"{TextTokens.Count} 个热门文字标签" : "");
+                });
                 break;
         }
     }
@@ -354,34 +477,83 @@ public partial class AiViewModel : ObservableObject
         }
     }
 
-    public async Task SearchAiTagsAsync(string query, Action<ObservableCollection<FileSystemEntry>> applyEntries, Action<string> setStatus)
+    public Task SearchAiTagsAsync(
+        string query,
+        Action<ObservableCollection<FileSystemEntry>> applyEntries,
+        Action<string> setStatus)
+        => SearchAiTagsAsync(query, applyEntries, setStatus, canCommit: null, cancellationToken: default);
+
+    internal async Task SearchAiTagsAsync(
+        string query,
+        Action<ObservableCollection<FileSystemEntry>> applyEntries,
+        Action<string> setStatus,
+        Func<bool>? canCommit,
+        CancellationToken cancellationToken = default)
     {
         if (!FeatureAccess.TryUse(PremiumFeature.ContentSearch)) return;
         if (_aiTagService == null || string.IsNullOrWhiteSpace(query)) return;
+
+        var searchGeneration = Interlocked.Increment(ref _textSearchGeneration);
+        bool CanCommit() =>
+            !cancellationToken.IsCancellationRequested
+            && Volatile.Read(ref _textSearchGeneration) == searchGeneration
+            && (canCommit?.Invoke() ?? true);
+
+        if (!CanCommit()) return;
+
         try
         {
             var paths = await _aiTagService.SearchByTagAsync(query);
+            if (!CanCommit()) return;
+
             var entries = new List<FileSystemEntry>();
             foreach (var path in paths)
             {
+                if (!CanCommit()) return;
                 var entry = await ResolveEntryAsync(path);
+                if (!CanCommit()) return;
                 if (entry != null) entries.Add(entry);
             }
 
-            await Task.Run(() => Platforms.MacCatalyst.Services.MacDirectoryPackages.ConfirmAll(entries));
-            _currentTextSearchQuery = query;
-            CurrentAiContextLabel = $"搜索: {query}";
-            applyEntries(new ObservableCollection<FileSystemEntry>(entries));
-            setStatus($"AI 搜索 \"{query}\" — 找到 {entries.Count} 项");
+            await Task.Run(() => Platforms.MacCatalyst.Services.MacDirectoryPackages.ConfirmAll(entries), cancellationToken);
+            if (!CanCommit()) return;
+
+            await RunOnUiThreadAsync(() =>
+            {
+                if (!CanCommit()) return;
+                SetCurrentTextSearchQuery(query);
+                CurrentAiContextLabel = $"搜索: {query}";
+                applyEntries(new ObservableCollection<FileSystemEntry>(entries));
+                if (CanCommit())
+                    setStatus($"AI 搜索 \"{query}\" — 找到 {entries.Count} 项");
+            });
+        }
+        catch (OperationCanceledException)
+        {
         }
         catch (Exception ex)
         {
-            setStatus($"AI 搜索失败: {ex.Message}");
+            if (!CanCommit()) return;
+            await RunOnUiThreadAsync(() =>
+            {
+                if (!CanCommit()) return;
+                setStatus($"AI 搜索失败: {ex.Message}");
+            });
         }
     }
 
     public string? CurrentTextSearchQuery => _currentTextSearchQuery;
-    public void ClearTextSearchQuery() => _currentTextSearchQuery = null;
+
+    public void ClearTextSearchQuery()
+    {
+        Interlocked.Increment(ref _textSearchGeneration);
+        SetCurrentTextSearchQuery(null);
+        if (IsAiView && AiViewMode == AiViewMode.TextSearch)
+            CurrentAiContextLabel = null;
+    }
+
+    private void SetCurrentTextSearchQuery(string? value)
+        => SetProperty(ref _currentTextSearchQuery, value, nameof(CurrentTextSearchQuery));
 
     public Task TriggerImageAnalysisAsync(IReadOnlyList<FileSystemEntry> entries, string currentPath,
         CancellationToken cancellationToken = default)
@@ -598,16 +770,19 @@ public partial class AiViewModel : ObservableObject
                 if (bytes != null)
                 {
                     var url = $"data:image/png;base64,{Convert.ToBase64String(bytes)}";
-                    cluster.FaceThumbnailUrl = url;
-                    // Sync thumbnail back to the corresponding FileSystemEntry
-                    var entry = entries?.FirstOrDefault(e => e.VirtualFolderKey == cluster.Id.ToString());
-                    if (entry != null)
+                    PostOnUiThread(() =>
                     {
-                        entry.ThumbnailUrl = url;
-                        // Force binding re-evaluation so the converter returns the thumbnail
-                        entry.RaiseIconBindingChanged();
-                    }
-                    onUpdated?.Invoke();
+                        cluster.FaceThumbnailUrl = url;
+                        // Sync thumbnail back to the corresponding FileSystemEntry
+                        var entry = entries?.FirstOrDefault(e => e.VirtualFolderKey == cluster.Id.ToString());
+                        if (entry != null)
+                        {
+                            entry.ThumbnailUrl = url;
+                            // Force binding re-evaluation so the converter returns the thumbnail
+                            entry.RaiseIconBindingChanged();
+                        }
+                        onUpdated?.Invoke();
+                    });
                 }
             }
             catch (Exception ex) { _logger?.LogError(ex, "Failed to resolve face thumbnails"); }
@@ -616,6 +791,8 @@ public partial class AiViewModel : ObservableObject
 
     public void Reset()
     {
+        Interlocked.Increment(ref _textSearchGeneration);
+        SetCurrentTextSearchQuery(null);
         IsAiView = false;
         AiViewMode = AiViewMode.TextSearch;
         CurrentFaceClusterId = null;

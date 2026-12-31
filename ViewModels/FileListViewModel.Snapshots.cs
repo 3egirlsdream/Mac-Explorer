@@ -76,6 +76,7 @@ public partial class FileListViewModel
                         // One ItemsSource replacement; never N Insert/Add notifications.
                         // Preserve the public ObservableCollection contract for other views.
                         ApplyCachedFolderSizesToEntries(candidate.Entries, CurrentPath);
+                        SyncActiveCloudDownloadStates(candidate.Entries);
                         Entries = new RangeObservableCollection<FileSystemEntry>(candidate.Entries);
                         FinalizeEntriesLoad(selection, candidate.IsFinal);
                         SnapshotApplied?.Invoke();

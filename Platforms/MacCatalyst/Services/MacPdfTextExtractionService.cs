@@ -38,10 +38,12 @@ public sealed class MacPdfTextExtractionService : IPdfTextExtractionService
             RedirectStandardOutput = true, RedirectStandardError = true,
             UseShellExecute = false, CreateNoWindow = true
         };
+        MacHelperProcessGuard.ConfigureParentBoundHelper(start);
         start.ArgumentList.Add("--pdf");
         start.ArgumentList.Add(filePath);
         DirectoryAccess.Current.ConfigureHelper(start, filePath);
         using var process = Process.Start(start) ?? throw new IOException("无法启动 PDF 分析程序。");
+        using var tracked = MacHelperProcessGuard.Track(process);
         using var timeout = new CancellationTokenSource(_idleTimeout);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
         var token = linked.Token;

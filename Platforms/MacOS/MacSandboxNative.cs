@@ -242,7 +242,7 @@ internal static class MacSandboxNative
         if (fd < 0)
         {
             var err = Marshal.GetLastPInvokeError();
-            if (err == 13 /* EACCES */) throw new UnauthorizedAccessException(path);
+            if (err is 1 /* EPERM */ or 13 /* EACCES */) throw new UnauthorizedAccessException(path);
             if (err == 2 /* ENOENT */) throw new FileNotFoundException(path, path);
             throw new IOException(path, new System.ComponentModel.Win32Exception(err));
         }
@@ -254,7 +254,7 @@ internal static class MacSandboxNative
         if (fd < 0)
         {
             var err = Marshal.GetLastPInvokeError();
-            if (err == 13 /* EACCES */) throw new UnauthorizedAccessException(path);
+            if (err is 1 /* EPERM */ or 13 /* EACCES */) throw new UnauthorizedAccessException(path);
             if (err == 2 /* ENOENT */) throw new FileNotFoundException(path, path);
             throw new IOException(path, new System.ComponentModel.Win32Exception(err));
         }

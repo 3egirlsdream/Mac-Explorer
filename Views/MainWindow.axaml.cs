@@ -1298,6 +1298,7 @@ public partial class MainWindow : AppWindow
         MacExplorer.Services.Impl.StartupProfiler.Mark("window_opened", once: true);
         _ = WaitForInitialFrameAsync();
         Dispatcher.UIThread.Post(StartDeferredWindowHooks, DispatcherPriority.Background);
+        StartBenchIpcIfEnabled();
         EnsureTaskHistorySubscribed();
         ApplyAppearanceSettings();
         if (_initialized || _vm == null) return;

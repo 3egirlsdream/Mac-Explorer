@@ -382,20 +382,44 @@ public sealed class AppCapabilityRegistry(
                 await pane.QuickLookPathAsync(previewPath);
                 return new(true, $"已预览：{previewPath}");
             case "ui.batch-rename-dialog":
-                if (pane == null || pane.IsBrowseOnly || pane.IsArchiveView || pane.IsTrashActive)
+                if (pane == null)
+                    throw new InvalidOperationException("请先激活文件窗格。");
+                if (pane.IsDisposed)
+                {
+                    _ = pane.TakeBatchRenameRequest();
+                    return new(false, "当前文件窗格已关闭，无法打开批量重命名。");
+                }
+                if (pane.IsBrowseOnly || pane.IsArchiveView || pane.IsTrashActive)
+                {
+                    _ = pane.TakeBatchRenameRequest();
                     throw new InvalidOperationException("当前窗格无法批量重命名。");
+                }
                 var targets = args.TryGetProperty("selectionId", out var selectionId)
                     ? pane.GetBatchRenameSelection(selectionId.GetString() ?? "").Entries : pane.CreateBatchRenameRequest().Entries;
                 if (args.TryGetProperty("paths", out _))
                 {
                     var explicitEntries = await Task.WhenAll(RequiredPaths(args).Select(files.GetEntryAsync));
-                    if (explicitEntries.Any(entry => entry == null)) throw new FileNotFoundException("源项目已不存在。");
+                    if (explicitEntries.Any(entry => entry == null))
+                    {
+                        _ = pane.TakeBatchRenameRequest();
+                        throw new FileNotFoundException("源项目已不存在。");
+                    }
                     targets = explicitEntries.Select(entry => entry!).ToArray();
                 }
-                if (targets.Count == 0) return new(false, "请先选择文件或文件夹。");
+                if (targets.Count == 0)
+                {
+                    _ = pane.TakeBatchRenameRequest();
+                    return new(false, "请先选择文件或文件夹。");
+                }
                 if (targets.Any(entry => !FileListViewModel.IsBatchRenameTarget(entry)))
+                {
+                    _ = pane.TakeBatchRenameRequest();
                     throw new InvalidOperationException("批量重命名仅支持本地文件和文件夹。");
-                pane.RaiseRequestBatchRename(pane.CreateBatchRenameRequest(ParseBatchRenameRules(args, optional: true), ParseBatchRenameOptions(args), targets));
+                }
+                if (!pane.TryRaiseRequestBatchRename(
+                        pane.CreateBatchRenameRequest(ParseBatchRenameRules(args, optional: true), ParseBatchRenameOptions(args), targets)))
+                    return new(false, string.IsNullOrWhiteSpace(pane.StatusText)
+                        ? "当前无法打开批量重命名窗口。" : pane.StatusText);
                 return new(true, "已打开批量重命名窗口，请查看预览并确认。");
             case "ui.compress-dialog":
                 if (pane == null || pane.IsBrowseOnly) throw new InvalidOperationException("当前窗格无法压缩文件。");

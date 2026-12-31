@@ -56,11 +56,12 @@ int main(int argc, char **argv) {
         auto create = (void *(*)(void (*)(unsigned short), bool))dlsym(library, "me_document_preview_create");
         auto load = (int (*)(void *, const char *, bool))dlsym(library, "me_document_preview_load");
         auto restoreFocus = (void (*)(void *, void *))dlsym(library, "me_document_preview_restore_focus");
+        auto setOccluded = (void (*)(void *, bool))dlsym(library, "me_document_preview_set_occluded");
         auto appearance = (void (*)(void *, bool, double))dlsym(library, "me_document_preview_appearance");
         auto scrollbars = (void (*)(void *, double, uint32_t, uint32_t, uint32_t))dlsym(library, "me_document_preview_scrollbars");
         auto clear = (void (*)(void *))dlsym(library, "me_document_preview_clear");
         auto destroy = (void (*)(void *))dlsym(library, "me_document_preview_destroy");
-        assert(create && load && restoreFocus && appearance && scrollbars && clear && destroy);
+        assert(create && load && restoreFocus && setOccluded && appearance && scrollbars && clear && destroy);
         void *handle = create(Key, true);
         scrollbars(handle, 8, 0xffd9d9d9, 0xffc9c9c9, 0xffb8b8b8);
         NSView *host = (__bridge NSView *)handle;
@@ -91,6 +92,24 @@ int main(int argc, char **argv) {
         [pdf goToPage:[pdf.document pageAtIndex:2]];
         Pump();
         assert([pdf.document indexForPage:pdf.currentPage] == 2);
+        // Native overlay occlusion must survive a layout host visibility refresh without disposing or reloading PDFKit.
+        PDFDocument *retainedDocument = pdf.document;
+        setOccluded(handle, true);
+        Pump();
+        assert(host.hidden && pdf.hiddenOrHasHiddenAncestor);
+        host.hidden = NO;
+        assert(host.hidden && pdf.hiddenOrHasHiddenAncestor);
+        setOccluded(handle, false);
+        Pump();
+        assert(!host.hidden && !pdf.hiddenOrHasHiddenAncestor && pdf.document == retainedDocument);
+        assert([pdf.document indexForPage:pdf.currentPage] == 2);
+        host.hidden = YES;
+        setOccluded(handle, true);
+        setOccluded(handle, false);
+        assert(host.hidden);
+        host.hidden = NO;
+        assert(!host.hidden);
+
         [window setContentSize:NSMakeSize(420, 500)];
         Pump();
         assert(pdf.scaleFactor < originalScale);
@@ -107,6 +126,14 @@ int main(int argc, char **argv) {
         assert(load(handle, rtf.fileSystemRepresentation, false) == 1);
         Pump();
         assert([host.subviews.firstObject isKindOfClass:QLPreviewView.class]);
+        NSView *retainedQuickLook = host.subviews.firstObject;
+        setOccluded(handle, true);
+        Pump();
+        assert(host.hidden && retainedQuickLook.hiddenOrHasHiddenAncestor);
+        setOccluded(handle, false);
+        Pump();
+        assert(!host.hidden && host.subviews.firstObject == retainedQuickLook);
+
         if (argc == 3) {
             NSString *office = [root stringByAppendingPathComponent:@"office.docx"];
             assert([NSFileManager.defaultManager copyItemAtPath:[NSString stringWithUTF8String:argv[2]] toPath:office error:nil]);

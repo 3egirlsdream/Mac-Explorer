@@ -247,7 +247,7 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
                     ? await GenerateThumbnailCoreAsync(temporary, extension, output, pixels, token, loadBytes: false, hasGenerationGate: false).ConfigureAwait(false)
                     : new(false, null);
             }
-            finally { Directory.Delete(Path.GetDirectoryName(temporary)!, recursive: true); }
+            finally { archive.TryReleaseTemporaryPreviewFile(temporary); }
         }, rememberFailure: true, ct, manageGenerationGate: false).ConfigureAwait(false);
     }
 
@@ -269,7 +269,7 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
                 return ArchiveService.GetThumbnailVersion(path) == version
                     ? await GenerateThumbnailAsync(temporary, extension, output, pixels, token, hasGenerationGate: false).ConfigureAwait(false) : null;
             }
-            finally { Directory.Delete(Path.GetDirectoryName(temporary)!, recursive: true); }
+            finally { archive.TryReleaseTemporaryPreviewFile(temporary); }
         }, rememberFailure: true, ct, manageGenerationGate: false).ConfigureAwait(false);
     }
 
@@ -912,6 +912,7 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
             {
                 FileName = "/usr/bin/qlmanage",
                 UseShellExecute = false,
+                RedirectStandardInput = true,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 CreateNoWindow = true
@@ -921,6 +922,7 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
 
             using var process = Process.Start(startInfo);
             if (process == null) return default;
+            using var tracked = MacHelperProcessGuard.Track(process);
             TrySetBelowNormalPriority(process);
             var stdout = process.StandardOutput.ReadToEndAsync(ct);
             var stderr = process.StandardError.ReadToEndAsync(ct);
@@ -983,6 +985,7 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
                 RedirectStandardError = true,
                 CreateNoWindow = true
             };
+            MacHelperProcessGuard.ConfigureParentBoundHelper(startInfo);
             startInfo.ArgumentList.Add(sourcePath);
             startInfo.ArgumentList.Add(generatedPath);
             startInfo.ArgumentList.Add(Math.Max(imageArguments?.FirstOrDefault() == "face" ? 1 : 32, maxPixelSize).ToString());
@@ -991,6 +994,7 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
             DirectoryAccess.Current.ConfigureHelper(startInfo, sourcePath, generatedPath);
             process = Process.Start(startInfo);
             if (process == null) return new(false, false, null);
+            using var tracked = MacHelperProcessGuard.Track(process);
             attempted = true;
             TrySetBelowNormalPriority(process);
             var stdout = process.StandardOutput.ReadToEndAsync(ct);

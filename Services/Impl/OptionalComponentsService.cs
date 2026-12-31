@@ -128,6 +128,8 @@ public sealed class OptionalComponentsService
                 }
             }
 
+            ct.ThrowIfCancellationRequested();
+
             if (!string.IsNullOrWhiteSpace(expectedSha256))
             {
                 await using var stream = File.OpenRead(tempZip);
@@ -136,7 +138,8 @@ public sealed class OptionalComponentsService
                     throw new IOException("组件安装包校验失败（SHA-256 不匹配）。");
             }
 
-            InstallFromZipArchive(id, tempZip);
+            ct.ThrowIfCancellationRequested();
+            InstallFromZipArchive(id, tempZip, ct);
             progress?.Report(100);
         }
         finally
@@ -186,7 +189,11 @@ public sealed class OptionalComponentsService
     }
 
     public void InstallFromZipArchive(OptionalComponentId id, string zipPath)
+        => InstallFromZipArchive(id, zipPath, CancellationToken.None);
+
+    public void InstallFromZipArchive(OptionalComponentId id, string zipPath, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         if (!File.Exists(zipPath))
             throw new FileNotFoundException("找不到组件压缩包。", zipPath);
 
@@ -196,7 +203,9 @@ public sealed class OptionalComponentsService
 
         try
         {
+            ct.ThrowIfCancellationRequested();
             ZipFile.ExtractToDirectory(zipPath, stageDir, overwriteFiles: true);
+            ct.ThrowIfCancellationRequested();
             if (Directory.Exists(targetDir))
                 Directory.Delete(targetDir, recursive: true);
             Directory.Move(stageDir, targetDir);

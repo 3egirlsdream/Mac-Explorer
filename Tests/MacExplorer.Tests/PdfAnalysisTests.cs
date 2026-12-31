@@ -311,6 +311,122 @@ public sealed class PdfAnalysisTests : IDisposable
         Assert.Throws<ArgumentException>(() => Process.GetProcessById(pid));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Kind", "Unit")]
+    public async Task ImageAnalysisHungHelperIsKilledOnTimeoutOrCancellation(bool cancel)
+    {
+        using var features = new GrantedFeatureAccess();
+        var image = Path.Combine(_root, "sample.png");
+        await File.WriteAllBytesAsync(image, [0x89, 0x50, 0x4E, 0x47], TestToken);
+        var pidPath = Path.Combine(_root, "img-pid");
+        var envPath = Path.Combine(_root, "img-env");
+        var helper = Path.Combine(_root, "hung-image-helper");
+        await File.WriteAllTextAsync(helper,
+            $"#!/bin/sh\nprintf '%s' \"${MacHelperProcessGuard.ExitWithParentEnvVar}\" > '{envPath}'\necho $$ > '{pidPath}'\nexec /bin/sleep 30\n",
+            TestToken);
+        File.SetUnixFileMode(helper, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestToken);
+        var service = new MacImageAnalysisService(helper, TimeSpan.FromSeconds(2));
+        var running = service.AnalyzeImageAsync(image, cancellation.Token);
+        if (cancel)
+        {
+            using var startup = CancellationTokenSource.CreateLinkedTokenSource(TestToken);
+            startup.CancelAfter(TimeSpan.FromSeconds(10));
+            while (!File.Exists(pidPath) && !running.IsCompleted) await Task.Delay(10, startup.Token);
+            Assert.True(File.Exists(pidPath), "Helper did not reach startup before timeout.");
+            cancellation.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running);
+        }
+        else
+        {
+            await Assert.ThrowsAsync<TimeoutException>(() => running);
+        }
+
+        Assert.Equal("1", await File.ReadAllTextAsync(envPath, TestToken));
+        var pid = int.Parse(await File.ReadAllTextAsync(pidPath, TestToken));
+        Assert.Throws<ArgumentException>(() => Process.GetProcessById(pid));
+    }
+
+    [Fact]
+    [Trait("Kind", "Unit")]
+    public async Task SwiftParentLifecycleGuardExitsWhenParentPipeClosesOrParentIsKilled()
+    {
+        var repo = PluginTestEnvironment.Repository;
+        var stubSwift = Path.Combine(_root, "SleepStub.swift");
+        var guardBinary = Path.Combine(_root, "helper-guard-test");
+        await File.WriteAllTextAsync(stubSwift,
+            """
+            import Foundation
+            if CommandLine.arguments.count > 1 {
+                try? "ready".write(toFile: CommandLine.arguments[1], atomically: true, encoding: .utf8)
+            }
+            Thread.sleep(forTimeInterval: 30)
+            """, TestToken);
+        var helperSource = Path.Combine(repo, "Platforms/MacOS/HelperFileAccess.swift");
+        var combinedSwift = Path.Combine(_root, "main.swift");
+        await File.WriteAllTextAsync(combinedSwift,
+            await File.ReadAllTextAsync(helperSource, TestToken) + "\n" + await File.ReadAllTextAsync(stubSwift, TestToken),
+            TestToken);
+        await RunAsync("/usr/bin/xcrun", ["swiftc", "-O", combinedSwift, "-o", guardBinary]);
+
+        // 1. Closing the parent-bound stdin pipe exits the helper promptly.
+        var pipeReadyPath = Path.Combine(_root, "pipe-ready");
+        var start = new ProcessStartInfo(guardBinary)
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false
+        };
+        start.ArgumentList.Add(pipeReadyPath);
+        MacHelperProcessGuard.ConfigureParentBoundHelper(start);
+        using (var process = Process.Start(start)!)
+        {
+            using var waitReady = CancellationTokenSource.CreateLinkedTokenSource(TestToken);
+            waitReady.CancelAfter(TimeSpan.FromSeconds(10));
+            while (!File.Exists(pipeReadyPath) && !process.HasExited) await Task.Delay(15, waitReady.Token);
+            Assert.True(File.Exists(pipeReadyPath), "Guard binary did not reach ready state.");
+            process.StandardInput.Close();
+            await process.WaitForExitAsync(TestToken).WaitAsync(TimeSpan.FromSeconds(5), TestToken);
+            Assert.True(process.HasExited);
+        }
+
+        // 2. Hard-killing an intermediate parent (SIGKILL) also terminates the child helper.
+        var childPidPath = Path.Combine(_root, "grandchild-pid");
+        var childReadyPath = Path.Combine(_root, "grandchild-ready");
+        var parentScript = Path.Combine(_root, "parent-launcher.sh");
+        await File.WriteAllTextAsync(parentScript,
+            $"#!/bin/sh\n{MacHelperProcessGuard.ExitWithParentEnvVar}=1 '{guardBinary}' '{childReadyPath}' < /dev/null &\necho $! > '{childPidPath}'\nexec /bin/sleep 30\n",
+            TestToken);
+        File.SetUnixFileMode(parentScript, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        using var parent = Process.Start(new ProcessStartInfo(parentScript) { UseShellExecute = false })!;
+        try
+        {
+            using var wait = CancellationTokenSource.CreateLinkedTokenSource(TestToken);
+            wait.CancelAfter(TimeSpan.FromSeconds(10));
+            while (!File.Exists(childReadyPath) || !File.Exists(childPidPath) || string.IsNullOrWhiteSpace(await File.ReadAllTextAsync(childPidPath, wait.Token)))
+                await Task.Delay(20, wait.Token);
+            var childPid = int.Parse((await File.ReadAllTextAsync(childPidPath, TestToken)).Trim());
+            parent.Kill(entireProcessTree: false);
+            await parent.WaitForExitAsync(TestToken);
+
+            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+            while (DateTime.UtcNow < deadline)
+            {
+                try { _ = Process.GetProcessById(childPid); }
+                catch (ArgumentException) { return; }
+                await Task.Delay(25, TestToken);
+            }
+            Assert.Fail($"Grandchild helper {childPid} survived parent SIGKILL.");
+        }
+        finally
+        {
+            if (!parent.HasExited) parent.Kill(entireProcessTree: true);
+        }
+    }
+
     [Fact(Explicit = true)]
     [Trait("Kind", "Integration")]
     public async Task DirectExtractionsShareOneHelperAndQueuedCancellationDoesNotLaunchAnother()
