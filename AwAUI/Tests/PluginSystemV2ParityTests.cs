@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using AwAUI.Desktop;
 using AwAUI.UI;
 using MacExplorer.AwAUI.Controls;
 using MacExplorer.AwAUI.Controls.PluginUi;
@@ -85,6 +86,113 @@ public sealed class PluginSystemV2ParityTests : IDisposable
         using var bmp = new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Premul);
         using (var canvas = new SKCanvas(bmp)) canvas.Clear(color);
         return PluginVisualImage.CopySkToAwBitmap(bmp)!;
+    }
+
+    [Fact]
+    public void Surface_BoundLabelsAndVisibility_KeepFocusedInputAndLiveViewport()
+    {
+        using var view = AwPluginSurfaceView.CreateLocal(new PluginSurfaceV2Schema
+        {
+            DataModel = Props(("zoom", 100), ("draft", "typing"), ("shown", false)),
+            Root = new()
+            {
+                Type = "column",
+                Children =
+                [
+                    new() { Type = "text_input", Id = "editor", Bindings = new() { ["value"] = new() { Path = "draft" } } },
+                    new() { Type = "text", Bindings = new() { ["text"] = new() { Template = "Zoom {zoom}%" } } },
+                    new() { Type = "text", Props = Props(("text", "Details")), Visible = new() { Path = "shown" } },
+                    new() { Type = "button", Id = "back", Enabled = new() { Path = "zoom", Gt = 110 } },
+                    new() { Type = "zoom_viewport", Id = "viewport", Bindings = new() { ["zoom"] = new() { Path = "zoom" } } }
+                ]
+            }
+        });
+        using var host = AwAppBuilder.Create().UsePlatform(new global::AwAUI.Headless.HeadlessPlatform())
+            .UseSoftwareRenderer().CreateHost(view);
+        host.RunFrame();
+        var renderer = view.Renderer!;
+        Assert.True(renderer.FocusNode("editor"));
+        host.RunFrame();
+        var input = host.Root.FocusManager.FocusedElement;
+        Assert.NotNull(input);
+        Assert.True(renderer.Registry.TryGet("viewport", out var viewport));
+        for (int zoom = 101; zoom <= 110; zoom++)
+        {
+            view.DataModel.SetInt("zoom", zoom);
+            host.RunFrame();
+            Assert.Contains($"Zoom {zoom}%", host.Root.RootElement.TextContent);
+            Assert.True(renderer.Registry.TryGet("viewport", out var current));
+            Assert.Same(viewport, current);
+            Assert.Same(input, host.Root.FocusManager.FocusedElement);
+        }
+        view.DataModel.SetInt("zoom", 111);
+        host.RunFrame();
+        Assert.True(renderer.Registry.TryGet("back", out var back));
+        Assert.NotEqual(-1, Assert.IsAssignableFrom<ElementNode>(back!.Element).TabIndex);
+        Assert.Same(input, host.Root.FocusManager.FocusedElement);
+        view.DataModel.SetBool("shown", true);
+        host.RunFrame();
+        Assert.Contains("Details", host.Root.RootElement.TextContent);
+        Assert.Same(input, host.Root.FocusManager.FocusedElement);
+        Assert.Equal("typing", view.DataModel.Get("draft")?.GetString());
+        Assert.True(renderer.Registry.TryGet("viewport", out var refreshed));
+        Assert.Equal(1.11, Assert.IsType<PluginZoomViewport>(refreshed!.Element).Zoom, 2);
+    }
+
+    [Fact]
+    public void ZoomViewport_ModeSwitchAndResize_ShowBothImages()
+    {
+        var red = WriteSolidPng("red.png", 32, 24, SKColors.Red);
+        var blue = WriteSolidPng("blue.png", 32, 24, SKColors.Blue);
+        PluginUiV2Node Image(string path) => new()
+        {
+            Type = "image", Style = new() { FlexGrow = 1 }, Props = Props(("path", path))
+        };
+        using var view = AwPluginSurfaceView.CreateLocal(new PluginSurfaceV2Schema
+        {
+            DataModel = Props(("pair", false)),
+            Root = new()
+            {
+                Type = "zoom_viewport",
+                Children =
+                [
+                    Image(blue) with { Visible = new() { Path = "pair", Negate = true } },
+                    new()
+                    {
+                        Type = "flex", Visible = new() { Path = "pair" },
+                        Props = Props(("direction", "row"), ("alignItems", "stretch")),
+                        Children = [Image(red), Image(blue)]
+                    }
+                ]
+            }
+        }, resolveImagePath: path => path);
+        var platform = new global::AwAUI.Headless.HeadlessPlatform();
+        using var host = AwAppBuilder.Create().UsePlatform(platform).UseSoftwareRenderer().CreateHost(view);
+        var window = (global::AwAUI.Headless.HeadlessWindow)host.Window;
+
+        void Check(int width, int height, bool pair)
+        {
+            window.SetClientSize(new global::AwAUI.Size(width, height));
+            Assert.True(SpinWait.SpinUntil(() =>
+            {
+                host.RunFrame();
+                using var frame = host.CaptureSnapshot(null);
+                if (frame == null || frame.Width != width || frame.Height != height) return false;
+                var row = frame.GetRow(height / 2);
+                // Sample the center of each half in the RGBA framebuffer.
+                var left = row.Slice((width / 4) * 4, 4);
+                var right = row.Slice((3 * width / 4) * 4, 4);
+                return (pair ? left is [255, 0, 0, 255] : left is [0, 0, 255, 255])
+                    && right is [0, 0, 255, 255];
+            }, TimeSpan.FromSeconds(3)), $"Missing images at {width}x{height}, pair={pair}");
+        }
+
+        Check(480, 300, false);
+        view.DataModel.SetBool("pair", true);
+        Check(480, 300, true);
+        Check(320, 220, true);
+        view.DataModel.SetBool("pair", false);
+        Check(320, 220, false);
     }
 
     [Fact]

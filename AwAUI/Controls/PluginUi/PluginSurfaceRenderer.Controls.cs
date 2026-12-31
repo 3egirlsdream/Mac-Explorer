@@ -32,7 +32,6 @@ public sealed partial class PluginSurfaceRenderer
         PluginRenderScope scope,
         MacExplorer.Controls.PluginUi.PluginBindingScope? bindingScope)
     {
-        SubscribeIfBound(node, "text", scope);
         SubscribeIfBound(node, "tone", scope);
         SubscribeIfBound(node, "color", scope);
 
@@ -83,7 +82,16 @@ public sealed partial class PluginSurfaceRenderer
         if (!string.IsNullOrEmpty(color))
             sb.Append("color:").Append(ResolveColorCss(color)).Append(';');
 
-        return new Span(text) { Style = sb.ToString() };
+        // Zoom and opacity labels change during pointer movement. Update just the text.
+        if (!TryGetBinding(node, "text", out var binding) || binding == null)
+            return new Span(text) { Style = sb.ToString() };
+
+        var content = new State<string>(text);
+        var span = new Span { Style = sb.ToString() };
+        span.Children.Add(Text.Bind(() => content.Value));
+        SubscribeBinding(binding, scope, () => RunOnUi(() =>
+            content.Value = ResolveString(node, "text", bindingScope) ?? GetString(node, "value", "")));
+        return span;
     }
 
     private Node BuildIcon(

@@ -431,6 +431,8 @@ public sealed class AwPluginSurfaceView : global::AwAUI.UI.Component, IDisposabl
         {
             Style = "position:relative;flex:1;min-height:0;min-width:0;display:flex;flex-direction:column;overflow:hidden;"
         };
+        if (_renderer?.RefreshBindings() is { } refreshed)
+            _renderedBody = refreshed;
         if (_renderedBody != null)
         {
             if (_renderedRootShouldFill && _renderedBody is ElementNode bodyEl)

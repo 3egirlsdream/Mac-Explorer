@@ -543,7 +543,7 @@ public sealed partial class PluginSurfaceRenderer
             foreach (var c in node.Children)
             {
                 var slot = new Div { Style = "grid-row:1;grid-column:1;display:flex;flex-direction:column;min-width:0;min-height:0;" };
-                slot.Children.Add(RenderNode(c, scope, bindingScope, vp));
+                slot.Children.Add(StretchFillChild(RenderNode(c, scope, bindingScope, vp), c));
                 overlay.Children.Add(slot);
             }
             vp.ViewportChild = overlay;

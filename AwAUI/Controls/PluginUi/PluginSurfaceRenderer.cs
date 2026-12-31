@@ -57,6 +57,7 @@ public sealed partial class PluginSurfaceRenderer : IDisposable
     private readonly CancellationTokenSource _disposeCts = new();
     private PluginRenderScope? _renderCycleScope;
     private PluginUiV2Node? _rootNode;
+    private bool _needsRender;
 
     // Renderer-local UI state (never written to _model!)
     private readonly Dictionary<string, string> _localTabs = new(StringComparer.Ordinal);
@@ -182,6 +183,15 @@ public sealed partial class PluginSurfaceRenderer : IDisposable
     public Node Render(PluginUiNode node)
         => RenderV2(SurfaceV1ToV2Adapter.ConvertNode(node));
 
+    private void InvalidateBindings()
+    {
+        _needsRender = true;
+        ScheduleRebuild();
+    }
+
+    internal Node? RefreshBindings()
+        => _needsRender && _rootNode != null ? RenderV2(_rootNode) : null;
+
     public Node RenderV2(PluginUiV2Node node)
         => Render(node, scope: null);
 
@@ -189,6 +199,7 @@ public sealed partial class PluginSurfaceRenderer : IDisposable
     {
         if (scope == null)
         {
+            _needsRender = false;
             _rootNode = node;
             _anonIdCounter = 0;
             _renderCycleScope?.Dispose();
@@ -326,7 +337,10 @@ public sealed partial class PluginSurfaceRenderer : IDisposable
         }
 
         if (anyChanged)
+        {
+            _needsRender = true;
             TriggerRebuildImmediate();
+        }
     }
 
     private static (PluginUiV2Node Node, bool Changed) ApplyPatchToTree(
@@ -393,10 +407,16 @@ public sealed partial class PluginSurfaceRenderer : IDisposable
     {
         var nodeScope = scope.CreateChild();
         var visible = IsNodeVisible(node, bindingScope);
+        void OnVisibilityChanged()
+        {
+            // Hidden nodes are placeholders. Re-evaluate the cached tree on the next frame.
+            if (IsNodeVisible(node, bindingScope) == visible) return;
+            InvalidateBindings();
+        }
         if (node.Visible != null)
-            SubscribeBinding(node.Visible, nodeScope, ScheduleRebuild);
-        else if (TryGetBinding(node, "visible", out var visBind) && visBind != null)
-            SubscribeBinding(visBind, nodeScope, ScheduleRebuild);
+            SubscribeBinding(node.Visible, nodeScope, OnVisibilityChanged);
+        if (TryGetBinding(node, "visible", out var visBind) && visBind != null)
+            SubscribeBinding(visBind, nodeScope, OnVisibilityChanged);
 
         if (!visible)
         {
@@ -406,13 +426,21 @@ public sealed partial class PluginSurfaceRenderer : IDisposable
             return hidden;
         }
 
-        if (node.Enabled != null)
-            SubscribeBinding(node.Enabled, nodeScope, ScheduleRebuild);
-        else if (TryGetBinding(node, "enabled", out var enBind) && enBind != null)
-            SubscribeBinding(enBind, nodeScope, ScheduleRebuild);
-
         var enabled = IsNodeEnabled(node, bindingScope);
+        void OnEnabledChanged()
+        {
+            if (IsNodeEnabled(node, bindingScope) != enabled) InvalidateBindings();
+        }
+        if (node.Enabled != null)
+            SubscribeBinding(node.Enabled, nodeScope, OnEnabledChanged);
+        if (TryGetBinding(node, "enabled", out var enBind) && enBind != null)
+            SubscribeBinding(enBind, nodeScope, OnEnabledChanged);
+
         var built = BuildNode(node, nodeScope, bindingScope, enabled);
+        // Media callbacks belong to this scope. Remount only those components, keeping
+        // the surrounding inputs and scroll containers available for reconciliation.
+        if (built is PluginZoomViewport or PluginVisualImage or PluginCurtainHandle or PluginLiveCanvas)
+            built.Key = nodeScope;
         built = ApplyStyleAndLayout(built, node, nodeScope, bindingScope, enabled);
         AttachContextMenu(built, node, bindingScope);
 
@@ -776,7 +804,14 @@ public sealed partial class PluginSurfaceRenderer : IDisposable
     private void SubscribeIfBound(PluginUiV2Node node, string propName, PluginRenderScope scope)
     {
         if (TryGetBinding(node, propName, out var b) && b != null)
-            SubscribeBinding(b, scope, ScheduleRebuild);
+        {
+            // These values are materialized at build time. Live media and input bindings
+            // already update their controls and must not dispose the render scope.
+            var snapshot = (node.Type?.ToLowerInvariant(), propName) is
+                ("markdown", "text" or "markdown") or ("table", "items" or "rows" or "columns") or
+                ("repeat", "items") or ("text", "tone" or "color");
+            SubscribeBinding(b, scope, snapshot ? InvalidateBindings : ScheduleRebuild);
+        }
     }
 
     private void SubscribeKey(string key, PluginRenderScope scope, Action callback)
