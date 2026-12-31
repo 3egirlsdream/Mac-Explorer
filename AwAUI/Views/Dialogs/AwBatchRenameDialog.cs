@@ -310,6 +310,8 @@ public static class AwBatchRenameDialog
         private bool _showAdvancedOptions;
         private bool _showAllPreviewRows;
         private bool _customDateFormatMode;
+        private readonly Ref<Element> _rowEditorRef = new();
+        private bool _focusRowEditor;
         private string? _editingRowPath;
         private string _editingRowDraft = "";
 
@@ -490,8 +492,14 @@ public static class AwBatchRenameDialog
 
         internal void TryExecuteFromKeyboard()
         {
-            if (_openDropdownId != null || _showSavePresetRow || _editingRowPath != null)
+            if (_openDropdownId != null || _showSavePresetRow)
                 return;
+            // The modal routes Enter from single-line inputs here before OnSubmit.
+            if (_editingRowPath is { } path)
+            {
+                if (_rowEditorRef.Current?.IsFocused == true) CommitInlineRowEdit(path);
+                return;
+            }
             if (!CanApply)
                 return;
             _ = ExecuteAsync();
@@ -914,20 +922,8 @@ public static class AwBatchRenameDialog
             if (_closed || _executing || _previewing || _undoing)
                 return Task.FromResult<BatchRenameResult?>(null);
 
-            if (_editingRowPath != null)
-            {
-                var editedPath = _editingRowPath;
-                var editedValue = _editingRowDraft;
-                _editingRowPath = null;
-                _editingRowDraft = "";
-                var currentRow = _rows.FirstOrDefault(r => string.Equals(r.Item.OriginalPath, editedPath, StringComparison.Ordinal));
-                if (currentRow != null && !string.Equals(editedValue, currentRow.NewName, StringComparison.Ordinal))
-                {
-                    _manualNames[editedPath] = editedValue;
-                    _ = QueuePreviewAsync();
-                    return Task.FromResult<BatchRenameResult?>(null);
-                }
-            }
+            if (_editingRowPath is { } path && CommitInlineRowEdit(path))
+                return Task.FromResult<BatchRenameResult?>(null);
 
             if (!FeatureAccess.TryUse(PremiumFeature.BatchRename))
             {
@@ -1247,6 +1243,20 @@ public static class AwBatchRenameDialog
         private static bool TemplateHas(BatchRenameRule rule, params string[] names)
             => Regex.Matches(rule.TemplateText, @"\{([^{}:]+)(?::[^{}]*)?\}", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100))
                 .Any(match => names.Contains(match.Groups[1].Value));
+
+        // Blur, submit and the confirm button may all fire for the same editor.
+        private bool CommitInlineRowEdit(string path)
+        {
+            if (_closed || _executing || _completed || _editingRowPath != path) return false;
+            var row = _rows.FirstOrDefault(r => r.Item.OriginalPath == path);
+            if (row == null || row.NewName == _editingRowDraft)
+            {
+                CancelInlineRowEdit();
+                return false;
+            }
+            SetManualName(path, _editingRowDraft);
+            return true;
+        }
 
         private void CancelInlineRowEdit()
         {
@@ -2107,13 +2117,33 @@ public static class AwBatchRenameDialog
                 var input = new global::AwAUI.UI.Input
                 {
                     InputType = "text",
+                    Ref = _rowEditorRef,
                     Value = _editingRowDraft,
                     Style = "flex:1;height:24px;padding:0 6px;border-radius:5px;border:1px solid var(--accent);outline:none;background:var(--surface-elevated);color:var(--text-primary);font-size:12px;caret-color:var(--input-caret);",
-                    OnInput = e => _editingRowDraft = e.Value ?? "",
-                    OnSubmit = e => SetManualName(row.Item.OriginalPath, e.Value ?? _editingRowDraft)
+                    OnInput = e =>
+                    {
+                        if (_editingRowPath == row.Item.OriginalPath) _editingRowDraft = e.Value ?? "";
+                    },
+                    OnSubmit = e =>
+                    {
+                        if (_editingRowPath != row.Item.OriginalPath) return;
+                        _editingRowDraft = e.Value ?? _editingRowDraft;
+                        CommitInlineRowEdit(row.Item.OriginalPath);
+                    },
+                    OnBlur = _ => CommitInlineRowEdit(row.Item.OriginalPath)
                 };
                 newCol.Children.Add(input);
-                newCol.Children.Add(ActionButton("确定", () => SetManualName(row.Item.OriginalPath, _editingRowDraft), "primary", compact: true));
+                if (_focusRowEditor && IsMounted)
+                {
+                    _focusRowEditor = false;
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        if (!IsMounted || _closed || _editingRowPath != row.Item.OriginalPath) return;
+                        if (_rowEditorRef.Current is InputElement editor && editor.Focus())
+                            editor.SelectAll();
+                    }, DispatcherPriority.Loaded);
+                }
+                newCol.Children.Add(ActionButton("确定", () => CommitInlineRowEdit(row.Item.OriginalPath), "primary", compact: true));
             }
             else
             {
@@ -2123,6 +2153,8 @@ public static class AwBatchRenameDialog
                     OnClick = editable && row.IsEditable ? _ =>
                     {
                         _stepIndex = 0;
+                        if (_editingRowPath is { } previous) CommitInlineRowEdit(previous);
+                        _focusRowEditor = true;
                         _editingRowPath = row.Item.OriginalPath;
                         _editingRowDraft = row.NewName;
                         RequestRefresh();
