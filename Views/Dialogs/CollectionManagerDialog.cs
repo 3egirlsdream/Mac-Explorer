@@ -1,1412 +1,1150 @@
-using Avalonia;
-using Avalonia.Automation;
-using Avalonia.Controls;
-using Avalonia.Controls.ApplicationLifetimes;
-using Avalonia.Controls.Primitives;
-using Avalonia.Input;
-using Avalonia.Interactivity;
-using Avalonia.Layout;
-using Avalonia.Markup.Xaml.MarkupExtensions;
-using Avalonia.Media;
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Threading.Tasks;
 using Avalonia.Threading;
-using Avalonia.VisualTree;
-using MacExplorer.Controls;
+using AwAUI.UI;
+using AppIcons = MacExplorer.Assets.Icons;
+using MacExplorer.AwAUI.Controls;
 using MacExplorer.Models;
 using MacExplorer.Services;
 using MacExplorer.Services.Impl;
-using Icons = MacExplorer.Assets.Icons;
+using MacExplorer.Styles;
 
-namespace MacExplorer.Views.Dialogs;
+namespace MacExplorer.AwAUI.Views.Dialogs;
 
-internal sealed class CollectionManagerDialog : DialogWindow
+/// <summary>
+/// Compact macOS settings-style collection/tag hierarchy manager rendered inside AwModalHost.
+/// Supports expand/collapse, root &amp; child creation, inline rename, 7 Apple Finder colors + custom hex,
+/// move up/down, indent/outdent, pin toggle, and metadata-only deletion with confirmation.
+/// </summary>
+public static class CollectionManagerDialog
 {
-    private const string DragGripGeometry =
-        "M9 5.5A1.25 1.25 0 1 1 9 8A1.25 1.25 0 0 1 9 5.5ZM15 5.5A1.25 1.25 0 1 1 15 8A1.25 1.25 0 0 1 15 5.5ZM9 10.75A1.25 1.25 0 1 1 9 13.25A1.25 1.25 0 0 1 9 10.75ZM15 10.75A1.25 1.25 0 1 1 15 13.25A1.25 1.25 0 0 1 15 10.75ZM9 16A1.25 1.25 0 1 1 9 18.5A1.25 1.25 0 0 1 9 16ZM15 16A1.25 1.25 0 1 1 15 18.5A1.25 1.25 0 0 1 15 16Z";
-
-    private readonly IFileTagService _service;
-    private readonly Func<FileTag, Task>? _navigateAsync;
-    private readonly HashSet<string> _expanded = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, Border> _rowsByName = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, Button> _buttonsByName = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, StackPanel> _childrenPanelsByName = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, PathIcon> _arrowIconsByName = new(StringComparer.OrdinalIgnoreCase);
-    private readonly List<FileTagNode> _visibleNodes = [];
-    private IReadOnlyList<FileTagNode> _renderedRoots = [];
-
-    private readonly TextBlock _titleText;
-    private readonly TextBox _searchBox;
-    private readonly Button _clearSearchButton;
-    private readonly ScrollViewer _treeScroll;
-    private readonly StackPanel _treeRows = new() { Spacing = 0 };
-    private readonly Border _rootDropSpacer;
-    private readonly TextBlock _statusHintText;
-    private readonly TextBlock _errorText;
-    private readonly Button _newRootButton;
-    private readonly Button _newChildButton;
-
-    private FileTag[] _tags = [];
-    private string? _selectedName;
-    private string? _editingTargetName;
-    private bool _isCreating;
-    private string? _draftParentName;
-    private TextBox? _inlineEditor;
-    private bool _committingEdit;
-    private bool _suppressBlurCommit;
-    private bool _busy;
-    private bool _refreshQueued;
-    private bool _startRenameOnOpen;
-    private bool _isDragging;
-    private Point _dragStart;
-    private FileTag? _dragTag;
-    private PointerPressedEventArgs? _dragPress;
-    private Border? _dropRow;
-    private DispatcherTimer? _hoverExpandTimer;
-    private bool _tagsSubscribed;
-    private ILocalizationService? _subscribedLanguage;
-
-    internal CollectionManagerDialog(
-        IFileTagService service,
-        FileTag? initialTarget = null,
-        bool startCreate = false,
-        FileTag? createParent = null,
-        bool startRename = false,
-        Func<FileTag, Task>? navigateAsync = null)
+    public static long Show(IFileTagService? tagService, Action? onChanged = null)
     {
-        _service = service;
-        _navigateAsync = navigateAsync;
-        _isCreating = startCreate;
-        _draftParentName = createParent?.Name;
-        _selectedName = startCreate ? createParent?.Name : initialTarget?.Name;
-        _editingTargetName = !startCreate && startRename ? initialTarget?.Name : null;
-        _startRenameOnOpen = !startCreate && startRename && initialTarget != null;
-
-        Title = LocalizationText.Get("collections.manager.title");
-        _titleText = new TextBlock { Text = Title, Classes = { "dialog-window-title", "centered" } };
-        ToolTip.SetTip(_titleText, Title);
-        TitleBarContent = _titleText;
-        Width = 420;
-        Height = 480;
-        MinWidth = 340;
-        MinHeight = 320;
-        CanResize = true;
-        WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Resources["TitleBarBackgroundBrush"] = Brushes.Transparent;
-        Styles.Add(new DialogSettingsStyles());
-        Styles.Add(new CollectionManagerStyles());
-
-        // Top search bar.
-        _searchBox = new TextBox
-        {
-            Name = "CollectionSearchInput",
-            Classes = { "settings-inline-input" },
-            VerticalContentAlignment = VerticalAlignment.Center
-        };
-        _searchBox.TextChanged += (_, _) =>
-        {
-            _clearSearchButton!.IsVisible = !string.IsNullOrEmpty(_searchBox.Text);
-            RenderTree(preserveScroll: false);
-        };
-        _clearSearchButton = new AppButton
-        {
-            Name = "ClearSearchButton",
-            Classes = { "ghost", "icon-action", "small" },
-            Content = CreateIcon(Icons.Close, 12),
-            IsVisible = false,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        _clearSearchButton.Click += (_, _) =>
-        {
-            _searchBox.Text = string.Empty;
-            _searchBox.Focus();
-        };
-
-        var searchGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 4 };
-        var searchIcon = CreateIcon(Icons.Search, 14);
-        searchIcon.Bind(ForegroundProperty, new DynamicResourceExtension("TextMutedBrush"));
-        searchIcon.VerticalAlignment = VerticalAlignment.Center;
-        searchGrid.Children.Add(searchIcon);
-        Grid.SetColumn(_searchBox, 1);
-        searchGrid.Children.Add(_searchBox);
-        Grid.SetColumn(_clearSearchButton, 2);
-        searchGrid.Children.Add(_clearSearchButton);
-        var searchSurface = new Border
-        {
-            Classes = { "tag-tree-search" },
-            Child = searchGrid,
-            Margin = new Thickness(12, 10, 12, 8)
-        };
-
-        // Main single-pane outline tree with transparent trailing spacer for dropping back to top level.
-        _rootDropSpacer = new Border
-        {
-            Name = "RootDropSpacer",
-            Height = 20,
-            Background = Brushes.Transparent
-        };
-        DragDrop.SetAllowDrop(_rootDropSpacer, true);
-        _rootDropSpacer.AddHandler(DragDrop.DragOverEvent, OnRootDropZoneDragOver);
-        _rootDropSpacer.AddHandler(DragDrop.DropEvent, OnRootDropZoneDrop);
-
-        var treeContainer = new StackPanel { Spacing = 0, Margin = new Thickness(10, 0, 10, 8) };
-        treeContainer.Children.Add(_treeRows);
-        treeContainer.Children.Add(_rootDropSpacer);
-        DragDrop.SetAllowDrop(treeContainer, true);
-        treeContainer.AddHandler(DragDrop.DragOverEvent, OnRootDropZoneDragOver);
-        treeContainer.AddHandler(DragDrop.DropEvent, OnRootDropZoneDrop);
-
-        _treeScroll = new ScrollViewer
-        {
-            Name = "CollectionTreeScrollViewer",
-            Content = treeContainer,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto
-        };
-        _treeScroll.KeyDown += OnTreeKeyDown;
-
-        _errorText = new TextBlock
-        {
-            Name = "CollectionManagerError",
-            Classes = { "settings-description" },
-            Margin = new Thickness(14, 0, 14, 6),
-            IsVisible = false
-        };
-        _errorText.Bind(ForegroundProperty, new DynamicResourceExtension("DangerBrush"));
-
-        _statusHintText = new TextBlock
-        {
-            Name = "DropHintText",
-            Classes = { "settings-description" },
-            Margin = new Thickness(14, 0, 14, 6),
-            TextTrimming = TextTrimming.CharacterEllipsis
-        };
-
-        _newRootButton = new AppButton
-        {
-            Name = "NewCollectionButton",
-            Classes = { "ghost", "compact" }
-        };
-        _newRootButton.Click += (_, _) => BeginCreate(null);
-
-        _newChildButton = new AppButton
-        {
-            Name = "NewChildCollectionButton",
-            Classes = { "ghost", "compact" }
-        };
-        _newChildButton.Click += (_, _) =>
-        {
-            if (SelectedTag is { } parent) BeginCreate(parent.Name);
-        };
-
-        var footer = new Border
-        {
-            BorderThickness = new Thickness(0, 1, 0, 0),
-            Padding = new Thickness(10, 8),
-            Child = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 4,
-                Children = { _newRootButton, _newChildButton }
-            }
-        };
-        footer.Bind(Border.BorderBrushProperty, new DynamicResourceExtension("DialogDividerBrush"));
-
-        var rootGrid = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto,Auto,Auto") };
-        rootGrid.Children.Add(searchSurface);
-        Grid.SetRow(_treeScroll, 1);
-        rootGrid.Children.Add(_treeScroll);
-        Grid.SetRow(_errorText, 2);
-        rootGrid.Children.Add(_errorText);
-        Grid.SetRow(_statusHintText, 3);
-        rootGrid.Children.Add(_statusHintText);
-        Grid.SetRow(footer, 4);
-        rootGrid.Children.Add(footer);
-
-        Content = rootGrid;
-        KeyDown += OnDialogKeyDown;
-        ApplyLocalization();
-
-        Opened += async (_, _) =>
-        {
-            if (!_tagsSubscribed)
-            {
-                _service.TagsChanged += OnServiceTagsChanged;
-                _tagsSubscribed = true;
-            }
-            var language = LocalizationService.Current;
-            if (!ReferenceEquals(_subscribedLanguage, language))
-            {
-                if (_subscribedLanguage != null) _subscribedLanguage.LanguageChanged -= OnLanguageChanged;
-                _subscribedLanguage = language;
-                if (_subscribedLanguage != null) _subscribedLanguage.LanguageChanged += OnLanguageChanged;
-            }
-            await RefreshAsync(preserveScroll: false);
-            if (_isCreating || _startRenameOnOpen)
-            {
-                _startRenameOnOpen = false;
-                FocusInlineEditor();
-            }
-            else if (_selectedName != null && _rowsByName.TryGetValue(_selectedName, out var selectedRow))
-            {
-                Dispatcher.UIThread.Post(() => selectedRow.BringIntoView(), DispatcherPriority.Loaded);
-            }
-        };
-        Closed += (_, _) =>
-        {
-            if (_tagsSubscribed)
-            {
-                _service.TagsChanged -= OnServiceTagsChanged;
-                _tagsSubscribed = false;
-            }
-            if (_subscribedLanguage != null)
-            {
-                _subscribedLanguage.LanguageChanged -= OnLanguageChanged;
-                _subscribedLanguage = null;
-            }
-            ClearDropTarget();
-        };
+        return AwModalHost.Show(
+            Loc("collections.manager.title", "管理收藏夹"),
+            _ => new CollectionManagerContent(tagService, onChanged),
+            width: 460,
+            maxHeight: 600);
     }
 
-    private FileTag? SelectedTag => _selectedName == null ? null
-        : _tags.FirstOrDefault(t => SameName(t.Name, _selectedName));
+    public static Node BuildContentForTest(IFileTagService? tagService)
+        => new CollectionManagerContent(tagService, null);
 
-    private bool IsEditingInline => _isCreating || _editingTargetName != null;
-
-    private void ApplyLocalization()
+    private static string Loc(string key, string fallback)
     {
-        Title = LocalizationText.Get("collections.manager.title");
-        _titleText.Text = Title;
-        ToolTip.SetTip(_titleText, Title);
-
-        _searchBox.PlaceholderText = LocalizationText.Get("collections.search_placeholder");
-        AutomationProperties.SetName(_searchBox, LocalizationText.Get("collections.search_placeholder"));
-        AutomationProperties.SetName(_clearSearchButton, LocalizationText.Get("清空"));
-
-        _newRootButton.Content = CreateActionButtonContent(Icons.Plus, LocalizationText.Get("collections.new"));
-        AutomationProperties.SetName(_newRootButton, LocalizationText.Get("collections.new"));
-        _newChildButton.Content = CreateActionButtonContent(Icons.StarAdd, LocalizationText.Get("collections.new_child"));
-        AutomationProperties.SetName(_newChildButton, LocalizationText.Get("collections.new_child"));
-
-        ResetStatusHint();
+        var text = LocalizationText.Get(key);
+        return string.IsNullOrWhiteSpace(text) || string.Equals(text, key, StringComparison.Ordinal)
+            ? fallback
+            : text;
     }
 
-    private void ResetStatusHint()
+    private sealed class CollectionManagerContent : global::AwAUI.UI.Component
     {
-        _statusHintText.Text = LocalizationText.Get("collections.indent_hint");
-    }
+        private const string StyleSheetName = "macexplorer.collection-manager";
+        private static bool _stylesRegistered;
 
-    private void OnLanguageChanged()
-    {
-        ApplyLocalization();
-        RenderTree(preserveScroll: true);
-    }
+        private readonly IFileTagService? _tagService;
+        private readonly Action? _onChanged;
+        private readonly HashSet<string> _expanded = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, string> _customHexOverrides = new(StringComparer.OrdinalIgnoreCase);
 
-    private void OnServiceTagsChanged(object? sender, EventArgs e)
-    {
-        if (_refreshQueued) return;
-        _refreshQueued = true;
-        Dispatcher.UIThread.Post(async () =>
+        private FileTag[] _tags = [];
+        private string _searchQuery = string.Empty;
+        private string? _selectedName;
+        private string? _editingTargetName;
+        private bool _isCreating;
+        private string? _draftParentName;
+        private string _draftText = string.Empty;
+        private string _hexDraft = string.Empty;
+        private bool _showColorBar;
+        private bool _busy;
+        private string? _errorMessage;
+        private bool _loaded;
+        private bool _refreshQueued;
+        private EventHandler? _tagsChangedHandler;
+        private Action<bool>? _themeChangedHandler;
+
+        public CollectionManagerContent(IFileTagService? tagService, Action? onChanged)
         {
-            _refreshQueued = false;
-            if (IsVisible && !IsEditingInline) await RefreshAsync(preserveScroll: true);
-        });
-    }
-
-    internal async Task RefreshAsync(bool preserveScroll = true)
-    {
-        try
-        {
-            _tags = (await _service.GetSidebarTagsAsync()).ToArray();
-            if (_isCreating)
-            {
-                if (_draftParentName != null && !_tags.Any(t => SameName(t.Name, _draftParentName)))
-                    _draftParentName = null;
-                if (_draftParentName != null) ExpandAncestors(_draftParentName, includeSelf: true);
-            }
-            else if (_editingTargetName != null && !_tags.Any(t => SameName(t.Name, _editingTargetName)))
-            {
-                _editingTargetName = null;
-            }
-
-            if (_selectedName == null || !_tags.Any(t => SameName(t.Name, _selectedName)))
-                _selectedName = FileTagTree.Build(_tags).FirstOrDefault()?.Tag.Name;
-            if (_selectedName != null && !preserveScroll)
-                ExpandAncestors(_selectedName, includeSelf: false);
-
-            RenderTree(preserveScroll);
-        }
-        catch (Exception ex)
-        {
-            ShowError(ex.Message);
-        }
-    }
-
-    private void ExpandAncestors(string name, bool includeSelf)
-    {
-        if (includeSelf) _expanded.Add(name);
-        var current = _tags.FirstOrDefault(t => SameName(t.Name, name));
-        var guard = 0;
-        while (current?.ParentName != null && guard++ < 64)
-        {
-            _expanded.Add(current.ParentName);
-            current = _tags.FirstOrDefault(t => SameName(t.Name, current.ParentName));
-        }
-    }
-
-    private void RenderTree(bool preserveScroll = true)
-    {
-        var savedOffset = _treeScroll.Offset;
-        ClearDropTarget();
-        _inlineEditor = null;
-        _rowsByName.Clear();
-        _buttonsByName.Clear();
-        _childrenPanelsByName.Clear();
-        _arrowIconsByName.Clear();
-        _visibleNodes.Clear();
-
-        var builtRows = new List<Control>();
-        var query = _searchBox.Text?.Trim() ?? string.Empty;
-        var allRoots = FileTagTree.Build(_tags);
-        var roots = string.IsNullOrEmpty(query) ? allRoots : FilterNodes(allRoots, query);
-        _renderedRoots = roots;
-
-        if (_isCreating && _draftParentName == null)
-            builtRows.Add(CreateDraftRow(0));
-
-        foreach (var node in roots)
-            BuildNodeRows(builtRows, node, 0, forceExpand: !string.IsNullOrEmpty(query));
-
-        RebuildVisibleNodes();
-
-        if (builtRows.Count == 0)
-        {
-            builtRows.Add(new TextBlock
-            {
-                Text = LocalizationText.Get(string.IsNullOrEmpty(query) ? "tags.empty" : "collections.no_match"),
-                Classes = { "tag-tree-empty" },
-                Margin = new Thickness(12, 20),
-                HorizontalAlignment = HorizontalAlignment.Center
-            });
+            _tagService = tagService;
+            _onChanged = onChanged;
+            EnsureStyles();
         }
 
-        _treeRows.Children.Clear();
-        _treeRows.Children.AddRange(builtRows);
-
-        _newChildButton.IsEnabled = !IsEditingInline && SelectedTag != null;
-
-        if (preserveScroll)
+        private static void EnsureStyles()
         {
-            _treeScroll.Offset = savedOffset;
+            if (_stylesRegistered) return;
+            _stylesRegistered = true;
+            AppStyleSheets.RegisterOrUpdate("""
+.cm-root {
+  display: flex;
+  flex-direction: column;
+  padding: 12px 16px 14px 16px;
+  gap: 10px;
+  min-height: 300px;
+  max-height: 540px;
+  box-sizing: border-box;
+}
+.cm-search-bar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: var(--dialog-group-bg);
+  box-shadow: var(--shadow-control);
+  flex-shrink: 0;
+}
+.cm-inline-input {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 4px;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 13px;
+  caret-color: var(--input-caret);
+}
+.cm-tree-scroll {
+  flex: 1;
+  min-height: 180px;
+  max-height: 340px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 4px;
+  border-radius: var(--radius-lg);
+  background: var(--dialog-group-bg);
+  box-shadow: var(--shadow-settings);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.cm-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  min-height: 32px;
+  padding: 2px 6px;
+  border-radius: 7px;
+  gap: 4px;
+  box-sizing: border-box;
+  cursor: pointer;
+  transition: background-color 90ms ease;
+}
+.cm-row:hover {
+  background: var(--interaction-hover);
+}
+.cm-row.selected {
+  background: var(--interaction-selected);
+}
+.cm-chevron-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 22px;
+  border-radius: 4px;
+  background: transparent;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+.cm-chevron-btn:hover {
+  background: var(--interaction-hover);
+}
+.cm-chevron-spacer {
+  width: 18px;
+  height: 22px;
+  flex-shrink: 0;
+}
+.cm-row-label {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cm-row-count {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin: 0 4px 0 2px;
+  flex-shrink: 0;
+}
+.cm-row-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 1px;
+  flex-shrink: 0;
+}
+.cm-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  background: transparent;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 90ms ease;
+}
+.cm-icon-btn:hover {
+  background: var(--interaction-hover);
+}
+.cm-icon-btn.disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.cm-color-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 90ms ease;
+}
+.cm-color-dot:hover {
+  transform: scale(1.12);
+}
+.cm-color-bar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius-lg);
+  background: var(--dialog-group-bg);
+  box-shadow: var(--shadow-settings);
+  flex-wrap: wrap;
+}
+.cm-hex-box {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: var(--interaction-hover);
+  margin-left: auto;
+}
+.cm-hex-input {
+  width: 68px;
+  height: 22px;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-primary);
+  caret-color: var(--input-caret);
+}
+.cm-footer {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--dialog-divider);
+  flex-shrink: 0;
+}
+.cm-footer-group {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+}
+.cm-error {
+  font-size: 11.5px;
+  color: var(--danger);
+  padding: 0 4px;
+  line-height: 1.4;
+}
+.cm-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+  padding: 0 4px;
+  line-height: 1.3;
+}
+.cm-empty {
+  padding: 28px 12px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+""", StyleSheetName);
+        }
+
+        protected override void OnMount()
+        {
+            base.OnMount();
+            _themeChangedHandler = _ => Invalidate();
+            ThemeStylesheet.Changed += _themeChangedHandler;
+
+            if (_tagService != null)
+            {
+                _tagsChangedHandler = (_, _) => QueueRefresh();
+                _tagService.TagsChanged += _tagsChangedHandler;
+                if (!_loaded)
+                {
+                    _loaded = true;
+                    FireAndForget(RefreshAsync());
+                }
+            }
+        }
+
+        protected override void OnUnmount()
+        {
+            if (_tagService != null && _tagsChangedHandler != null)
+                _tagService.TagsChanged -= _tagsChangedHandler;
+            _tagsChangedHandler = null;
+
+            if (_themeChangedHandler != null)
+                ThemeStylesheet.Changed -= _themeChangedHandler;
+            _themeChangedHandler = null;
+
+            base.OnUnmount();
+        }
+
+        private void QueueRefresh()
+        {
+            if (_refreshQueued || IsEditingInline) return;
+            _refreshQueued = true;
             Dispatcher.UIThread.Post(() =>
             {
-                var maxY = Math.Max(0, _treeScroll.Extent.Height - _treeScroll.Viewport.Height);
-                _treeScroll.Offset = new Vector(savedOffset.X, Math.Clamp(savedOffset.Y, 0, maxY));
-            }, DispatcherPriority.Render);
-        }
-    }
-
-    private static IReadOnlyList<FileTagNode> FilterNodes(IReadOnlyList<FileTagNode> nodes, string query)
-    {
-        var result = new List<FileTagNode>();
-        foreach (var node in nodes)
-        {
-            var selfMatch = node.Tag.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase)
-                || node.Tag.Name.Contains(query, StringComparison.OrdinalIgnoreCase);
-            var filteredChildren = FilterNodes(node.Children, query);
-            if (selfMatch)
-                result.Add(node);
-            else if (filteredChildren.Count > 0)
-                result.Add(new FileTagNode(node.Tag, filteredChildren));
-        }
-        return result;
-    }
-
-    private void BuildNodeRows(List<Control> targetRows, FileTagNode node, int depth, bool forceExpand)
-    {
-        var tag = node.Tag;
-        var hasDraftChild = _isCreating && SameName(_draftParentName, tag.Name);
-        var isExpanded = forceExpand || hasDraftChild || _expanded.Contains(tag.Name);
-        var indent = Math.Min(depth * 18, 108);
-        var isEditingThisRow = !_isCreating && SameName(_editingTargetName, tag.Name);
-
-        var rowGrid = new Grid
-        {
-            ColumnDefinitions = new ColumnDefinitions("14,18,*,Auto"),
-            Margin = new Thickness(4 + indent, 0, 6, 0)
-        };
-
-        var dragGrip = CreateIcon(DragGripGeometry, 12);
-        dragGrip.Classes.Add("collection-drag-grip");
-        dragGrip.VerticalAlignment = VerticalAlignment.Center;
-        dragGrip.HorizontalAlignment = HorizontalAlignment.Center;
-        dragGrip.Bind(ForegroundProperty, new DynamicResourceExtension("TextMutedBrush"));
-        rowGrid.Children.Add(dragGrip);
-
-        var arrowIcon = CreateIcon(isExpanded ? Icons.ChevronDown : Icons.ChevronRight, 12);
-        var arrow = new AppButton
-        {
-            Classes = { "ghost", "compact", "tag-tree-arrow" },
-            Content = arrowIcon,
-            VerticalAlignment = VerticalAlignment.Center,
-            Focusable = false,
-            IsVisible = node.Children.Count > 0
-        };
-        _arrowIconsByName[tag.Name] = arrowIcon;
-        AutomationProperties.SetName(arrow, LocalizationText.Get("tags.expand", tag.DisplayName));
-        arrow.Click += (_, _) => ToggleExpanded(tag.Name, keepFocus: false);
-        Grid.SetColumn(arrow, 1);
-        rowGrid.Children.Add(arrow);
-
-        var icon = CreateCollectionIcon(node, 14);
-        var trailingPanel = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 2,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-
-        if (isEditingThisRow)
-        {
-            var editGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("18,*"), ColumnSpacing = 6 };
-            editGrid.Children.Add(icon);
-            var editor = CreateInlineEditor(tag.DisplayName, LocalizationText.Get("重命名"));
-            Grid.SetColumn(editor, 1);
-            editGrid.Children.Add(editor);
-            Grid.SetColumn(editGrid, 2);
-            rowGrid.Children.Add(editGrid);
-
-            var confirmBtn = new AppButton
-            {
-                Name = "CommitInlineEditButton",
-                Classes = { "ghost", "icon-action", "small" },
-                Content = CreateIcon(Icons.Checkmark, 12),
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            ToolTip.SetTip(confirmBtn, LocalizationText.Get("保存"));
-            AutomationProperties.SetName(confirmBtn, LocalizationText.Get("保存"));
-            confirmBtn.AddHandler(PointerPressedEvent, (_, _) => _suppressBlurCommit = true, RoutingStrategies.Tunnel);
-            confirmBtn.Click += async (_, _) => { _suppressBlurCommit = false; await CommitInlineEditAsync(); };
-
-            var cancelBtn = new AppButton
-            {
-                Name = "CancelInlineEditButton",
-                Classes = { "ghost", "icon-action", "small" },
-                Content = CreateIcon(Icons.Close, 10),
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            ToolTip.SetTip(cancelBtn, LocalizationText.Get("取消"));
-            AutomationProperties.SetName(cancelBtn, LocalizationText.Get("取消"));
-            cancelBtn.AddHandler(PointerPressedEvent, (_, _) => _suppressBlurCommit = true, RoutingStrategies.Tunnel);
-            cancelBtn.Click += (_, _) => { _suppressBlurCommit = false; CancelInlineEdit(); };
-
-            trailingPanel.Children.Add(confirmBtn);
-            trailingPanel.Children.Add(cancelBtn);
-        }
-        else
-        {
-            var labelStack = new Grid { ColumnDefinitions = new ColumnDefinitions("18,*"), ColumnSpacing = 6 };
-            labelStack.Children.Add(icon);
-            var nameBlock = new TextBlock
-            {
-                Text = tag.DisplayName,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            Grid.SetColumn(nameBlock, 1);
-            labelStack.Children.Add(nameBlock);
-
-            var selectButton = new AppButton
-            {
-                Classes = { "ghost", "compact", "tag-tree-name" },
-                Content = labelStack,
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                Tag = tag
-            };
-            ToolTip.SetTip(selectButton, tag.DisplayName);
-            AutomationProperties.SetName(selectButton, tag.DisplayName);
-            selectButton.Click += (_, _) =>
-            {
-                if (_isDragging) return;
-                SelectCollection(tag.Name);
-            };
-            selectButton.DoubleTapped += (_, e) =>
-            {
-                e.Handled = true;
-                BeginRename(tag);
-            };
-            Grid.SetColumn(selectButton, 2);
-            rowGrid.Children.Add(selectButton);
-            _buttonsByName[tag.Name] = selectButton;
-
-            var pinBtn = new AppButton
-            {
-                Classes = { "ghost", "icon-action", "small" },
-                Content = CreateIcon(tag.IsPinned ? Icons.PinOff : Icons.Pin, 12),
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            var pinTip = LocalizationText.Get(tag.IsPinned ? "tags.unpin-home" : "tags.pin-home");
-            ToolTip.SetTip(pinBtn, pinTip);
-            AutomationProperties.SetName(pinBtn, pinTip);
-            pinBtn.Click += async (_, _) => await TogglePinAsync(tag);
-
-            var addChildBtn = new AppButton
-            {
-                Classes = { "ghost", "icon-action", "small" },
-                Content = CreateIcon(Icons.Plus, 12),
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            ToolTip.SetTip(addChildBtn, LocalizationText.Get("collections.new_child"));
-            AutomationProperties.SetName(addChildBtn, LocalizationText.Get("collections.new_child"));
-            addChildBtn.Click += (_, _) => BeginCreate(tag.Name);
-
-            var renameBtn = new AppButton
-            {
-                Classes = { "ghost", "icon-action", "small" },
-                Content = CreateIcon(Icons.Edit, 12),
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            ToolTip.SetTip(renameBtn, LocalizationText.Get("重命名"));
-            AutomationProperties.SetName(renameBtn, LocalizationText.Get("重命名"));
-            renameBtn.Click += (_, _) => BeginRename(tag);
-
-            var hoverActions = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 1,
-                Classes = { "collection-row-actions" },
-                Children = { pinBtn, addChildBtn, renameBtn }
-            };
-            if (tag.IsCustom)
-            {
-                var deleteBtn = new AppButton
-                {
-                    Classes = { "ghost", "icon-action", "small" },
-                    Content = CreateIcon(Icons.Delete, 12),
-                    VerticalAlignment = VerticalAlignment.Center
-                };
-                ToolTip.SetTip(deleteBtn, LocalizationText.Get("删除"));
-                AutomationProperties.SetName(deleteBtn, LocalizationText.Get("删除"));
-                deleteBtn.Click += async (_, _) => await ConfirmAndDeleteAsync(tag);
-                hoverActions.Children.Add(deleteBtn);
-            }
-
-            trailingPanel.Children.Add(hoverActions);
-
-            if (tag.IsPinned)
-            {
-                var pinnedBadge = CreateIcon(Icons.Pin, 12);
-                pinnedBadge.Bind(ForegroundProperty, new DynamicResourceExtension("AccentBrush"));
-                pinnedBadge.Margin = new Thickness(2, 0, 2, 0);
-                pinnedBadge.VerticalAlignment = VerticalAlignment.Center;
-                ToolTip.SetTip(pinnedBadge, LocalizationText.Get("tags.pin-home"));
-                trailingPanel.Children.Add(pinnedBadge);
-            }
-
-            var countText = new TextBlock
-            {
-                Text = tag.ItemCount.ToString(),
-                Classes = { "settings-description" },
-                Margin = new Thickness(4, 0, 2, 0),
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            trailingPanel.Children.Add(countText);
-        }
-
-        Grid.SetColumn(trailingPanel, 3);
-        rowGrid.Children.Add(trailingPanel);
-
-        var row = new Border
-        {
-            Child = rowGrid,
-            Tag = tag,
-            Classes = { "collection-tree-row" },
-            ContextMenu = isEditingThisRow ? null : CreateRowContextMenu(tag)
-        };
-        row.Classes.Set("selected", SameName(_selectedName, tag.Name));
-
-        if (!isEditingThisRow)
-        {
-            DragDrop.SetAllowDrop(row, true);
-            row.AddHandler(DragDrop.DragOverEvent, (_, e) => OnRowDragOver(row, node, e));
-            row.AddHandler(DragDrop.DragLeaveEvent, (_, _) =>
-            {
-                if (_dropRow == row) ClearDropTarget();
+                _refreshQueued = false;
+                if (IsMounted && !IsEditingInline)
+                    FireAndForget(RefreshAsync());
             });
-            row.AddHandler(DragDrop.DropEvent, (_, e) => OnRowDrop(row, tag, e));
-            row.AddHandler(PointerPressedEvent, (_, e) =>
+        }
+
+        private bool IsEditingInline => _isCreating || _editingTargetName != null;
+
+        private FileTag? SelectedTag =>
+            _selectedName == null
+                ? null
+                : _tags.FirstOrDefault(t => SameName(t.Name, _selectedName));
+
+        private async Task RefreshAsync()
+        {
+            if (_tagService == null) return;
+            try
             {
-                if (!e.GetCurrentPoint(row).Properties.IsLeftButtonPressed || IsEditingInline) return;
-                if (e.Source is Visual v && (IsInside(v, arrow) || IsInside(v, trailingPanel))) return;
-                _dragStart = e.GetPosition(row);
-                _dragTag = tag;
-                _dragPress = e;
-            }, RoutingStrategies.Tunnel);
-            row.PointerReleased += (_, _) => { _dragTag = null; _dragPress = null; };
-            row.PointerMoved += async (_, e) =>
-            {
-                if (_dragPress == null || _dragTag != tag || !e.GetCurrentPoint(row).Properties.IsLeftButtonPressed) return;
-                var delta = e.GetPosition(row) - _dragStart;
-                if (Math.Abs(delta.X) + Math.Abs(delta.Y) < 6) return;
-                var press = _dragPress;
-                _dragPress = null;
-                _isDragging = true;
-                var data = new DataTransfer();
-                var item = new DataTransferItem();
-                item.Set(TagTreePanel.TagDragFormat, tag.Name);
-                data.Add(item);
-                try
+                var loaded = await _tagService.GetSidebarTagsAsync().ConfigureAwait(false);
+                Dispatcher.UIThread.Post(() =>
                 {
-                    await DragDrop.DoDragDropAsync(press, data, DragDropEffects.Move);
-                }
-                finally
+                    _tags = loaded.ToArray();
+                    if (_isCreating && _draftParentName != null && !_tags.Any(t => SameName(t.Name, _draftParentName)))
+                        _draftParentName = null;
+                    if (_editingTargetName != null && !_tags.Any(t => SameName(t.Name, _editingTargetName)))
+                        _editingTargetName = null;
+                    if (_selectedName == null || !_tags.Any(t => SameName(t.Name, _selectedName)))
+                        _selectedName = FileTagTree.Build(_tags).FirstOrDefault()?.Tag.Name;
+                    SyncHexDraftFromSelection();
+                    if (IsMounted) Invalidate();
+                });
+            }
+            catch (Exception ex)
+            {
+                Dispatcher.UIThread.Post(() => ShowError(ex.Message));
+            }
+        }
+
+        protected override Node Build()
+        {
+            var dark = ThemeStylesheet.IsDark;
+            var muted = dark ? "#9CA3AF" : "#6B7280";
+            var root = new Div { Class = "cm-root" };
+
+            if (_tagService == null)
+            {
+                var emptyBox = new Div { Class = "cm-tree-scroll" };
+                emptyBox.Children.Add(new Div { Class = "cm-empty", Children = { new Span("标签服务不可用") } });
+                root.Children.Add(emptyBox);
+                return root;
+            }
+
+            // Search / filter bar
+            var searchBar = new Div { Class = "cm-search-bar" };
+            searchBar.Children.Add(FluentIcon.Create(AppIcons.Search, 14, muted));
+            searchBar.Children.Add(new global::AwAUI.UI.Input
+            {
+                Class = "cm-inline-input",
+                Placeholder = Loc("collections.search_placeholder", "搜索收藏夹…"),
+                Value = _searchQuery,
+                OnInput = e =>
                 {
-                    _isDragging = false;
-                    _dragTag = null;
-                    ClearDropTarget();
+                    _searchQuery = e.Value ?? string.Empty;
+                    Invalidate();
                 }
-            };
-        }
-
-        _rowsByName[tag.Name] = row;
-        targetRows.Add(row);
-
-        if (hasDraftChild || node.Children.Count > 0)
-        {
-            var childControls = new List<Control>();
-            if (hasDraftChild)
-                childControls.Add(CreateDraftRow(depth + 1));
-            foreach (var child in node.Children)
-                BuildNodeRows(childControls, child, depth + 1, forceExpand);
-
-            var childrenPanel = new StackPanel
+            });
+            if (!string.IsNullOrEmpty(_searchQuery))
             {
-                Spacing = 0,
-                IsVisible = isExpanded
-            };
-            childrenPanel.Children.AddRange(childControls);
-            _childrenPanelsByName[tag.Name] = childrenPanel;
-            targetRows.Add(childrenPanel);
-        }
-    }
-
-    private void RebuildVisibleNodes()
-    {
-        _visibleNodes.Clear();
-        var forceExpand = !string.IsNullOrWhiteSpace(_searchBox.Text);
-        void Visit(IReadOnlyList<FileTagNode> nodes)
-        {
-            foreach (var node in nodes)
-            {
-                _visibleNodes.Add(node);
-                var hasDraftChild = _isCreating && SameName(_draftParentName, node.Tag.Name);
-                if (forceExpand || hasDraftChild || _expanded.Contains(node.Tag.Name))
-                    Visit(node.Children);
+                var clearBtn = CreateIconButton(AppIcons.Close, 10, muted, "清空", () =>
+                {
+                    _searchQuery = string.Empty;
+                    Invalidate();
+                });
+                searchBar.Children.Add(clearBtn);
             }
-        }
-        Visit(_renderedRoots);
-    }
+            root.Children.Add(searchBar);
 
-    private Border CreateDraftRow(int depth)
-    {
-        var indent = Math.Min(depth * 18, 108);
-        var rowGrid = new Grid
-        {
-            ColumnDefinitions = new ColumnDefinitions("14,18,*,Auto"),
-            Margin = new Thickness(4 + indent, 0, 6, 0)
-        };
+            // Hierarchical tree list
+            var treeScroll = new Div { Class = "cm-tree-scroll" };
+            var allRoots = FileTagTree.Build(_tags);
+            var query = _searchQuery.Trim();
+            var roots = string.IsNullOrEmpty(query) ? allRoots : FilterNodes(allRoots, query);
 
-        var editGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("18,*"), ColumnSpacing = 6 };
-        var icon = CreateIcon(Icons.Tag, 14);
-        icon.Bind(ForegroundProperty, new DynamicResourceExtension("TextMutedBrush"));
-        editGrid.Children.Add(icon);
-        var editor = CreateInlineEditor(string.Empty, LocalizationText.Get("collections.new_default_name"));
-        Grid.SetColumn(editor, 1);
-        editGrid.Children.Add(editor);
-        Grid.SetColumn(editGrid, 2);
-        rowGrid.Children.Add(editGrid);
+            if (_isCreating && _draftParentName == null)
+                treeScroll.Children.Add(BuildDraftRow(0, dark));
 
-        var confirmBtn = new AppButton
-        {
-            Name = "CommitInlineEditButton",
-            Classes = { "ghost", "icon-action", "small" },
-            Content = CreateIcon(Icons.Checkmark, 12),
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        ToolTip.SetTip(confirmBtn, LocalizationText.Get("collections.create"));
-        AutomationProperties.SetName(confirmBtn, LocalizationText.Get("collections.create"));
-        confirmBtn.AddHandler(PointerPressedEvent, (_, _) => _suppressBlurCommit = true, RoutingStrategies.Tunnel);
-        confirmBtn.Click += async (_, _) => { _suppressBlurCommit = false; await CommitInlineEditAsync(); };
+            foreach (var node in roots)
+                AppendNodeRows(treeScroll, node, 0, forceExpand: !string.IsNullOrEmpty(query), dark, muted);
 
-        var cancelBtn = new AppButton
-        {
-            Name = "CancelInlineEditButton",
-            Classes = { "ghost", "icon-action", "small" },
-            Content = CreateIcon(Icons.Close, 10),
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        ToolTip.SetTip(cancelBtn, LocalizationText.Get("取消"));
-        AutomationProperties.SetName(cancelBtn, LocalizationText.Get("取消"));
-        cancelBtn.AddHandler(PointerPressedEvent, (_, _) => _suppressBlurCommit = true, RoutingStrategies.Tunnel);
-        cancelBtn.Click += (_, _) => { _suppressBlurCommit = false; CancelInlineEdit(); };
-
-        var actions = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 2,
-            VerticalAlignment = VerticalAlignment.Center,
-            Children = { confirmBtn, cancelBtn }
-        };
-        Grid.SetColumn(actions, 3);
-        rowGrid.Children.Add(actions);
-
-        return new Border
-        {
-            Name = "InlineDraftRow",
-            Child = rowGrid,
-            Classes = { "collection-tree-row", "selected" }
-        };
-    }
-
-    private TextBox CreateInlineEditor(string initialText, string placeholder)
-    {
-        var editor = new TextBox
-        {
-            Name = "CollectionNameInput",
-            Text = initialText,
-            PlaceholderText = placeholder,
-            MaxLength = 80,
-            Classes = { "inline-rename-editor", "bordered" },
-            HorizontalAlignment = HorizontalAlignment.Stretch
-        };
-        AutomationProperties.SetName(editor, placeholder);
-        editor.TextChanged += (_, _) => _errorText.IsVisible = false;
-        editor.KeyDown += async (_, e) =>
-        {
-            if (e.Key == Key.Enter)
+            if (treeScroll.Children.Count == 0)
             {
-                e.Handled = true;
-                await CommitInlineEditAsync();
+                var emptyText = string.IsNullOrEmpty(query)
+                    ? Loc("tags.empty", "暂无收藏夹")
+                    : Loc("collections.no_match", "没有匹配的收藏夹");
+                treeScroll.Children.Add(new Div { Class = "cm-empty", Children = { new Span(emptyText) } });
             }
-            else if (e.Key == Key.Escape)
-            {
-                e.Handled = true;
-                CancelInlineEdit();
-            }
-        };
-        editor.LostFocus += async (_, _) =>
-        {
-            if (_suppressBlurCommit || _committingEdit || !ReferenceEquals(_inlineEditor, editor) || !IsVisible) return;
-            var text = editor.Text?.Trim();
-            if (_isCreating && string.IsNullOrEmpty(text))
-                CancelInlineEdit();
+            root.Children.Add(AppScrollArea.Wrap(
+                treeScroll,
+                hostStyle: "position:relative;flex:1;min-height:180px;max-height:340px;display:flex;flex-direction:column;overflow:visible;",
+                key: "cm-tree-scroll-area"));
+
+            // Color picker bar for selected custom tag
+            var selected = SelectedTag;
+            if (_showColorBar && selected is { IsCustom: true })
+                root.Children.Add(BuildColorPickerBar(selected, dark, muted));
+
+            // Error / hint
+            if (!string.IsNullOrEmpty(_errorMessage))
+                root.Children.Add(new Span(_errorMessage) { Class = "cm-error" });
             else
-                await CommitInlineEditAsync();
-        };
-        _inlineEditor = editor;
-        return editor;
-    }
+                root.Children.Add(new Span("删除收藏夹仅移除标签分类，不会删除磁盘文件。") { Class = "cm-hint" });
 
-    private ContextMenu CreateRowContextMenu(FileTag tag)
-    {
-        var menu = new ContextMenu();
-        void Add(string text, string icon, Action action, bool enabled = true)
-        {
-            var item = new MenuItem
+            // Footer actions
+            var footer = new Div { Class = "cm-footer" };
+            var leftActions = new Div { Class = "cm-footer-group" };
+            leftActions.Children.Add(GlobalControls.Button(
+                Loc("collections.new", "新建收藏夹"),
+                () => BeginCreate(null),
+                "ghost",
+                compact: true,
+                iconPath: AppIcons.Plus,
+                iconSize: 12,
+                enabled: !IsEditingInline && !_busy));
+            leftActions.Children.Add(GlobalControls.Button(
+                Loc("collections.new_child", "新建子项"),
+                () =>
+                {
+                    if (SelectedTag is { } parent) BeginCreate(parent.Name);
+                },
+                "ghost",
+                compact: true,
+                iconPath: AppIcons.StarAdd,
+                iconSize: 12,
+                enabled: !IsEditingInline && !_busy && SelectedTag != null));
+            footer.Children.Add(leftActions);
+
+            var rightActions = new Div { Class = "cm-footer-group" };
+            if (selected is { IsCustom: true })
             {
-                Header = LocalizationText.Get(text),
-                Icon = CreateIcon(icon, 14),
-                IsEnabled = enabled
-            };
-            item.Click += (_, _) => action();
-            menu.Items.Add(item);
+                var canUp = CanMoveSibling(selected, -1);
+                var canDown = CanMoveSibling(selected, 1);
+                var canIndent = CanIndent(selected);
+                var canOutdent = selected.ParentName != null;
+
+                rightActions.Children.Add(CreateIconButton(AppIcons.ChevronUp, 12, muted, "上移",
+                    () => FireAndForget(MoveSiblingAsync(selected, -1)), enabled: canUp && !_busy && !IsEditingInline));
+                rightActions.Children.Add(CreateIconButton(AppIcons.ChevronDown, 12, muted, "下移",
+                    () => FireAndForget(MoveSiblingAsync(selected, 1)), enabled: canDown && !_busy && !IsEditingInline));
+                rightActions.Children.Add(CreateIconButton(AppIcons.ChevronRight, 12, muted, "缩进为子级",
+                    () => FireAndForget(IndentAsync(selected)), enabled: canIndent && !_busy && !IsEditingInline));
+                rightActions.Children.Add(CreateIconButton(AppIcons.ChevronRight, 12, muted, "移至上一级",
+                    () => FireAndForget(OutdentAsync(selected)), enabled: canOutdent && !_busy && !IsEditingInline, flipX: true));
+
+                var colorDotBtn = new Div
+                {
+                    Class = "cm-icon-btn",
+                    OnClick = _ =>
+                    {
+                        _showColorBar = !_showColorBar;
+                        SyncHexDraftFromSelection();
+                        Invalidate();
+                    }
+                };
+                colorDotBtn.Attributes["title"] = "设置颜色";
+                colorDotBtn.Children.Add(new Div
+                {
+                    Style = $"width:11px;height:11px;border-radius:999px;background:{ResolveDisplayColor(selected)};box-shadow:inset 0 0 0 1px rgba(0,0,0,0.16);"
+                });
+                rightActions.Children.Add(colorDotBtn);
+            }
+            footer.Children.Add(rightActions);
+            root.Children.Add(footer);
+
+            return root;
         }
 
-        Add("collections.new_child", Icons.StarAdd, () => BeginCreate(tag.Name));
-        Add("重命名", Icons.Edit, () => BeginRename(tag));
-        if (tag.IsFinderColor && !string.IsNullOrWhiteSpace(tag.DisplayNameOverride))
-            Add("collections.restore_default_name", Icons.ArrowUndo, () => _ = RestoreSystemDefaultNameAsync(tag));
-        if (tag.ParentName != null)
-            Add("collections.drop_to_root", Icons.Up, () => _ = MoveToRootAsync(tag));
-        Add(tag.IsPinned ? "tags.unpin-home" : "tags.pin-home", tag.IsPinned ? Icons.PinOff : Icons.Pin,
-            () => _ = TogglePinAsync(tag));
-        if (_navigateAsync != null)
-            Add("打开", Icons.Open, () => _ = OpenCollectionAsync(tag));
-        menu.Items.Add(new Separator());
-        Add("删除", Icons.Delete, () => _ = ConfirmAndDeleteAsync(tag), tag.IsCustom);
-        return menu;
-    }
-
-    private void ToggleExpanded(string name, bool keepFocus)
-    {
-        var nowExpanded = !_expanded.Remove(name);
-        if (nowExpanded) _expanded.Add(name);
-        SetExpandedInPlace(name, nowExpanded);
-        if (keepFocus && _buttonsByName.TryGetValue(name, out var btn))
-            btn.Focus();
-    }
-
-    private void SetExpandedInPlace(string name, bool expanded)
-    {
-        if (expanded) _expanded.Add(name);
-        else _expanded.Remove(name);
-        if (_childrenPanelsByName.TryGetValue(name, out var panel))
-            panel.IsVisible = expanded;
-        if (_arrowIconsByName.TryGetValue(name, out var arrowIcon))
-            arrowIcon.Data = expanded ? Icons.ChevronDownGeometry : Icons.ChevronRightGeometry;
-        RebuildVisibleNodes();
-    }
-
-    private void SelectCollection(string name)
-    {
-        if (SameName(_selectedName, name)) return;
-        _selectedName = name;
-        _errorText.IsVisible = false;
-        foreach (var (key, row) in _rowsByName)
-            row.Classes.Set("selected", SameName(key, _selectedName));
-        _newChildButton.IsEnabled = !IsEditingInline && SelectedTag != null;
-    }
-
-    internal void BeginCreate(string? parentName)
-    {
-        _isCreating = true;
-        _editingTargetName = null;
-        _draftParentName = parentName;
-        _errorText.IsVisible = false;
-        if (parentName != null) ExpandAncestors(parentName, includeSelf: true);
-        RenderTree(preserveScroll: true);
-        FocusInlineEditor();
-    }
-
-    internal void BeginRename(FileTag tag)
-    {
-        _isCreating = false;
-        _draftParentName = null;
-        _selectedName = tag.Name;
-        _editingTargetName = tag.Name;
-        _errorText.IsVisible = false;
-        ExpandAncestors(tag.Name, includeSelf: false);
-        RenderTree(preserveScroll: true);
-        FocusInlineEditor();
-    }
-
-    private void FocusInlineEditor()
-    {
-        Dispatcher.UIThread.Post(() =>
+        private void AppendNodeRows(Div container, FileTagNode node, int depth, bool forceExpand, bool dark, string muted)
         {
-            if (_inlineEditor == null) return;
-            _inlineEditor.BringIntoView();
-            _inlineEditor.Focus();
-            _inlineEditor.SelectAll();
-        }, DispatcherPriority.Loaded);
-    }
+            var tag = node.Tag;
+            var hasDraftChild = _isCreating && SameName(_draftParentName, tag.Name);
+            var isExpanded = forceExpand || hasDraftChild || _expanded.Contains(tag.Name);
+            var isSelected = SameName(_selectedName, tag.Name);
+            var isEditing = !_isCreating && SameName(_editingTargetName, tag.Name);
+            var indent = Math.Min(depth * 18, 90);
 
-    private void CancelInlineEdit()
-    {
-        var refocus = _editingTargetName ?? _selectedName;
-        _suppressBlurCommit = false;
-        _isCreating = false;
-        _editingTargetName = null;
-        _draftParentName = null;
-        _inlineEditor = null;
-        _errorText.IsVisible = false;
-        RenderTree(preserveScroll: true);
-        if (refocus != null && _buttonsByName.TryGetValue(refocus, out var btn))
-            btn.Focus();
-    }
+            var row = new Div
+            {
+                Class = isSelected ? "cm-row selected" : "cm-row",
+                Style = $"padding-left:{6 + indent}px;",
+                OnClick = _ =>
+                {
+                    if (isEditing) return;
+                    SelectTag(tag.Name);
+                }
+            };
 
-    private async Task CommitInlineEditAsync()
-    {
-        if (_committingEdit || _busy || _inlineEditor == null) return;
-        var text = _inlineEditor.Text?.Trim() ?? string.Empty;
-        if (_isCreating)
+            // Expand / collapse chevron
+            if (node.Children.Count > 0 || hasDraftChild)
+            {
+                var chevron = new Div
+                {
+                    Class = "cm-chevron-btn",
+                    OnClick = e =>
+                    {
+                        e.StopPropagation();
+                        ToggleExpand(tag.Name);
+                    }
+                };
+                chevron.Children.Add(FluentIcon.Create(
+                    isExpanded ? AppIcons.ChevronDown : AppIcons.ChevronRight,
+                    FluentIcon.TreeChevronSize,
+                    FluentIcon.ResolveTreeChevronHex(dark)));
+                row.Children.Add(chevron);
+            }
+            else
+            {
+                row.Children.Add(new Div { Class = "cm-chevron-spacer" });
+            }
+
+            // Color dot / tag icon
+            var displayHex = ResolveDisplayColor(tag);
+            if (tag.ColorId != 0 || _customHexOverrides.ContainsKey(tag.Name))
+            {
+                var dot = new Div
+                {
+                    Class = "cm-color-dot",
+                    Style = $"width:11px;height:11px;margin:0 2px;background:{displayHex};box-shadow:inset 0 0 0 1px {(dark ? "rgba(255,255,255,0.22)" : "rgba(0,0,0,0.12)")};",
+                    OnClick = e =>
+                    {
+                        e.StopPropagation();
+                        SelectTag(tag.Name);
+                        if (tag.IsCustom)
+                        {
+                            _showColorBar = true;
+                            SyncHexDraftFromSelection();
+                            Invalidate();
+                        }
+                    }
+                };
+                dot.Attributes["title"] = tag.IsCustom ? "点击修改颜色" : tag.DisplayName;
+                row.Children.Add(dot);
+            }
+            else
+            {
+                row.Children.Add(FluentIcon.Create(FileTagTree.IconGeometry(node), 14, muted));
+            }
+
+            if (isEditing)
+            {
+                row.Children.Add(BuildInlineEditor(tag.DisplayName, "重命名收藏夹"));
+                row.Children.Add(CreateIconButton(AppIcons.Checkmark, 12, dark ? "#34D399" : "#20A844", "保存",
+                    () => FireAndForget(CommitInlineEditAsync())));
+                row.Children.Add(CreateIconButton(AppIcons.Close, 10, muted, "取消", CancelInlineEdit));
+            }
+            else
+            {
+                var label = new Span(tag.DisplayName)
+                {
+                    Class = "cm-row-label",
+                    OnDoubleClick = e =>
+                    {
+                        e.StopPropagation();
+                        BeginRename(tag);
+                    }
+                };
+                label.Attributes["title"] = tag.DisplayName;
+                row.Children.Add(label);
+
+                var actions = new Div { Class = "cm-row-actions" };
+                actions.Children.Add(CreateIconButton(
+                    tag.IsPinned ? AppIcons.PinOff : AppIcons.Pin,
+                    12,
+                    tag.IsPinned ? (dark ? "#8AB4FF" : "#2463D4") : muted,
+                    tag.IsPinned ? "取消固定到首页" : "固定到首页",
+                    () => FireAndForget(TogglePinAsync(tag)),
+                    enabled: !_busy && !IsEditingInline));
+                actions.Children.Add(CreateIconButton(AppIcons.Plus, 12, muted, "添加子收藏夹",
+                    () => BeginCreate(tag.Name),
+                    enabled: !_busy && !IsEditingInline));
+                actions.Children.Add(CreateIconButton(AppIcons.Edit, 12, muted, "重命名",
+                    () => BeginRename(tag),
+                    enabled: !_busy && !IsEditingInline));
+                if (tag.IsCustom)
+                {
+                    actions.Children.Add(CreateIconButton(AppIcons.Delete, 12, dark ? "#F87171" : "#E52636", "删除收藏夹",
+                        () => FireAndForget(ConfirmAndDeleteAsync(tag)),
+                        enabled: !_busy && !IsEditingInline));
+                }
+                row.Children.Add(actions);
+
+                if (tag.ItemCount > 0)
+                    row.Children.Add(new Span(tag.ItemCount.ToString(CultureInfo.InvariantCulture)) { Class = "cm-row-count" });
+            }
+
+            container.Children.Add(row);
+
+            if (isExpanded)
+            {
+                if (hasDraftChild)
+                    container.Children.Add(BuildDraftRow(depth + 1, dark));
+                foreach (var child in node.Children)
+                    AppendNodeRows(container, child, depth + 1, forceExpand, dark, muted);
+            }
+        }
+
+        private Div BuildDraftRow(int depth, bool dark)
         {
-            if (string.IsNullOrEmpty(text))
+            var muted = dark ? "#9CA3AF" : "#6B7280";
+            var indent = Math.Min(depth * 18, 90);
+            var row = new Div
+            {
+                Class = "cm-row selected",
+                Style = $"padding-left:{6 + indent}px;"
+            };
+            row.Children.Add(new Div { Class = "cm-chevron-spacer" });
+            row.Children.Add(FluentIcon.Create(AppIcons.Tag, 14, muted));
+            row.Children.Add(BuildInlineEditor(string.Empty, _draftParentName == null ? "新收藏夹名称" : "子收藏夹名称"));
+            row.Children.Add(CreateIconButton(AppIcons.Checkmark, 12, dark ? "#34D399" : "#20A844", "创建",
+                () => FireAndForget(CommitInlineEditAsync())));
+            row.Children.Add(CreateIconButton(AppIcons.Close, 10, muted, "取消", CancelInlineEdit));
+            return row;
+        }
+
+        private global::AwAUI.UI.Input BuildInlineEditor(string initialValue, string placeholder)
+        {
+            return new global::AwAUI.UI.Input
+            {
+                Class = "cm-inline-input",
+                Value = string.IsNullOrEmpty(_draftText) ? initialValue : _draftText,
+                Placeholder = placeholder,
+                OnInput = e =>
+                {
+                    _draftText = e.Value ?? string.Empty;
+                    _errorMessage = null;
+                },
+                OnSubmit = e =>
+                {
+                    _draftText = e.Value ?? _draftText;
+                    FireAndForget(CommitInlineEditAsync());
+                },
+                OnKeyDown = ke =>
+                {
+                    if (ke.Key == "Escape")
+                        CancelInlineEdit();
+                }
+            };
+        }
+
+        private Div BuildColorPickerBar(FileTag tag, bool dark, string muted)
+        {
+            var bar = new Div { Class = "cm-color-bar" };
+            bar.Children.Add(new Span("颜色") { Style = "font-size:12px;color:var(--text-secondary);flex-shrink:0;" });
+
+            // None / reset dot
+            var resetSelected = tag.ColorId == 0 && !_customHexOverrides.ContainsKey(tag.Name);
+            var resetRing = resetSelected
+                ? $"box-shadow:0 0 0 2px {(dark ? "#1B1D21" : "#FFFFFF")}, 0 0 0 3.5px var(--accent);"
+                : $"box-shadow:inset 0 0 0 1px {(dark ? "rgba(255,255,255,0.28)" : "rgba(0,0,0,0.22)")};";
+            var resetDot = new Div
+            {
+                Class = "cm-color-dot",
+                Style = $"background:transparent;{resetRing}",
+                OnClick = _ => FireAndForget(ApplyColorIdAsync(tag, 0))
+            };
+            resetDot.Attributes["title"] = "无颜色";
+            bar.Children.Add(resetDot);
+
+            foreach (var color in FileTagCatalog.FinderColors)
+            {
+                var captured = color;
+                var isActive = tag.ColorId == color.ColorId && !_customHexOverrides.ContainsKey(tag.Name);
+                var ring = isActive
+                    ? $"box-shadow:0 0 0 2px {(dark ? "#1B1D21" : "#FFFFFF")}, 0 0 0 3.5px {color.ColorHex};"
+                    : $"box-shadow:inset 0 0 0 1px {(dark ? "rgba(255,255,255,0.16)" : "rgba(0,0,0,0.12)")};";
+                var dot = new Div
+                {
+                    Class = "cm-color-dot",
+                    Style = $"background:{color.ColorHex};{ring}",
+                    OnClick = _ => FireAndForget(ApplyColorIdAsync(tag, captured.ColorId))
+                };
+                dot.Attributes["title"] = color.Name;
+                if (isActive)
+                    dot.Children.Add(FluentIcon.Create(AppIcons.Checkmark, 9, "#FFFFFF"));
+                bar.Children.Add(dot);
+            }
+
+            // Custom hex input
+            var hexWrap = new Div { Class = "cm-hex-box" };
+            var swatchHex = TryNormalizeHex(_hexDraft) ?? ResolveDisplayColor(tag);
+            hexWrap.Children.Add(new Div
+            {
+                Style = $"width:10px;height:10px;border-radius:999px;background:{swatchHex};flex-shrink:0;"
+            });
+            hexWrap.Children.Add(new global::AwAUI.UI.Input
+            {
+                Class = "cm-hex-input",
+                Placeholder = "#RRGGBB",
+                Value = _hexDraft,
+                OnInput = e => _hexDraft = e.Value ?? string.Empty,
+                OnSubmit = e =>
+                {
+                    _hexDraft = e.Value ?? _hexDraft;
+                    FireAndForget(ApplyCustomHexAsync(tag, _hexDraft));
+                }
+            });
+            hexWrap.Children.Add(CreateIconButton(AppIcons.Checkmark, 11, muted, "应用自定义色值",
+                () => FireAndForget(ApplyCustomHexAsync(tag, _hexDraft))));
+            bar.Children.Add(hexWrap);
+
+            return bar;
+        }
+
+        private void SelectTag(string name)
+        {
+            if (SameName(_selectedName, name)) return;
+            _selectedName = name;
+            _errorMessage = null;
+            SyncHexDraftFromSelection();
+            Invalidate();
+        }
+
+        private void SyncHexDraftFromSelection()
+        {
+            if (SelectedTag is { } tag)
+                _hexDraft = ResolveDisplayColor(tag);
+            else
+                _hexDraft = string.Empty;
+        }
+
+        private string ResolveDisplayColor(FileTag tag)
+            => _customHexOverrides.TryGetValue(tag.Name, out var hex)
+                ? hex
+                : (tag.ColorId != 0 ? FileTagCatalog.ColorHex(tag.ColorId) : FileTagCatalog.CustomTagColor);
+
+        private void ToggleExpand(string name)
+        {
+            if (!_expanded.Remove(name))
+                _expanded.Add(name);
+            Invalidate();
+        }
+
+        private void BeginCreate(string? parentName)
+        {
+            _isCreating = true;
+            _editingTargetName = null;
+            _draftParentName = parentName;
+            _draftText = string.Empty;
+            _errorMessage = null;
+            if (parentName != null)
+                ExpandAncestors(parentName, includeSelf: true);
+            Invalidate();
+        }
+
+        private void BeginRename(FileTag tag)
+        {
+            _isCreating = false;
+            _draftParentName = null;
+            _selectedName = tag.Name;
+            _editingTargetName = tag.Name;
+            _draftText = tag.DisplayName;
+            _errorMessage = null;
+            ExpandAncestors(tag.Name, includeSelf: false);
+            Invalidate();
+        }
+
+        private void CancelInlineEdit()
+        {
+            _isCreating = false;
+            _editingTargetName = null;
+            _draftParentName = null;
+            _draftText = string.Empty;
+            _errorMessage = null;
+            Invalidate();
+        }
+
+        private void ExpandAncestors(string name, bool includeSelf)
+        {
+            if (includeSelf) _expanded.Add(name);
+            var current = _tags.FirstOrDefault(t => SameName(t.Name, name));
+            var guard = 0;
+            while (current?.ParentName != null && guard++ < 64)
+            {
+                _expanded.Add(current.ParentName);
+                current = _tags.FirstOrDefault(t => SameName(t.Name, current.ParentName));
+            }
+        }
+
+        private async Task CommitInlineEditAsync()
+        {
+            if (_tagService == null || _busy) return;
+            var text = _draftText.Trim();
+            if (_isCreating)
+            {
+                if (string.IsNullOrEmpty(text))
+                {
+                    CancelInlineEdit();
+                    return;
+                }
+                var parent = _draftParentName;
+                await GuardAsync(async () =>
+                {
+                    var created = await _tagService.CreateChildTagAsync(text, parent).ConfigureAwait(false);
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        _isCreating = false;
+                        _draftParentName = null;
+                        _draftText = string.Empty;
+                        _selectedName = created.Name;
+                        if (parent != null) ExpandAncestors(parent, includeSelf: true);
+                    });
+                    await RefreshAsync().ConfigureAwait(false);
+                    NotifyChanged();
+                });
+                return;
+            }
+
+            var target = _editingTargetName == null
+                ? null
+                : _tags.FirstOrDefault(t => SameName(t.Name, _editingTargetName));
+            if (target == null || string.IsNullOrEmpty(text) || string.Equals(text, target.DisplayName, StringComparison.Ordinal))
             {
                 CancelInlineEdit();
                 return;
             }
-            _committingEdit = true;
-            try
-            {
-                await GuardAsync(async () =>
-                {
-                    var parent = _draftParentName;
-                    var created = await _service.CreateChildTagAsync(text, parent);
-                    _isCreating = false;
-                    _draftParentName = null;
-                    _inlineEditor = null;
-                    _selectedName = created.Name;
-                    if (parent != null) ExpandAncestors(parent, includeSelf: true);
-                    await RefreshAsync(preserveScroll: true);
-                });
-            }
-            finally { _committingEdit = false; }
-            return;
-        }
 
-        var target = _editingTargetName == null ? null
-            : _tags.FirstOrDefault(t => SameName(t.Name, _editingTargetName));
-        if (target == null)
-        {
-            CancelInlineEdit();
-            return;
-        }
-        if (string.IsNullOrEmpty(text) || string.Equals(text, target.DisplayName, StringComparison.Ordinal))
-        {
-            CancelInlineEdit();
-            return;
-        }
-
-        _committingEdit = true;
-        try
-        {
             await GuardAsync(async () =>
             {
-                await _service.RenameTagAsync(target, text);
-                _editingTargetName = null;
-                _inlineEditor = null;
-                if (target.IsCustom) _selectedName = text;
-                await RefreshAsync(preserveScroll: true);
+                await _tagService.RenameTagAsync(target, text).ConfigureAwait(false);
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (_customHexOverrides.Remove(target.Name, out var oldHex))
+                        _customHexOverrides[text] = oldHex;
+                    _editingTargetName = null;
+                    _draftText = string.Empty;
+                    if (target.IsCustom) _selectedName = text;
+                });
+                await RefreshAsync().ConfigureAwait(false);
+                NotifyChanged();
             });
         }
-        finally { _committingEdit = false; }
-    }
 
-    private async Task RestoreSystemDefaultNameAsync(FileTag tag)
-    {
-        if (!tag.IsFinderColor) return;
-        await GuardAsync(async () =>
+        private async Task ApplyColorIdAsync(FileTag tag, int colorId)
         {
-            await _service.RenameTagAsync(tag, tag.Name);
-            await RefreshAsync(preserveScroll: true);
-        });
-    }
-
-    private async Task TogglePinAsync(FileTag tag)
-    {
-        await GuardAsync(async () =>
-        {
-            await _service.SetTagPinnedAsync(tag, !tag.IsPinned);
-            await RefreshAsync(preserveScroll: true);
-        });
-    }
-
-    private async Task OpenCollectionAsync(FileTag tag)
-    {
-        if (_navigateAsync == null) return;
-        await _navigateAsync(tag);
-        Close();
-    }
-
-    private async Task ConfirmAndDeleteAsync(FileTag tag)
-    {
-        if (!tag.IsCustom || _busy) return;
-        var childCount = FileTagTree.Descendants(_tags, tag.Name).Count(t => t.IsCustom);
-        var message = LocalizationText.Get("tags.delete-tree", tag.DisplayName, childCount);
-        var confirm = new ConfirmDialog("collections.delete_button", message, "删除", isDanger: true);
-        if (!await confirm.ShowDialog<bool>(this)) return;
-        await GuardAsync(async () =>
-        {
-            var nextSelection = FindFallbackSelectionAfterDelete(tag);
-            await _service.DeleteTagAsync(tag);
-            _selectedName = nextSelection;
-            await RefreshAsync(preserveScroll: true);
-        });
-    }
-
-    private string? FindFallbackSelectionAfterDelete(FileTag deleting)
-    {
-        var subtree = FileTagTree.Descendants(_tags, deleting.Name).Select(t => t.Name)
-            .Append(deleting.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var index = _visibleNodes.FindIndex(n => SameName(n.Tag.Name, deleting.Name));
-        if (index >= 0)
-        {
-            for (var i = index + 1; i < _visibleNodes.Count; i++)
-                if (!subtree.Contains(_visibleNodes[i].Tag.Name)) return _visibleNodes[i].Tag.Name;
-            for (var i = index - 1; i >= 0; i--)
-                if (!subtree.Contains(_visibleNodes[i].Tag.Name)) return _visibleNodes[i].Tag.Name;
-        }
-        return _tags.FirstOrDefault(t => !subtree.Contains(t.Name))?.Name;
-    }
-
-    private async Task MoveToRootAsync(FileTag tag)
-    {
-        if (tag.ParentName == null) return;
-        await GuardAsync(async () =>
-        {
-            var rootCount = _tags.Count(t => t.ParentName == null && !SameName(t.Name, tag.Name));
-            await _service.MoveTagAsync(tag, null, rootCount);
-            _selectedName = tag.Name;
-            await RefreshAsync(preserveScroll: true);
-        });
-    }
-
-    private async void OnTreeKeyDown(object? sender, KeyEventArgs e)
-    {
-        if (IsEditingInline || _visibleNodes.Count == 0) return;
-        var currentIndex = _selectedName == null
-            ? -1
-            : _visibleNodes.FindIndex(n => SameName(n.Tag.Name, _selectedName));
-
-        if (e.Key is Key.Up or Key.Down)
-        {
-            e.Handled = true;
-            var nextIndex = currentIndex < 0 ? 0 : Math.Clamp(currentIndex + (e.Key == Key.Down ? 1 : -1), 0, _visibleNodes.Count - 1);
-            var target = _visibleNodes[nextIndex].Tag.Name;
-            SelectCollection(target);
-            if (_buttonsByName.TryGetValue(target, out var btn)) btn.Focus();
-        }
-        else if (e.Key == Key.Right && currentIndex >= 0)
-        {
-            var node = _visibleNodes[currentIndex];
-            if (node.Children.Count > 0)
+            if (_tagService == null || !tag.IsCustom) return;
+            await GuardAsync(async () =>
             {
-                e.Handled = true;
-                if (!_expanded.Contains(node.Tag.Name))
+                await _tagService.SetTagColorAsync(tag, colorId).ConfigureAwait(false);
+                Dispatcher.UIThread.Post(() =>
                 {
-                    ToggleExpanded(node.Tag.Name, keepFocus: true);
-                }
-                else
+                    _customHexOverrides.Remove(tag.Name);
+                    _hexDraft = colorId == 0 ? FileTagCatalog.CustomTagColor : FileTagCatalog.ColorHex(colorId);
+                });
+                await RefreshAsync().ConfigureAwait(false);
+                NotifyChanged();
+            });
+        }
+
+        private async Task ApplyCustomHexAsync(FileTag tag, string rawHex)
+        {
+            if (_tagService == null || !tag.IsCustom) return;
+            var normalized = TryNormalizeHex(rawHex);
+            if (normalized == null)
+            {
+                ShowError("请输入有效的十六进制颜色，例如 #3B82F6。");
+                return;
+            }
+            var nearestColorId = FindNearestFinderColorId(normalized);
+            await GuardAsync(async () =>
+            {
+                await _tagService.SetTagColorAsync(tag, nearestColorId).ConfigureAwait(false);
+                Dispatcher.UIThread.Post(() =>
                 {
-                    var firstChild = node.Children[0].Tag.Name;
-                    SelectCollection(firstChild);
-                    if (_buttonsByName.TryGetValue(firstChild, out var childBtn)) childBtn.Focus();
-                }
+                    _customHexOverrides[tag.Name] = normalized;
+                    _hexDraft = normalized;
+                });
+                await RefreshAsync().ConfigureAwait(false);
+                NotifyChanged();
+            });
+        }
+
+        private async Task TogglePinAsync(FileTag tag)
+        {
+            if (_tagService == null) return;
+            await GuardAsync(async () =>
+            {
+                await _tagService.SetTagPinnedAsync(tag, !tag.IsPinned).ConfigureAwait(false);
+                await RefreshAsync().ConfigureAwait(false);
+                NotifyChanged();
+            });
+        }
+
+        private async Task ConfirmAndDeleteAsync(FileTag tag)
+        {
+            if (_tagService == null || !tag.IsCustom || _busy) return;
+            var childCount = FileTagTree.Descendants(_tags, tag.Name).Count(t => t.IsCustom);
+            var message = childCount > 0
+                ? $"确定删除收藏夹“{tag.DisplayName}”及其 {childCount} 个子项？仅移除标签分类，不会删除磁盘文件。"
+                : $"确定删除收藏夹“{tag.DisplayName}”？仅移除标签分类，不会删除磁盘文件。";
+            var confirmed = await AwCoreDialogs.ConfirmAsync("删除收藏夹", message, "删除", isDanger: true);
+            if (!confirmed) return;
+
+            await GuardAsync(async () =>
+            {
+                await _tagService.DeleteTagAsync(tag).ConfigureAwait(false);
+                Dispatcher.UIThread.Post(() =>
+                {
+                    _customHexOverrides.Remove(tag.Name);
+                    if (SameName(_selectedName, tag.Name))
+                        _selectedName = null;
+                });
+                await RefreshAsync().ConfigureAwait(false);
+                NotifyChanged();
+            });
+        }
+
+        private bool CanMoveSibling(FileTag tag, int delta)
+        {
+            var siblings = GetSiblings(tag.ParentName);
+            var idx = siblings.FindIndex(n => SameName(n.Tag.Name, tag.Name));
+            if (idx < 0) return false;
+            var next = idx + delta;
+            return next >= 0 && next < siblings.Count;
+        }
+
+        private bool CanIndent(FileTag tag)
+        {
+            var siblings = GetSiblings(tag.ParentName);
+            var idx = siblings.FindIndex(n => SameName(n.Tag.Name, tag.Name));
+            return idx > 0;
+        }
+
+        private List<FileTagNode> GetSiblings(string? parentName)
+        {
+            var roots = FileTagTree.Build(_tags);
+            if (parentName == null)
+                return roots.ToList();
+            return (FindNode(roots, parentName)?.Children ?? []).ToList();
+        }
+
+        private async Task MoveSiblingAsync(FileTag tag, int delta)
+        {
+            if (_tagService == null) return;
+            var siblings = GetSiblings(tag.ParentName);
+            var idx = siblings.FindIndex(n => SameName(n.Tag.Name, tag.Name));
+            var targetIdx = idx + delta;
+            if (idx < 0 || targetIdx < 0 || targetIdx >= siblings.Count) return;
+
+            await GuardAsync(async () =>
+            {
+                await _tagService.MoveTagAsync(tag, tag.ParentName, targetIdx).ConfigureAwait(false);
+                await RefreshAsync().ConfigureAwait(false);
+                NotifyChanged();
+            });
+        }
+
+        private async Task IndentAsync(FileTag tag)
+        {
+            if (_tagService == null) return;
+            var siblings = GetSiblings(tag.ParentName);
+            var idx = siblings.FindIndex(n => SameName(n.Tag.Name, tag.Name));
+            if (idx <= 0) return;
+
+            var newParent = siblings[idx - 1];
+            await GuardAsync(async () =>
+            {
+                await _tagService.MoveTagAsync(tag, newParent.Tag.Name, newParent.Children.Count).ConfigureAwait(false);
+                Dispatcher.UIThread.Post(() => _expanded.Add(newParent.Tag.Name));
+                await RefreshAsync().ConfigureAwait(false);
+                NotifyChanged();
+            });
+        }
+
+        private async Task OutdentAsync(FileTag tag)
+        {
+            if (_tagService == null || tag.ParentName == null) return;
+            var parent = _tags.FirstOrDefault(t => SameName(t.Name, tag.ParentName));
+            if (parent == null) return;
+
+            var grandSiblings = GetSiblings(parent.ParentName);
+            var parentIdx = grandSiblings.FindIndex(n => SameName(n.Tag.Name, parent.Name));
+            var insertIdx = parentIdx >= 0 ? parentIdx + 1 : grandSiblings.Count;
+
+            await GuardAsync(async () =>
+            {
+                await _tagService.MoveTagAsync(tag, parent.ParentName, insertIdx).ConfigureAwait(false);
+                await RefreshAsync().ConfigureAwait(false);
+                NotifyChanged();
+            });
+        }
+
+        private async Task GuardAsync(Func<Task> action)
+        {
+            if (_busy) return;
+            _busy = true;
+            _errorMessage = null;
+            try
+            {
+                await action().ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                Dispatcher.UIThread.Post(() => ShowError(ex.Message));
+            }
+            finally
+            {
+                _busy = false;
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (IsMounted) Invalidate();
+                });
             }
         }
-        else if (e.Key == Key.Left && currentIndex >= 0)
+
+        private void ShowError(string message)
         {
-            var node = _visibleNodes[currentIndex];
-            e.Handled = true;
-            if (node.Children.Count > 0 && _expanded.Contains(node.Tag.Name))
+            _errorMessage = message;
+            if (IsMounted) Invalidate();
+        }
+
+        private void NotifyChanged()
+        {
+            if (_onChanged != null)
+                Dispatcher.UIThread.Post(_onChanged);
+        }
+
+        private static IReadOnlyList<FileTagNode> FilterNodes(IReadOnlyList<FileTagNode> nodes, string query)
+        {
+            var result = new List<FileTagNode>();
+            foreach (var node in nodes)
             {
-                ToggleExpanded(node.Tag.Name, keepFocus: true);
+                var selfMatch = node.Tag.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase)
+                    || node.Tag.Name.Contains(query, StringComparison.OrdinalIgnoreCase);
+                var filteredChildren = FilterNodes(node.Children, query);
+                if (selfMatch)
+                    result.Add(node);
+                else if (filteredChildren.Count > 0)
+                    result.Add(new FileTagNode(node.Tag, filteredChildren));
             }
-            else if (node.Tag.ParentName != null)
+            return result;
+        }
+
+        private static FileTagNode? FindNode(IReadOnlyList<FileTagNode> nodes, string name)
+        {
+            foreach (var node in nodes)
             {
-                SelectCollection(node.Tag.ParentName);
-                if (_buttonsByName.TryGetValue(node.Tag.ParentName, out var parentBtn)) parentBtn.Focus();
+                if (SameName(node.Tag.Name, name)) return node;
+                if (FindNode(node.Children, name) is { } found) return found;
             }
-        }
-        else if (e.Key == Key.Tab && SelectedTag is { } selected && e.Source is Visual v && IsInside(v, _treeRows))
-        {
-            e.Handled = true;
-            if (e.KeyModifiers.HasFlag(KeyModifiers.Shift))
-                await OutdentSelectedAsync(selected);
-            else
-                await IndentSelectedAsync(selected);
-        }
-        else if (e.Key is Key.Enter or Key.F2 && SelectedTag is { } renameTarget)
-        {
-            e.Handled = true;
-            BeginRename(renameTarget);
-        }
-        else if ((e.Key == Key.Delete || (e.Key == Key.Back && e.KeyModifiers.HasFlag(KeyModifiers.Meta)))
-                 && SelectedTag is { IsCustom: true } removable)
-        {
-            e.Handled = true;
-            await ConfirmAndDeleteAsync(removable);
-        }
-    }
-
-    private async Task IndentSelectedAsync(FileTag selected)
-    {
-        var roots = FileTagTree.Build(_tags);
-        var siblingList = selected.ParentName == null
-            ? roots
-            : FindNode(roots, selected.ParentName)?.Children ?? [];
-        var idx = -1;
-        for (var i = 0; i < siblingList.Count; i++)
-            if (SameName(siblingList[i].Tag.Name, selected.Name)) { idx = i; break; }
-        if (idx <= 0) return;
-
-        var newParent = siblingList[idx - 1];
-        await GuardAsync(async () =>
-        {
-            await _service.MoveTagAsync(selected, newParent.Tag.Name, newParent.Children.Count);
-            _expanded.Add(newParent.Tag.Name);
-            await RefreshAsync(preserveScroll: true);
-            if (_buttonsByName.TryGetValue(selected.Name, out var btn)) btn.Focus();
-        });
-    }
-
-    private async Task OutdentSelectedAsync(FileTag selected)
-    {
-        if (selected.ParentName == null) return;
-        var parent = _tags.FirstOrDefault(t => SameName(t.Name, selected.ParentName));
-        if (parent == null) return;
-
-        var grandParentName = parent.ParentName;
-        var roots = FileTagTree.Build(_tags);
-        var grandSiblings = grandParentName == null
-            ? roots
-            : FindNode(roots, grandParentName)?.Children ?? [];
-        var parentIdx = -1;
-        for (var i = 0; i < grandSiblings.Count; i++)
-            if (SameName(grandSiblings[i].Tag.Name, parent.Name)) { parentIdx = i; break; }
-        var insertIndex = parentIdx >= 0 ? parentIdx + 1 : grandSiblings.Count;
-
-        await GuardAsync(async () =>
-        {
-            await _service.MoveTagAsync(selected, grandParentName, insertIndex);
-            await RefreshAsync(preserveScroll: true);
-            if (_buttonsByName.TryGetValue(selected.Name, out var btn)) btn.Focus();
-        });
-    }
-
-    private void OnDialogKeyDown(object? sender, KeyEventArgs e)
-    {
-        if (e.Key != Key.Escape || e.Handled) return;
-        if (IsEditingInline)
-        {
-            e.Handled = true;
-            CancelInlineEdit();
-            return;
-        }
-        e.Handled = true;
-        Close();
-    }
-
-    private bool CanDrop(string? sourceName, string? targetParentName) =>
-        sourceName != null
-        && _tags.Any(t => SameName(t.Name, sourceName))
-        && !SameName(sourceName, targetParentName)
-        && !FileTagTree.Descendants(_tags, sourceName).Any(t => SameName(t.Name, targetParentName));
-
-    private static int GetDropZone(Border row, DragEventArgs e)
-    {
-        var height = row.Bounds.Height > 0 ? row.Bounds.Height : 32;
-        var edge = Math.Clamp(height * 0.25, 6, 9);
-        var y = e.GetPosition(row).Y;
-        return y < edge ? -1 : y > height - edge ? 1 : 0;
-    }
-
-    private void OnRowDragOver(Border row, FileTagNode node, DragEventArgs e)
-    {
-        var source = e.DataTransfer.TryGetValue(TagTreePanel.TagDragFormat);
-        if (source == null) return;
-        var zone = GetDropZone(row, e);
-        var targetParent = zone == 0 ? node.Tag.Name : node.Tag.ParentName;
-        var allowed = !SameName(source, node.Tag.Name) && CanDrop(source, targetParent);
-        e.Handled = true;
-        e.DragEffects = allowed ? DragDropEffects.Move : DragDropEffects.None;
-        if (!allowed)
-        {
-            ClearDropTarget();
-            return;
+            return null;
         }
 
-        if (_dropRow != row)
+        private static Div CreateIconButton(string iconPath, float size, string color, string tooltip, Action onClick, bool enabled = true, bool flipX = false)
         {
-            ClearDropTarget();
-            _dropRow = row;
-        }
-        row.Classes.Set("drop-inside", zone == 0);
-        row.Classes.Set("drop-before", zone < 0);
-        row.Classes.Set("drop-after", zone > 0);
-        _statusHintText.Text = zone == 0
-            ? LocalizationText.Get("collections.drop_into", node.Tag.DisplayName)
-            : LocalizationText.Get("collections.indent_hint");
-
-        if (zone != 0)
-        {
-            _hoverExpandTimer?.Stop();
-            _hoverExpandTimer = null;
-        }
-        else if (node.Children.Count > 0 && !_expanded.Contains(node.Tag.Name) && _hoverExpandTimer == null)
-        {
-            _hoverExpandTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
-            _hoverExpandTimer.Tick += (_, _) =>
+            var btn = new Div
             {
-                _hoverExpandTimer?.Stop();
-                _hoverExpandTimer = null;
-                SetExpandedInPlace(node.Tag.Name, true);
+                Class = enabled ? "cm-icon-btn" : "cm-icon-btn disabled",
+                OnClick = enabled
+                    ? e =>
+                    {
+                        e.StopPropagation();
+                        onClick();
+                    }
+                    : null
             };
-            _hoverExpandTimer.Start();
-        }
-    }
-
-    private async void OnRowDrop(Border row, FileTag target, DragEventArgs e)
-    {
-        var sourceName = e.DataTransfer.TryGetValue(TagTreePanel.TagDragFormat);
-        if (sourceName == null) return;
-        e.Handled = true;
-        var zone = GetDropZone(row, e);
-        var targetParent = zone == 0 ? target.Name : target.ParentName;
-        var source = _tags.FirstOrDefault(t => SameName(t.Name, sourceName));
-        ClearDropTarget();
-        if (source == null || SameName(sourceName, target.Name) || !CanDrop(sourceName, targetParent))
-        {
-            e.DragEffects = DragDropEffects.None;
-            return;
+            btn.Attributes["title"] = tooltip;
+            var icon = FluentIcon.Create(iconPath, size, color);
+            if (flipX)
+                btn.Children.Add(new Div { Style = "display:flex;align-items:center;justify-content:center;transform:scaleX(-1);", Children = { icon } });
+            else
+                btn.Children.Add(icon);
+            return btn;
         }
 
-        var siblings = _tags.Where(t => SameName(t.ParentName, targetParent) && !SameName(t.Name, sourceName))
-            .OrderBy(t => t.SortOrder).ThenBy(t => t.Name, StringComparer.OrdinalIgnoreCase).ToList();
-        var index = zone == 0
-            ? siblings.Count
-            : siblings.FindIndex(t => SameName(t.Name, target.Name)) + (zone > 0 ? 1 : 0);
-        if (index < 0) index = siblings.Count;
+        private static bool SameName(string? a, string? b)
+            => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
-        e.DragEffects = DragDropEffects.Move;
-        await GuardAsync(async () =>
+        private static string? TryNormalizeHex(string? raw)
         {
-            await _service.MoveTagAsync(source, targetParent, index);
-            if (targetParent != null) ExpandAncestors(targetParent, includeSelf: true);
-            _selectedName = source.Name;
-            await RefreshAsync(preserveScroll: true);
-        });
-    }
-
-    private void OnRootDropZoneDragOver(object? sender, DragEventArgs e)
-    {
-        var source = e.DataTransfer.TryGetValue(TagTreePanel.TagDragFormat);
-        if (source == null) return;
-        ClearDropTarget();
-        e.Handled = true;
-        var allowed = CanDrop(source, null);
-        e.DragEffects = allowed ? DragDropEffects.Move : DragDropEffects.None;
-        if (allowed)
-            _statusHintText.Text = LocalizationText.Get("collections.drop_to_root");
-    }
-
-    private async void OnRootDropZoneDrop(object? sender, DragEventArgs e)
-    {
-        var sourceName = e.DataTransfer.TryGetValue(TagTreePanel.TagDragFormat);
-        if (sourceName == null) return;
-        e.Handled = true;
-        ClearDropTarget();
-        var source = _tags.FirstOrDefault(t => SameName(t.Name, sourceName));
-        if (source == null) { e.DragEffects = DragDropEffects.None; return; }
-        e.DragEffects = DragDropEffects.Move;
-        await GuardAsync(async () =>
-        {
-            var rootCount = _tags.Count(t => t.ParentName == null && !SameName(t.Name, sourceName));
-            await _service.MoveTagAsync(source, null, rootCount);
-            _selectedName = source.Name;
-            await RefreshAsync(preserveScroll: true);
-        });
-    }
-
-    private void ClearDropTarget()
-    {
-        _hoverExpandTimer?.Stop();
-        _hoverExpandTimer = null;
-        if (_dropRow != null)
-        {
-            _dropRow.Classes.Remove("drop-inside");
-            _dropRow.Classes.Remove("drop-before");
-            _dropRow.Classes.Remove("drop-after");
-            _dropRow = null;
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            var s = raw.Trim().TrimStart('#');
+            if (s.Length == 3 && s.All(Uri.IsHexDigit))
+                s = $"{s[0]}{s[0]}{s[1]}{s[1]}{s[2]}{s[2]}";
+            if (s.Length != 6 || !s.All(Uri.IsHexDigit))
+                return null;
+            return "#" + s.ToUpperInvariant();
         }
-        ResetStatusHint();
-    }
 
-    private async Task GuardAsync(Func<Task> action)
-    {
-        if (_busy) return;
-        _busy = true;
-        _errorText.IsVisible = false;
-        try
+        private static int FindNearestFinderColorId(string normalizedHex)
         {
-            await action();
-        }
-        catch (Exception ex)
-        {
-            ShowError(ex.Message);
-        }
-        finally
-        {
-            _busy = false;
-        }
-    }
-
-    private void ShowError(string message)
-    {
-        _errorText.Text = message;
-        _errorText.IsVisible = true;
-    }
-
-    private static FileTagNode? FindNode(IReadOnlyList<FileTagNode> nodes, string name)
-    {
-        foreach (var node in nodes)
-        {
-            if (SameName(node.Tag.Name, name)) return node;
-            if (FindNode(node.Children, name) is { } found) return found;
-        }
-        return null;
-    }
-
-    private static PathIcon CreateCollectionIcon(FileTagNode node, double size)
-    {
-        var icon = CreateIcon(FileTagTree.IconGeometry(node), size);
-        if (node.Tag.ColorId != 0)
-            icon.Foreground = Brush.Parse(node.Tag.ColorHex);
-        return icon;
-    }
-
-    private static PathIcon CreateIcon(string geometry, double size) =>
-        new() { Data = Geometry.Parse(geometry), Width = size, Height = size, VerticalAlignment = VerticalAlignment.Center };
-
-    private static StackPanel CreateActionButtonContent(string iconGeometry, string label) =>
-        new()
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 5,
-            Children =
+            var (r, g, b) = ParseRgb(normalizedHex);
+            var bestId = 1;
+            var bestDist = int.MaxValue;
+            foreach (var color in FileTagCatalog.FinderColors)
             {
-                CreateIcon(iconGeometry, 12),
-                new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center }
+                var (cr, cg, cb) = ParseRgb(color.ColorHex);
+                var dr = r - cr;
+                var dg = g - cg;
+                var db = b - cb;
+                var dist = dr * dr + dg * dg + db * db;
+                if (dist < bestDist)
+                {
+                    bestDist = dist;
+                    bestId = color.ColorId;
+                }
             }
-        };
-
-    internal static Window? FindOwnerWindow(Visual? source)
-    {
-        if (source != null)
-        {
-            var top = TopLevel.GetTopLevel(source);
-            if (top is Window direct)
-                return direct;
-            if (top is PopupRoot popupRoot && popupRoot.Parent is Visual host
-                && TopLevel.GetTopLevel(host) is Window hostWindow)
-                return hostWindow;
+            return bestId;
         }
-        if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
-            return App.ResolveLiveWindow(desktop);
-        return null;
-    }
 
-    internal static async Task OpenAsync(
-        IFileTagService service,
-        Visual? ownerSource,
-        Func<FileTag, Task>? navigateAsync = null,
-        FileTag? initialTarget = null,
-        bool startCreate = false,
-        FileTag? createParent = null,
-        bool startRename = false)
-    {
-        var owner = FindOwnerWindow(ownerSource);
-        if (owner == null) return;
-        var dialog = new CollectionManagerDialog(
-            service,
-            initialTarget: initialTarget,
-            startCreate: startCreate,
-            createParent: createParent,
-            startRename: startRename,
-            navigateAsync: navigateAsync);
-        using var modalBlock = owner is MainWindow mainWindow
-            ? mainWindow.BlockModalParentInteraction()
-            : null;
-        await dialog.ShowDialog(owner);
-    }
+        private static (int R, int G, int B) ParseRgb(string hex)
+        {
+            var clean = hex.TrimStart('#');
+            return (
+                int.Parse(clean[..2], NumberStyles.HexNumber, CultureInfo.InvariantCulture),
+                int.Parse(clean[2..4], NumberStyles.HexNumber, CultureInfo.InvariantCulture),
+                int.Parse(clean[4..6], NumberStyles.HexNumber, CultureInfo.InvariantCulture));
+        }
 
-    private static bool SameName(string? a, string? b) =>
-        string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
-
-    private static bool IsInside(Visual? source, Visual? target)
-    {
-        for (; source != null; source = source.GetVisualParent())
-            if (ReferenceEquals(source, target)) return true;
-        return false;
+        private static void FireAndForget(Task task)
+        {
+            GC.KeepAlive(task);
+        }
     }
 }

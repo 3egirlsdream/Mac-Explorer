@@ -1,38 +1,40 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <ImplicitUsings>enable</ImplicitUsings>
-  </PropertyGroup>
-
-  <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>$(AppTargetFramework)</TargetFramework>
     <RootNamespace>MacExplorer</RootNamespace>
+    <AssemblyName>MacExplorer</AssemblyName>
     <Product Condition="'$(IsWindowsTarget)' == 'true'">MExplorer</Product>
     <AssemblyTitle Condition="'$(IsWindowsTarget)' == 'true'">MExplorer</AssemblyTitle>
     <ApplicationId Condition="'$(DistributionChannel)' == 'Website'">com.thankful.top.macexplorer</ApplicationId>
     <AppStoreBundleId Condition="'$(AppStoreBundleId)' == ''">com.thankful.top.macexplorer.store</AppStoreBundleId>
     <AppStoreSubscriptionProductId Condition="'$(DistributionChannel)' == 'AppStore' and '$(AppStoreSubscriptionProductId)' == ''">001</AppStoreSubscriptionProductId>
     <ApplicationId Condition="'$(DistributionChannel)' == 'AppStore'">$(AppStoreBundleId)</ApplicationId>
+    <DefineConstants Condition="'$(IsWindowsTarget)' == 'true'">$(DefineConstants);WINDOWS;AWAUI</DefineConstants>
+    <DefineConstants Condition="'$(EnableDemoAutomation)' == 'true'">$(DefineConstants);DEMO_AUTOMATION</DefineConstants>
+    <ApplicationId Condition="'$(EnableDemoAutomation)' == 'true'">com.macexplorer.demo</ApplicationId>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon Condition="'$(IsWindowsTarget)' == 'true' and Exists('Assets/appicon.ico')">Assets/appicon.ico</ApplicationIcon>
     <Version>2.0.54</Version>
     <MacOSBuildNumber Condition="'$(MacOSBuildNumber)' == ''">$(Version)</MacOSBuildNumber>
+    <AppleMinOSVersion Condition="'$(IsMacOSTarget)' == 'true'">$(MacOSMinimumVersion)</AppleMinOSVersion>
     <Nullable>enable</Nullable>
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">$(DefaultRuntimeIdentifier)</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
     <PublishAot Condition="'$(_IsPublishing)' == 'true' and '$(PublishAot)' == ''">true</PublishAot>
     <TrimMode Condition="'$(PublishAot)' == 'true'">full</TrimMode>
     <InvariantGlobalization>false</InvariantGlobalization>
-    <AppleMinOSVersion Condition="'$(IsMacOSTarget)' == 'true'">$(MacOSMinimumVersion)</AppleMinOSVersion>
     <TrimmerSingleWarn>false</TrimmerSingleWarn>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <ApplicationManifest>app.manifest</ApplicationManifest>
-    <ApplicationIcon>Assets\appicon.ico</ApplicationIcon>
-    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
-    <DefineConstants Condition="'$(EnableDemoAutomation)' == 'true'">$(DefineConstants);DEMO_AUTOMATION</DefineConstants>
-    <ApplicationId Condition="'$(EnableDemoAutomation)' == 'true'">com.macexplorer.demo</ApplicationId>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <EnableDefaultEmbeddedResourceItems>false</EnableDefaultEmbeddedResourceItems>
+    <EnableDefaultNoneItems>false</EnableDefaultNoneItems>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(PublishAot)' == 'true'">
-    <!-- Keep full speed codegen and disable ILC metadata dehydration: dehydration decompresses ~36 MiB of frozen data into private writable BSS at startup, increasing RAM and cold-start latency. -->
+    <!-- Keep full speed codegen and disable ILC metadata dehydration: dehydration decompresses ~29 MiB of frozen data into private writable BSS at startup, increasing RAM and cold-start latency. -->
     <IlcDehydrate>false</IlcDehydrate>
     <IlcFoldIdenticalMethodBodies>true</IlcFoldIdenticalMethodBodies>
     <UseSystemResourceKeys>true</UseSystemResourceKeys>
@@ -47,52 +49,112 @@
     <AllowedReferenceRelatedFileExtensions>none</AllowedReferenceRelatedFileExtensions>
   </PropertyGroup>
 
-  <PropertyGroup>
-    <_ExcludedAvaloniaAssets>Assets\*.cs;Assets\*.axaml;Assets\FolderArtwork\*.png;Assets\**\*.md;Assets\mac-explorer-*.png;Assets\appicon.svg;Assets\appicon.icns;Assets\PrivacyPolicy.txt;Assets\ConversionNotices.txt;Assets\localsend-*.txt</_ExcludedAvaloniaAssets>
-    <_ExcludedAvaloniaAssets Condition="'$(IsWindowsTarget)' == 'true'">$(_ExcludedAvaloniaAssets);Assets\airdrop-logo.png</_ExcludedAvaloniaAssets>
-    <_ExcludedAvaloniaAssets Condition="'$(DistributionChannel)' == 'Website' and '$(PublishAot)' == 'true'">$(_ExcludedAvaloniaAssets);Assets\Subscriptions\**</_ExcludedAvaloniaAssets>
-  </PropertyGroup>
-
   <ItemGroup>
-    <!-- Encourage .NET GC to compact and return freed Gen2 pages on large-RAM macOS hosts instead of hoarding 100+ MiB of dead heap. -->
+    <!-- Encourage .NET GC to compact and return freed Gen2 pages on large-RAM macOS hosts instead of hoarding dead heap. -->
     <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
   </ItemGroup>
 
   <ItemGroup>
-    <None Update="Languages/Markdown/*.json" TargetPath="I18n/CodeWF.Markdown/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <EmbeddedResource Include="Assets/PrivacyPolicy.txt" LogicalName="MacExplorer.PrivacyPolicy.txt" />
-    <EmbeddedResource Include="Tools/Distribution/website-signing.requirement" LogicalName="MacExplorer.WebsiteSigningRequirement" />
-    <AssemblyMetadata Include="PrivacyPolicyUrl" Value="$(PrivacyPolicyUrl)" />
-    <AssemblyMetadata Include="AppStoreSubscriptionProductId" Value="$(AppStoreSubscriptionProductId)" Condition="'$(DistributionChannel)' == 'AppStore'" />
-    <AvaloniaResource Include="Assets\**" Exclude="$(_ExcludedAvaloniaAssets)" />
-    <EmbeddedResource Include="Assets/FolderArtwork/*.png" LogicalName="MacExplorer.FolderArtwork.%(Filename)%(Extension)" />
-    <Compile Remove="Plugins/**/*.cs" />
-    <Compile Remove="Tests/**/*.cs" />
-    <Compile Remove="Tools/Performance/**/*.cs" />
-    <Compile Remove="Tools/Design/**/*.cs" />
-    <Compile Remove="Tools/GlassDemo/**/*.cs" />
-    <Compile Remove="Tools/DemoRecord/**/*.cs" Condition="'$(EnableDemoAutomation)' != 'true'" />
-    <Compile Remove="Tools/WindowsIndexService/**/*.cs" />
-    <Compile Remove="ThirdParty/**/*.cs" />
-    <Compile Remove="outputs/**/*.cs" />
-    <Compile Remove="Platforms/Windows/**/*.cs" Condition="'$(IsWindowsTarget)' != 'true'" />
+    <!-- AwAUI 0.3.32 Core & Desktop & Media & WebView (pure C# Component + CSS, no Roslyn 5.12 Markup generator) -->
+    <PackageReference Include="AwAUI.Desktop.App" Version="0.3.32" />
+    <PackageReference Include="AwAUI.Mvvm" Version="0.3.32" />
+    <PackageReference Include="AwAUI.Svg" Version="0.3.32" />
+    <PackageReference Include="AwAUI.Imaging" Version="0.3.32" />
+    <PackageReference Include="AwAUI.Media.Desktop" Version="0.3.32" />
+    <PackageReference Include="AwAUI.WebView.Desktop" Version="0.3.32" />
+
+    <!-- AwAUI Arc 0.3.11 Editor / Markdown / Highlighting / QrCode -->
+    <PackageReference Include="AwAUI.Arc.Editor.Controls" Version="0.3.11" />
+    <PackageReference Include="AwAUI.Arc.Markdown" Version="0.3.11" />
+    <PackageReference Include="AwAUI.Arc.StreamMark" Version="0.3.11" />
+    <PackageReference Include="AwAUI.Arc.Highlighting" Version="0.3.11" />
+    <PackageReference Include="AwAUI.Arc.QrCode" Version="0.3.11" />
+
+    <!-- Reused non-UI business dependencies -->
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+    <PackageReference Include="DocumentFormat.OpenXml" Version="3.1.1" />
+    <PackageReference Include="SharpZipLib" Version="1.4.2" />
+    <PackageReference Include="Microsoft.Agents.AI" Version="1.22.0" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.0" />
+    <PackageReference Include="Microsoft.Extensions.AI.OpenAI" Version="10.10.0" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="10.0.0" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.2" />
+    <PackageReference Include="SharpCompress" Version="0.49.1" />
+    <PackageReference Include="Svg.Skia" Version="5.0.0" />
+    <PackageReference Include="SSH.NET" Version="2026.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="MacExplorer.Tests" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="Plugins/SDK/MacExplorer.PluginSdk.csproj" />
     <ProjectReference Include="Plugins/FileConversion/MacExplorer.FileConversion.Plugin.csproj" ReferenceOutputAssembly="true" />
-    <ProjectReference Include="ThirdParty/Avalonia.TextShaping/MacExplorer.TextShaping.csproj" />
-    <None Update="ThirdParty/Vex/LICENSE" TargetPath="Markdown/Vex.LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <None Update="ThirdParty/Vex/NOTICE.md" TargetPath="Markdown/NOTICE.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <None Update="ThirdParty/Vex/FluentIcons.LICENSE.txt" TargetPath="Markdown/FluentIcons.LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- Project sources -->
+  <ItemGroup>
+    <Compile Include="App.axaml.cs;Program.cs;RuntimePaths.cs;AppBranding.cs;DistributionChannel.cs" />
+    <Compile Include="Assets/Icons.cs;Assets/NewItemIcons.cs;Assets/FileListHeaderIcons.cs;Assets/MenuTwoToneIcons.cs" />
+    <Compile Include="Compat/**/*.cs" />
+    <Compile Include="Controls/**/*.cs" />
+    <Compile Include="Styles/**/*.cs" />
+    <Compile Include="Views/**/*.cs" />
+    <Compile Include="Services/**/*.cs" />
+    <Compile Include="Performance/**/*.cs" />
+    <Compile Include="Models/**/*.cs" />
+    <Compile Include="Collections/**/*.cs" />
+    <Compile Include="Serialization/**/*.cs" />
+    <Compile Include="Indexing/**/*.cs" />
+    <Compile Include="Copilot/**/*.cs" />
+    <Compile Include="ViewModels/**/*.cs" />
+    <Compile Include="Platforms/Shared/**/*.cs" />
+    <Compile Include="Platforms/Abstractions/IPlatformServicesModule.cs;Platforms/Abstractions/PlatformShortcuts.cs;Platforms/Abstractions/PlatformPath.cs" />
+    <Compile Include="Platforms/MacCatalyst/Services/**/*.cs" />
+    <Compile Include="Platforms/MacOS/FileDropFolderAccess.cs;Platforms/MacOS/MacDiskNative.cs;Platforms/MacOS/MacFontTableLifetime.cs;Platforms/MacOS/MacNetworkNative.cs;Platforms/MacOS/MacSandboxNative.cs;Platforms/MacOS/StoreKitBridge.cs" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(IsWindowsTarget)' != 'true'">
+    <Compile Include="Platforms/Windows/Services/WindowsClipboardService.cs;Platforms/Windows/Services/WindowsFileDeliveryHost.cs;Platforms/Windows/Services/WindowsTrayController.cs" />
+    <Compile Include="Platforms/MacOS/AirDropBridge.cs;Platforms/MacOS/MacAirDropService.cs;Platforms/MacOS/MacFileDeliveryHost.cs;Platforms/MacOS/MacNativeContextMenuHost.cs;Platforms/MacOS/MacPlatformModule.cs;Platforms/MacOS/MacWindowChrome.cs" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(IsWindowsTarget)' == 'true'">
+    <Compile Include="Platforms/Windows/AwWindowsTrayWin32Backend.cs;Platforms/Windows/WindowsLaunchBridge.cs;Platforms/Windows/WindowsPlatformModule.cs" />
+    <Compile Include="Platforms/Windows/Native/**/*.cs" />
+    <Compile Include="Platforms/Windows/Services/**/*.cs" />
+  </ItemGroup>
+
+  <!-- Shared resources & native runtime libraries -->
+  <ItemGroup>
+    <EmbeddedResource Include="Assets/PrivacyPolicy.txt" LogicalName="MacExplorer.PrivacyPolicy.txt" />
+    <EmbeddedResource Include="Tools/Distribution/website-signing.requirement" LogicalName="MacExplorer.WebsiteSigningRequirement" />
+    <AssemblyMetadata Include="PrivacyPolicyUrl" Value="$(PrivacyPolicyUrl)" />
+    <AssemblyMetadata Include="AppStoreSubscriptionProductId" Value="$(AppStoreSubscriptionProductId)" Condition="'$(DistributionChannel)' == 'AppStore'" />
+    <EmbeddedResource Include="Assets/FolderArtwork/*.png" LogicalName="MacExplorer.FolderArtwork.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Assets/BackgroundThemes/*.svg" LogicalName="MacExplorer.Assets.BackgroundThemes.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Assets/BackgroundThemes/Previews/*.png" LogicalName="MacExplorer.Assets.BackgroundThemes.Previews.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Assets/BackgroundThemes/sources.json" LogicalName="MacExplorer.Assets.BackgroundThemes.sources.json" />
+    <EmbeddedResource Include="Assets/BackgroundThemes/Previews/sources.json" LogicalName="MacExplorer.Assets.BackgroundThemes.Previews.sources.json" />
+    <EmbeddedResource Include="Assets/FolderCoverSamples/*.jpg" LogicalName="MacExplorer.Assets.FolderCoverSamples.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Assets/FeedbackGroup.jpg" LogicalName="MacExplorer.Assets.FeedbackGroup.jpg" />
+    <EmbeddedResource Include="Assets/appicon.ico" LogicalName="MacExplorer.Assets.appicon.ico" />
+    <EmbeddedResource Include="Assets/appicon.svg" LogicalName="MacExplorer.Assets.appicon.svg" />
+    <EmbeddedResource Include="Assets/Subscriptions/*.png" LogicalName="MacExplorer.Assets.Subscriptions.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Assets/localsend-logo.png" LogicalName="MacExplorer.Assets.localsend-logo.png" />
+    <EmbeddedResource Include="Assets/airdrop-logo.png" LogicalName="MacExplorer.Assets.airdrop-logo.png" />
+    <EmbeddedResource Include="Assets/mac-explorer-*.png" LogicalName="MacExplorer.Assets.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Assets/ConversionNotices.txt" LogicalName="MacExplorer.Assets.ConversionNotices.txt" />
     <None Include="ThirdParty/LibRaw/$(RuntimeIdentifier)/libraw.dylib" TargetPath="libraw.dylib" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="'$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx'))" />
     <None Include="ThirdParty/LibZip/$(RuntimeIdentifier)/libzip.dylib" TargetPath="libzip.dylib" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="'$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx'))" />
     <None Include="ThirdParty/LibRaw/$(RuntimeIdentifier)/libraw.dll" TargetPath="libraw.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="'$(IsWindowsTarget)' == 'true' and Exists('ThirdParty/LibRaw/$(RuntimeIdentifier)/libraw.dll')" />
     <None Include="ThirdParty/LibZip/$(RuntimeIdentifier)/zip.dll" TargetPath="zip.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="'$(IsWindowsTarget)' == 'true' and Exists('ThirdParty/LibZip/$(RuntimeIdentifier)/zip.dll')" />
-    <None Update="Plugins/FileConversion/plugin.json" TargetPath="BuiltInConversion/plugin.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="Copilot/Skills/**/SKILL.md" Link="Copilot/Skills/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="Plugins/FileConversion/plugin.json" TargetPath="BuiltInConversion/plugin.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="Plugins/FileConversionWasm/dist/plugin.json" TargetPath="BuiltInPlugins/com.macexplorer.file-conversion/plugin.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="('$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx'))) or Exists('Plugins/FileConversionWasm/dist/plugin.json')" />
     <None Include="Plugins/FileConversionWasm/dist/file_conversion.wasm" TargetPath="BuiltInPlugins/com.macexplorer.file-conversion/file_conversion.wasm" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="('$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx'))) or Exists('Plugins/FileConversionWasm/dist/file_conversion.wasm')" />
-    <None Update="Copilot/Skills/**/SKILL.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <Target Name="VerifyLibRawArchitecture" BeforeTargets="GetCopyToOutputDirectoryItems" Condition="'$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx'))">
@@ -107,36 +169,37 @@
     <Exec Command="lipo '$(MSBuildProjectDirectory)/ThirdParty/LibZip/$(RuntimeIdentifier)/libzip.dylib' -verify_arch $(_LibRawArchitecture)" />
   </Target>
 
-  <ItemGroup>
-    <PackageReference Include="Avalonia" Version="12.2.2" />
-    <PackageReference Include="Avalonia.Desktop" Version="12.2.2" />
-    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.2" />
-    <!-- Vex editor core, pinned to the host's Avalonia 12 line. -->
-    <PackageReference Include="Avalonia.AvaloniaEdit" Version="12.0.0" />
-    <PackageReference Include="CodeWF.Markdown" Version="12.0.4.3" />
-    <PackageReference Include="CodeWF.Markdown.Themes" Version="12.0.4.3" />
-
-    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
-
-    <PackageReference Include="DocumentFormat.OpenXml" Version="3.1.1" />
-
-    <PackageReference Include="SharpZipLib" Version="1.4.2" />
-
-    <PackageReference Include="Microsoft.Agents.AI" Version="1.22.0" />
-    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.0" />
-    <PackageReference Include="Microsoft.Extensions.AI.OpenAI" Version="10.10.0" />
-    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.0" />
-    <PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="10.0.0" />
-    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.2" />
-    <PackageReference Include="SharpCompress" Version="0.49.1" />
-    <PackageReference Include="Svg.Skia" Version="5.0.0" />
-    <PackageReference Include="SSH.NET" Version="2026.0.0" />
+  <ItemGroup Condition="'$(PublishAot)' == 'true' and '$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx'))">
+    <LinkerArg Include="-Wl,-rpath,@executable_path/Frameworks" />
   </ItemGroup>
 
-  <!-- Language files are discovered at build time. Runtime lookups never read or parse files. -->
+  <Target Name="CompileStoreStartup"
+          Condition="'$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx'))"
+          Inputs="Platforms/MacOS/StoreLauncher.mm;MacExplorer.csproj;Directory.Build.props;$(IntermediateOutputPath)macos-native-options.txt"
+          Outputs="$(IntermediateOutputPath)StoreLauncher.o">
+    <Exec Command="clang++ -fobjc-arc -arch $(_NativeArchitecture) -mmacosx-version-min=$(MacOSMinimumVersion) -c Platforms/MacOS/StoreLauncher.mm -o '$([System.IO.Path]::GetFullPath('$(IntermediateOutputPath)StoreLauncher.o'))'" />
+  </Target>
+  <Target Name="LinkStoreStartup" BeforeTargets="IlcCompile;LinkNative"
+          DependsOnTargets="PrepareMacOSNativeOptions;CompileStoreStartup"
+          Condition="'$(DistributionChannel)' == 'AppStore' and '$(PublishAot)' == 'true' and '$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx'))">
+    <ItemGroup>
+      <LinkerArg Include="$(IntermediateOutputPath)StoreLauncher.o" />
+      <LinkerArg Include="-Wl,-u,_InitializeStoreApplication" />
+      <LinkerArg Include="-framework AppKit" />
+    </ItemGroup>
+  </Target>
+  <Target Name="ValidateStoreSubmission" BeforeTargets="PrepareForBuild" Condition="'$(StoreSubmission)' == 'true'">
+    <Error Condition="'$(DistributionChannel)' != 'AppStore'" Text="StoreSubmission requires the AppStore channel." />
+    <Error Condition="'$(AppStoreSubscriptionProductId)' == ''" Text="Set AppStoreSubscriptionProductId to the actual annual subscription product before submission." />
+    <Exec Command="python3 Tools/Distribution/verify-release-config.py --identifier '$(AppStoreBundleId)' --policy '$(PrivacyPolicyUrl)' --subscription-product '$(AppStoreSubscriptionProductId)'" />
+  </Target>
+  <Target Name="ValidateDemoBuild" BeforeTargets="PrepareForBuild" Condition="'$(EnableDemoAutomation)' == 'true'">
+    <Error Condition="'$(DistributionChannel)' != 'Website'" Text="Demo automation is only available in the isolated website build." />
+  </Target>
+
   <ItemGroup>
-    <UpToDateCheckInput Include="Languages\*.json" />
-    <UpToDateCheckInput Include="Tools\Localization\generate_catalog.py" />
+    <UpToDateCheckInput Include="Languages/*.json" />
+    <UpToDateCheckInput Include="Tools/Localization/generate_catalog.py" />
   </ItemGroup>
 
   <Target Name="GenerateLocalizationCatalog" BeforeTargets="BeforeCompile">
@@ -150,64 +213,63 @@
     </ItemGroup>
   </Target>
 
-  <ItemGroup Condition="'$(PublishAot)' == 'true' and '$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx'))">
-    <LinkerArg Include="-Wl,-rpath,@executable_path/../Frameworks" />
+  <!-- Do not depend on the timestamp of a library built by the legacy Avalonia project.
+       A normal AwAUI build and publish must carry the symbols from the same checkout. -->
+  <ItemGroup Condition="'$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx')) and '$(SkipMacOSNativeHelpers)' != 'true'">
+    <_MacNativeDragSource Include="Platforms/MacOS/AirDropBridge.mm;Platforms/MacOS/NativeFileDrag.mm;Platforms/MacOS/FileDropBridge.mm;Platforms/MacOS/FileDeliveryStatusItem.mm;Platforms/MacOS/KeyboardMonitor.mm;Platforms/MacOS/FolderIcon.mm;Platforms/MacOS/SandboxAccess.mm;Platforms/MacOS/DocumentPreview.mm;Platforms/MacOS/DocumentPreviewScrollbars.mm;Platforms/MacOS/VideoPreview.mm;Platforms/MacOS/NetworkBridge.mm;Platforms/MacOS/DiskInformation.mm;Platforms/MacOS/WindowShadow.mm;Platforms/MacOS/MemoryDiagnostics.mm" />
+    <UpToDateCheckInput Include="@(_MacNativeDragSource);Platforms/MacOS/DocumentPreviewScrollbars.h" />
   </ItemGroup>
-
-  <Target Name="CompileStoreStartup"
-          Condition="'$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx'))"
-          Inputs="Platforms/MacOS/StoreLauncher.mm;MacExplorer.csproj;Directory.Build.props;$(IntermediateOutputPath)macos-native-options.txt"
-          Outputs="$(IntermediateOutputPath)StoreLauncher.o">
-    <Exec Command="clang++ -fobjc-arc -arch $(_NativeArchitecture) -mmacosx-version-min=$(MacOSMinimumVersion) -c Platforms/MacOS/StoreLauncher.mm -o '$(IntermediateOutputPath)StoreLauncher.o'" />
+  <Target Name="BuildAwMacOSNativeDragHelper"
+          DependsOnTargets="PrepareMacOSNativeOptions"
+          BeforeTargets="AssignTargetPaths;GetCopyToOutputDirectoryItems"
+          Condition="'$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx')) and '$(SkipMacOSNativeHelpers)' != 'true'"
+          Inputs="@(_MacNativeDragSource);Platforms/MacOS/DocumentPreviewScrollbars.h;MacExplorer.csproj;Directory.Build.props;$(IntermediateOutputPath)macos-native-options.txt"
+          Outputs="$(IntermediateOutputPath)native/libMacExplorerNativeDrag.dylib">
+    <MakeDir Directories="$(IntermediateOutputPath)native" />
+    <Exec Command="clang++ -std=c++17 -fobjc-arc -dynamiclib -arch $(_NativeArchitecture) -mmacosx-version-min=$(MacOSMinimumVersion) @(_MacNativeDragSource-&gt;'&quot;%(FullPath)&quot;', ' ') -framework DiskArbitration -framework Network -framework NetFS -framework AppKit -framework Foundation -framework Security -framework Quartz -framework WebKit -framework AVKit -framework AVFoundation -framework CoreMedia -framework CoreServices -install_name @rpath/libMacExplorerNativeDrag.dylib -o &quot;$(IntermediateOutputPath)native/libMacExplorerNativeDrag.dylib&quot;" />
   </Target>
-  <Target Name="LinkStoreStartup" BeforeTargets="IlcCompile;LinkNative"
-          DependsOnTargets="PrepareMacOSNativeOptions;CompileStoreStartup"
-          Condition="'$(DistributionChannel)' == 'AppStore' and '$(PublishAot)' == 'true' and '$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx'))">
+  <Target Name="IncludeAwMacOSNativeDragHelper"
+          DependsOnTargets="BuildAwMacOSNativeDragHelper"
+          BeforeTargets="AssignTargetPaths;GetCopyToOutputDirectoryItems"
+          Condition="'$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx')) and '$(SkipMacOSNativeHelpers)' != 'true'">
     <ItemGroup>
-      <LinkerArg Include="$(IntermediateOutputPath)StoreLauncher.o" />
-      <LinkerArg Include="-Wl,-u,_InitializeStoreApplication" />
-      <LinkerArg Include="-framework AppKit" />
+      <None Include="$(IntermediateOutputPath)native/libMacExplorerNativeDrag.dylib"
+            Link="libMacExplorerNativeDrag.dylib" TargetPath="libMacExplorerNativeDrag.dylib"
+            CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>
   </Target>
-  <Target Name="ValidateStoreSubmission" BeforeTargets="PrepareForBuild" Condition="'$(StoreSubmission)' == 'true'">
-    <Error Condition="'$(DistributionChannel)' != 'AppStore'" Text="StoreSubmission requires the AppStore channel."/>
-    <Error Condition="'$(AppStoreSubscriptionProductId)' == ''" Text="Set AppStoreSubscriptionProductId to the actual annual subscription product before submission."/>
-    <Exec Command="python3 Tools/Distribution/verify-release-config.py --identifier '$(AppStoreBundleId)' --policy '$(PrivacyPolicyUrl)' --subscription-product '$(AppStoreSubscriptionProductId)'"/>
-  </Target>
-  <Target Name="ValidateDemoBuild" BeforeTargets="PrepareForBuild" Condition="'$(EnableDemoAutomation)' == 'true'">
-    <Error Condition="'$(DistributionChannel)' != 'Website'" Text="Demo automation is only available in the isolated website build." />
-  </Target>
+
   <Target Name="BuildMacOSStoreKitBridge" DependsOnTargets="PrepareMacOSNativeOptions" AfterTargets="Build" BeforeTargets="CreateMacOSBundle" Condition="'$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx')) and '$(DistributionChannel)' == 'AppStore' and '$(SkipMacOSNativeHelpers)' != 'true'" Inputs="Platforms/MacOS/StoreKitBridge.swift;MacExplorer.csproj;Directory.Build.props;$(IntermediateOutputPath)macos-native-options.txt" Outputs="$(OutputPath)libMacExplorerStoreKit.dylib">
-    <Exec Command="xcrun swiftc -parse-as-library -emit-library -O -target '$(_NativeArchitecture)-apple-macosx$(MacOSMinimumVersion)' 'Platforms/MacOS/StoreKitBridge.swift' -framework StoreKit -framework AppKit -Xlinker -install_name -Xlinker '@rpath/libMacExplorerStoreKit.dylib' -o '$(OutputPath)libMacExplorerStoreKit.dylib'" />
+    <Exec Command="xcrun swiftc -parse-as-library -emit-library -O -target '$(_NativeArchitecture)-apple-macosx$(MacOSMinimumVersion)' 'Platforms/MacOS/StoreKitBridge.swift' -framework StoreKit -framework AppKit -Xlinker -install_name -Xlinker '@rpath/libMacExplorerStoreKit.dylib' -o '$([System.IO.Path]::GetFullPath('$(OutputPath)libMacExplorerStoreKit.dylib'))'" />
   </Target>
   <Target Name="BuildMacOSImageAnalysisHelper" DependsOnTargets="PrepareMacOSNativeOptions" AfterTargets="Build" BeforeTargets="CreateMacOSBundle" Condition="'$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx')) and '$(SkipMacOSNativeHelpers)' != 'true'" Inputs="Platforms/MacOS/ImageAnalysisHelper.swift;Platforms/MacOS/ImageAnalysisHelper.plist;Platforms/MacOS/HelperFileAccess.swift;Tools/Distribution/build-helper.sh;MacExplorer.csproj;Directory.Build.props;$(IntermediateOutputPath)macos-native-options.txt" Outputs="$(OutputPath)MacExplorer.ImageAnalysis">
-    <Exec Command="bash Tools/Distribution/build-helper.sh 'Platforms/MacOS/ImageAnalysisHelper.swift' '$(OutputPath)MacExplorer.ImageAnalysis' '$(_NativeArchitecture)-apple-macosx$(MacOSMinimumVersion)' -framework Vision -framework CoreLocation -framework PDFKit -framework AppKit -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker 'Platforms/MacOS/ImageAnalysisHelper.plist'" />
+    <Exec Command="bash Tools/Distribution/build-helper.sh 'Platforms/MacOS/ImageAnalysisHelper.swift' '$([System.IO.Path]::GetFullPath('$(OutputPath)MacExplorer.ImageAnalysis'))' '$(_NativeArchitecture)-apple-macosx$(MacOSMinimumVersion)' -framework Vision -framework CoreLocation -framework PDFKit -framework AppKit -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker 'Platforms/MacOS/ImageAnalysisHelper.plist'" />
   </Target>
-
-  <Target Name="BuildMacOSNativeDragHelper" DependsOnTargets="PrepareMacOSNativeOptions" AfterTargets="Build" BeforeTargets="CreateMacOSBundle" Condition="'$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx'))" Inputs="Platforms/MacOS/AirDropBridge.mm;Platforms/MacOS/NativeFileDrag.mm;Platforms/MacOS/FileDropBridge.mm;Platforms/MacOS/FileDeliveryStatusItem.mm;Platforms/MacOS/KeyboardMonitor.mm;Platforms/MacOS/FolderIcon.mm;Platforms/MacOS/SandboxAccess.mm;Platforms/MacOS/DocumentPreview.mm;Platforms/MacOS/DocumentPreviewScrollbars.mm;Platforms/MacOS/DocumentPreviewScrollbars.h;Platforms/MacOS/VideoPreview.mm;Platforms/MacOS/NetworkBridge.mm;Platforms/MacOS/DiskInformation.mm;Platforms/MacOS/WindowShadow.mm;Platforms/MacOS/MemoryDiagnostics.mm;MacExplorer.csproj;Directory.Build.props;$(IntermediateOutputPath)macos-native-options.txt" Outputs="$(OutputPath)libMacExplorerNativeDrag.dylib">
-    <Exec Command="clang++ -std=c++17 -fobjc-arc -dynamiclib -arch $(_NativeArchitecture) -mmacosx-version-min=$(MacOSMinimumVersion) 'Platforms/MacOS/AirDropBridge.mm' 'Platforms/MacOS/NativeFileDrag.mm' 'Platforms/MacOS/FileDropBridge.mm' 'Platforms/MacOS/FileDeliveryStatusItem.mm' 'Platforms/MacOS/KeyboardMonitor.mm' 'Platforms/MacOS/FolderIcon.mm' 'Platforms/MacOS/SandboxAccess.mm' 'Platforms/MacOS/DocumentPreview.mm' 'Platforms/MacOS/DocumentPreviewScrollbars.mm' 'Platforms/MacOS/VideoPreview.mm' 'Platforms/MacOS/NetworkBridge.mm' 'Platforms/MacOS/DiskInformation.mm' 'Platforms/MacOS/WindowShadow.mm' 'Platforms/MacOS/MemoryDiagnostics.mm' -framework DiskArbitration -framework Network -framework NetFS -framework AppKit -framework Foundation -framework Security -framework Quartz -framework WebKit -framework AVKit -framework AVFoundation -framework CoreMedia -framework CoreServices -install_name @rpath/libMacExplorerNativeDrag.dylib -o '$(OutputPath)libMacExplorerNativeDrag.dylib'" />
-  </Target>
-
   <Target Name="CopyBuiltInConversionHelper" AfterTargets="Build" BeforeTargets="CreateMacOSBundle"
           Condition="'$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx')) and '$(SkipMacOSNativeHelpers)' != 'true'">
     <ItemGroup>
       <_ConversionAssembly Include="@(ReferenceCopyLocalPaths)"
                            Condition="'%(ReferenceCopyLocalPaths.Filename)%(ReferenceCopyLocalPaths.Extension)' == 'MacExplorer.FileConversion.Plugin.dll'" />
+      <_ConversionHelperFile Include="@(_ConversionAssembly->'%(RootDir)%(Directory)MacExplorer.FileConversion')" />
     </ItemGroup>
-    <Copy SourceFiles="@(_ConversionAssembly->'%(RootDir)%(Directory)MacExplorer.FileConversion')"
-          DestinationFolder="$(OutputPath)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(_ConversionHelperFile)"
+          DestinationFolder="$(OutputPath)" SkipUnchangedFiles="true"
+          Condition="'@(_ConversionHelperFile)' != '' and Exists('%(_ConversionHelperFile.Identity)')" />
   </Target>
-
   <Target Name="BuildMacOSThumbnailHelper" DependsOnTargets="PrepareMacOSNativeOptions" AfterTargets="Build" BeforeTargets="CreateMacOSBundle" Condition="'$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx')) and '$(SkipMacOSNativeHelpers)' != 'true'" Inputs="Platforms/MacOS/ThumbnailHelper.swift;Platforms/MacOS/HelperFileAccess.swift;Tools/Distribution/build-helper.sh;MacExplorer.csproj;Directory.Build.props;$(IntermediateOutputPath)macos-native-options.txt" Outputs="$(OutputPath)MacExplorer.Thumbnail">
-    <Exec Command="bash Tools/Distribution/build-helper.sh 'Platforms/MacOS/ThumbnailHelper.swift' '$(OutputPath)MacExplorer.Thumbnail' '$(_NativeArchitecture)-apple-macosx$(MacOSMinimumVersion)' -framework QuickLookThumbnailing -framework ImageIO -framework UniformTypeIdentifiers -framework AVFoundation" />
+    <Exec Command="bash Tools/Distribution/build-helper.sh 'Platforms/MacOS/ThumbnailHelper.swift' '$([System.IO.Path]::GetFullPath('$(OutputPath)MacExplorer.Thumbnail'))' '$(_NativeArchitecture)-apple-macosx$(MacOSMinimumVersion)' -framework QuickLookThumbnailing -framework ImageIO -framework UniformTypeIdentifiers -framework AVFoundation" />
   </Target>
-
   <Target Name="BuildBuiltInFileConversionWasm" BeforeTargets="AssignTargetPaths;BuildMacOSPluginWorker" Condition="'$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx')) and '$(SkipMacOSNativeHelpers)' != 'true'" Inputs="Plugins/FileConversionWasm/Cargo.toml;Plugins/FileConversionWasm/plugin.json;Plugins/FileConversionWasm/src/lib.rs;Plugins/SdkRust/src/lib.rs" Outputs="Plugins/FileConversionWasm/dist/file_conversion.wasm;Plugins/FileConversionWasm/dist/plugin.json">
     <Exec Command="bash Plugins/FileConversionWasm/build.sh" />
   </Target>
-
   <Target Name="BuildMacOSPluginWorker" DependsOnTargets="PrepareMacOSNativeOptions" AfterTargets="Build" BeforeTargets="CreateMacOSBundle" Condition="'$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx')) and '$(SkipMacOSNativeHelpers)' != 'true'" Inputs="Platforms/MacOS/PluginWorker/PluginWorker.mm;ThirdParty/WAMR/$(RuntimeIdentifier)/libiwasm.a;ThirdParty/WAMR/include/wasm_export.h;Tools/Distribution/build-plugin-worker.sh;MacExplorer.csproj;Directory.Build.props;$(IntermediateOutputPath)macos-native-options.txt" Outputs="$(OutputPath)MacExplorer.PluginWorker">
-    <Exec Command="bash Tools/Distribution/build-plugin-worker.sh '$(_NativeArchitecture)' '$(MacOSMinimumVersion)' '$(OutputPath)MacExplorer.PluginWorker'" />
+    <Exec Command="bash Tools/Distribution/build-plugin-worker.sh '$(_NativeArchitecture)' '$(MacOSMinimumVersion)' '$([System.IO.Path]::GetFullPath('$(OutputPath)MacExplorer.PluginWorker'))'" />
+  </Target>
+  <Target Name="BuildMacOSGitHelper" DependsOnTargets="PrepareMacOSNativeOptions" AfterTargets="Build" BeforeTargets="CreateMacOSBundle" Condition="'$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx')) and '$(DistributionChannel)' == 'AppStore' and '$(SkipMacOSNativeHelpers)' != 'true'" Inputs="Platforms/MacOS/GitHelper.swift;Platforms/MacOS/HelperFileAccess.swift;Tools/Distribution/build-helper.sh;MacExplorer.csproj;Directory.Build.props;$(IntermediateOutputPath)macos-native-options.txt" Outputs="$(OutputPath)MacExplorer.Git">
+    <Exec Command="bash Tools/Distribution/build-helper.sh 'Platforms/MacOS/GitHelper.swift' '$([System.IO.Path]::GetFullPath('$(OutputPath)MacExplorer.Git'))' '$(_NativeArchitecture)-apple-macosx$(MacOSMinimumVersion)'" />
+  </Target>
+  <Target Name="CopyMacOSAppIconToOutput" AfterTargets="Build" BeforeTargets="CreateMacOSBundle" Condition="'$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx'))">
+    <Copy SourceFiles="$(MSBuildProjectDirectory)/Assets/appicon.icns" DestinationFolder="$(OutputPath)" Condition="Exists('$(MSBuildProjectDirectory)/Assets/appicon.icns')" />
   </Target>
 
   <Target Name="BuildWindowsPluginWorker"
@@ -215,7 +277,7 @@
           Condition="$([MSBuild]::IsOSPlatform('windows')) and '$(IsWindowsTarget)' == 'true' and '$(SkipWindowsNativeHelpers)' != 'true' and Exists('ThirdParty/WAMR/$(RuntimeIdentifier)/libiwasm.lib')"
           Inputs="Platforms/Windows/PluginWorker/PluginWorker.cpp;Platforms/Windows/PluginWorker/invokeNative_arm64.asm;Platforms/Windows/PluginWorker/PluginWorker.manifest;ThirdParty/WAMR/$(RuntimeIdentifier)/libiwasm.lib;ThirdParty/WAMR/include/wasm_export.h;Tools/Distribution/build-plugin-worker.ps1;MacExplorer.csproj;Directory.Build.props"
           Outputs="obj/PluginWorker/$(RuntimeIdentifier)/MacExplorer.PluginWorker.exe">
-    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File Tools/Distribution/build-plugin-worker.ps1 -RuntimeIdentifier &quot;$(RuntimeIdentifier)&quot; -OutputPath &quot;obj/PluginWorker/$(RuntimeIdentifier)/MacExplorer.PluginWorker.exe&quot;" />
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)/Tools/Distribution/build-plugin-worker.ps1&quot; -RuntimeIdentifier &quot;$(RuntimeIdentifier)&quot; -OutputPath &quot;obj/PluginWorker/$(RuntimeIdentifier)/MacExplorer.PluginWorker.exe&quot;" />
   </Target>
 
   <Target Name="IncludeWindowsPluginWorker"
@@ -231,82 +293,92 @@
     </ItemGroup>
   </Target>
 
-  <Target Name="BuildMacOSGitHelper" DependsOnTargets="PrepareMacOSNativeOptions" AfterTargets="Build" BeforeTargets="CreateMacOSBundle" Condition="'$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx')) and '$(DistributionChannel)' == 'AppStore' and '$(SkipMacOSNativeHelpers)' != 'true'" Inputs="Platforms/MacOS/GitHelper.swift;Platforms/MacOS/HelperFileAccess.swift;Tools/Distribution/build-helper.sh;MacExplorer.csproj;Directory.Build.props;$(IntermediateOutputPath)macos-native-options.txt" Outputs="$(OutputPath)MacExplorer.Git">
-    <Exec Command="bash Tools/Distribution/build-helper.sh 'Platforms/MacOS/GitHelper.swift' '$(OutputPath)MacExplorer.Git' '$(_NativeArchitecture)-apple-macosx$(MacOSMinimumVersion)'" />
+  <Target Name="BuildWindowsIndexService"
+          BeforeTargets="AssignTargetPaths;GetCopyToOutputDirectoryItems"
+          Condition="$([MSBuild]::IsOSPlatform('windows')) and '$(IsWindowsTarget)' == 'true' and '$(SkipWindowsNativeHelpers)' != 'true' and Exists('Tools/WindowsIndexService/MExplorer.IndexService.csproj')"
+          Inputs="Tools/WindowsIndexService/MExplorer.IndexService.csproj;Tools/WindowsIndexService/Program.cs;Platforms/Shared/NtfsIndexProtocol.cs;Platforms/Windows/Native/WindowsNtfsIndexNative.cs;MacExplorer.csproj;Directory.Build.props"
+          Outputs="obj/IndexService/$(RuntimeIdentifier)/MExplorer.IndexService.exe">
+    <PropertyGroup>
+      <_IndexPublishAot Condition="'$(PublishAot)' == 'false'">false</_IndexPublishAot>
+      <_IndexPublishAot Condition="'$(_IndexPublishAot)' == ''">true</_IndexPublishAot>
+    </PropertyGroup>
+    <Exec Command="dotnet publish &quot;$(MSBuildProjectDirectory)/Tools/WindowsIndexService/MExplorer.IndexService.csproj&quot; -c Release -r $(RuntimeIdentifier) -o &quot;$(MSBuildProjectDirectory)/obj/IndexService/$(RuntimeIdentifier)&quot; /nodeReuse:false -p:Version=$(Version) -p:SelfContained=true -p:PublishAot=$(_IndexPublishAot) -p:IlcDehydrate=false -p:DebugSymbols=false -p:DebugType=None" />
   </Target>
 
-  <Target Name="CopyMacOSAppIconToOutput" AfterTargets="Build" BeforeTargets="CreateMacOSBundle" Condition="'$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx'))">
-    <Copy SourceFiles="$(MSBuildProjectDirectory)/Assets/appicon.icns" DestinationFolder="$(OutputPath)" Condition="Exists('$(MSBuildProjectDirectory)/Assets/appicon.icns')" />
+  <Target Name="IncludeWindowsIndexService"
+          DependsOnTargets="BuildWindowsIndexService"
+          BeforeTargets="AssignTargetPaths;GetCopyToOutputDirectoryItems"
+          Condition="$([MSBuild]::IsOSPlatform('windows')) and '$(IsWindowsTarget)' == 'true' and '$(SkipWindowsNativeHelpers)' != 'true' and Exists('obj/IndexService/$(RuntimeIdentifier)/MExplorer.IndexService.exe')">
+    <ItemGroup>
+      <None Include="obj/IndexService/$(RuntimeIdentifier)/MExplorer.IndexService.exe"
+            Link="MExplorer.IndexService.exe"
+            TargetPath="MExplorer.IndexService.exe"
+            CopyToOutputDirectory="PreserveNewest"
+            CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
   </Target>
 
-  <Target Name="CreateMacOSBundle" AfterTargets="Publish" Condition="'$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx')) and '$(SkipMacOSBundle)' != 'true' and '$(PublishAot)' == 'true'">
+  <Target Name="CreateMacOSBundle" AfterTargets="Publish" Condition="'$(IsMacOSTarget)' == 'true' and $([MSBuild]::IsOSPlatform('osx')) and '$(SkipMacOSBundle)' != 'true' and '$(CreateAppBundle)' != 'false' and '$(PublishAot)' == 'true'">
     <Error Condition="'$(DistributionChannel)' == 'AppStore' and '$(AppStoreBundleId)' == ''" Text="Set AppStoreBundleId explicitly; website identity is preserved." />
     <PropertyGroup>
+      <_RepoRoot>$(MSBuildProjectDirectory)</_RepoRoot>
       <_AppBundleName Condition="'$(DistributionChannel)' == 'Website'">Mac Explorer.app</_AppBundleName>
       <_AppBundleName Condition="'$(DistributionChannel)' == 'AppStore'">文件资源管理器.app</_AppBundleName>
       <_AppBundleDir>$(OutputPath)$(_AppBundleName)</_AppBundleDir>
       <_MacOSDir>$(_AppBundleDir)/Contents/MacOS</_MacOSDir>
       <_ResourcesDir>$(_AppBundleDir)/Contents/Resources</_ResourcesDir>
       <_FrameworksDir>$(_AppBundleDir)/Contents/Frameworks</_FrameworksDir>
-      <_IconSource>$(MSBuildProjectDirectory)/Assets/appicon.icns</_IconSource>
+      <_IconSource>$(_RepoRoot)/Assets/appicon.icns</_IconSource>
     </PropertyGroup>
 
     <Message Text="[macOS] Creating .app bundle: $(_AppBundleDir)" Importance="high" />
 
-    <!-- Create dirs -->
     <RemoveDir Directories="$(_AppBundleDir)" Condition="Exists('$(_AppBundleDir)')" />
-    <MakeDir Directories="$(_MacOSDir)" />
-    <MakeDir Directories="$(_ResourcesDir);$(_FrameworksDir)" />
+    <MakeDir Directories="$(_MacOSDir);$(_ResourcesDir);$(_FrameworksDir)" />
 
     <Copy SourceFiles="$(NativeBinary)" DestinationFiles="$(_MacOSDir)/$(AssemblyName)" />
 
-    <!-- Copy Info.plist -->
     <Copy SourceFiles="Platforms/MacOS/Info.plist" DestinationFolder="$(_AppBundleDir)/Contents" />
     <Exec Command="/usr/libexec/PlistBuddy -c &quot;Set :CFBundleShortVersionString $(Version)&quot; '$(_AppBundleDir)/Contents/Info.plist'" />
     <Exec Command="/usr/libexec/PlistBuddy -c &quot;Set :CFBundleVersion $(MacOSBuildNumber)&quot; '$(_AppBundleDir)/Contents/Info.plist'" />
-
     <Exec Command="/usr/libexec/PlistBuddy -c &quot;Set :CFBundleIdentifier $(ApplicationId)&quot; '$(_AppBundleDir)/Contents/Info.plist'" />
+    <Exec Command="/usr/libexec/PlistBuddy -c &quot;Set :CFBundleExecutable $(AssemblyName)&quot; '$(_AppBundleDir)/Contents/Info.plist'" />
     <Exec Command="/usr/libexec/PlistBuddy -c &quot;Set :LSMinimumSystemVersion $(MacOSMinimumVersion)&quot; '$(_AppBundleDir)/Contents/Info.plist'" />
-    <Exec Command="python3 Tools/Distribution/configure-bundle-branding.py '$(_AppBundleDir)' '$(DistributionChannel)'" />
-    <!-- Copy icon -->
-    <Copy SourceFiles="$(_IconSource)" DestinationFolder="$(_ResourcesDir)" Condition="Exists('$(_IconSource)')" />
+    <Exec Command="python3 Tools/Distribution/configure-bundle-branding.py '$([System.IO.Path]::GetFullPath('$(_AppBundleDir)'))' '$(DistributionChannel)'" />
 
+    <Copy SourceFiles="$(_IconSource)" DestinationFolder="$(_ResourcesDir)" Condition="Exists('$(_IconSource)')" />
     <Copy SourceFiles="Assets/ConversionNotices.txt;Assets/PrivacyPolicy.txt" DestinationFolder="$(_ResourcesDir)" />
     <Copy SourceFiles="Platforms/MacOS/PrivacyInfo.xcprivacy" DestinationFolder="$(_ResourcesDir)" />
     <Exec Command="/usr/libexec/PlistBuddy -c &quot;Add :PrivacyPolicyURL string $(PrivacyPolicyUrl)&quot; '$(_AppBundleDir)/Contents/Info.plist'" />
     <Exec Command="/usr/libexec/PlistBuddy -c &quot;Add :DistributionChannel string $(DistributionChannel)&quot; '$(_AppBundleDir)/Contents/Info.plist'" />
     <Exec Command="/usr/libexec/PlistBuddy -c &quot;Add :AppStoreSubscriptionProductID string $(AppStoreSubscriptionProductId)&quot; '$(_AppBundleDir)/Contents/Info.plist'" Condition="'$(DistributionChannel)' == 'AppStore' and '$(AppStoreSubscriptionProductId)' != ''" />
+
     <ItemGroup><_LegalNotices Include="ThirdParty/Notices/**/*" /></ItemGroup>
     <Copy SourceFiles="@(_LegalNotices)" DestinationFiles="@(_LegalNotices->'$(_ResourcesDir)/Notices/%(RecursiveDir)%(Filename)%(Extension)')" />
     <Copy SourceFiles="LICENSE" DestinationFiles="$(_ResourcesDir)/Notices/Project.LICENSE.txt" />
     <Copy SourceFiles="Assets/localsend-logo.png;Assets/localsend-LICENSE.txt;Assets/localsend-ATTRIBUTION.txt" DestinationFolder="$(_ResourcesDir)/LocalSend" />
-    <Copy SourceFiles="ThirdParty/Avalonia.TextShaping/LICENSE;ThirdParty/Avalonia.TextShaping/NOTICE.md" DestinationFolder="$(_ResourcesDir)/TextShaping" />
-    <Copy SourceFiles="ThirdParty/Vex/LICENSE;ThirdParty/Vex/NOTICE.md;ThirdParty/Vex/FluentIcons.LICENSE.txt" DestinationFolder="$(_ResourcesDir)/Markdown" />
     <Copy SourceFiles="ThirdParty/LibRaw/COPYRIGHT;ThirdParty/LibRaw/LICENSE.LGPL;ThirdParty/LibRaw/LICENSE.CDDL;ThirdParty/LibRaw/SOURCE.md" DestinationFolder="$(_ResourcesDir)/LibRaw" />
-
     <Copy SourceFiles="ThirdParty/LibZip/LICENSE;ThirdParty/LibZip/SOURCE.md" DestinationFolder="$(_ResourcesDir)/LibZip" />
     <Copy SourceFiles="ThirdParty/WAMR/LICENSE;ThirdParty/WAMR/SOURCE.md" DestinationFolder="$(_ResourcesDir)/WAMR" />
 
     <ItemGroup>
       <_NativeLibs Include="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.Extension)' == '.dylib'" />
-      <_NativeLibs Include="$(OutputPath)libMacExplorerNativeDrag.dylib" />
+      <_NativeLibs Include="$(IntermediateOutputPath)native/libMacExplorerNativeDrag.dylib" Condition="Exists('$(IntermediateOutputPath)native/libMacExplorerNativeDrag.dylib')" />
       <_NativeLibs Include="$(OutputPath)libMacExplorerStoreKit.dylib" Condition="'$(DistributionChannel)' == 'AppStore'" />
       <_NativeHelpers Include="$(OutputPath)MacExplorer.ImageAnalysis;$(OutputPath)MacExplorer.Thumbnail;$(OutputPath)MacExplorer.FileConversion;$(OutputPath)MacExplorer.PluginWorker" />
       <_NativeHelpers Include="$(OutputPath)MacExplorer.Git" Condition="'$(DistributionChannel)' == 'AppStore'" />
-      <_I18nFiles Include="$(PublishDir)I18n/**/*.json" />
       <_SkillFiles Include="$(PublishDir)Copilot/Skills/**/SKILL.md" />
     </ItemGroup>
     <Copy SourceFiles="@(_NativeLibs)" DestinationFolder="$(_FrameworksDir)" />
     <Copy SourceFiles="@(_NativeHelpers)" DestinationFolder="$(_MacOSDir)" />
-    <Exec Command="bash Tools/Distribution/link-native-libraries.sh '$(_FrameworksDir)' '$(_MacOSDir)'" />
-    <Copy SourceFiles="@(_I18nFiles)" DestinationFiles="@(_I18nFiles->'$(_ResourcesDir)/I18n/%(RecursiveDir)%(Filename)%(Extension)')" />
+    <Exec Command="bash Tools/Distribution/link-native-libraries.sh '$([System.IO.Path]::GetFullPath('$(_FrameworksDir)'))' '$([System.IO.Path]::GetFullPath('$(_MacOSDir)'))'" />
     <Copy SourceFiles="@(_SkillFiles)" DestinationFiles="@(_SkillFiles->'$(_ResourcesDir)/Copilot/Skills/%(RecursiveDir)%(Filename)%(Extension)')" />
     <Copy SourceFiles="$(PublishDir)BuiltInConversion/plugin.json" DestinationFolder="$(_ResourcesDir)/BuiltInConversion" />
     <Copy SourceFiles="$(PublishDir)BuiltInPlugins/com.macexplorer.file-conversion/plugin.json;$(PublishDir)BuiltInPlugins/com.macexplorer.file-conversion/file_conversion.wasm" DestinationFolder="$(_ResourcesDir)/BuiltInPlugins/com.macexplorer.file-conversion" />
-    <Exec Command="python3 Tools/Distribution/verify-notices.py '$(_AppBundleDir)' '$(ProjectAssetsFile)'" />
+    <Exec Command="python3 Tools/Distribution/verify-notices.py '$([System.IO.Path]::GetFullPath('$(_AppBundleDir)'))' '$([System.IO.Path]::GetFullPath('$(ProjectAssetsFile)'))'" />
     <Copy SourceFiles="$(AppStoreProvisioningProfile)" DestinationFiles="$(_AppBundleDir)/Contents/embedded.provisionprofile" Condition="'$(DistributionChannel)' == 'AppStore' and '$(AppStoreProvisioningProfile)' != ''" />
     <Exec Command="xattr -r -d com.apple.quarantine '$(_AppBundleDir)'" Condition="'$(DistributionChannel)' == 'AppStore'" />
-    <Exec Command="bash Tools/Distribution/sign-app.sh '$(_AppBundleDir)' '$(DistributionChannel)' '$(MacOSSigningIdentity)' '$(MacOSTeamIdentifier)'" />
+    <Exec Command="bash Tools/Distribution/sign-app.sh '$([System.IO.Path]::GetFullPath('$(_AppBundleDir)'))' '$(DistributionChannel)' '$(MacOSSigningIdentity)' '$(MacOSTeamIdentifier)'" />
 
     <Message Text="[macOS] .app bundle ready at: $(_AppBundleDir)" Importance="high" />
   </Target>
@@ -318,28 +390,15 @@
       <_ReleaseDMG>$(OutputPath)MacExplorer-$(Version)-macos$(_ReleaseArchSuffix).dmg</_ReleaseDMG>
       <_DMGStaging>$(OutputPath)dmg-staging</_DMGStaging>
     </PropertyGroup>
-
-    <!-- Remove old DMG and staging dir -->
     <Delete Files="$(_ReleaseDMG)" Condition="Exists('$(_ReleaseDMG)')" />
     <RemoveDir Directories="$(_DMGStaging)" Condition="Exists('$(_DMGStaging)')" />
-
-    <!-- Create staging directory -->
     <MakeDir Directories="$(_DMGStaging)" />
-
-    <!-- Copy .app to staging -->
     <Exec Command="cp -R '$(_ReleaseAppBundle)' '$(_DMGStaging)/'" />
-
-    <!-- Create symlink to /Applications in staging (for drag-to-install) -->
     <Exec Command="ln -s /Applications '$(_DMGStaging)/Applications'" />
-
-    <!-- Create DMG -->
-    <Exec Command="python3 Tools/Distribution/create-dmg.py '$(_DMGStaging)' '$(_ReleaseDMG)'" />
-
-    <!-- Clean up staging -->
+    <Exec Command="python3 Tools/Distribution/create-dmg.py '$([System.IO.Path]::GetFullPath('$(_DMGStaging)'))' '$([System.IO.Path]::GetFullPath('$(_ReleaseDMG)'))'" />
     <RemoveDir Directories="$(_DMGStaging)" Condition="Exists('$(_DMGStaging)')" />
-
     <Message Text="[macOS] Release DMG ready at: $(_ReleaseDMG)" Importance="high" />
   </Target>
+
   <Import Project="Platforms/MacOS/AotCompatibility.targets" Condition="'$(PublishAot)' == 'true'" />
-  <Import Project="Tools/Build/AvaloniaFontMemoryPatch.targets" Condition="'$(PublishAot)' == 'true'" />
 </Project>

@@ -1,221 +1,645 @@
-using Avalonia;
-using Avalonia.Rendering.Composition;
-using SkiaSharp;
 using System;
 using System.IO;
-using System.Runtime.InteropServices;
+using System.Threading;
 using System.Threading.Tasks;
+using Avalonia.Threading;
+using AwAUI;
+using AwAUI.Desktop;
+using AwAUI.Platform;
+using AwAUI.UI;
+using MacExplorer.Services;
+using AwBrowserWindows = MacExplorer.AwAUI.Services.AwBrowserWindows;
+using MacExplorer.Services.Impl;
+using MacExplorer.Services.Plugins;
+using MacExplorer.Services.Subscriptions;
+using MacExplorer.AwAUI.Views.Dialogs;
+using MacExplorer.Styles;
+using MacExplorer.ViewModels;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace MacExplorer;
 
-sealed class Program
+internal static class Program
 {
     [STAThread]
     public static void Main(string[] args)
     {
-        Services.Impl.StartupProfiler.Start();
-#if WINDOWS
-        if (args is [Platforms.Windows.Services.WindowsDefaultAppService.RestoreCliArgument])
-        {
-            using var defaultApp = new Platforms.Windows.Services.WindowsDefaultAppService();
-            var (ok, _) = defaultApp.ResetDefaultFolderHandler();
-            Environment.ExitCode = ok ? 0 : 1;
-            return;
-        }
-        if (Array.Exists(args, static a => string.Equals(a, Platforms.Windows.Native.WindowsDelegateExecuteServer.DelegateExecuteCliArgument, StringComparison.OrdinalIgnoreCase)))
-        {
-            Environment.ExitCode = Platforms.Windows.Native.WindowsDelegateExecuteServer.RunStandaloneServer();
-            return;
-        }
-        if (Platforms.Windows.Services.WindowsDefaultAppService.TryForwardVirtualShellArgument(args))
-            return;
-        if (RuntimePaths.TestRoot == null
-            && !Array.Exists(args, static a => a is Tools.Testing.NativeBundleSmoke.Argument
-                or Services.Impl.StartupUpdateChecker.WorkerArgument
-                or "--folder-preview" or "--control-preview")
-            && Platforms.Windows.Services.WindowsSingleInstanceBridge.TryForwardToRunningInstance(args))
-        {
-            return;
-        }
-#endif
-        Services.Impl.StartupProfiler.Mark("single_instance_done", once: true);
-#if DEMO_AUTOMATION
-        Tools.DemoRecord.DemoAutomation.ValidateStartup();
-#endif
-        if (args is [Tools.Testing.NativeBundleSmoke.Argument])
-        {
-            Tools.Testing.NativeBundleSmoke.RunAsync().GetAwaiter().GetResult();
-            return;
-        }
-
-        if (args is [Services.Impl.StartupUpdateChecker.WorkerArgument])
+        if (args is [StartupUpdateChecker.WorkerArgument])
         {
             DistributionChannel.RequireWebsite("自更新工作进程");
             using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(20) };
-            Environment.ExitCode = Services.Impl.StartupUpdateChecker.RunWorkerAsync(
-                new Services.Impl.AppUpdateService(http), Console.Out, Console.Error).GetAwaiter().GetResult();
+            Environment.ExitCode = StartupUpdateChecker.RunWorkerAsync(
+                new AppUpdateService(http), Console.Out, Console.Error).GetAwaiter().GetResult();
             return;
         }
 
+        Dispatcher.SetUiThread();
+        StartupProfiler.Start();
+#if WINDOWS
+        var bypassSingleInstance = AwAUI.Platform.Windows.WindowsLaunchBridge.ShouldBypassIntegration(args);
+        if (!bypassSingleInstance && AwAUI.Platform.Windows.WindowsLaunchBridge.TryHandlePreLaunchArgs(args, false, out var exitCode))
+        {
+            Environment.ExitCode = exitCode;
+            return;
+        }
+#endif
+        StartupProfiler.Mark("single_instance_done", once: true);
         AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
         TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
-        // Avalonia's macOS render timer is backed by CVDisplayLink. macOS can
-        // briefly report no active display (especially after sleep, wake, or
-        // when launched from Xcode while the display is reconfiguring), which
-        // otherwise makes Avalonia abort before the first window is created.
-        if (OperatingSystem.IsMacOS())
-            WaitForMacDisplayLinkAsync().GetAwaiter().GetResult();
-        var builder = BuildAvaloniaApp();
-        Services.Impl.StartupProfiler.Mark("builder_configured", once: true);
-        builder.StartWithClassicDesktopLifetime(args);
-        // The UI, task workers and search indexer have stopped. Keep exit strictly
-        // bounded: never run a full-database VACUUM synchronously on shutdown.
-        if (RuntimePaths.TestRoot == null && !App.HasTimedOutShutdownStep)
+
+        var app = new App();
+        app.InitializeServices();
+        StartupProfiler.Mark("builder_configured", once: true);
+
+        if (Array.Exists(args, static a => string.Equals(a, "--di-smoke", StringComparison.OrdinalIgnoreCase)))
         {
-            App.CloseDatabaseConnections();
-            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-            Services.Impl.DatabaseSpaceMaintenance.ReclaimFastOnExit(RuntimePaths.DatabasePath);
+            RunDiSmoke();
+            return;
+        }
+
+        var verifyInteractions = Array.Exists(args, static a => string.Equals(a, "--verify-interactions", StringComparison.OrdinalIgnoreCase));
+        string? captureDir = null;
+        for (var i = 0; i < args.Length - 1; i++)
+        {
+            if (string.Equals(args[i], "--smoke-capture", StringComparison.OrdinalIgnoreCase))
+            {
+                captureDir = args[i + 1];
+                break;
+            }
+        }
+
+        using var scope = App.Services.CreateScope();
+        var mainVm = scope.ServiceProvider.GetRequiredService<MainWindowViewModel>();
+        string? realTestIpcDir = null;
+        for (var i = 0; i < args.Length - 1; i++)
+        {
+            if (string.Equals(args[i], "--real-test-ipc", StringComparison.OrdinalIgnoreCase))
+            {
+                realTestIpcDir = args[i + 1];
+                break;
+            }
         }
 #if WINDOWS
-        // Guarantee no stray native/COM/WebView2 thread keeps a ghost process alive after UI exit.
-        Environment.Exit(Environment.ExitCode);
+        var (initialPath, initialReveal) = AwAUI.Platform.Windows.WindowsLaunchBridge.ParseLaunchTarget(args);
+#else
+        var (initialPath, initialReveal) = ParseLaunchTarget(args);
 #endif
+        var root = new AwAUI.Views.MainShellView(mainVm, App.Services, captureDir, verifyInteractions, realTestIpcDir, initialPath, initialReveal);
+        FileDeliveryController? deliveryController = null;
+#if WINDOWS
+        using var launchBridge = new AwAUI.Platform.Windows.WindowsLaunchBridge();
+        using var tray = new AwAUI.Platform.Windows.AwWindowsTrayController(
+            () => Dispatcher.UIThread.Post(() => App.ShowMainWindow()),
+            () => Dispatcher.UIThread.Post(() => App.OpenNewWindow()),
+            () => Dispatcher.UIThread.Post(App.RequestExplicitExit));
+        var traySettings = App.Services.GetRequiredService<ISettingsService>();
+        void RefreshTray()
+        {
+            if (App.IsShuttingDown || bypassSingleInstance) return;
+            tray.SetVisible(traySettings.Get(App.KeepRunningBackgroundKey, false));
+            // A hidden window must remain reachable even if the notification area refused the icon.
+            if (!tray.IsVisible && Avalonia.Platform.Storage.AwHostBridge.MainWindow is { IsVisible: false, IsClosed: false })
+                App.ShowMainWindow();
+        }
+        void TraySettingChanged(string key)
+        {
+            if (key == App.KeepRunningBackgroundKey) Dispatcher.UIThread.Post(RefreshTray);
+        }
+#else
+        global::AwAUI.MacOS.MacWindow? preparedMacWindow = null;
+#endif
+        var primaryHostConfigured = 0;
+        var operations = App.Services.GetRequiredService<IBackgroundTaskManager>() as BackgroundTaskManager;
+        void OnOperationQueued(Models.BackgroundTaskInfo task) => OperationProgressWindow.Observe(operations!, task);
+        Task startupIndex = Task.CompletedTask;
+        Task updateLoop = Task.CompletedTask;
+        using var shutdown = new CancellationTokenSource();
+        var storageMaintenance = CreateStorageMaintenanceLifecycle(App.Services, shutdown.Token);
+        var localSend = App.Services.GetRequiredService<ILocalSendService>();
+        localSend.RequestPinAsync = token => Dispatcher.UIThread.InvokeAsync<string?>(
+            () => AwLocalSendPinDialog.PromptPinAsync("", token));
+
+        var builder = AwAppBuilder.Create()
+            .UseGpuRenderer()
+            // Keep the process available for Dock reopen on macOS. On Windows the last
+            // browser closes the app, even when transient helper windows still exist.
+            .UseShutdownMode(global::AwAUI.UI.ShutdownMode.OnExplicitShutdown)
+            .UseClientSideWindowDecorations(true)
+            .ConfigureHost((host, context) =>
+            {
+                // ConfigureHost runs for EVERY UIHost created under RunApplication (including
+                // secondary FileDelivery drop/popover windows). Only wire primary chrome,
+                // global theme/plugins, and the menu bar status item once for the main window.
+                if (System.Threading.Interlocked.Exchange(ref primaryHostConfigured, 1) != 0)
+                    return;
+
+                StartupProfiler.Mark("after_setup_done", once: true);
+                if (host.Dispatcher != null)
+                    Dispatcher.Attach(host.Dispatcher);
+                Dispatcher.SetUiThread();
+                if (operations != null) operations.OperationQueued += OnOperationQueued;
+                if (host.TopLevel != null)
+                {
+                    Avalonia.Platform.Storage.AwHostBridge.MainWindow = host.TopLevel;
+                    var compatMain = App.DesktopLifetime.MainWindow as MacExplorer.Views.MainWindow
+                        ?? new MacExplorer.Views.MainWindow();
+                    App.DesktopLifetime.MainWindow = compatMain;
+                    if (!App.DesktopLifetime.WindowList.Contains(compatMain))
+                        App.DesktopLifetime.WindowList.Add(compatMain);
+                    AwBrowserWindows.RegisterPrimary(host.TopLevel, compatMain, root);
+                    App.BrowserLifetimeActive = true;
+                    AwBrowserWindows.AllWindowsClosed = () =>
+                    {
+                        if (App.IsShuttingDown || (OperatingSystem.IsMacOS() && !App.IsExplicitExitRequested)) return;
+                        Dispatcher.UIThread.Post(() =>
+                        {
+                            if (!App.IsShuttingDown && AwBrowserWindows.OpenCount == 0)
+                                global::AwAUI.UI.Application.Current?.Lifetime?.Shutdown(0);
+                        });
+                    };
+                    StartupProfiler.Mark("window_created", once: true);
+#if WINDOWS
+                    launchBridge.Enable((path, reveal) =>
+                    {
+                        var active = AwBrowserWindows.ActiveWindow?.AwWindow?.Content as AwAUI.Views.MainShellView;
+                        (active ?? root).HandleExternalLaunchTarget(path, reveal);
+                    }, !bypassSingleInstance, AwBrowserWindows.RequestCloseAll);
+                    if (!bypassSingleInstance)
+                    {
+                        traySettings.SettingChanged += TraySettingChanged;
+                        Dispatcher.UIThread.Post(RefreshTray);
+                        AwBrowserWindows.KeepLastWindowInTray = () =>
+                            tray.IsVisible && traySettings.Get(App.KeepRunningBackgroundKey, false);
+                    }
+#else
+                    if (host.TopLevel.Host?.Window is global::AwAUI.MacOS.MacWindow macWindow)
+                    {
+                        preparedMacWindow = macWindow;
+                        // Install background-drag NSView subclass BEFORE me_window_chrome_prepare attaches KVO!
+                        global::MacExplorer.AwAUI.Platform.MacOS.MacWindowChromeBridge.PrepareBrowserDrag(
+                            macWindow, root.CanBeginBackgroundFileDragAt);
+                        global::MacExplorer.AwAUI.Platform.MacOS.MacWindowChromeBridge.PrepareWindow(macWindow);
+                        Dispatcher.UIThread.Post(() =>
+                        {
+                            global::MacExplorer.AwAUI.Platform.MacOS.MacWindowChromeBridge.PrepareWindow(macWindow);
+                            global::MacExplorer.AwAUI.Platform.MacOS.MacWindowChromeBridge.UpdateShadow(macWindow, 14, true);
+                        });
+                    }
+#endif
+                }
+                ThemeStylesheet.Apply(App.Services.GetRequiredService<IThemeService>().IsDarkMode);
+                if (App.Services.GetRequiredService<IThemeService>() is { } themeService)
+                {
+                    themeService.ThemeChanged += (_, e) =>
+                        Dispatcher.UIThread.Post(() => ThemeStylesheet.Apply(e.IsDarkMode));
+                }
+#if WINDOWS
+                if (!bypassSingleInstance)
+#else
+                if (OperatingSystem.IsMacOS())
+#endif
+                {
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        if (App.IsShuttingDown) return;
+#if !WINDOWS
+                        if (RuntimePaths.TestRoot == null && captureDir == null && realTestIpcDir == null && !verifyInteractions)
+                            App.Services.GetRequiredService<Platforms.MacCatalyst.Services.MacDockMenuService>().Register();
+#endif
+                        deliveryController = App.Services.GetRequiredService<FileDeliveryController>();
+                        deliveryController.Initialize();
+                    });
+                }
+                StartupProfiler.Mark("show_called", once: true);
+                Dispatcher.UIThread.Post(() =>
+                {
+                    StartupProfiler.Mark("first_frame_committed", once: true);
+                    StartupProfiler.Mark("window_revealed", once: true);
+                });
+                if (DistributionChannel.IsAppStore)
+                    Dispatcher.UIThread.Post(async () =>
+                    {
+                        await App.Services.GetRequiredService<FeatureAccessService>().StartAsync();
+                        if (!shutdown.IsCancellationRequested)
+                            App.Services.GetRequiredService<SubscriptionService>().Start();
+                    });
+                if (RuntimePaths.TestRoot == null && captureDir == null && realTestIpcDir == null)
+                    updateLoop = App.Services.GetRequiredService<AppUpdateMonitor>().StartAsync(shutdown.Token);
+                if (captureDir == null && realTestIpcDir == null && !verifyInteractions)
+                {
+                    startupIndex = App.StartSearchIndexAsync(shutdown.Token);
+                    storageMaintenance.StartOnce();
+                }
+
+                var initTask = Task.Run(async () =>
+                {
+                    try { await App.Services.GetRequiredService<PluginManager>().InitializeAsync(CancellationToken.None); }
+                    catch (Exception ex) { Console.WriteLine($"[PLUGIN INIT] {ex.Message}"); }
+                });
+                GC.KeepAlive(initTask);
+#if !WINDOWS
+                if (OperatingSystem.IsMacOS() && !DistributionChannel.IsAppStore && captureDir == null && realTestIpcDir == null)
+                {
+                    var prewarmTask = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            await Task.Delay(1200, shutdown.Token).ConfigureAwait(false);
+                            if (!shutdown.IsCancellationRequested)
+                                Platforms.MacCatalyst.Services.MacThumbnailService.PrewarmWorker();
+                        }
+                        catch { }
+                    });
+                    GC.KeepAlive(prewarmTask);
+                }
+#endif
+            });
+
+        var awApp = new MacExplorerAwApplication(root, options =>
+        {
+            options.Title = AppBranding.Name;
+            options.Size = new global::AwAUI.Size(1280, 800);
+            options.MinWidth = 640;
+            options.MinHeight = 400;
+            options.Decorations = WindowDecorations.ExtendClientArea;
+            options.StartupLocation = WindowStartupLocation.CenterScreen;
+            options.Theme = App.Services.GetRequiredService<IThemeService>().IsDarkMode
+                ? WindowTheme.Dark
+                : WindowTheme.Light;
+        });
+        try { builder.RunApplication(awApp, args); }
+        finally
+        {
+            App.BeginShutdown();
+            App.BrowserLifetimeActive = false;
+            AwBrowserWindows.Shutdown();
+#if WINDOWS
+            traySettings.SettingChanged -= TraySettingChanged;
+            tray.SetVisible(false);
+#endif
+            if (operations != null) operations.OperationQueued -= OnOperationQueued;
+            OperationProgressWindow.CloseAll();
+            localSend.RequestPinAsync = null;
+            shutdown.Cancel();
+            AwModalHost.CloseAll();
+            RunShutdownStepAsync("startup services", () => Task.WhenAll(startupIndex, updateLoop))
+                .GetAwaiter().GetResult();
+        }
+
+        deliveryController?.Dispose();
+#if WINDOWS
+        launchBridge.Release();
+#else
+        if (preparedMacWindow != null)
+            global::MacExplorer.AwAUI.Platform.MacOS.MacWindowChromeBridge.DetachBrowserDrag(preparedMacWindow);
+#endif
+        ShutdownAllBounded(
+            App.Services,
+            storageMaintenance,
+            App.CloseDatabaseConnections,
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools);
     }
 
-    private static async Task WaitForMacDisplayLinkAsync()
+    internal const int StorageOptimizationToastDurationMs = 15000;
+    internal const int DefaultShutdownStepTimeoutMs = 3000;
+
+    internal static StorageMaintenanceLifecycle CreateStorageMaintenanceLifecycle(
+        IServiceProvider? services,
+        CancellationToken shutdownToken)
+    {
+        var maintenance = services?.GetService<ApplicationStorageMaintenance>();
+        return new StorageMaintenanceLifecycle(
+            startMaintenance: onOptimizationRecommended => maintenance?.Start(onOptimizationRecommended),
+            disposeMaintenance: () => maintenance != null ? maintenance.DisposeAsync() : ValueTask.CompletedTask,
+            shutdownToken: shutdownToken,
+            isShuttingDown: static () => App.IsShuttingDown,
+            hasActiveBrowserWindow: HasActiveBrowserWindow,
+            postToUi: static action => Dispatcher.UIThread.Post(action),
+            showToast: static (message, kind, durationMs) =>
+                MacExplorer.AwAUI.Controls.ToastManager.Show(message, kind, durationMs, activate: null));
+    }
+
+    internal static string FormatStorageOptimizationToastMessage(DatabaseStorageStatus status)
+    {
+        var reclaimable = FileListStatusFormatter.FormatBytes(status.FreeBytes);
+        var title = LocalizationText.Get("storage.optimize.toast_title", reclaimable);
+        var database = LocalizationText.Get("storage.database");
+        return string.IsNullOrWhiteSpace(database) ? title : $"{database} · {title}";
+    }
+
+    internal static bool HasActiveBrowserWindow()
+    {
+        if (App.IsShuttingDown || !App.BrowserLifetimeActive || AwBrowserWindows.OpenCount <= 0)
+            return false;
+
+        var active = AwBrowserWindows.ActiveWindow;
+        if (active == null)
+            return false;
+
+        if (active.AwWindow is { } awWindow)
+            return !awWindow.IsClosed && (awWindow.IsActive || awWindow.IsVisible);
+
+        return active.IsActive || active.IsVisible;
+    }
+
+    internal static void ShutdownAllBounded(
+        IServiceProvider? sp,
+        IAsyncDisposable? storageMaintenance,
+        Action closeDatabaseConnections,
+        Action clearConnectionPools,
+        int timeoutMs = DefaultShutdownStepTimeoutMs,
+        Action<string, int>? onTimeout = null)
+    {
+        var storageTimedOut = 0;
+        ShutdownServicesBounded(sp, storageMaintenance, timeoutMs, (name, ms) =>
+        {
+            if (name == "storage-maintenance") Interlocked.Exchange(ref storageTimedOut, 1);
+            onTimeout?.Invoke(name, ms);
+        });
+        // A timed-out maintenance task may still own a live connection. Leave it to process teardown
+        // rather than closing shared database resources while the worker is still running.
+        if (Volatile.Read(ref storageTimedOut) != 0) return;
+        closeDatabaseConnections();
+        clearConnectionPools();
+    }
+
+    internal static void ShutdownServicesBounded(
+        IServiceProvider? sp,
+        IAsyncDisposable? storageMaintenance = null,
+        int timeoutMs = DefaultShutdownStepTimeoutMs,
+        Action<string, int>? onTimeout = null)
+    {
+        var maintenanceToDispose = storageMaintenance ?? sp?.GetService<ApplicationStorageMaintenance>();
+        if (sp == null && maintenanceToDispose == null) return;
+
+        Task[] steps =
+        [
+            sp != null
+                ? RunShutdownStepAsync("plugin-contributions", () =>
+                {
+                    sp.GetService<PluginContributionCoordinator>()?.Dispose();
+                    return Task.CompletedTask;
+                }, timeoutMs, onTimeout)
+                : Task.CompletedTask,
+            sp != null
+                ? RunShutdownStepAsync("plugins", () =>
+                    sp.GetService<PluginManager>() is { } pm ? pm.DisposeAsync().AsTask() : Task.CompletedTask, timeoutMs, onTimeout)
+                : Task.CompletedTask,
+            sp != null
+                ? RunShutdownStepAsync("directory-preferences", () =>
+                    sp.GetService<IDirectoryPreferencesService>()?.FlushAsync() ?? Task.CompletedTask, timeoutMs, onTimeout)
+                : Task.CompletedTask,
+            sp != null
+                ? RunShutdownStepAsync("remote-edit", () =>
+                    sp.GetService<IRemoteFileEditService>()?.StopAsync() ?? Task.CompletedTask, timeoutMs, onTimeout)
+                : Task.CompletedTask,
+            sp != null
+                ? RunShutdownStepAsync("background-tasks", () =>
+                    sp.GetService<IBackgroundTaskManager>()?.ShutdownAsync() ?? Task.CompletedTask, timeoutMs, onTimeout)
+                : Task.CompletedTask,
+            sp != null
+                ? RunShutdownStepAsync("localsend", () =>
+                    sp.GetService<ILocalSendService>() is IAsyncDisposable ls ? ls.DisposeAsync().AsTask() : Task.CompletedTask, timeoutMs, onTimeout)
+                : Task.CompletedTask,
+            maintenanceToDispose != null
+                ? RunShutdownStepAsync("storage-maintenance", () =>
+                    maintenanceToDispose.DisposeAsync().AsTask(), timeoutMs, onTimeout)
+                : Task.CompletedTask,
+            sp != null && App.IsSearchIndexerInitialized
+                ? RunShutdownStepAsync("search-indexer", () =>
+                    sp.GetService<MacExplorer.Services.Search.SearchIndexer>() is { } idx ? idx.DisposeAsync().AsTask() : Task.CompletedTask, timeoutMs, onTimeout)
+                : Task.CompletedTask
+        ];
+
+        try
+        {
+            Task.WhenAll(steps).GetAwaiter().GetResult();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[SHUTDOWN] {ex.Message}");
+        }
+    }
+
+    internal static async Task RunShutdownStepAsync(
+        string name,
+        Func<Task> action,
+        int timeoutMs = DefaultShutdownStepTimeoutMs,
+        Action<string, int>? onTimeout = null)
     {
         try
         {
-            IntPtr displayLink;
-            while (CVDisplayLinkCreateWithActiveCGDisplays(out displayLink) != 0)
-                await Task.Delay(250).ConfigureAwait(false);
+            var task = action();
+            if (task.IsCompleted)
+            {
+                await task.ConfigureAwait(false);
+                return;
+            }
 
-            if (displayLink != IntPtr.Zero)
-                CVDisplayLinkRelease(displayLink);
+            using var delayCts = new CancellationTokenSource();
+            var delayTask = Task.Delay(timeoutMs, delayCts.Token);
+            var completed = await Task.WhenAny(task, delayTask).ConfigureAwait(false);
+            if (!ReferenceEquals(completed, task))
+            {
+                RecordShutdownStepTimeout(name, timeoutMs, onTimeout);
+                _ = task.ContinueWith(
+                    static t => _ = t.Exception,
+                    CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+            }
+            else
+            {
+                delayCts.Cancel();
+                await task.ConfigureAwait(false);
+            }
         }
-        catch (DllNotFoundException)
+        catch (Exception ex)
         {
-            // Non-standard macOS environments may not expose CoreVideo; let
-            // Avalonia perform its normal platform initialization in that case.
-        }
-        catch (EntryPointNotFoundException)
-        {
+            App.Services?.GetService<ILogger<App>>()?.LogDebug(ex, "Shutdown step {Step} failed", name);
+            Console.WriteLine($"[SHUTDOWN ERROR] {name}: {ex.Message}");
         }
     }
 
-    [DllImport("/System/Library/Frameworks/CoreVideo.framework/CoreVideo")]
-    private static extern int CVDisplayLinkCreateWithActiveCGDisplays(out IntPtr displayLinkOut);
+    private static void RecordShutdownStepTimeout(string name, int timeoutMs, Action<string, int>? onTimeout)
+    {
+        onTimeout?.Invoke(name, timeoutMs);
+        try
+        {
+            App.Services?.GetService<ILogger<App>>()
+                ?.LogWarning("Shutdown step {Step} timed out after {TimeoutMs}ms", name, timeoutMs);
+        }
+        catch { }
+        Console.WriteLine($"[SHUTDOWN TIMEOUT] {name} exceeded {timeoutMs}ms");
+    }
 
-    [DllImport("/System/Library/Frameworks/CoreVideo.framework/CoreVideo")]
-    private static extern void CVDisplayLinkRelease(IntPtr displayLink);
+    internal sealed class StorageMaintenanceLifecycle : IAsyncDisposable
+    {
+        private readonly Action<Action<DatabaseStorageStatus>> _startMaintenance;
+        private readonly Func<ValueTask> _disposeMaintenance;
+        private readonly CancellationToken _shutdownToken;
+        private readonly Func<bool> _isShuttingDown;
+        private readonly Func<bool> _hasActiveBrowserWindow;
+        private readonly Action<Action> _postToUi;
+        private readonly Action<string, string, int> _showToast;
+        private int _started;
+        private int _disposed;
+
+        internal StorageMaintenanceLifecycle(
+            Action<Action<DatabaseStorageStatus>> startMaintenance,
+            Func<ValueTask> disposeMaintenance,
+            CancellationToken shutdownToken,
+            Func<bool> isShuttingDown,
+            Func<bool> hasActiveBrowserWindow,
+            Action<Action> postToUi,
+            Action<string, string, int> showToast)
+        {
+            _startMaintenance = startMaintenance ?? throw new ArgumentNullException(nameof(startMaintenance));
+            _disposeMaintenance = disposeMaintenance ?? throw new ArgumentNullException(nameof(disposeMaintenance));
+            _shutdownToken = shutdownToken;
+            _isShuttingDown = isShuttingDown ?? throw new ArgumentNullException(nameof(isShuttingDown));
+            _hasActiveBrowserWindow = hasActiveBrowserWindow ?? throw new ArgumentNullException(nameof(hasActiveBrowserWindow));
+            _postToUi = postToUi ?? throw new ArgumentNullException(nameof(postToUi));
+            _showToast = showToast ?? throw new ArgumentNullException(nameof(showToast));
+        }
+
+        internal bool IsStarted => Volatile.Read(ref _started) != 0;
+        internal bool IsDisposed => Volatile.Read(ref _disposed) != 0;
+
+        internal bool StartOnce()
+        {
+            if (IsShutdownOrDisposed())
+                return false;
+            if (Interlocked.Exchange(ref _started, 1) != 0)
+                return false;
+
+            _startMaintenance(OnOptimizationRecommended);
+            return true;
+        }
+
+        internal void OnOptimizationRecommended(DatabaseStorageStatus status)
+        {
+            if (IsShutdownOrDisposed())
+                return;
+
+            try
+            {
+                _postToUi(() =>
+                {
+                    if (IsShutdownOrDisposed() || !_hasActiveBrowserWindow())
+                        return;
+
+                    var message = FormatStorageOptimizationToastMessage(status);
+                    if (string.IsNullOrWhiteSpace(message))
+                        return;
+
+                    _showToast(message, "info", StorageOptimizationToastDurationMs);
+                });
+            }
+            catch
+            {
+                // Ignore late callbacks if the UI dispatcher is already tearing down.
+            }
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0)
+                return ValueTask.CompletedTask;
+
+            return _disposeMaintenance();
+        }
+
+        private bool IsShutdownOrDisposed()
+            => Volatile.Read(ref _disposed) != 0
+               || _shutdownToken.IsCancellationRequested
+               || _isShuttingDown();
+    }
+
+    internal static (string? Path, bool RevealInParent) ParseLaunchTarget(string[]? args)
+    {
+        if (args == null || args.Length == 0)
+            return (null, false);
+
+        for (var i = 0; i < args.Length; i++)
+        {
+            var raw = args[i]?.Trim();
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            if (raw is "--smoke-capture" or "--real-test-ipc") { i++; continue; }
+
+            if (raw.StartsWith("/select,", StringComparison.OrdinalIgnoreCase)
+                || raw.StartsWith("--select=", StringComparison.OrdinalIgnoreCase))
+            {
+                var sep = raw.StartsWith("/select,", StringComparison.OrdinalIgnoreCase) ? 8 : 9;
+                var candidate = raw[sep..].Trim().Trim('"');
+                if (!string.IsNullOrEmpty(candidate) && (File.Exists(candidate) || Directory.Exists(candidate)))
+                    return (Path.GetFullPath(candidate), true);
+                continue;
+            }
+
+            if ((raw.Equals("/select", StringComparison.OrdinalIgnoreCase)
+                 || raw.Equals("--select", StringComparison.OrdinalIgnoreCase))
+                && i + 1 < args.Length)
+            {
+                var candidate = args[++i]?.Trim().Trim('"');
+                if (!string.IsNullOrEmpty(candidate) && (File.Exists(candidate) || Directory.Exists(candidate)))
+                    return (Path.GetFullPath(candidate), true);
+                continue;
+            }
+
+            if (raw.StartsWith("--", StringComparison.Ordinal)) continue;
+            if (VirtualPath.IsHomePath(raw)) return (VirtualPath.Home, false);
+            var trimmed = raw.Trim('"');
+            if (Directory.Exists(trimmed)) return (Path.GetFullPath(trimmed), false);
+            if (File.Exists(trimmed)) return (Path.GetFullPath(trimmed), true);
+        }
+        return (null, false);
+    }
+
+    private sealed class MacExplorerAwApplication(global::AwAUI.UI.Node mainView, Action<WindowOptions> configureOptions)
+        : global::AwAUI.UI.Application
+    {
+        protected override global::AwAUI.UI.Node CreateMainView() => mainView;
+        protected override void ConfigureMainWindow(WindowOptions options) => configureOptions(options);
+    }
+
+    private static void RunDiSmoke()
+    {
+        var sp = App.Services;
+        _ = sp.GetRequiredService<IFileService>();
+        _ = sp.GetRequiredService<IThemeService>();
+        _ = sp.GetRequiredService<ILocalizationService>();
+        _ = sp.GetRequiredService<ISettingsService>();
+        _ = sp.GetRequiredService<IShortcutService>();
+        _ = sp.GetRequiredService<IThumbnailService>();
+        _ = sp.GetRequiredService<IFileTagService>();
+        _ = sp.GetRequiredService<PluginManager>();
+        _ = sp.GetRequiredService<Copilot.IAppCapabilityRegistry>();
+        using var scope = sp.CreateScope();
+        var vm = scope.ServiceProvider.GetRequiredService<MainWindowViewModel>();
+        Console.WriteLine($"[DI-SMOKE OK] MainWindowViewModel tabs={vm.Tabs.Count} title='{vm.FileList.CurrentLocationTitle}'");
+    }
 
     private static void OnUnhandledException(object sender, UnhandledExceptionEventArgs e)
     {
-        var ex = e.ExceptionObject as Exception;
-        var logPath = Path.Combine(RuntimePaths.LogDirectory, "macexplorer_crash.log");
-        try { Directory.CreateDirectory(RuntimePaths.LogDirectory);
-            File.AppendAllText(logPath,
-            $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] UnhandledException: {ex}\n\n"); } catch { }
+        try
+        {
+            Directory.CreateDirectory(RuntimePaths.LogDirectory);
+            File.AppendAllText(Path.Combine(RuntimePaths.LogDirectory, "macexplorer_awaui_crash.log"),
+                $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] Unhandled: {e.ExceptionObject}\n\n");
+        }
+        catch { }
     }
 
     private static void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
     {
-        var logPath = Path.Combine(RuntimePaths.LogDirectory, "macexplorer_crash.log");
-        try { Directory.CreateDirectory(RuntimePaths.LogDirectory);
-            File.AppendAllText(logPath,
-            $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] UnobservedTaskException: {e.Exception}\n\n"); } catch { }
-    }
-
-    public static AppBuilder BuildAvaloniaApp()
-    {
-        var win32Options = new Win32PlatformOptions
+        try
         {
-            OverlayPopups = true
-        };
-#if WINDOWS
-        var renderModeEnv = Environment.GetEnvironmentVariable("MACEXPLORER_WIN32_RENDER_MODE");
-        if (!string.IsNullOrWhiteSpace(renderModeEnv))
-        {
-            win32Options.RenderingMode = renderModeEnv.Trim().ToLowerInvariant() switch
-            {
-                "angle" => [Win32RenderingMode.AngleEgl, Win32RenderingMode.Software],
-                "wgl" => [Win32RenderingMode.Wgl, Win32RenderingMode.Software],
-                "vulkan" => [Win32RenderingMode.Vulkan, Win32RenderingMode.AngleEgl, Win32RenderingMode.Software],
-                "software" => [Win32RenderingMode.Software],
-                _ => win32Options.RenderingMode
-            };
+            Directory.CreateDirectory(RuntimePaths.LogDirectory);
+            File.AppendAllText(Path.Combine(RuntimePaths.LogDirectory, "macexplorer_awaui_crash.log"),
+                $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] Unobserved: {e.Exception}\n\n");
         }
-        var compModeEnv = Environment.GetEnvironmentVariable("MACEXPLORER_WIN32_COMP_MODE");
-        if (!string.IsNullOrWhiteSpace(compModeEnv))
-        {
-            win32Options.CompositionMode = compModeEnv.Trim().ToLowerInvariant() switch
-            {
-                "winui" => [Win32CompositionMode.WinUIComposition, Win32CompositionMode.DirectComposition, Win32CompositionMode.RedirectionSurface],
-                "dcomp" => [Win32CompositionMode.DirectComposition, Win32CompositionMode.RedirectionSurface],
-                "swapchain" => [Win32CompositionMode.LowLatencyDxgiSwapChain, Win32CompositionMode.RedirectionSurface],
-                "redirect" => [Win32CompositionMode.RedirectionSurface],
-                _ => win32Options.CompositionMode
-            };
-        }
-        if (Environment.GetEnvironmentVariable("MACEXPLORER_FAST_GPU_ADAPTER") == "1")
-        {
-            win32Options.GraphicsAdapterSelectionCallback = static adapters =>
-            {
-                for (var i = 0; i < adapters.Count; i++)
-                {
-                    var desc = adapters[i].Description;
-                    if (desc?.Contains("Oray", StringComparison.OrdinalIgnoreCase) != true
-                        && desc?.Contains("Basic Render", StringComparison.OrdinalIgnoreCase) != true)
-                        return i;
-                }
-                return 0;
-            };
-        }
-        if (Environment.GetEnvironmentVariable("MACEXPLORER_PRELOAD_ANGLE") == "1")
-        {
-            _ = Task.Run(static () =>
-            {
-                try { NativeLibrary.TryLoad("dxgi.dll", out _); } catch { }
-                try { NativeLibrary.TryLoad("d3d11.dll", out _); } catch { }
-                try
-                {
-                    var anglePath = Path.Combine(AppContext.BaseDirectory, "av_libglesv2.dll");
-                    NativeLibrary.TryLoad(anglePath, out _);
-                }
-                catch { }
-            });
-        }
-#endif
-        var builder = AppBuilder.Configure<App>()
-            .UsePlatformDetect()
-            .With(new AvaloniaNativePlatformOptions
-            {
-                OverlayPopups = true
-            })
-            .With(win32Options)
-            .With(new CompositionOptions
-            {
-                UseRegionDirtyRectClipping = true,
-                MaxDirtyRects = 8
-            })
-            .With(new SkiaOptions
-            {
-                // On macOS unified memory, Skia's GPU resource cache counts directly toward
-                // process phys_footprint. 64 MiB is ample for active Retina layers/icons without
-                // holding 128+ MiB of stale preview/scroll textures while idle.
-                MaxGpuResourceSizeBytes = OperatingSystem.IsMacOS()
-                    ? 64L * 1024L * 1024L
-                    : 128L * 1024L * 1024L
-            })
-            .AfterSetup(_ =>
-            {
-                SKGraphics.SetResourceCacheTotalByteLimit(
-                    OperatingSystem.IsMacOS() ? 32 * 1024 * 1024 : 64 * 1024 * 1024);
-                Services.Impl.StartupProfiler.Mark("after_setup_done", once: true);
-            });
-#if DEBUG
-        builder = builder.LogToTrace();
-#endif
-        return builder;
+        catch { }
     }
 }

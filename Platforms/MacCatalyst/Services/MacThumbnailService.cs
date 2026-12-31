@@ -4,6 +4,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using MacExplorer.Models;
 using MacExplorer.Services;
 using MacExplorer.Services.Impl;
@@ -247,7 +248,7 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
                     ? await GenerateThumbnailCoreAsync(temporary, extension, output, pixels, token, loadBytes: false, hasGenerationGate: false).ConfigureAwait(false)
                     : new(false, null);
             }
-            finally { Directory.Delete(Path.GetDirectoryName(temporary)!, recursive: true); }
+            finally { archive.TryReleaseTemporaryPreviewFile(temporary); }
         }, rememberFailure: true, ct, manageGenerationGate: false).ConfigureAwait(false);
     }
 
@@ -269,7 +270,7 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
                 return ArchiveService.GetThumbnailVersion(path) == version
                     ? await GenerateThumbnailAsync(temporary, extension, output, pixels, token, hasGenerationGate: false).ConfigureAwait(false) : null;
             }
-            finally { Directory.Delete(Path.GetDirectoryName(temporary)!, recursive: true); }
+            finally { archive.TryReleaseTemporaryPreviewFile(temporary); }
         }, rememberFailure: true, ct, manageGenerationGate: false).ConfigureAwait(false);
     }
 
@@ -912,6 +913,7 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
             {
                 FileName = "/usr/bin/qlmanage",
                 UseShellExecute = false,
+                RedirectStandardInput = true,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 CreateNoWindow = true
@@ -921,6 +923,7 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
 
             using var process = Process.Start(startInfo);
             if (process == null) return default;
+            using var tracked = MacHelperProcessGuard.Track(process);
             TrySetBelowNormalPriority(process);
             var stdout = process.StandardOutput.ReadToEndAsync(ct);
             var stderr = process.StandardError.ReadToEndAsync(ct);
@@ -958,6 +961,298 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
         }
     }
 
+    internal static void PrewarmWorker()
+    {
+        if (!OperatingSystem.IsMacOS()) return;
+        var helperPath = Path.Combine(RuntimePaths.BundleExecutableDirectory, "MacExplorer.Thumbnail");
+        if (!File.Exists(helperPath)) return;
+        SharedThumbnailWorker.TryPrewarm(helperPath);
+    }
+
+    private static readonly PersistentThumbnailWorker SharedThumbnailWorker = new();
+
+    private sealed class PersistentThumbnailWorker
+    {
+        public void TryPrewarm(string helperPath)
+        {
+            if (_serverUnsupported) return;
+            lock (_gate)
+            {
+                if (_process != null && !_process.HasExited) return;
+                TryStartLocked(helperPath, bookmarks: null, signature: null);
+            }
+        }
+        private readonly object _gate = new();
+        private readonly SemaphoreSlim _writeGate = new(1, 1);
+        private Process? _process;
+        private IDisposable? _tracked;
+        private StreamWriter? _stdin;
+        private string? _bookmarksSignature;
+        private string? _helperPath;
+        private long _nextId;
+        private readonly ConcurrentDictionary<long, TaskCompletionSource<int>> _pending = new();
+        private Timer? _idleTimer;
+        private int _activeCount;
+        private Task? _readerTask;
+        private bool _serverUnsupported;
+
+        public async Task<(bool Handled, int ExitCode)> TryRunAsync(
+            string helperPath,
+            string sourcePath,
+            string generatedPath,
+            int maxPixelSize,
+            IReadOnlyList<string>? imageArguments,
+            CancellationToken ct)
+        {
+            if (_serverUnsupported) return (false, -1);
+            var bookmarks = ResolveBookmarksForHelper(sourcePath, generatedPath);
+            var signature = bookmarks;
+
+            Process? proc;
+            StreamWriter? stdin;
+            lock (_gate)
+            {
+                _idleTimer?.Dispose();
+                _idleTimer = null;
+                if (_process == null || _process.HasExited || !string.Equals(_helperPath, helperPath, StringComparison.Ordinal)
+                    || !string.Equals(_bookmarksSignature, signature, StringComparison.Ordinal))
+                {
+                    if (_pending.IsEmpty)
+                        ShutdownLocked();
+                    if (_process == null || _process.HasExited)
+                    {
+                        if (!TryStartLocked(helperPath, bookmarks, signature))
+                            return (false, -1);
+                    }
+                    else
+                    {
+                        // Active requests still reference the previous bookmark set; fallback single-shot for this call.
+                        return (false, -1);
+                    }
+                }
+                proc = _process;
+                stdin = _stdin;
+                if (proc == null || stdin == null) return (false, -1);
+                _activeCount++;
+            }
+
+            var id = Interlocked.Increment(ref _nextId);
+            var tcs = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _pending[id] = tcs;
+            using var reg = ct.Register(static state =>
+            {
+                var (self, reqId) = ((PersistentThumbnailWorker, long))state!;
+                if (self._pending.TryRemove(reqId, out var waiter))
+                    waiter.TrySetCanceled();
+            }, (this, id));
+
+            try
+            {
+                var payload = BuildRequestJson(id, sourcePath, generatedPath, maxPixelSize, imageArguments);
+                await _writeGate.WaitAsync(ct).ConfigureAwait(false);
+                try
+                {
+                    await stdin.WriteLineAsync(payload).ConfigureAwait(false);
+                    await stdin.FlushAsync(ct).ConfigureAwait(false);
+                }
+                finally
+                {
+                    _writeGate.Release();
+                }
+
+                var exitCode = await tcs.Task.ConfigureAwait(false);
+                return (true, exitCode);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch
+            {
+                _pending.TryRemove(id, out _);
+                return (false, -1);
+            }
+            finally
+            {
+                _pending.TryRemove(id, out _);
+                lock (_gate)
+                {
+                    if (_activeCount > 0) _activeCount--;
+                    if (_activeCount == 0 && _process != null && !_process.HasExited)
+                    {
+                        _idleTimer?.Dispose();
+                        _idleTimer = new Timer(static s => ((PersistentThumbnailWorker)s!).ShutdownIfIdle(), this,
+                            TimeSpan.FromSeconds(60), Timeout.InfiniteTimeSpan);
+                    }
+                }
+            }
+        }
+
+        private static string? ResolveBookmarksForHelper(string sourcePath, string generatedPath)
+        {
+            var probe = new ProcessStartInfo();
+            DirectoryAccess.Current.ConfigureHelper(probe, sourcePath, generatedPath);
+            return probe.Environment.TryGetValue("MACEXPLORER_FILE_BOOKMARKS", out var val) ? val : null;
+        }
+
+        private static string BuildRequestJson(
+            long id,
+            string sourcePath,
+            string generatedPath,
+            int maxPixelSize,
+            IReadOnlyList<string>? imageArguments)
+        {
+            var mode = imageArguments?.FirstOrDefault() ?? "quicklook";
+            var size = Math.Max(mode == "face" ? 1 : 32, maxPixelSize);
+            using var ms = new MemoryStream(256);
+            using (var writer = new Utf8JsonWriter(ms))
+            {
+                writer.WriteStartObject();
+                writer.WriteNumber("id", id);
+                writer.WriteString("input", sourcePath);
+                writer.WriteString("output", generatedPath);
+                writer.WriteNumber("size", size);
+                writer.WriteString("mode", mode);
+                if (mode == "face" && imageArguments != null && imageArguments.Count >= 5)
+                {
+                    writer.WriteStartArray("face");
+                    for (var i = 1; i < 5; i++)
+                    {
+                        if (double.TryParse(imageArguments[i], System.Globalization.NumberStyles.Float,
+                            System.Globalization.CultureInfo.InvariantCulture, out var num))
+                            writer.WriteNumberValue(num);
+                    }
+                    writer.WriteEndArray();
+                }
+                writer.WriteEndObject();
+            }
+            return Encoding.UTF8.GetString(ms.ToArray());
+        }
+
+        private bool TryStartLocked(string helperPath, string? bookmarks, string? signature)
+        {
+            try
+            {
+                var startInfo = new ProcessStartInfo
+                {
+                    FileName = helperPath,
+                    UseShellExecute = false,
+                    RedirectStandardInput = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true
+                };
+                MacHelperProcessGuard.ConfigureParentBoundHelper(startInfo);
+                startInfo.ArgumentList.Add("--server");
+                if (!string.IsNullOrEmpty(bookmarks))
+                    startInfo.Environment["MACEXPLORER_FILE_BOOKMARKS"] = bookmarks;
+                var proc = Process.Start(startInfo);
+                if (proc == null) return false;
+                var tracked = MacHelperProcessGuard.Track(proc);
+                TrySetBelowNormalPriority(proc);
+                _process = proc;
+                _tracked = tracked;
+                _stdin = proc.StandardInput;
+                _helperPath = helperPath;
+                _bookmarksSignature = signature;
+                var stderr = proc.StandardError;
+                var stdout = proc.StandardOutput;
+                _ = Task.Run(async () =>
+                {
+                    try { while (await stderr.ReadLineAsync().ConfigureAwait(false) != null) { } }
+                    catch { }
+                });
+                _readerTask = Task.Run(() => ReadLoopAsync(proc, stdout));
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private async Task ReadLoopAsync(Process proc, StreamReader stdout)
+        {
+            var receivedAny = false;
+            try
+            {
+                while (true)
+                {
+                    var line = await stdout.ReadLineAsync().ConfigureAwait(false);
+                    if (line == null) break;
+                    if (line.Length == 0) continue;
+                    receivedAny = true;
+                    try
+                    {
+                        using var doc = JsonDocument.Parse(line);
+                        if (doc.RootElement.TryGetProperty("id", out var idEl)
+                            && doc.RootElement.TryGetProperty("exitCode", out var codeEl))
+                        {
+                            var id = idEl.GetInt64();
+                            var code = codeEl.GetInt32();
+                            if (_pending.TryRemove(id, out var waiter))
+                                waiter.TrySetResult(code);
+                        }
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+            finally
+            {
+                if (!receivedAny)
+                {
+                    try
+                    {
+                        if (proc.HasExited && proc.ExitCode == 2)
+                            _serverUnsupported = true;
+                    }
+                    catch { }
+                }
+                foreach (var kv in _pending.ToArray())
+                {
+                    if (_pending.TryRemove(kv.Key, out var waiter))
+                        waiter.TrySetException(new IOException("Thumbnail helper exited unexpectedly."));
+                }
+                lock (_gate)
+                {
+                    if (ReferenceEquals(_process, proc))
+                        ShutdownLocked();
+                }
+            }
+        }
+
+        private void ShutdownIfIdle()
+        {
+            lock (_gate)
+            {
+                if (_activeCount == 0 && _pending.IsEmpty)
+                    ShutdownLocked();
+            }
+        }
+
+        private void ShutdownLocked()
+        {
+            _idleTimer?.Dispose();
+            _idleTimer = null;
+            var proc = _process;
+            var stdin = _stdin;
+            var tracked = _tracked;
+            _process = null;
+            _stdin = null;
+            _tracked = null;
+            _bookmarksSignature = null;
+            _helperPath = null;
+            try { stdin?.Dispose(); } catch { }
+            if (proc != null)
+            {
+                TryKillProcess(proc);
+                proc.Dispose();
+            }
+            tracked?.Dispose();
+        }
+    }
+
     private static async Task<NativeHelperResult> GenerateWithNativeHelperAsync(
         string sourcePath,
         string cachePath,
@@ -968,6 +1263,36 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
     {
         var helperPath = Path.Combine(RuntimePaths.BundleExecutableDirectory, "MacExplorer.Thumbnail");
         if (!File.Exists(helperPath)) return new(false, false, null);
+
+        // Try persistent --server worker first (0 fork per file -> no malloc fork-lock stalls on UI thread).
+        try
+        {
+            var (handled, workerExitCode) = await SharedThumbnailWorker.TryRunAsync(
+                helperPath, sourcePath, cachePath, maxPixelSize, imageArguments, ct).ConfigureAwait(false);
+            if (handled)
+            {
+                if (workerExitCode != 0 || !File.Exists(cachePath))
+                {
+                    var noThumbnail = workerExitCode == 4;
+                    if (!noThumbnail)
+                        MemoryDiagnostics.Record("image.helper_failed", new ThumbnailHelperFailure("thumbnail-helper",
+                            workerExitCode, maxPixelSize));
+                    return new(true, false, null, noThumbnail);
+                }
+                var workerBytes = loadBytes ? await File.ReadAllBytesAsync(cachePath, ct).ConfigureAwait(false) : null;
+                return new(true, true, workerBytes);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            MemoryDiagnostics.Record("image.helper_cancelled", new ThumbnailHelperCancellation("thumbnail-helper",
+                maxPixelSize));
+            throw;
+        }
+        catch
+        {
+            // Fall through to single-shot process below.
+        }
 
         // The caller supplies a private, per-request staging file.
         var generatedPath = cachePath;
@@ -983,6 +1308,7 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
                 RedirectStandardError = true,
                 CreateNoWindow = true
             };
+            MacHelperProcessGuard.ConfigureParentBoundHelper(startInfo);
             startInfo.ArgumentList.Add(sourcePath);
             startInfo.ArgumentList.Add(generatedPath);
             startInfo.ArgumentList.Add(Math.Max(imageArguments?.FirstOrDefault() == "face" ? 1 : 32, maxPixelSize).ToString());
@@ -991,6 +1317,7 @@ public class MacThumbnailService : IThumbnailService, IIdleMemoryCache, IMemoryD
             DirectoryAccess.Current.ConfigureHelper(startInfo, sourcePath, generatedPath);
             process = Process.Start(startInfo);
             if (process == null) return new(false, false, null);
+            using var tracked = MacHelperProcessGuard.Track(process);
             attempted = true;
             TrySetBelowNormalPriority(process);
             var stdout = process.StandardOutput.ReadToEndAsync(ct);

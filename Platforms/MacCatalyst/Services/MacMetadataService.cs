@@ -120,18 +120,32 @@ public class MacMetadataService : IMetadataService
         return ("--", "--");
     }
 
+    private static string? ExtractMdlsAttributeValue(string output, string attributeName)
+    {
+        if (string.IsNullOrWhiteSpace(output)) return null;
+        var span = output.AsSpan();
+        while (!span.IsEmpty)
+        {
+            var nl = span.IndexOf('\n');
+            var line = (nl >= 0 ? span[..nl] : span).Trim();
+            span = nl >= 0 ? span[(nl + 1)..] : default;
+            if (line.StartsWith(attributeName.AsSpan(), StringComparison.Ordinal))
+            {
+                var rest = line[attributeName.Length..].TrimStart();
+                if (!rest.IsEmpty && rest[0] == '=')
+                    return rest[1..].Trim().Trim('"').ToString();
+            }
+        }
+        return null;
+    }
+
     private static string GetContentType(string path)
     {
         try
         {
             var output = RunCommand("mdls", "-name", "kMDItemContentType", path);
-            // Parse: kMDItemContentType = "public.folder"
-            var idx = output.IndexOf('=');
-            if (idx >= 0)
-            {
-                var value = output[(idx + 1)..].Trim();
-                return value.Trim('"');
-            }
+            if (ExtractMdlsAttributeValue(output, "kMDItemContentType") is { Length: > 0 } value)
+                return value;
         }
         catch { }
         return "";
@@ -144,12 +158,8 @@ public class MacMetadataService : IMetadataService
         try
         {
             var output = RunCommand("mdls", "-name", "kMDItemKind", path);
-            var idx = output.IndexOf('=');
-            if (idx >= 0)
-            {
-                var value = output[(idx + 1)..].Trim().Trim('"');
-                if (!string.IsNullOrEmpty(value)) return value;
-            }
+            if (ExtractMdlsAttributeValue(output, "kMDItemKind") is { Length: > 0 } value)
+                return value;
         }
         catch { }
 
@@ -385,16 +395,28 @@ public class MacMetadataService : IMetadataService
 
     private static string RunCommand(string command, params string[] arguments)
     {
-        if (DistributionChannel.IsAppStore)
+        // Use zero-fork in-process native macOS APIs on both Website and App Store builds
+        // instead of spawning mdls/stat/xattr subprocesses (which hold the malloc fork lock).
+        if (OperatingSystem.IsMacOS() && arguments.Length > 0)
         {
             var path = arguments[^1];
-            return command switch
+            switch (command)
             {
-                "mdls" => Platforms.MacOS.MacSandboxNative.Metadata(path),
-                "stat" => Platforms.MacOS.MacSandboxNative.OwnerGroup(path),
-                "xattr" => Platforms.MacOS.MacSandboxNative.ExtendedAttributeNames(path),
-                _ => throw new NotSupportedException("商店版不执行元数据脚本。")
-            };
+                case "mdls":
+                    return Platforms.MacOS.MacSandboxNative.Metadata(path);
+                case "stat":
+                    return Platforms.MacOS.MacSandboxNative.OwnerGroup(path);
+                case "xattr":
+                    return Platforms.MacOS.MacSandboxNative.ExtendedAttributeNames(path);
+                default:
+                    if (DistributionChannel.IsAppStore)
+                        throw new NotSupportedException("商店版不执行元数据脚本。");
+                    break;
+            }
+        }
+        else if (DistributionChannel.IsAppStore)
+        {
+            throw new NotSupportedException("商店版不执行元数据脚本。");
         }
         try
         {

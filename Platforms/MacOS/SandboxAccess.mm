@@ -78,6 +78,15 @@ char *me_directory_entry_name(const char *path) {
     const char *name = reinterpret_cast<const char *>(&result.name) + result.name.attr_dataoffset;
     return strdup(name);
 }
+char *me_display_name(const char *path) {
+    @autoreleasepool {
+        if (!path || !*path) return nullptr;
+        NSString *nsPath = [NSString stringWithUTF8String:path];
+        if (!nsPath) return nullptr;
+        NSString *display = [NSFileManager.defaultManager displayNameAtPath:nsPath];
+        return display.length > 0 ? MEString(display) : nullptr;
+    }
+}
 char *me_temporary_directory() { @autoreleasepool { return MEString(NSTemporaryDirectory()); } }
 char *me_plist_value(const char *path, const char *key) {
     @autoreleasepool {

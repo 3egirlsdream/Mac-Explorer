@@ -24,7 +24,9 @@ public partial class FileListViewModel
             : Task.FromResult<string?>(null);
     }
 
-    private Task ExtractArchiveItemAsync(FileSystemEntry entry)
+    internal Func<Task<string?>>? PickArchiveDestinationOverrideForTests { get; set; }
+
+    internal Task ExtractArchiveItemAsync(FileSystemEntry entry)
     {
         var (path, key) = ArchivePathHelper.Parse(entry.FullPath);
         return QueueArchiveExtraction(path, new(Path.GetDirectoryName(path)!, ArchiveExtractionMode.NamedFolder, [key]), entry.Name);
@@ -41,9 +43,66 @@ public partial class FileListViewModel
             await QueueArchiveExtraction(path, new(directory, ArchiveExtractionMode.CurrentFolder, keys, relativeTo));
     }
 
-    private async Task<string?> PickArchiveDestinationAsync()
+    internal async Task ExtractArchiveFileAsync(
+        FileSystemEntry entry,
+        ArchiveExtractionMode mode,
+        bool pickDestination = false,
+        string? expectedCurrentPath = null)
     {
-        if (IsBrowseOnly || _topLevelWindow?.StorageProvider is not { CanPickFolder: true } storage) return null;
+        if (IsBrowseOnly || _disposed || IsArchiveView || IsTrashActive
+            || entry.IsDirectory || entry.IsVirtual
+            || string.IsNullOrWhiteSpace(entry.FullPath)
+            || VirtualPath.IsRemotePath(entry.FullPath)
+            || ArchivePathHelper.IsArchivePath(entry.FullPath)
+            || !Path.IsPathFullyQualified(entry.FullPath))
+            return;
+        if (_archiveService != null && !_archiveService.IsArchiveFile(entry.FullPath))
+            return;
+        if (expectedCurrentPath != null
+            && !string.Equals(CurrentPath, expectedCurrentPath, StringComparison.Ordinal)
+            && !SameArchivePath(CurrentPath, expectedCurrentPath))
+            return;
+
+        var startPath = CurrentPath;
+        var startLocation = _navigation.CurrentHistoryEntry;
+        string? destination;
+        if (pickDestination)
+        {
+            try
+            {
+                destination = await PickArchiveDestinationAsync();
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                StatusText = LocalizationText.Get("archive.open_failed", ex.Message);
+                return;
+            }
+            if (string.IsNullOrWhiteSpace(destination) || !Path.IsPathFullyQualified(destination)
+                || _disposed || IsBrowseOnly
+                || CurrentPath != startPath || _navigation.CurrentHistoryEntry != startLocation)
+                return;
+            mode = ArchiveExtractionMode.Smart;
+        }
+        else
+        {
+            destination = Path.GetDirectoryName(entry.FullPath) ?? CurrentPath;
+            if (string.IsNullOrWhiteSpace(destination) || !Path.IsPathFullyQualified(destination))
+                return;
+        }
+
+        await QueueArchiveExtraction(entry.FullPath, new ArchiveExtractionOptions(destination, mode));
+    }
+
+    internal async Task<string?> PickArchiveDestinationAsync()
+    {
+        if (IsBrowseOnly) return null;
+        if (PickArchiveDestinationOverrideForTests is { } pickOverride)
+            return await pickOverride();
+        if (_topLevelWindow?.StorageProvider is not { CanPickFolder: true } storage) return null;
         var folders = await storage.OpenAuthorizedFolderPickerAsync(new FolderPickerOpenOptions
         {
             Title = LocalizationText.Get("archive.extract_elsewhere"), AllowMultiple = false
@@ -51,7 +110,7 @@ public partial class FileListViewModel
         return folders.FirstOrDefault()?.TryGetLocalPath();
     }
 
-    private Task QueueArchiveExtraction(string path, ArchiveExtractionOptions options, string? name = null, Action? onOpenFolder = null)
+    internal Task QueueArchiveExtraction(string path, ArchiveExtractionOptions options, string? name = null, Action? onOpenFolder = null)
     {
         if (IsBrowseOnly) return Task.CompletedTask;
         var startPath = CurrentPath;

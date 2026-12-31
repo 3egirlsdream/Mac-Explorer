@@ -10,6 +10,9 @@ using FluentIcons = MacExplorer.Assets.Icons;
 /// </summary>
 public static class FileIconRenderer
 {
+    private static readonly string BadgeFontFamily = OperatingSystem.IsMacOS()
+        ? "'Helvetica Neue',Helvetica,Arial,sans-serif"
+        : "'Segoe UI',Arial,sans-serif";
     public static string Render(string iconKey, string extension, int size)
     {
         var ext = GetBadgeExtension(iconKey, extension);
@@ -100,14 +103,14 @@ public static class FileIconRenderer
         var w = Math.Max(11, 3.5 + text.Length * 3.6);
         var x = 29 - w;
         return FormattableString.Invariant($@"<rect x=""{x:F1}"" y=""22.5"" width=""{w:F1}"" height=""7.5"" rx=""3"" fill=""{bg}""/>") +
-               FormattableString.Invariant($@"<text x=""{x + w / 2:F1}"" y=""26.4"" text-anchor=""middle"" dominant-baseline=""central"" font-family=""'Segoe UI','SF Pro Text',-apple-system,sans-serif"" font-size=""{fs:F1}"" font-weight=""700"" fill=""#fff"" letter-spacing=""0.2"">{E(text)}</text>");
+               FormattableString.Invariant($@"<text x=""{x + w / 2:F1}"" y=""26.4"" text-anchor=""middle"" dominant-baseline=""central"" font-family=""{BadgeFontFamily}"" font-size=""{fs:F1}"" font-weight=""700"" fill=""#fff"" letter-spacing=""0.2"">{E(text)}</text>");
     }
 
     static string CenterExt(string text, string color, double cy = 19)
     {
         if (string.IsNullOrEmpty(text)) return "";
         var fs = LFs(text);
-        return FormattableString.Invariant($@"<text x=""16"" y=""{cy:F1}"" text-anchor=""middle"" dominant-baseline=""central"" font-family=""'Segoe UI','SF Pro Display',-apple-system,sans-serif"" font-size=""{fs:F1}"" font-weight=""700"" fill=""{color}"" letter-spacing=""0.2"">{E(text)}</text>");
+        return FormattableString.Invariant($@"<text x=""16"" y=""{cy:F1}"" text-anchor=""middle"" dominant-baseline=""central"" font-family=""{BadgeFontFamily}"" font-size=""{fs:F1}"" font-weight=""700"" fill=""{color}"" letter-spacing=""0.2"">{E(text)}</text>");
     }
 
     static string TextLines(double x, double y, double w, int count, string color, double opacity = 0.12)
@@ -139,7 +142,7 @@ public static class FileIconRenderer
         TextLines(14, 8, 13, 5, "#2B579A", 0.12) +
         @"<rect x=""2"" y=""4"" width=""16"" height=""24"" rx=""4"" fill=""#185ABD""/>" +
         @"<rect x=""2"" y=""4"" width=""16"" height=""12"" rx=""4"" fill=""#2B7CD3"" opacity=""0.6""/>" +
-        @"<text x=""10"" y=""17.5"" text-anchor=""middle"" dominant-baseline=""central"" font-family=""'Segoe UI','SF Pro Display',-apple-system,sans-serif"" font-size=""13"" font-weight=""700"" fill=""#fff"">W</text>";
+        $@"<text x=""10"" y=""17.5"" text-anchor=""middle"" dominant-baseline=""central"" font-family=""{BadgeFontFamily}"" font-size=""13"" font-weight=""700"" fill=""#fff"">W</text>";
 
     static string ExcelIcon() =>
         @"<rect x=""10"" y=""2"" width=""20"" height=""28"" rx=""4"" fill=""#D0E8D8""/>" +
@@ -152,7 +155,7 @@ public static class FileIconRenderer
         @"<rect x=""21"" y=""19"" width=""6"" height=""4.5"" rx=""1"" fill=""#217346"" opacity=""0.04""/>" +
         @"<rect x=""2"" y=""4"" width=""16"" height=""24"" rx=""4"" fill=""#107C41""/>" +
         @"<rect x=""2"" y=""4"" width=""16"" height=""12"" rx=""4"" fill=""#21A366"" opacity=""0.6""/>" +
-        @"<text x=""10"" y=""17.5"" text-anchor=""middle"" dominant-baseline=""central"" font-family=""'Segoe UI','SF Pro Display',-apple-system,sans-serif"" font-size=""13"" font-weight=""700"" fill=""#fff"">X</text>";
+        $@"<text x=""10"" y=""17.5"" text-anchor=""middle"" dominant-baseline=""central"" font-family=""{BadgeFontFamily}"" font-size=""13"" font-weight=""700"" fill=""#fff"">X</text>";
 
     static string PowerPointIcon() =>
         @"<rect x=""10"" y=""2"" width=""20"" height=""28"" rx=""4"" fill=""#F2D9D0""/>" +
@@ -161,14 +164,14 @@ public static class FileIconRenderer
         @"<rect x=""14"" y=""17"" width=""12"" height=""7"" rx=""2"" fill=""#C43E1C"" opacity=""0.06""/>" +
         @"<rect x=""2"" y=""4"" width=""16"" height=""24"" rx=""4"" fill=""#C43E1C""/>" +
         @"<rect x=""2"" y=""4"" width=""16"" height=""12"" rx=""4"" fill=""#E04E2C"" opacity=""0.6""/>" +
-        @"<text x=""10"" y=""17.5"" text-anchor=""middle"" dominant-baseline=""central"" font-family=""'Segoe UI','SF Pro Display',-apple-system,sans-serif"" font-size=""13"" font-weight=""700"" fill=""#fff"">P</text>";
+        $@"<text x=""10"" y=""17.5"" text-anchor=""middle"" dominant-baseline=""central"" font-family=""{BadgeFontFamily}"" font-size=""13"" font-weight=""700"" fill=""#fff"">P</text>";
 
     static string PdfFile() =>
         Doc("#FECACA") +
         TextLines(8, 7, 14, 2, "#DC2626", 0.1) +
         @"<rect x=""4"" y=""15"" width=""24"" height=""10"" rx=""4"" fill=""#DC2626""/>" +
         @"<rect x=""4"" y=""15"" width=""24"" height=""5"" rx=""4"" fill=""#EF4444"" opacity=""0.4""/>" +
-        @"<text x=""16"" y=""20.8"" text-anchor=""middle"" dominant-baseline=""central"" font-family=""'Segoe UI','SF Pro Display',-apple-system,sans-serif"" font-size=""7"" font-weight=""700"" fill=""#fff"" letter-spacing=""0.8"">PDF</text>";
+        $@"<text x=""16"" y=""20.8"" text-anchor=""middle"" dominant-baseline=""central"" font-family=""{BadgeFontFamily}"" font-size=""7"" font-weight=""700"" fill=""#fff"" letter-spacing=""0.8"">PDF</text>";
 
     static string ArchiveFile(string ext) =>
         Doc("#DDD6FE") +
@@ -328,7 +331,7 @@ public static class FileIconRenderer
         @"<path d=""M16 6c1.5 4-1 6-1 6s3.5-1 4.5 3c.7 2.8-1.5 5-4 5.5"" fill=""none"" stroke=""#7C3AED"" stroke-width=""1.3"" stroke-linecap=""round""/>" +
         @"<circle cx=""16"" cy=""15"" r=""3"" fill=""#7C3AED"" opacity=""0.2""/>" +
         @"<circle cx=""16"" cy=""15"" r=""1.8"" fill=""#7C3AED"" opacity=""0.4""/>" +
-        @"<text x=""16"" y=""15.5"" text-anchor=""middle"" dominant-baseline=""central"" font-family=""'Segoe UI','SF Pro Display',-apple-system,sans-serif"" font-size=""5"" font-weight=""700"" fill=""#fff"">@</text>" +
+        $@"<text x=""16"" y=""15.5"" text-anchor=""middle"" dominant-baseline=""central"" font-family=""{BadgeFontFamily}"" font-size=""5"" font-weight=""700"" fill=""#fff"">@</text>" +
         Badge("RAZOR", "#6D28D9");
 
     static string VirtualMachineFile(string ext) =>

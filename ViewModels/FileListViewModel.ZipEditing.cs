@@ -255,7 +255,9 @@ public partial class FileListViewModel
         }
     }
 
-    private List<ContextMenuAction> BuildArchiveBackgroundActions()
+    internal Task LoadArchiveNewItemActionsAsync() => LoadNewItemActionsAsync();
+
+    internal List<ContextMenuAction> BuildArchiveBackgroundActions()
     {
         var actions = new List<ContextMenuAction>();
         if (CanModifyArchive)

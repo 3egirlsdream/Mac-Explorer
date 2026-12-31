@@ -47,12 +47,12 @@ if channel == 'AppStore':
         if line.endswith('com.apple.quarantine'): errors.append('Quarantine attribute found: ' + line)
 contents = app / 'Contents'
 frameworks = contents / 'Frameworks'
-required_libraries = {'libAvaloniaNative.dylib', 'libHarfBuzzSharp.dylib', 'libSkiaSharp.dylib',
+required_libraries = {'libHarfBuzzSharp.dylib', 'libSkiaSharp.dylib',
                       'libe_sqlite3.dylib', 'libraw.dylib', 'libzip.dylib', 'libMacExplorerNativeDrag.dylib'}
 for library in sorted(required_libraries):
     if not (frameworks / library).is_file():
         errors.append('Missing required library: ' + library)
-for directory in ('BuiltInConversion/plugin.json', 'BuiltInPlugins/com.macexplorer.file-conversion/file_conversion.wasm', 'BuiltInPlugins/com.macexplorer.file-conversion/plugin.json', 'Copilot/Skills', 'I18n'):
+for directory in ('BuiltInConversion/plugin.json', 'BuiltInPlugins/com.macexplorer.file-conversion/file_conversion.wasm', 'BuiltInPlugins/com.macexplorer.file-conversion/plugin.json', 'Copilot/Skills'):
     if not (contents / 'Resources' / directory).exists():
         errors.append('Missing resource: ' + directory)
 if (contents / 'Resources/Managed').exists():

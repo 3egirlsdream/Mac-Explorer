@@ -1,1011 +1,1628 @@
-using MacExplorer.Copilot;
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
-using Avalonia;
-using Avalonia.Controls;
-using Avalonia.Controls.Primitives;
-using Avalonia.Input;
-using Avalonia.Interactivity;
-using Avalonia.LogicalTree;
-using Avalonia.Media;
-using Avalonia.Threading;
-using Avalonia.VisualTree;
-using MacExplorer.Controls;
-using MacExplorer.Views.Dialogs;
+using System.Linq;
+using System.Threading.Tasks;
+using AwAUI.UI;
+using MacExplorer.AwAUI.Controls;
 using MacExplorer.Models;
 using MacExplorer.Services;
 using MacExplorer.Services.Impl;
+using MacExplorer.Styles;
 using MacExplorer.ViewModels;
-using Microsoft.Extensions.DependencyInjection;
+using AppIcons = MacExplorer.Assets.Icons;
+using TwoTone = MacExplorer.Assets.MenuTwoToneIcons;
 
-namespace MacExplorer.Views;
+namespace MacExplorer.AwAUI.Views;
 
-public enum ToolbarMenuKind
+/// <summary>
+/// 1:1 AwAUI migration of Views/FinderToolbar.axaml + FinderToolbar.axaml.cs.
+/// Zero bottom divider line; two-tone Fluent icons; animated 5-mode segmented control;
+/// floating New, 336px 2-column Sort & Group, and modular Bento More popovers.
+/// </summary>
+public sealed class FinderToolbarView : ReactiveViewComponent
 {
-    New,
-    Sort,
-    More
-}
+    private FileListViewModel? _viewModel;
+    private FileListViewModel? _trackedViewModel;
+    private FileListColumnLayoutService? _trackedColumnService;
+    private readonly Action<bool> _themeChanged;
 
-public partial class FinderToolbar : UserControl
-{
-    private FileListViewModel? _subscribedViewModel;
-    private FileListColumnLayoutService? _columnLayoutService;
-    private int _lastViewModeIndex = -1;
-    private readonly TranslateTransform _viewModeThumbTransform = new();
-    private readonly Border[] _inlineActionHosts;
-    private Button?[]? _overflowActionButtons;
-    private int _inlineActionCount = 5;
-    private bool _hasOverflowActions;
+    private string? _openDropdown; // "new" | "sort" | "more" | null
+    private global::AwAUI.Rect? _anchorRect;
+    private readonly Ref<Element> _toolbarRootRef = new();
+    private readonly Ref<Element> _leftRef = new();
+    private readonly Ref<Element> _rightRef = new();
+    private readonly Ref<Element> _newBtnRef = new();
+    private readonly Ref<Element> _sortBtnRef = new();
+    private readonly Ref<Element> _moreBtnRef = new();
+    private readonly Ref<Element> _tagAreaRef = new();
+    private readonly Ref<Element> _tagOverflowBtnRef = new();
+    private readonly Ref<Element> _activeDropdownPopupRef = new();
+    private bool _pendingAnchorSnap;
+    private bool _pendingTagReflowSnap;
+    private float _lastTagAreaWidth;
+    private IReadOnlyList<FileTagNode> _hiddenTagNodes = [];
     private bool _showTagsInMore;
-    private bool _showInfoInMore;
-    private bool _showSortInMore;
-    private bool _showViewModeInMore;
-    private double _viewModeNaturalWidth;
-    private double _sortNaturalWidth;
-    private double _infoNaturalWidth;
+    private string? _expandedTagGroupName;
+    private string? _hoveredKey;
+    private bool _newItemsRequested;
+    private string? _lastForcedDropdown;
+    private FileListColumns _fallbackVisibleColumns = FileListColumns.DefaultVisible;
 
-    private StackPanel? _overflowActionsSection;
-    private UniformGrid? _overflowActions;
-    private Button? _cutOverflowButton;
-    private Button? _copyOverflowButton;
-    private Button? _pasteOverflowButton;
-    private Button? _deleteOverflowButton;
-    private Button? _homeOverflowButton;
-    private StackPanel? _viewModeOverflowSection;
-    private ToggleButton? _gridOverflowToggle;
-    private ToggleButton? _listOverflowToggle;
-    private ToggleButton? _treeOverflowToggle;
-    private ToggleButton? _columnOverflowToggle;
-    private ToggleButton? _galleryOverflowToggle;
-    private Grid? _overflowChipsRow;
-    private Button? _sortOverflowButton;
-    private ToggleButton? _infoOverflowButton;
-    private StackPanel? _columnsSection;
-    private ToggleButton? _showModifiedColumn;
-    private ToggleButton? _showSizeColumn;
-    private ToggleButton? _showTypeColumn;
-    private ToggleButton? _showCreatedColumn;
-    private ToggleButton? _showExtensionColumn;
-    private Button? _tagsOverflowButton;
-    private Button? _manageCollectionsButton;
-    private Button? _batchRenameButton;
-    private Button? _connectServerButton;
-    private PathIcon? _connectServerChevron;
-
-    public bool IsAnyDropdownOpen => NewDropdown.IsOpen || SortDropdown.IsOpen || MoreDropdown.IsOpen || ToolbarTags.IsDropdownOpen;
-    public event Action? DropdownStateChanged;
-
-    // Callback to open settings dialog via MainWindow
-    public Action? OpenSettingsCallback { get; set; }
-
-    public FinderToolbar()
+    public FileListViewModel? ViewModel
     {
-        InitializeComponent();
-        _inlineActionHosts =
-        [
-            CutButtonHost,
-            CopyButtonHost,
-            PasteButtonHost,
-            DeleteButtonHost,
-            HomeButtonHost
-        ];
-        MoreDropdown.ContentLoaded += OnMoreDropdownLoaded;
-        SortDropdown.ContentLoaded += SyncSortMenu;
-        ViewModeSliderThumb.RenderTransform = _viewModeThumbTransform;
-        ToolbarTags.PropertyChanged += (_, change) =>
+        get => _viewModel;
+        set
         {
-            if (change.Property == IsVisibleProperty)
-                InvalidateMeasure();
-        };
-        ToolbarTags.Opening += CloseDropdowns;
-        ToolbarTags.DropdownStateChanged += OnToolbarTagsDropdownStateChanged;
-        ToolbarTags.ManageTagsRequested += () => _ = OpenCollectionManagerAsync();
-        ToolbarTags.RenameTagRequested += tag => _ = OpenCollectionManagerAsync(target: tag, startRename: true);
-        ToolbarTags.CreateChildRequested += tag => _ = OpenCollectionManagerAsync(startCreate: true, createParent: tag);
-        DataContextChanged += OnDataContextChanged;
-        SubscribeToViewModel(ViewModel);
-        SyncViewModeToggles();
-        PointerEntered += (_, _) => UpdateActionAvailability();
-        GotFocus += (_, _) => UpdateActionAvailability();
-        AttachedToVisualTree += (_, _) =>
-        {
-            if (Services.Impl.LocalizationService.Current is { } language)
-                language.LanguageChanged += OnLanguageChanged;
-            SubscribeToViewModel(ViewModel);
-            _ = ViewModel?.LoadNewItemActionsAsync();
-            SyncViewModeToggles(animate: false);
-            SyncColumnToggles();
-            SyncInfoToggle();
-        };
-        DetachedFromVisualTree += (_, _) =>
-        {
-            if (Services.Impl.LocalizationService.Current is { } language)
-                language.LanguageChanged -= OnLanguageChanged;
-            SubscribeToViewModel(null);
-        };
+            if (ReferenceEquals(_viewModel, value)) return;
+            _viewModel = value;
+            _newItemsRequested = false;
+            SyncTracking();
+            ScheduleInvalidate();
+        }
     }
 
-    private void OnMoreDropdownLoaded()
+    public bool IsInfoPanelOpen { get; set; }
+    public bool IsRemoteEditVisible { get; set; }
+    public string? ForceOpenDropdown { get; set; }
+
+    public Action? OnToggleInfoPanel { get; set; }
+    public Action? OnRemoteEditClick { get; set; }
+    public Action? OnNavigateHome { get; set; }
+    public Action? OnCut { get; set; }
+    public Action? OnCopy { get; set; }
+    public Action? OnPaste { get; set; }
+    public Action? OnDelete { get; set; }
+    public Action? OnNewFolder { get; set; }
+    public Action<string>? OnNewFile { get; set; }
+    public Action<ViewMode>? OnViewModeChanged { get; set; }
+    public Action? OnBatchRename { get; set; }
+    internal bool CanBatchRenameSelection => _viewModel?.CanBatchRename == true && !_viewModel.IsRemoteView;
+    public Action? OnManageCollections { get; set; }
+    public Action? OnConnectServer { get; set; }
+    public Action<string>? OnTagFilterClick { get; set; }
+    public Action<string, bool>? OnColumnToggled { get; set; }
+    public Action<FinderToolbarView?>? OnBind { get; set; }
+    public Action? OnBeforeOpenDropdown { get; set; }
+    public Func<global::AwAUI.Point, bool>? OnExternalTriggerClick { get; set; }
+
+    public bool HasOpenDropdown => !string.IsNullOrEmpty(ActiveDropdown);
+    public bool IsAnyDropdownOpen => HasOpenDropdown;
+    private string? ActiveDropdown => !string.IsNullOrEmpty(ForceOpenDropdown) ? ForceOpenDropdown : _openDropdown;
+
+    public FinderToolbarView(FileListViewModel? viewModel = null)
     {
-        _overflowActionsSection = MoreDropdown.FindContentControl<StackPanel>("OverflowActionsSection");
-        _overflowActions = MoreDropdown.FindContentControl<UniformGrid>("OverflowActions");
-        _cutOverflowButton = MoreDropdown.FindContentControl<Button>("CutOverflowButton");
-        _copyOverflowButton = MoreDropdown.FindContentControl<Button>("CopyOverflowButton");
-        _pasteOverflowButton = MoreDropdown.FindContentControl<Button>("PasteOverflowButton");
-        _deleteOverflowButton = MoreDropdown.FindContentControl<Button>("DeleteOverflowButton");
-        _homeOverflowButton = MoreDropdown.FindContentControl<Button>("HomeOverflowButton");
-        _viewModeOverflowSection = MoreDropdown.FindContentControl<StackPanel>("ViewModeOverflowSection");
-        _gridOverflowToggle = MoreDropdown.FindContentControl<ToggleButton>("GridOverflowToggle");
-        _listOverflowToggle = MoreDropdown.FindContentControl<ToggleButton>("ListOverflowToggle");
-        _treeOverflowToggle = MoreDropdown.FindContentControl<ToggleButton>("TreeOverflowToggle");
-        _columnOverflowToggle = MoreDropdown.FindContentControl<ToggleButton>("ColumnOverflowToggle");
-        _galleryOverflowToggle = MoreDropdown.FindContentControl<ToggleButton>("GalleryOverflowToggle");
-        _overflowChipsRow = MoreDropdown.FindContentControl<Grid>("OverflowChipsRow");
-        _sortOverflowButton = MoreDropdown.FindContentControl<Button>("SortOverflowButton");
-        _infoOverflowButton = MoreDropdown.FindContentControl<ToggleButton>("InfoOverflowButton");
-        _columnsSection = MoreDropdown.FindContentControl<StackPanel>("ColumnsSection");
-        _showModifiedColumn = MoreDropdown.FindContentControl<ToggleButton>("ShowModifiedColumn");
-        _showSizeColumn = MoreDropdown.FindContentControl<ToggleButton>("ShowSizeColumn");
-        _showTypeColumn = MoreDropdown.FindContentControl<ToggleButton>("ShowTypeColumn");
-        _showCreatedColumn = MoreDropdown.FindContentControl<ToggleButton>("ShowCreatedColumn");
-        _showExtensionColumn = MoreDropdown.FindContentControl<ToggleButton>("ShowExtensionColumn");
-        _tagsOverflowButton = MoreDropdown.FindContentControl<Button>("TagsOverflowButton");
-        _manageCollectionsButton = MoreDropdown.FindContentControl<Button>("ManageCollectionsButton");
-        _batchRenameButton = MoreDropdown.FindContentControl<Button>("BatchRenameButton");
-        _connectServerButton = MoreDropdown.FindContentControl<Button>("ConnectServerButton");
-        _connectServerChevron = MoreDropdown.FindContentControl<PathIcon>("ConnectServerChevron");
-        _overflowActionButtons =
-        [
-            _cutOverflowButton,
-            _copyOverflowButton,
-            _pasteOverflowButton,
-            _deleteOverflowButton,
-            _homeOverflowButton
-        ];
-
-        MutableOverlayNameScope.Register(this, "CutOverflowButton", _cutOverflowButton);
-        MutableOverlayNameScope.Register(this, "CopyOverflowButton", _copyOverflowButton);
-        MutableOverlayNameScope.Register(this, "PasteOverflowButton", _pasteOverflowButton);
-        MutableOverlayNameScope.Register(this, "DeleteOverflowButton", _deleteOverflowButton);
-        MutableOverlayNameScope.Register(this, "HomeOverflowButton", _homeOverflowButton);
-        MutableOverlayNameScope.Register(this, "ShowModifiedColumn", _showModifiedColumn);
-        MutableOverlayNameScope.Register(this, "ShowSizeColumn", _showSizeColumn);
-        MutableOverlayNameScope.Register(this, "ShowTypeColumn", _showTypeColumn);
-        MutableOverlayNameScope.Register(this, "ShowCreatedColumn", _showCreatedColumn);
-        MutableOverlayNameScope.Register(this, "ShowExtensionColumn", _showExtensionColumn);
-        MutableOverlayNameScope.Register(this, "TagsOverflowButton", _tagsOverflowButton);
-        MutableOverlayNameScope.Register(this, "ManageCollectionsButton", _manageCollectionsButton);
-        MutableOverlayNameScope.Register(this, "BatchRenameButton", _batchRenameButton);
-        MutableOverlayNameScope.Register(this, "ConnectServerButton", _connectServerButton);
-        MutableOverlayNameScope.Register(this, "SortOverflowButton", _sortOverflowButton);
-        MutableOverlayNameScope.Register(this, "InfoOverflowButton", _infoOverflowButton);
-        MutableOverlayNameScope.Register(this, "OverflowActionsSection", _overflowActionsSection);
-        MutableOverlayNameScope.Register(this, "ViewModeOverflowSection", _viewModeOverflowSection);
-        MutableOverlayNameScope.Register(this, "ColumnsSection", _columnsSection);
-        MutableOverlayNameScope.Register(this, "GridOverflowToggle", _gridOverflowToggle);
-        MutableOverlayNameScope.Register(this, "ListOverflowToggle", _listOverflowToggle);
-        MutableOverlayNameScope.Register(this, "TreeOverflowToggle", _treeOverflowToggle);
-        MutableOverlayNameScope.Register(this, "ColumnOverflowToggle", _columnOverflowToggle);
-        MutableOverlayNameScope.Register(this, "GalleryOverflowToggle", _galleryOverflowToggle);
-
-        SyncMoreDropdownLayout();
-        SyncViewModeToggles(animate: false);
-        SyncColumnToggles();
-        SyncInfoToggle();
-        UpdateActionAvailability();
+        _viewModel = viewModel;
+        _themeChanged = _ => ScheduleInvalidate();
     }
 
-    private FileListViewModel? ViewModel => DataContext as FileListViewModel;
-    private async void ShowRemoteEdits(object? sender, RoutedEventArgs e)
+    protected override bool CanAdoptProps(global::AwAUI.UI.Component other) => other is FinderToolbarView;
+
+    protected override bool PropsEqual(global::AwAUI.UI.Component other)
     {
-        if (TopLevel.GetTopLevel(this) is Window owner && App.Services?.GetService<IRemoteFileEditService>() is { } edits)
-            await new RemoteEditDialog(edits).ShowDialog(owner);
+        if (other is not FinderToolbarView next) return false;
+        return ReferenceEquals(_viewModel, next._viewModel)
+            && IsInfoPanelOpen == next.IsInfoPanelOpen
+            && IsRemoteEditVisible == next.IsRemoteEditVisible
+            && string.Equals(ForceOpenDropdown, next.ForceOpenDropdown, StringComparison.Ordinal);
     }
 
-    private void OnLanguageChanged()
+    protected override void AdoptProps(global::AwAUI.UI.Component other)
     {
-        _sortNaturalWidth = 0;
-        SyncSortMenu();
-        InvalidateMeasure();
+        if (other is not FinderToolbarView next) return;
+        IsInfoPanelOpen = next.IsInfoPanelOpen;
+        IsRemoteEditVisible = next.IsRemoteEditVisible;
+        ForceOpenDropdown = next.ForceOpenDropdown;
+        OnToggleInfoPanel = next.OnToggleInfoPanel;
+        OnRemoteEditClick = next.OnRemoteEditClick;
+        OnNavigateHome = next.OnNavigateHome;
+        OnCut = next.OnCut;
+        OnCopy = next.OnCopy;
+        OnPaste = next.OnPaste;
+        OnDelete = next.OnDelete;
+        OnNewFolder = next.OnNewFolder;
+        OnNewFile = next.OnNewFile;
+        OnViewModeChanged = next.OnViewModeChanged;
+        OnBatchRename = next.OnBatchRename;
+        OnManageCollections = next.OnManageCollections;
+        OnConnectServer = next.OnConnectServer;
+        OnTagFilterClick = next.OnTagFilterClick;
+        OnColumnToggled = next.OnColumnToggled;
+        OnBind = next.OnBind;
+        OnBeforeOpenDropdown = next.OnBeforeOpenDropdown;
+        OnExternalTriggerClick = next.OnExternalTriggerClick;
+        if (!ReferenceEquals(_viewModel, next._viewModel))
+        {
+            _viewModel = next._viewModel;
+            _newItemsRequested = false;
+            SyncTracking();
+            EnsureNewItemsLoaded();
+        }
+        if (IsMounted) Invalidate();
     }
 
-    protected override Size MeasureOverride(Size availableSize)
+    public bool TryHandleTriggerClick(global::AwAUI.Point windowPos)
     {
-        var naturalSize = new Size(double.PositiveInfinity, availableSize.Height);
-        double Width(Control control)
+        if (GlobalControls.IsPointInElement(_newBtnRef.Current, windowPos))
         {
-            control.Measure(naturalSize);
-            return control.DesiredSize.Width;
+            ToggleDropdown("new", _newBtnRef.Current?.GetBoundingClientRect());
+            return true;
         }
-        double CachedWidth(Control control, ref double cache, double fallback)
+        if (GlobalControls.IsPointInElement(_sortBtnRef.Current, windowPos))
         {
-            if (control.IsVisible)
-            {
-                var measured = Width(control);
-                if (measured > 0) cache = measured;
-            }
-            return cache > 0 ? cache : fallback;
+            ToggleDropdown("sort", _sortBtnRef.Current?.GetBoundingClientRect());
+            return true;
         }
-
-        var viewModeWidth = CachedWidth(ViewModeControls, ref _viewModeNaturalWidth, 164);
-        var sortWidth = CachedWidth(SortButton, ref _sortNaturalWidth, 60);
-        var infoWidth = CachedWidth(InfoButton, ref _infoNaturalWidth, 36);
-        var newWidth = Width(NewBtn);
-        var moreWidth = Width(MoreBtn);
-        var remoteWidth = Width(RemoteEditButton);
-
-        // The hosts can be hidden while their children still report their natural widths.
-        var padding = ToolbarChrome.Padding;
-        var baseColumnGaps = (ToolbarLayout.ColumnDefinitions.Count - 1) * ToolbarLayout.ColumnSpacing;
-        var widthWithFileActions = padding.Left + padding.Right + baseColumnGaps
-            + newWidth + viewModeWidth + sortWidth + infoWidth + moreWidth + remoteWidth;
-        widthWithFileActions += LeadingActions.Spacing + Width(InlineActionsDivider) + Width(ActionDivider);
-        var inlineActionCount = 0;
-        foreach (var host in _inlineActionHosts)
+        if (GlobalControls.IsPointInElement(_moreBtnRef.Current, windowPos))
         {
-            widthWithFileActions += InlineActions.Spacing + Width(host.Child!);
-            if (widthWithFileActions > availableSize.Width)
-                break;
-            inlineActionCount++;
+            ToggleDropdown("more", _moreBtnRef.Current?.GetBoundingClientRect());
+            return true;
         }
-        var hasOverflowActions = inlineActionCount < _inlineActionHosts.Length;
-        var hasTags = ToolbarTags.IsVisible && ViewModel?.IsArchiveView != true;
-        var showTagsInline = hasTags && !hasOverflowActions && availableSize.Width - widthWithFileActions
-            >= Width(TagsDivider) + InlineTagsHost.ColumnSpacing + TagToolbar.OverflowWidth;
-        var showTagsInMore = hasTags && !showTagsInline;
-
-        var showInfoInline = true;
-        var showSortInline = true;
-        var showViewModeInline = true;
-        if (inlineActionCount == 0 && double.IsFinite(availableSize.Width))
+        if (GlobalControls.IsPointInElement(_tagOverflowBtnRef.Current, windowPos))
         {
-            var essentialWidth = padding.Left + padding.Right + baseColumnGaps + newWidth + moreWidth + remoteWidth;
-            if (essentialWidth + viewModeWidth + sortWidth + infoWidth > availableSize.Width)
-            {
-                showInfoInline = false;
-                if (essentialWidth + viewModeWidth + sortWidth > availableSize.Width)
-                {
-                    showSortInline = false;
-                    if (essentialWidth + viewModeWidth > availableSize.Width)
-                        showViewModeInline = false;
-                }
-            }
+            ToggleDropdown("tags-overflow", _tagOverflowBtnRef.Current?.GetBoundingClientRect());
+            return true;
         }
-
-        var showInfoInMore = !showInfoInline;
-        var showSortInMore = !showSortInline;
-        var showViewModeInMore = !showViewModeInline;
-
-        _inlineActionCount = inlineActionCount;
-        _hasOverflowActions = hasOverflowActions;
-        _showTagsInMore = showTagsInMore;
-        _showInfoInMore = showInfoInMore;
-        _showSortInMore = showSortInMore;
-        _showViewModeInMore = showViewModeInMore;
-
-        if (!showTagsInMore && _tagsOverflowButton?.IsFocused == true)
-        {
-            MoreDropdown.IsOpen = false;
-            MoreBtn.Focus();
-        }
-        if (showInfoInline && _infoOverflowButton?.IsFocused == true)
-        {
-            MoreDropdown.IsOpen = false;
-            MoreBtn.Focus();
-        }
-        if (showSortInline && _sortOverflowButton?.IsFocused == true)
-        {
-            MoreDropdown.IsOpen = false;
-            MoreBtn.Focus();
-        }
-        if (showViewModeInline && _viewModeOverflowSection?.IsKeyboardFocusWithin == true)
-        {
-            MoreDropdown.IsOpen = false;
-            MoreBtn.Focus();
-        }
-        if (!showInfoInline && InfoButton.IsFocused)
-            MoreBtn.Focus();
-        if (!showSortInline && SortButton.IsFocused)
-            MoreBtn.Focus();
-        if (!showViewModeInline && ViewModeControls.IsKeyboardFocusWithin)
-            MoreBtn.Focus();
-
-        for (var index = 0; index < _inlineActionHosts.Length; index++)
-        {
-            var host = _inlineActionHosts[index];
-            var showInline = index < inlineActionCount;
-            if (showInline && _overflowActionButtons?[index]?.IsFocused == true)
-            {
-                MoreDropdown.IsOpen = false;
-                MoreBtn.Focus();
-            }
-            if (!showInline && host.IsKeyboardFocusWithin)
-                MoreBtn.Focus();
-
-            host.IsVisible = showInline;
-        }
-        if (!showTagsInline && InlineTagsHost.IsVisible)
-        {
-            var focused = TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() as Visual;
-            var restoreFocus = ToolbarTags.ContainsSource(focused);
-            ToolbarTags.CloseDropdown();
-            if (restoreFocus)
-                MoreBtn.Focus();
-        }
-
-        InlineActionsHost.IsVisible = ActionDividerHost.IsVisible = inlineActionCount > 0;
-        InlineTagsHost.IsVisible = showTagsInline;
-
-        InfoButton.IsVisible = showInfoInline;
-        SortButton.IsVisible = showSortInline;
-        ViewModeControls.IsVisible = showViewModeInline;
-
-        if (MoreDropdown.IsContentLoaded)
-            SyncMoreDropdownLayout();
-        return base.MeasureOverride(availableSize);
+        return false;
     }
 
-    private void SyncMoreDropdownLayout()
+    public void OpenDropdown(string kind)
     {
-        if (!MoreDropdown.IsContentLoaded)
-            return;
-
-        if (_overflowActionButtons != null)
-        {
-            for (var index = 0; index < _overflowActionButtons.Length; index++)
-            {
-                if (_overflowActionButtons[index] is { } inMore)
-                    inMore.IsVisible = index >= _inlineActionCount;
-            }
-        }
-        if (_overflowActionsSection != null) _overflowActionsSection.IsVisible = _hasOverflowActions;
-        if (_tagsOverflowButton != null) _tagsOverflowButton.IsVisible = _showTagsInMore;
-        if (_viewModeOverflowSection != null) _viewModeOverflowSection.IsVisible = _showViewModeInMore;
-        if (_sortOverflowButton != null) _sortOverflowButton.IsVisible = _showSortInMore;
-        if (_infoOverflowButton != null) _infoOverflowButton.IsVisible = _showInfoInMore;
-        if (_overflowChipsRow != null) _overflowChipsRow.IsVisible = _showSortInMore || _showInfoInMore;
-        if (_showSortInMore && _showInfoInMore)
-        {
-            if (_sortOverflowButton != null) { Grid.SetColumn(_sortOverflowButton, 0); Grid.SetColumnSpan(_sortOverflowButton, 1); }
-            if (_infoOverflowButton != null) { Grid.SetColumn(_infoOverflowButton, 1); Grid.SetColumnSpan(_infoOverflowButton, 1); }
-        }
-        else if (_showSortInMore && _sortOverflowButton != null)
-        {
-            Grid.SetColumn(_sortOverflowButton, 0);
-            Grid.SetColumnSpan(_sortOverflowButton, 2);
-        }
-        else if (_showInfoInMore && _infoOverflowButton != null)
-        {
-            Grid.SetColumn(_infoOverflowButton, 0);
-            Grid.SetColumnSpan(_infoOverflowButton, 2);
-        }
-
-        UpdateToolsGridLayout(_showTagsInMore);
+        OnBeforeOpenDropdown?.Invoke();
+        if (kind == "new") EnsureNewItemsLoaded();
+        _openDropdown = kind;
+        _anchorRect = null;
+        ScheduleInvalidate();
     }
 
-    private void UpdateToolsGridLayout(bool showTagsInMore)
+    public void CloseDropdowns()
     {
-        if (_tagsOverflowButton == null || _manageCollectionsButton == null || _batchRenameButton == null
-            || _connectServerButton == null || _connectServerChevron == null)
-            return;
-        if (showTagsInMore)
+        if (_openDropdown == null) return;
+        _openDropdown = null;
+        _anchorRect = null;
+        _expandedTagGroupName = null;
+        _hoveredKey = null;
+        ScheduleInvalidate();
+    }
+
+    protected override void OnMount()
+    {
+        base.OnMount();
+        OnBind?.Invoke(this);
+        ThemeStylesheet.Changed += _themeChanged;
+        SyncTracking();
+        EnsureNewItemsLoaded();
+    }
+
+    protected override void OnUnmount()
+    {
+        OnBind?.Invoke(null);
+        ThemeStylesheet.Changed -= _themeChanged;
+        DetachColumnLayout();
+        base.OnUnmount();
+    }
+
+    private void SyncTracking()
+    {
+        if (ReferenceEquals(_trackedViewModel, _viewModel)) return;
+        UntrackAll();
+        DetachColumnLayout();
+        _trackedViewModel = _viewModel;
+        if (_trackedViewModel != null)
         {
-            Grid.SetRow(_tagsOverflowButton, 0);
-            Grid.SetColumn(_tagsOverflowButton, 0);
-            Grid.SetRow(_manageCollectionsButton, 0);
-            Grid.SetColumn(_manageCollectionsButton, 1);
-            Grid.SetRow(_batchRenameButton, 1);
-            Grid.SetColumn(_batchRenameButton, 0);
-            Grid.SetRow(_connectServerButton, 1);
-            Grid.SetColumn(_connectServerButton, 1);
-            Grid.SetColumnSpan(_connectServerButton, 1);
-            _connectServerChevron.IsVisible = false;
+            Track(_trackedViewModel);
+            TrackCollection(_trackedViewModel.SelectedEntries);
+            TrackCollection(_trackedViewModel.SidebarTags);
+            _trackedColumnService = _trackedViewModel.ColumnLayoutService;
+            _trackedColumnService.LayoutChanged += OnColumnLayoutChanged;
+        }
+    }
+
+    private void DetachColumnLayout()
+    {
+        if (_trackedColumnService != null)
+        {
+            _trackedColumnService.LayoutChanged -= OnColumnLayoutChanged;
+            _trackedColumnService = null;
+        }
+    }
+
+    private void OnColumnLayoutChanged(object? sender, EventArgs e) => ScheduleInvalidate();
+
+    protected override void OnSourcePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is null or ""
+            or nameof(FileListViewModel.ViewMode)
+            or nameof(FileListViewModel.SortField)
+            or nameof(FileListViewModel.SortAscending)
+            or nameof(FileListViewModel.SortPriority)
+            or nameof(FileListViewModel.GroupField)
+            or nameof(FileListViewModel.IsInfoPanelVisible)
+            or nameof(FileListViewModel.IsColumnInlinePreviewVisible)
+            or nameof(FileListViewModel.CanCreateItems)
+            or nameof(FileListViewModel.CanBatchRename)
+            or nameof(FileListViewModel.IsTrashActive)
+            or nameof(FileListViewModel.NewItemActions)
+            or nameof(FileListViewModel.ShowToolbarTags)
+            or nameof(FileListViewModel.IsArchiveView)
+            or nameof(FileListViewModel.CanModifyArchive)
+            or nameof(FileListViewModel.HasPasteableContent)
+            or nameof(FileListViewModel.CurrentPath)
+            or nameof(FileListViewModel.CurrentTag)
+            or nameof(FileListViewModel.CutPaths))
+        {
+            ScheduleInvalidate();
+        }
+    }
+
+    private void EnsureNewItemsLoaded()
+    {
+        if (_newItemsRequested || _viewModel == null) return;
+        _newItemsRequested = true;
+        RunAsync(_viewModel.LoadNewItemActionsAsync());
+    }
+
+    private void RunAsync(Task task)
+    {
+        _ = ObserveTaskAsync(task);
+    }
+
+    private static async Task ObserveTaskAsync(Task task)
+    {
+        try
+        {
+            await task;
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"[FinderToolbar] {ex.Message}");
+        }
+    }
+
+    private void ToggleDropdown(string kind, global::AwAUI.Rect? anchor = null)
+    {
+        if (_openDropdown == kind)
+        {
+            _openDropdown = null;
+            _anchorRect = null;
         }
         else
         {
-            Grid.SetRow(_manageCollectionsButton, 0);
-            Grid.SetColumn(_manageCollectionsButton, 0);
-            Grid.SetRow(_batchRenameButton, 0);
-            Grid.SetColumn(_batchRenameButton, 1);
-            Grid.SetRow(_connectServerButton, 1);
-            Grid.SetColumn(_connectServerButton, 0);
-            Grid.SetColumnSpan(_connectServerButton, 2);
-            _connectServerChevron.IsVisible = true;
+            OnBeforeOpenDropdown?.Invoke();
+            if (kind == "new") EnsureNewItemsLoaded();
+            _openDropdown = kind;
+            _anchorRect = anchor is { Width: > 0, Height: > 0 } ? anchor : null;
+        }
+        _hoveredKey = null;
+        Invalidate();
+    }
+
+    private (float Width, float Height) GetViewportSize()
+    {
+        var vp = Root?.ViewportSize ?? default;
+        return (vp.Width > 0 ? vp.Width : 1280f, vp.Height > 0 ? vp.Height : 800f);
+    }
+
+    private static string ResolvePopupGlassStyle()
+        => "position:relative;z-index:1;width:100%;border-radius:12px;background:transparent;border:none;backdrop-filter:none;box-shadow:none;box-sizing:border-box;";
+
+    private static Div WrapPopupWithOuterShadow(Div innerPopup, string posStyle, float width, bool dark, int zIndex = 520)
+        => AwBackdropGlassSurface.CreatePopupHost(
+            innerPopup,
+            $"{posStyle}width:{width:0.#}px;z-index:{zIndex};",
+            cornerRadius: 12f,
+            isDarkOverride: dark);
+
+    private static float MeasureTagButtonWidth(string displayName)
+    {
+        var textW = 0f;
+        foreach (var ch in displayName)
+        {
+            if (ch >= '\u2E80') textW += 12.2f;
+            else if (ch is ' ' or '.' or ',' or ':' or ';' or '!' or 'i' or 'l' or 'I') textW += 3.8f;
+            else if (ch is >= 'A' and <= 'Z' or 'm' or 'w' or 'M' or 'W') textW += 7.8f;
+            else textW += 6.7f;
+        }
+        var clampedText = MathF.Min(128f, textW);
+        return Math.Clamp(clampedText + 35f, 52f, 163f);
+    }
+
+    private float MeasureAvailableTagAreaWidth()
+    {
+        var rootW = _toolbarRootRef.Current?.GetBoundingClientRect().Width ?? 0f;
+        if (rootW > 0f)
+        {
+            var leftW = _leftRef.Current?.GetBoundingClientRect().Width ?? 0f;
+            var rightW = _rightRef.Current?.GetBoundingClientRect().Width ?? 0f;
+            if (leftW <= 0f) leftW = 260f;
+            if (rightW <= 0f) rightW = 310f;
+            // Subtract 24px horizontal root padding + 8px inter-cluster gaps + 4px slack.
+            return MathF.Max(0f, rootW - leftW - rightW - 36f);
+        }
+
+        var measuredAreaW = _tagAreaRef.Current?.GetBoundingClientRect().Width ?? 0f;
+        if (measuredAreaW > 0f)
+            return measuredAreaW;
+
+        if (IsMounted)
+            return 0f;
+
+        var (vpW, _) = GetViewportSize();
+        // Unmounted fallback (e.g. unit tests before layout pass).
+        return MathF.Max(0f, vpW - 248f - 260f - 310f - 40f);
+    }
+
+    private void ScheduleTagReflowSnap()
+    {
+        if (!IsMounted || _pendingTagReflowSnap) return;
+        _pendingTagReflowSnap = true;
+        global::Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            _pendingTagReflowSnap = false;
+            if (!IsMounted) return;
+            var measured = MeasureAvailableTagAreaWidth();
+            if (MathF.Abs(measured - _lastTagAreaWidth) > 2f)
+                Invalidate();
+        }, global::Avalonia.Threading.DispatcherPriority.Loaded);
+    }
+
+    private global::AwAUI.Rect? ResolveTriggerRect(Ref<Element> triggerRef)
+    {
+        var live = triggerRef.Current?.GetBoundingClientRect();
+        if (live is { Width: > 0, Height: > 0 })
+            return live;
+        if (_anchorRect is { Width: > 0, Height: > 0 } cached)
+            return cached;
+        return null;
+    }
+
+    private void ScheduleAnchorSnap()
+    {
+        if (_pendingAnchorSnap) return;
+        _pendingAnchorSnap = true;
+        global::Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            _pendingAnchorSnap = false;
+            if (IsMounted && !string.IsNullOrEmpty(ActiveDropdown))
+                Invalidate();
+        }, global::Avalonia.Threading.DispatcherPriority.Loaded);
+    }
+
+    private void HandleViewMode(ViewMode mode)
+    {
+        _viewModel?.SetViewMode(mode);
+        OnViewModeChanged?.Invoke(mode);
+        Invalidate();
+    }
+
+    private void HandleInfoToggle()
+    {
+        if (OnToggleInfoPanel != null)
+        {
+            OnToggleInfoPanel();
+        }
+        else
+        {
+            _viewModel?.ToggleInfoPanel();
+        }
+        Invalidate();
+    }
+
+    private void HandleNavigateHome()
+    {
+        if (OnNavigateHome != null)
+        {
+            OnNavigateHome();
+        }
+        else if (_viewModel != null)
+        {
+            RunAsync(_viewModel.NavigateToAsync(VirtualPath.Home));
         }
     }
 
-    private void ToggleNewDropdown(object? sender, RoutedEventArgs e)
+    private void HandleCut()
     {
-        var shouldOpen = !NewDropdown.IsOpen;
+        if (OnCut != null) OnCut();
+        else _viewModel?.CutSelected();
+    }
+
+    private void HandleCopy()
+    {
+        if (OnCopy != null) OnCopy();
+        else _viewModel?.CopySelected();
+    }
+
+    private void HandlePaste()
+    {
+        if (OnPaste != null) OnPaste();
+        else if (_viewModel != null) RunAsync(_viewModel.PasteAsync());
+    }
+
+    private void HandleDelete()
+    {
+        if (OnDelete != null) OnDelete();
+        else _viewModel?.ShowDeleteConfirmDialog();
+    }
+
+    private void HandleSortField(SortField field)
+    {
+        if (_viewModel != null)
+        {
+            _viewModel.SetSort(field, _viewModel.SortAscending);
+            Invalidate();
+        }
+    }
+
+    private void HandleSortDirection(bool ascending)
+    {
+        if (_viewModel != null && _viewModel.SortAscending != ascending)
+        {
+            _viewModel.SetSort(_viewModel.SortField, ascending);
+            Invalidate();
+        }
+    }
+
+    private void HandleSortPriority(SortPriority priority)
+    {
+        if (_viewModel != null && _viewModel.SortPriority != priority)
+        {
+            _viewModel.SortPriority = priority;
+            Invalidate();
+        }
+    }
+
+    private void HandleGroupField(GroupField group)
+    {
+        if (_viewModel != null && _viewModel.GroupField != group)
+        {
+            _viewModel.GroupField = group;
+            Invalidate();
+        }
+    }
+
+    private void HandleColumnToggle(FileListColumn column)
+    {
+        var svc = _viewModel?.ColumnLayoutService;
+        if (svc != null)
+        {
+            var next = !svc.IsVisible(column);
+            svc.SetVisible(column, next);
+            OnColumnToggled?.Invoke(column.ToString(), next);
+        }
+        else if (column != FileListColumn.Name)
+        {
+            var flag = (FileListColumns)(1 << (int)column);
+            var currentlyVisible = (_fallbackVisibleColumns & flag) != 0;
+            var next = !currentlyVisible;
+            _fallbackVisibleColumns = (next
+                ? (_fallbackVisibleColumns | flag)
+                : (_fallbackVisibleColumns & ~flag)) | FileListColumns.Name;
+            OnColumnToggled?.Invoke(column.ToString(), next);
+        }
+        // Intentionally KEEP MoreDropdown open!
+        Invalidate();
+    }
+
+    private void HandleNewItemClick(ContextMenuAction action)
+    {
         CloseDropdowns();
-        NewDropdown.IsOpen = shouldOpen;
-    }
-
-    private async void CreateNewItem(object? sender, RoutedEventArgs e)
-    {
-        NewDropdown.IsOpen = false;
-        if (sender is Button { DataContext: ContextMenuAction { Execute: { } execute } })
-            await execute();
-    }
-
-    private void CutSelected(object? sender, RoutedEventArgs e)
-    {
-        if (ReferenceEquals(sender, _cutOverflowButton)) MoreDropdown.IsOpen = false;
-        ViewModel?.CutSelected();
-    }
-
-    private void CopySelected(object? sender, RoutedEventArgs e)
-    {
-        if (ReferenceEquals(sender, _copyOverflowButton)) MoreDropdown.IsOpen = false;
-        ViewModel?.CopySelected();
-    }
-
-    private async void PasteItems(object? sender, RoutedEventArgs e)
-    {
-        if (ReferenceEquals(sender, _pasteOverflowButton)) MoreDropdown.IsOpen = false;
-        if (ViewModel != null) await ViewModel.PasteAsync();
-    }
-
-    private void DeleteSelected(object? sender, RoutedEventArgs e)
-    {
-        if (ReferenceEquals(sender, _deleteOverflowButton)) MoreDropdown.IsOpen = false;
-        ViewModel?.ShowDeleteConfirmDialog();
-    }
-
-    private async void ToggleGridView(object? sender, RoutedEventArgs e)
-    {
-        await InvokeUiCapabilityAsync("ui.view-mode", new ViewModeArguments(nameof(ViewMode.Grid)));
-        SyncViewModeToggles();
-    }
-
-    private async void ToggleListView(object? sender, RoutedEventArgs e)
-    {
-        await InvokeUiCapabilityAsync("ui.view-mode", new ViewModeArguments(nameof(ViewMode.List)));
-        SyncViewModeToggles();
-    }
-
-    private async void ToggleColumnView(object? sender, RoutedEventArgs e)
-    {
-        await InvokeUiCapabilityAsync("ui.view-mode", new ViewModeArguments(nameof(ViewMode.Column)));
-        SyncViewModeToggles();
-    }
-
-    private async void ToggleGalleryView(object? sender, RoutedEventArgs e)
-    {
-        await InvokeUiCapabilityAsync("ui.view-mode", new ViewModeArguments(nameof(ViewMode.Gallery)));
-        SyncViewModeToggles();
-    }
-
-    private async void ToggleTreeView(object? sender, RoutedEventArgs e)
-    {
-        await InvokeUiCapabilityAsync("ui.view-mode", new ViewModeArguments(nameof(ViewMode.Tree)));
-        SyncViewModeToggles();
-    }
-
-    private void OnDataContextChanged(object? sender, EventArgs e)
-    {
-        SubscribeToViewModel(ViewModel);
-        InvalidateMeasure();
-        _ = ViewModel?.LoadNewItemActionsAsync();
-        SyncViewModeToggles(animate: false);
-        SyncColumnToggles();
-        SyncInfoToggle();
-    }
-
-    private void SubscribeToViewModel(FileListViewModel? viewModel)
-    {
-        if (ReferenceEquals(_subscribedViewModel, viewModel)) return;
-
-        if (_subscribedViewModel != null)
-            _subscribedViewModel.PropertyChanged -= OnViewModelPropertyChanged;
-        if (_columnLayoutService != null)
+        if (action.Execute != null)
         {
-            _columnLayoutService.LayoutChanged -= OnColumnLayoutChanged;
-            _columnLayoutService = null;
+            RunAsync(action.Execute());
         }
-
-        _subscribedViewModel = viewModel;
-
-        if (_subscribedViewModel != null)
+        else if (action.Tag == null)
         {
-            _subscribedViewModel.PropertyChanged += OnViewModelPropertyChanged;
-            _columnLayoutService = _subscribedViewModel.ColumnLayoutService;
-            _columnLayoutService.LayoutChanged += OnColumnLayoutChanged;
+            if (OnNewFolder != null) OnNewFolder();
+            else if (_viewModel != null) RunAsync(_viewModel.CreateNewFolderAsync());
+        }
+        else if (action.Tag is string ext)
+        {
+            if (OnNewFile != null) OnNewFile(ext);
+            else if (_viewModel != null) RunAsync(_viewModel.CreateNewFileAsync(ext));
         }
     }
 
-    private void OnColumnLayoutChanged(object? sender, EventArgs e)
-        => Dispatcher.UIThread.Post(SyncColumnToggles);
-
-    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    protected override Node Build()
     {
-        if (e.PropertyName is null or "" or nameof(FileListViewModel.IsArchiveView))
-            InvalidateMeasure();
-        if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == nameof(FileListViewModel.ViewMode))
+        var dark = ThemeStylesheet.IsDark;
+        var fl = _viewModel;
+        var activeDrop = ActiveDropdown;
+        if (!string.IsNullOrEmpty(ForceOpenDropdown) && _lastForcedDropdown != ForceOpenDropdown)
         {
-            Dispatcher.UIThread.Post(SyncViewModeToggles);
-            Dispatcher.UIThread.Post(SyncColumnToggles);
+            _lastForcedDropdown = ForceOpenDropdown;
+            if (ForceOpenDropdown == "new") EnsureNewItemsLoaded();
         }
-        if (string.IsNullOrEmpty(e.PropertyName)
-            || e.PropertyName is nameof(FileListViewModel.IsInfoPanelVisible) or nameof(FileListViewModel.IsColumnInlinePreviewVisible) or nameof(FileListViewModel.ViewMode))
-            Dispatcher.UIThread.Post(SyncInfoToggle);
-        if (e.PropertyName is nameof(FileListViewModel.SortField) or nameof(FileListViewModel.SortAscending)
-            or nameof(FileListViewModel.SortPriority) or nameof(FileListViewModel.GroupField))
-            Dispatcher.UIThread.Post(SyncSortMenu);
-        if (e.PropertyName is nameof(FileListViewModel.StatusSummaryText) or nameof(FileListViewModel.CutPaths)
-            or nameof(FileListViewModel.IsHomePage) or nameof(FileListViewModel.CurrentPath)
-            or nameof(FileListViewModel.CanModifyArchive) or nameof(FileListViewModel.HasPasteableContent))
-            Dispatcher.UIThread.Post(UpdateActionAvailability);
+
+        var hasSelection = fl?.SelectedEntries.Count > 0;
+        var isArchive = fl?.IsArchiveView == true;
+        var canModify = !isArchive || fl?.CanModifyArchive == true;
+        var canCreate = fl == null || fl.CanCreateItems;
+        var canCut = hasSelection && !isArchive;
+        var canCopy = fl?.CanCopySelection == true;
+        var canPaste = canModify && fl?.HasPasteableContent == true;
+        var canDelete = hasSelection && canModify;
+        var canBatchRename = CanBatchRenameSelection;
+
+        var infoActive = fl != null
+            ? (fl.ViewMode == ViewMode.Column ? fl.IsColumnInlinePreviewVisible : fl.IsInfoPanelVisible)
+            : IsInfoPanelOpen;
+
+        var root = new Div
+        {
+            Ref = _toolbarRootRef,
+            Class = "finder-toolbar",
+            Style = "height:40px;min-height:40px;max-height:40px;padding:0 12px;background:transparent;border:none;display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:4px;position:relative;z-index:60;box-sizing:border-box;"
+        };
+
+        // ── Left cluster ──
+        var left = new Div
+        {
+            Key = "tb-left",
+            Ref = _leftRef,
+            Style = "display:flex;flex-direction:row;align-items:center;gap:4px;flex-shrink:0;"
+        };
+
+        var iconPrimary = dark ? "#ECEEF2" : "#374151";
+        var iconAccent = dark ? "#59DBFE" : "#0284C7";
+        var monoPrimary = dark ? "#ECEEF2" : "#374151";
+
+        // ⊕ 新建
+        left.Children.Add(BuildLabeledButton(
+            "tb-new",
+            "新建",
+            FluentIcon.CreateTwoTone(TwoTone.ToolbarNew.Primary, TwoTone.ToolbarNew.Accent, 16, iconPrimary, iconAccent),
+            enabled: canCreate,
+            active: activeDrop == "new",
+            tooltip: "新建",
+            onClick: e => ToggleDropdown("new", _newBtnRef.Current?.GetBoundingClientRect() ?? e.CurrentTarget?.GetBoundingClientRect()),
+            elementRef: _newBtnRef));
+
+        left.Children.Add(BuildVerticalDivider());
+
+        // Clipboard + Delete/Home icon-only buttons (all 32x32 squares)
+        var cutPair = TwoTone.Paths[AppIcons.Cut];
+        var copyPair = TwoTone.Paths[AppIcons.Copy];
+        var pastePair = TwoTone.Paths[AppIcons.Paste];
+
+        left.Children.Add(BuildIconButton(
+            "tb-cut",
+            FluentIcon.CreateTwoTone(cutPair.Primary, cutPair.Accent, 16, iconPrimary, iconAccent),
+            enabled: canCut,
+            active: false,
+            tooltip: "剪切",
+            onClick: _ => HandleCut()));
+
+        left.Children.Add(BuildIconButton(
+            "tb-copy",
+            FluentIcon.CreateTwoTone(copyPair.Primary, copyPair.Accent, 16, iconPrimary, iconAccent),
+            enabled: canCopy,
+            active: false,
+            tooltip: "复制",
+            onClick: _ => HandleCopy()));
+
+        left.Children.Add(BuildIconButton(
+            "tb-paste",
+            FluentIcon.CreateTwoTone(pastePair.Primary, pastePair.Accent, 16, iconPrimary, iconAccent),
+            enabled: canPaste,
+            active: false,
+            tooltip: "粘贴",
+            onClick: _ => HandlePaste()));
+
+        left.Children.Add(BuildIconButton(
+            "tb-delete",
+            FluentIcon.CreatePathIcon(AppIcons.Delete, 12, monoPrimary),
+            enabled: canDelete,
+            active: false,
+            tooltip: fl?.DeleteSelectionDescription ?? "移到废纸篓",
+            onClick: _ => HandleDelete()));
+
+        left.Children.Add(BuildIconButton(
+            "tb-home",
+            FluentIcon.CreatePathIcon(AppIcons.Workbench, 12, monoPrimary),
+            enabled: true,
+            active: false,
+            tooltip: "工作台",
+            onClick: _ => HandleNavigateHome()));
+
+        root.Children.Add(left);
+
+        // ── Center flexible spacer / inline tag toolbar with exact reflow & overflow (1:1 with Controls/TagToolbar.cs) ──
+        IReadOnlyList<FileTagNode> tagNodes = fl is { ShowToolbarTags: true, IsArchiveView: false } && fl.SidebarTags.Count > 0
+            ? FileTagTree.BuildForToolbar(fl.SidebarTags)
+            : [];
+        _hiddenTagNodes = [];
+        _showTagsInMore = false;
+        if (fl != null && tagNodes.Count > 0)
+        {
+            const float tagGap = 2f;
+            const float overflowBtnWidth = 28f;
+            var areaW = MeasureAvailableTagAreaWidth();
+            var rootMeasured = (_toolbarRootRef.Current?.GetBoundingClientRect().Width ?? 0f) > 0f;
+            var needsReflowSnap = IsMounted && (!rootMeasured || MathF.Abs(areaW - _lastTagAreaWidth) > 2f);
+            _lastTagAreaWidth = areaW;
+            if (needsReflowSnap)
+                ScheduleTagReflowSnap();
+
+            // Subtract 1px divider + 4px gap + 8px horizontal padding = 13px
+            var availWidth = MathF.Max(0f, areaW - 13f);
+            var tagWidths = new float[tagNodes.Count];
+            var totalWidth = 0f;
+            for (var i = 0; i < tagNodes.Count; i++)
+            {
+                tagWidths[i] = MeasureTagButtonWidth(tagNodes[i].Tag.DisplayName);
+                totalWidth += tagWidths[i];
+                if (i > 0) totalWidth += tagGap;
+            }
+
+            var hasOverflow = totalWidth > availWidth;
+            var remaining = availWidth - (hasOverflow ? overflowBtnWidth + tagGap : 0f);
+            var visibleCount = 0;
+            for (var i = 0; i < tagNodes.Count; i++)
+            {
+                if (tagWidths[i] > remaining) break;
+                remaining -= tagWidths[i] + tagGap;
+                visibleCount++;
+            }
+
+            var hiddenTags = visibleCount < tagNodes.Count
+                ? tagNodes.Skip(visibleCount).ToArray()
+                : [];
+            _hiddenTagNodes = hiddenTags;
+
+            if (visibleCount == 0 && availWidth < overflowBtnWidth + 4f)
+            {
+                // Very narrow window: collapse entire tag strip into More panel tools grid.
+                _showTagsInMore = true;
+                root.Children.Add(new Div { Key = "tb-center", Ref = _tagAreaRef, Style = "flex:1;min-width:0;" });
+            }
+            else
+            {
+                var tagArea = new Div
+                {
+                    Key = "tb-center",
+                    Ref = _tagAreaRef,
+                    Style = "flex:1;min-width:0;display:flex;flex-direction:row;align-items:center;gap:4px;overflow:hidden;padding:0 4px;"
+                };
+                tagArea.Children.Add(BuildVerticalDivider());
+
+                var tagStrip = new Div
+                {
+                    Style = "flex:1;min-width:0;display:flex;flex-direction:row;align-items:center;gap:2px;overflow:hidden;"
+                };
+                var currentTagName = fl.CurrentTag?.Name;
+                for (var i = 0; i < visibleCount; i++)
+                {
+                    var node = tagNodes[i];
+                    var t = node.Tag;
+                    var key = $"tag-{t.Name}";
+                    var isTagActive = string.Equals(currentTagName, t.Name, StringComparison.OrdinalIgnoreCase);
+                    var isTagHovered = _hoveredKey == key;
+                    var tagBg = isTagActive
+                        ? "var(--interaction-selected)"
+                        : isTagHovered
+                            ? "var(--interaction-hover)"
+                            : "transparent";
+                    var tagIconColor = t.ColorId != 0 && !string.IsNullOrWhiteSpace(t.ColorHex)
+                        ? t.ColorHex
+                        : (dark ? "#B8BEC8" : "#4A505A");
+
+                    var btn = new Div
+                    {
+                        Class = isTagActive ? "tag-toolbar-item active" : "tag-toolbar-item",
+                        Style = $"width:{tagWidths[i]:0.#}px;height:28px;padding:0 8px;border-radius:7px;background:{tagBg};display:inline-flex;flex-direction:row;align-items:center;justify-content:center;gap:6px;white-space:nowrap;flex-shrink:0;cursor:pointer;box-sizing:border-box;transition:background-color 110ms ease;",
+                        OnClick = e =>
+                        {
+                            e.StopPropagation();
+                            if (OnTagFilterClick != null) OnTagFilterClick(t.Name);
+                            else RunAsync(fl.NavigateToTagAsync(t));
+                        },
+                        OnPointerEnter = _ => { _hoveredKey = key; Invalidate(); },
+                        OnPointerLeave = _ => { if (_hoveredKey == key) { _hoveredKey = null; Invalidate(); } }
+                    };
+                    btn.Attributes["title"] = t.DisplayName;
+                    btn.Children.Add(FluentIcon.CreatePathIcon(FileTagTree.IconGeometry(node), 12, tagIconColor));
+                    btn.Children.Add(new Span(t.DisplayName)
+                    {
+                        Style = "font-size:12px;color:var(--text-primary);max-width:128px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
+                    });
+                    tagStrip.Children.Add(btn);
+                }
+                tagArea.Children.Add(tagStrip);
+
+                if (hiddenTags.Length > 0)
+                {
+                    var overflowActive = activeDrop == "tags-overflow";
+                    var overflowBtn = BuildIconButton(
+                        "tb-tags-more",
+                        FluentIcon.CreatePathIcon(AppIcons.MoreHorizontal, 12, monoPrimary),
+                        enabled: true,
+                        active: overflowActive,
+                        tooltip: "更多收藏夹",
+                        onClick: e => ToggleDropdown("tags-overflow", _tagOverflowBtnRef.Current?.GetBoundingClientRect() ?? e.CurrentTarget?.GetBoundingClientRect()),
+                        elementRef: _tagOverflowBtnRef);
+                    overflowBtn.Class = "tag-toolbar-more";
+                    var overflowBg = overflowActive
+                        ? (_hoveredKey == "tb-tags-more" ? "var(--interaction-selected-hover)" : "var(--interaction-selected)")
+                        : (_hoveredKey == "tb-tags-more" ? "var(--interaction-hover)" : "transparent");
+                    overflowBtn.Style = $"width:28px;height:28px;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;background:{overflowBg};cursor:pointer;flex-shrink:0;transition:background-color 110ms ease;";
+                    tagArea.Children.Add(overflowBtn);
+                }
+
+                root.Children.Add(tagArea);
+            }
+        }
+        else
+        {
+            root.Children.Add(new Div { Key = "tb-center", Style = "flex:1;min-width:0;" });
+        }
+
+        var showRemoteEdit = IsRemoteEditVisible && OnRemoteEditClick != null;
+
+        // ── Right cluster ──
+        var right = new Div
+        {
+            Key = "tb-right",
+            Ref = _rightRef,
+            Style = showRemoteEdit
+                ? "display:flex;flex-direction:row;align-items:center;gap:4px;flex-shrink:0;"
+                : "display:flex;flex-direction:row;align-items:center;gap:4px;padding-right:8px;flex-shrink:0;"
+        };
+
+        // 5-mode animated segmented control (164×32, sliding white thumb)
+        right.Children.Add(BuildViewModeSegmented(fl?.ViewMode ?? ViewMode.List, dark));
+
+        right.Children.Add(BuildVerticalDivider());
+
+        // ↑↓ 排序
+        right.Children.Add(BuildLabeledButton(
+            "tb-sort",
+            "排序",
+            FluentIcon.CreateTwoTone(TwoTone.ToolbarSortUpDown.Primary, TwoTone.ToolbarSortUpDown.Accent, 16, iconPrimary, iconAccent),
+            enabled: true,
+            active: activeDrop == "sort",
+            tooltip: "排序与分组",
+            onClick: e => ToggleDropdown("sort", _sortBtnRef.Current?.GetBoundingClientRect() ?? e.CurrentTarget?.GetBoundingClientRect()),
+            elementRef: _sortBtnRef,
+            horizontalPadding: 12));
+
+        // Remote edit sync button (visible when browsing remote files)
+        if (showRemoteEdit)
+        {
+            right.Children.Add(BuildLabeledButton(
+                "tb-remote-edit",
+                "编辑同步",
+                FluentIcon.CreatePathIcon(AppIcons.Refresh, 12, monoPrimary),
+                enabled: true,
+                active: false,
+                tooltip: "查看远程文件编辑同步状态",
+                onClick: _ => OnRemoteEditClick!.Invoke()));
+        }
+
+        // Info panel icon-only toggle button (32x32 square with open/closed active state)
+        var infoBtn = BuildIconButton(
+            "tb-info",
+            FluentIcon.CreateTwoTone(TwoTone.ToolbarInfoPane.Primary, TwoTone.ToolbarInfoPane.Accent, 16, iconPrimary, iconAccent),
+            enabled: true,
+            active: infoActive,
+            tooltip: infoActive ? "关闭信息" : "信息",
+            onClick: _ => HandleInfoToggle());
+        infoBtn.Attributes["aria-pressed"] = infoActive ? "true" : "false";
+        infoBtn.Style = $"{infoBtn.Style.Text}margin-left:4px;";
+        right.Children.Add(infoBtn);
+
+        // More (⋯)
+        right.Children.Add(BuildIconButton(
+            "tb-more",
+            FluentIcon.CreatePathIcon(AppIcons.MoreHorizontal, 12, monoPrimary),
+            enabled: true,
+            active: activeDrop == "more",
+            tooltip: "更多",
+            onClick: e => ToggleDropdown("more", _moreBtnRef.Current?.GetBoundingClientRect() ?? e.CurrentTarget?.GetBoundingClientRect()),
+            elementRef: _moreBtnRef));
+
+        root.Children.Add(right);
+
+        // ── Floating popovers ──
+        if (!string.IsNullOrEmpty(activeDrop))
+        {
+            root.Children.Add(new LightDismissWatcher
+            {
+                Key = $"toolbar-dropdown-dismiss:{activeDrop}",
+                SurfaceGetter = () => _activeDropdownPopupRef.Current,
+                IgnoreRightClick = true,
+                OnOutsidePointerDown = e => TryHandleTriggerClick(e.Position) || OnExternalTriggerClick?.Invoke(e.Position) == true,
+                OnDismiss = CloseDropdowns
+            });
+
+            if (activeDrop == "new")
+                root.Children.Add(BuildNewDropdown(dark));
+            else if (activeDrop == "sort")
+                root.Children.Add(BuildSortDropdown(dark));
+            else if (activeDrop == "more")
+                root.Children.Add(BuildMoreDropdown(dark, canBatchRename));
+            else if (activeDrop == "tags-overflow")
+                root.Children.Add(BuildTagsOverflowDropdown(_hiddenTagNodes.Count > 0 ? _hiddenTagNodes : tagNodes, "收藏夹", _tagOverflowBtnRef.Current?.GetBoundingClientRect() ?? _anchorRect, dark));
+        }
+
+        return root;
     }
 
-    private void SyncColumnToggles()
+    private static Div BuildVerticalDivider() => new()
     {
-        if (!MoreDropdown.IsContentLoaded)
-            return;
-        var showColumns = ViewModel is { ViewMode: ViewMode.List or ViewMode.Tree };
-        if (_columnsSection != null) _columnsSection.IsVisible = showColumns;
-        var visible = (_columnLayoutService ?? ViewModel?.ColumnLayoutService)?.VisibleColumns ?? FileListColumns.DefaultVisible;
-        if (_showModifiedColumn != null) _showModifiedColumn.IsChecked = (visible & FileListColumns.Modified) != 0;
-        if (_showSizeColumn != null) _showSizeColumn.IsChecked = (visible & FileListColumns.Size) != 0;
-        if (_showTypeColumn != null) _showTypeColumn.IsChecked = (visible & FileListColumns.Type) != 0;
-        if (_showCreatedColumn != null) _showCreatedColumn.IsChecked = (visible & FileListColumns.Created) != 0;
-        if (_showExtensionColumn != null) _showExtensionColumn.IsChecked = (visible & FileListColumns.Extension) != 0;
+        Style = "width:1px;height:20px;margin:0 4px;background:var(--workspace-divider);flex-shrink:0;"
+    };
+
+    private Div BuildLabeledButton(
+        string key,
+        string label,
+        Node icon,
+        bool enabled,
+        bool active,
+        string tooltip,
+        Action<PointerEvent> onClick,
+        Ref<Element>? elementRef = null,
+        int horizontalPadding = 10)
+    {
+        var hovered = _hoveredKey == key && enabled;
+        var bg = active
+            ? (hovered ? "var(--interaction-selected-hover)" : "var(--interaction-selected)")
+            : hovered
+                ? "var(--interaction-hover)"
+                : "transparent";
+        var fg = active ? "var(--accent)" : "var(--text-primary)";
+        var opacity = enabled ? "1" : "0.45";
+        var cursor = enabled ? "pointer" : "default";
+
+        var btn = new Div
+        {
+            Ref = elementRef,
+            Style = $"height:32px;padding:0 {horizontalPadding}px;border-radius:8px;display:inline-flex;flex-direction:row;align-items:center;justify-content:center;gap:4px;background:{bg};color:{fg};font-size:12px;opacity:{opacity};cursor:{cursor};flex-shrink:0;white-space:nowrap;transition:background-color 110ms ease;",
+            OnClick = e =>
+            {
+                e.StopPropagation();
+                if (enabled) onClick(e);
+            },
+            OnPointerEnter = _ => { if (enabled) { _hoveredKey = key; Invalidate(); } },
+            OnPointerLeave = _ => { if (_hoveredKey == key) { _hoveredKey = null; Invalidate(); } }
+        };
+        btn.Attributes["title"] = tooltip;
+        btn.Children.Add(icon);
+        btn.Children.Add(new Span(label));
+        return btn;
     }
 
-    private void SyncInfoToggle()
+    private Div BuildIconButton(
+        string key,
+        Node icon,
+        bool enabled,
+        bool active,
+        string tooltip,
+        Action<PointerEvent> onClick,
+        Ref<Element>? elementRef = null,
+        int width = 32)
     {
-        if (_infoOverflowButton == null)
-            return;
-        _infoOverflowButton.IsChecked = ViewModel is { ViewMode: ViewMode.Column } vm
-            ? vm.IsColumnInlinePreviewVisible
-            : ViewModel?.IsInfoPanelVisible == true;
+        var hovered = _hoveredKey == key && enabled;
+        var bg = active
+            ? (hovered ? "var(--interaction-selected-hover)" : "var(--interaction-selected)")
+            : hovered
+                ? "var(--interaction-hover)"
+                : "transparent";
+        var opacity = enabled ? "1" : "0.45";
+        var cursor = enabled ? "pointer" : "default";
+
+        var btn = new Div
+        {
+            Ref = elementRef,
+            Style = $"width:{width}px;height:32px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;background:{bg};opacity:{opacity};cursor:{cursor};flex-shrink:0;transition:background-color 110ms ease;",
+            OnClick = e =>
+            {
+                e.StopPropagation();
+                if (enabled) onClick(e);
+            },
+            OnPointerEnter = _ => { if (enabled) { _hoveredKey = key; Invalidate(); } },
+            OnPointerLeave = _ => { if (_hoveredKey == key) { _hoveredKey = null; Invalidate(); } }
+        };
+        btn.Attributes["title"] = tooltip;
+        btn.Children.Add(icon);
+        return btn;
     }
 
-    private void OnListColumnToggled(object? sender, RoutedEventArgs e)
+    private Div BuildViewModeSegmented(ViewMode mode, bool dark)
     {
-        if (sender is ToggleButton { Tag: string tag } toggle && Enum.TryParse<FileListColumn>(tag, out var column))
-            (_columnLayoutService ?? ViewModel?.ColumnLayoutService)?.SetVisible(column, toggle.IsChecked == true);
-    }
-
-    private void SyncViewModeToggles() => SyncViewModeToggles(animate: true);
-
-    private void SyncViewModeToggles(bool animate)
-    {
-        var viewMode = ViewModel?.ViewMode;
-        GridViewToggle.IsChecked = viewMode == ViewMode.Grid;
-        ListViewToggle.IsChecked = viewMode == ViewMode.List;
-        TreeViewToggle.IsChecked = viewMode == ViewMode.Tree;
-        ColumnViewToggle.IsChecked = viewMode == ViewMode.Column;
-        GalleryViewToggle.IsChecked = viewMode == ViewMode.Gallery;
-        if (_gridOverflowToggle != null) _gridOverflowToggle.IsChecked = viewMode == ViewMode.Grid;
-        if (_listOverflowToggle != null) _listOverflowToggle.IsChecked = viewMode == ViewMode.List;
-        if (_treeOverflowToggle != null) _treeOverflowToggle.IsChecked = viewMode == ViewMode.Tree;
-        if (_columnOverflowToggle != null) _columnOverflowToggle.IsChecked = viewMode == ViewMode.Column;
-        if (_galleryOverflowToggle != null) _galleryOverflowToggle.IsChecked = viewMode == ViewMode.Gallery;
-
-        var nextIndex = viewMode switch
+        var activeIndex = mode switch
         {
             ViewMode.Grid => 0,
             ViewMode.List => 1,
             ViewMode.Tree => 2,
             ViewMode.Column => 3,
             ViewMode.Gallery => 4,
-            _ => -1
+            _ => 1
         };
-        ViewModeSliderThumb.IsVisible = nextIndex >= 0;
-        if (nextIndex >= 0)
+
+        var track = new Div
         {
-            const double segmentWidth = 32;
-            var targetX = nextIndex * segmentWidth;
-            if (_lastViewModeIndex != nextIndex)
+            Class = "view-mode-segmented five",
+            Style = "width:164px;height:32px;padding:2px;box-sizing:border-box;border-radius:8px;background:var(--view-mode-bg);display:flex;flex-direction:row;align-items:center;position:relative;flex-shrink:0;"
+        };
+
+        // Smooth sliding white pill thumb
+        var thumbShadow = dark
+            ? "0 1px 3px 0 rgba(0,0,0,0.40)"
+            : "0 1px 3px 0 rgba(0,0,0,0.125)";
+        var thumbTransition = MotionHelpers.PrefersReducedMotion
+            ? "none"
+            : $"transform {MotionHelpers.ToolbarSlideDurationMs}ms {MotionHelpers.ToolbarThumbCss}";
+        track.Children.Add(new Div
+        {
+            Class = "view-mode-slider-thumb",
+            Style = $"position:absolute;top:2px;left:2px;width:32px;height:28px;border-radius:6px;background:var(--view-mode-selected);box-shadow:{thumbShadow};transform:translateX({activeIndex * 32}px);transition:{thumbTransition};pointer-events:none;z-index:0;"
+        });
+
+        (ViewMode Mode, string Icon, string Tip)[] modes =
+        [
+            (ViewMode.Grid, AppIcons.Grid, "网格视图"),
+            (ViewMode.List, AppIcons.List, "列表视图"),
+            (ViewMode.Tree, AppIcons.ListTree, "树形视图"),
+            (ViewMode.Column, AppIcons.Columns, "分栏视图"),
+            (ViewMode.Gallery, AppIcons.Gallery, "画廊视图")
+        ];
+
+        for (var i = 0; i < modes.Length; i++)
+        {
+            var (m, iconPath, tip) = modes[i];
+            var isSelected = m == mode;
+            var iconColor = isSelected
+                ? (dark ? "#ECEEF2" : "#1D1D1F")
+                : (dark ? "#A4AAB5" : "#59606B");
+
+            var btn = new Div
             {
-                var previousIndex = _lastViewModeIndex;
-                _lastViewModeIndex = nextIndex;
-                _viewModeThumbTransform.X = targetX;
-                if (animate && previousIndex >= 0)
-                    ViewMotion.AnimateEnter(ViewModeSliderThumb, fromX: (previousIndex - nextIndex) * segmentWidth, fromOpacity: 1, durationMs: 180);
+                Style = "width:32px;height:28px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;background:transparent;cursor:pointer;position:relative;z-index:1;flex-shrink:0;",
+                OnClick = e =>
+                {
+                    e.StopPropagation();
+                    HandleViewMode(m);
+                }
+            };
+            btn.Attributes["title"] = tip;
+            btn.Children.Add(FluentIcon.CreatePathIcon(iconPath, 12, iconColor));
+            track.Children.Add(btn);
+        }
+
+        return track;
+    }
+
+    private Div BuildNewDropdown(bool dark)
+    {
+        var (vpW, _) = GetViewportSize();
+        var anchorRect = ResolveTriggerRect(_newBtnRef);
+        string posStyle;
+        if (anchorRect is { } anchor)
+        {
+            var left = Math.Clamp(anchor.Left, 12f, Math.Max(12f, vpW - 222f));
+            var top = anchor.Bottom + 4f;
+            posStyle = $"position:fixed;top:{top:0.#}px;left:{left:0.#}px;";
+        }
+        else
+        {
+            ScheduleAnchorSnap();
+            posStyle = "position:fixed;top:126px;left:260px;";
+        }
+
+        var popup = new Div
+        {
+            Ref = _activeDropdownPopupRef,
+            Class = "toolbar-popup",
+            Style = $"padding:6px;{ResolvePopupGlassStyle()}display:flex;flex-direction:column;gap:1px;",
+            OnClick = e => e.StopPropagation()
+        };
+
+        var actions = _viewModel?.NewItemActions;
+        if (actions is { Count: > 0 })
+        {
+            for (var i = 0; i < actions.Count; i++)
+            {
+                var action = actions[i];
+                if (action.IsSeparator)
+                {
+                    popup.Children.Add(new Div
+                    {
+                        Style = "height:1px;margin:4px 8px;background:var(--dialog-divider);"
+                    });
+                    continue;
+                }
+
+                var key = $"new-{i}";
+                var hovered = _hoveredKey == key && action.IsEnabled;
+                var bg = hovered ? "var(--interaction-hover)" : "transparent";
+                var opacity = action.IsEnabled ? "1" : "0.45";
+
+                var item = new Div
+                {
+                    Style = $"min-height:30px;padding:0 10px;border-radius:8px;display:flex;flex-direction:row;align-items:center;gap:8px;background:{bg};color:var(--text-primary);font-size:12.5px;opacity:{opacity};cursor:{(action.IsEnabled ? "pointer" : "default")};white-space:nowrap;",
+                    OnClick = e =>
+                    {
+                        e.StopPropagation();
+                        if (action.IsEnabled) HandleNewItemClick(action);
+                    },
+                    OnPointerEnter = _ => { if (action.IsEnabled) { _hoveredKey = key; Invalidate(); } },
+                    OnPointerLeave = _ => { if (_hoveredKey == key) { _hoveredKey = null; Invalidate(); } }
+                };
+
+                if (action.IconImage is Avalonia.Media.Imaging.Bitmap bmp && bmp.NativeBitmap != null)
+                {
+                    item.Children.Add(new Image
+                    {
+                        Source = ImageSource.FromBitmap(bmp.NativeBitmap),
+                        Width = 18,
+                        Height = 18,
+                        Style = "width:18px;height:18px;flex-shrink:0;"
+                    });
+                }
                 else
-                    ViewMotion.Reset(ViewModeSliderThumb);
-            }
-            else if (!animate)
-            {
-                _viewModeThumbTransform.X = targetX;
+                {
+                    var fallbackIcon = action.Tag == null ? AppIcons.NewFolder : AppIcons.FileText;
+                    item.Children.Add(FluentIcon.Create(fallbackIcon, 15, dark ? "#B8BEC8" : "#4A505A"));
+                }
+
+                item.Children.Add(new Span(action.Label) { Style = "flex:1;" });
+                if (!string.IsNullOrEmpty(action.ShortcutText))
+                {
+                    item.Children.Add(new Span(action.ShortcutText)
+                    {
+                        Style = "font-size:11px;color:var(--text-subtle);margin-left:12px;"
+                    });
+                }
+                popup.Children.Add(item);
             }
         }
         else
         {
-            _lastViewModeIndex = -1;
+            // Fallback wired to OnNewFolder / OnNewFile when ViewModel lacks new-item actions
+            (string Label, string Icon, string? Extension)[] fallback =
+            [
+                ("新建文件夹", AppIcons.NewFolder, null),
+                ("新建文本文件", AppIcons.FileText, ".txt"),
+                ("新建 Markdown", AppIcons.FileMarkdown, ".md")
+            ];
+            for (var i = 0; i < fallback.Length; i++)
+            {
+                var (label, icon, ext) = fallback[i];
+                var key = $"new-fb-{i}";
+                var hovered = _hoveredKey == key;
+                var bg = hovered ? "var(--interaction-hover)" : "transparent";
+                var item = new Div
+                {
+                    Style = $"min-height:30px;padding:0 10px;border-radius:8px;display:flex;flex-direction:row;align-items:center;gap:8px;background:{bg};color:var(--text-primary);font-size:12.5px;cursor:pointer;white-space:nowrap;",
+                    OnClick = e =>
+                    {
+                        e.StopPropagation();
+                        CloseDropdowns();
+                        if (ext == null)
+                        {
+                            if (OnNewFolder != null) OnNewFolder();
+                            else if (_viewModel != null) RunAsync(_viewModel.CreateNewFolderAsync());
+                        }
+                        else
+                        {
+                            if (OnNewFile != null) OnNewFile(ext);
+                            else if (_viewModel != null) RunAsync(_viewModel.CreateNewFileAsync(ext));
+                        }
+                    },
+                    OnPointerEnter = _ => { _hoveredKey = key; Invalidate(); },
+                    OnPointerLeave = _ => { if (_hoveredKey == key) { _hoveredKey = null; Invalidate(); } }
+                };
+                item.Children.Add(FluentIcon.Create(icon, 15, dark ? "#B8BEC8" : "#4A505A"));
+                item.Children.Add(new Span(label));
+                popup.Children.Add(item);
+            }
         }
 
-        UpdateActionAvailability();
-        SyncColumnToggles();
-        if (!animate) SyncSortMenu();
+        return WrapPopupWithOuterShadow(popup, posStyle, 210f, dark);
     }
 
-    private void UpdateActionAvailability()
+    private Div BuildSortDropdown(bool dark)
     {
-        var hasSelection = ViewModel?.SelectedEntries.Count > 0;
-        var archive = ViewModel?.IsArchiveView == true;
-        var canModify = !archive || ViewModel?.CanModifyArchive == true;
-        var canCut = hasSelection && !archive;
-        var canCopy = ViewModel?.CanCopySelection == true;
-        var canDelete = hasSelection && canModify;
-        var canPaste = canModify && ViewModel?.HasPasteableContent == true;
-        CutButton.IsEnabled = canCut;
-        CopyButton.IsEnabled = canCopy;
-        DeleteButton.IsEnabled = canDelete;
-        PasteButton.IsEnabled = canPaste;
-        if (_batchRenameButton != null) _batchRenameButton.IsEnabled = ViewModel?.CanBatchRename == true;
-        if (_cutOverflowButton != null) _cutOverflowButton.IsEnabled = canCut;
-        if (_copyOverflowButton != null) _copyOverflowButton.IsEnabled = canCopy;
-        if (_deleteOverflowButton != null) _deleteOverflowButton.IsEnabled = canDelete;
-        if (_pasteOverflowButton != null) _pasteOverflowButton.IsEnabled = canPaste;
-    }
+        var fl = _viewModel;
+        var activeSort = fl?.SortField ?? SortField.Name;
+        var activeGroup = fl?.GroupField ?? GroupField.None;
+        var ascending = fl?.SortAscending ?? true;
+        var activePriority = fl?.SortPriority ?? SortPriority.Folders;
+        var accentHex = dark ? "#8AB4FF" : "#2463D4";
 
-    private void OnSortPopoverKeyDown(object? sender, KeyEventArgs e)
-    {
-        if (e.Key == Key.Escape)
+        var (vpW, _) = GetViewportSize();
+        var anchorRect = ResolveTriggerRect(_sortBtnRef);
+        string posStyle;
+        if (anchorRect is { } anchor)
         {
-            SortDropdown.IsOpen = false;
-            SortButton.Focus();
-            e.Handled = true;
+            var left = Math.Clamp(anchor.Right - 336f, 12f, Math.Max(12f, vpW - 348f));
+            var top = anchor.Bottom + 4f;
+            posStyle = $"position:fixed;top:{top:0.#}px;left:{left:0.#}px;";
         }
-    }
-
-    private async void SelectSortDirection(object? sender, RoutedEventArgs e)
-    {
-        if (sender is Button { Tag: string value } && ViewModel is { } viewModel)
+        else
         {
-            var ascending = value == "Ascending";
-            if (viewModel.SortAscending != ascending)
-                await InvokeUiCapabilityAsync("ui.sort", new SortArguments(viewModel.SortField.ToString(), ascending));
-            SyncSortMenu();
+            ScheduleAnchorSnap();
+            posStyle = "position:fixed;top:126px;right:84px;";
         }
-    }
 
-    private void ToggleSortDropdown(object? sender, RoutedEventArgs e)
-    {
-        var shouldOpen = !SortDropdown.IsOpen;
-        CloseDropdowns();
-        if (shouldOpen) OpenSortDropdown(anchorToMore: !SortButton.IsVisible);
-    }
-
-    private void OpenSortFromMore(object? sender, RoutedEventArgs e)
-    {
-        CloseDropdowns();
-        OpenSortDropdown(anchorToMore: true);
-    }
-
-    private void OpenSortDropdown(bool anchorToMore)
-    {
-        SortDropdown.PlacementTarget = anchorToMore ? MoreBtn : SortButton;
-        SortDropdown.Placement = PlacementMode.BottomEdgeAlignedRight;
-        SortDropdown.IsOpen = true;
-        SyncSortMenu();
-    }
-
-    private void SyncSortMenu()
-    {
-        if (ViewModel is not { } viewModel || !SortDropdown.IsContentLoaded || SortDropdown.Child == null) return;
-        var directionTag = viewModel.SortAscending ? "Ascending" : "Descending";
-        foreach (var button in SortDropdown.Child.GetLogicalDescendants().OfType<Button>())
+        var popup = new Div
         {
-            var selected = button.Classes.Contains("sort-field") ? viewModel.SortField.ToString()
-                : button.Classes.Contains("sort-group") ? viewModel.GroupField.ToString()
-                : button.Classes.Contains("sort-priority") ? viewModel.SortPriority.ToString()
-                : button.Classes.Contains("sort-direction") ? directionTag : null;
-            if (selected == null) continue;
-            var isSelected = button.Tag as string == selected;
-            button.Classes.Set("selected", isSelected);
-            if (button.Classes.Contains("segment-btn"))
-                button.Classes.Set("active", isSelected);
-            button.SetValue(Avalonia.Automation.AutomationProperties.HelpTextProperty,
-                isSelected ? Services.Impl.LocalizationText.Get("已选中") : "");
-        }
-    }
-
-    private async void SelectPriorityField(object? sender, RoutedEventArgs e)
-    {
-        if (sender is Button { Tag: string value } && Enum.TryParse<SortPriority>(value, out var priority)
-            && ViewModel is { } viewModel)
-        {
-            await InvokeUiCapabilityAsync("ui.sort", new SortArguments(viewModel.SortField.ToString(), viewModel.SortAscending, priority.ToString()));
-            SyncSortMenu();
-        }
-    }
-
-    private async void SelectSortField(object? sender, RoutedEventArgs e)
-    {
-        if (sender is Button { Tag: string value } && Enum.TryParse<SortField>(value, out var field)
-            && ViewModel is { } viewModel)
-        {
-            await InvokeUiCapabilityAsync("ui.sort", new SortArguments(field.ToString(), viewModel.SortAscending));
-            SyncSortMenu();
-        }
-    }
-
-    private async void SelectGroupField(object? sender, RoutedEventArgs e)
-    {
-        if (sender is Button { Tag: string value } && Enum.TryParse<GroupField>(value, out var field) && ViewModel != null)
-        {
-            await InvokeUiCapabilityAsync("ui.group", new SortArguments(field.ToString()));
-            SyncSortMenu();
-        }
-    }
-
-    private async void GoHome(object? sender, RoutedEventArgs e)
-    {
-        if (ReferenceEquals(sender, _homeOverflowButton)) MoreDropdown.IsOpen = false;
-        await InvokeUiCapabilityAsync("ui.home");
-    }
-
-    private async void TogglePreviewPane(object? sender, RoutedEventArgs e)
-    {
-        if (ViewModel != null)
-            await InvokeUiCapabilityAsync("ui.preview-pane", new VisibilityArguments(!ViewModel.IsPreviewPaneVisible));
-    }
-
-    private async void ToggleMetadataPanel(object? sender, RoutedEventArgs e)
-    {
-        if (ViewModel != null)
-            await InvokeUiCapabilityAsync("ui.metadata-panel", new VisibilityArguments(!ViewModel.IsMetadataPanelVisible));
-    }
-
-    private async void ToggleInfoPanel(object? sender, RoutedEventArgs e)
-    {
-        if (ViewModel != null)
-        {
-            var nextVisible = ViewModel.ViewMode == ViewMode.Column
-                ? !ViewModel.IsColumnInlinePreviewVisible
-                : !ViewModel.IsInfoPanelVisible;
-            await InvokeUiCapabilityAsync("ui.info-panel", new VisibilityArguments(nextVisible));
-            SyncInfoToggle();
-        }
-    }
-
-    private async Task InvokeUiCapabilityAsync(string id, object? arguments = null)
-    {
-        var viewModel = ViewModel;
-        if (viewModel == null) return;
-        try
-        {
-            var json = arguments == null ? "{}" : System.Text.Json.JsonSerializer.Serialize(arguments, arguments.GetType(), CopilotJsonContext.Default);
-            var result = await App.Services.GetRequiredService<MacExplorer.Copilot.IAppCapabilityRegistry>()
-                .ExecuteUiAsync(id, json, viewModel);
-            if (!result.Success) viewModel.StatusText = result.Message;
-        }
-        catch (Exception ex) { viewModel.StatusText = ex.Message; }
-    }
-
-    private void ToggleMoreDropdown(object? sender, RoutedEventArgs e)
-    {
-        var shouldOpen = !MoreDropdown.IsOpen;
-        CloseDropdowns();
-        if (shouldOpen)
-        {
-            ViewModel?.NotifyTransientInteractionStarted();
-            SyncColumnToggles();
-            SyncInfoToggle();
-            UpdateActionAvailability();
-        }
-        MoreDropdown.IsOpen = shouldOpen;
-    }
-
-    private void OnMorePanelKeyDown(object? sender, KeyEventArgs e)
-    {
-        if (e.Key == Key.Escape && MoreDropdown.IsOpen)
-        {
-            MoreDropdown.IsOpen = false;
-            MoreBtn.Focus();
-            e.Handled = true;
-        }
-    }
-
-    private void OpenTagsFromMore(object? sender, RoutedEventArgs e)
-    {
-        MoreDropdown.IsOpen = false;
-        MoreBtn.Focus();
-        ToolbarTags.OpenAllTags(MoreBtn);
-    }
-
-    public void CloseDropdowns()
-    {
-        NewDropdown.IsOpen = false;
-        SortDropdown.IsOpen = false;
-        MoreDropdown.IsOpen = false;
-        ToolbarTags.CloseDropdown();
-    }
-
-    public void ToggleMenu(ToolbarMenuKind kind)
-    {
-        if (kind == ToolbarMenuKind.Sort)
-        {
-            var shouldOpenSort = !SortDropdown.IsOpen;
-            CloseDropdowns();
-            if (shouldOpenSort) OpenSortDropdown(anchorToMore: !SortButton.IsVisible);
-            return;
-        }
-        var popup = kind switch
-        {
-            ToolbarMenuKind.New => NewDropdown,
-            ToolbarMenuKind.More => MoreDropdown,
-            _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null)
+            Ref = _activeDropdownPopupRef,
+            Class = "toolbar-popup sort-popover",
+            Style = $"padding:11px 12px 8px 12px;{ResolvePopupGlassStyle()}display:flex;flex-direction:column;gap:10px;",
+            OnClick = e => e.StopPropagation()
         };
-        var shouldOpen = !popup.IsOpen;
-        CloseDropdowns();
-        if (shouldOpen && kind == ToolbarMenuKind.More)
+
+        // Top 2-column grid (排序方式 | 1px divider | 分组方式)
+        var twoCol = new Div
         {
-            ViewModel?.NotifyTransientInteractionStarted();
-            SyncColumnToggles();
-            SyncInfoToggle();
-            UpdateActionAvailability();
+            Style = "display:grid;grid-template-columns:minmax(0, 1fr) 1px minmax(0, 1fr);gap:8px;align-items:stretch;"
+        };
+
+        var sortCol = new Div { Style = "display:flex;flex-direction:column;gap:2px;" };
+        sortCol.Children.Add(new Span("排序方式")
+        {
+            Style = "font-size:11px;font-weight:600;color:var(--text-subtle);padding:0 6px 4px 6px;"
+        });
+        (SortField Field, string Label)[] sortItems =
+        [
+            (SortField.Name, "名称"),
+            (SortField.Modified, "修改日期"),
+            (SortField.Size, "大小"),
+            (SortField.Type, "种类")
+        ];
+        foreach (var (field, label) in sortItems)
+        {
+            var f = field;
+            sortCol.Children.Add(BuildSortOptionRow(
+                $"sf-{f}",
+                label,
+                selected: activeSort == f,
+                accentHex: accentHex,
+                onClick: () => HandleSortField(f)));
         }
-        popup.IsOpen = shouldOpen;
+        twoCol.Children.Add(sortCol);
+
+        // 1px vertical divider
+        twoCol.Children.Add(new Div { Style = "width:1px;background:var(--dialog-divider);margin:2px 0;" });
+
+        var groupCol = new Div { Style = "display:flex;flex-direction:column;gap:2px;" };
+        groupCol.Children.Add(new Span("分组方式")
+        {
+            Style = "font-size:11px;font-weight:600;color:var(--text-subtle);padding:0 6px 4px 6px;"
+        });
+        (GroupField Field, string Label)[] groupItems =
+        [
+            (GroupField.None, "无"),
+            (GroupField.Type, "种类"),
+            (GroupField.Modified, "修改日期"),
+            (GroupField.Size, "大小")
+        ];
+        foreach (var (field, label) in groupItems)
+        {
+            var g = field;
+            groupCol.Children.Add(BuildSortOptionRow(
+                $"gf-{g}",
+                label,
+                selected: activeGroup == g,
+                accentHex: accentHex,
+                onClick: () => HandleGroupField(g)));
+        }
+        twoCol.Children.Add(groupCol);
+        popup.Children.Add(twoCol);
+
+        // Segmented 升序 / 降序
+        var dirTrack = new Div
+        {
+            Class = "segmented-control",
+            Style = "display:grid;grid-template-columns:repeat(2, minmax(0, 1fr));gap:2px;padding:2px;border-radius:8px;background:var(--view-mode-bg);"
+        };
+        dirTrack.Children.Add(BuildSortSegment("升序", AppIcons.SortAsc, ascending, dark, () => HandleSortDirection(true)));
+        dirTrack.Children.Add(BuildSortSegment("降序", AppIcons.SortDesc, !ascending, dark, () => HandleSortDirection(false)));
+        popup.Children.Add(dirTrack);
+
+        // 优先显示 segmented (文件 / 文件夹 / 无)
+        var prioWrap = new Div { Style = "display:flex;flex-direction:column;gap:4px;" };
+        prioWrap.Children.Add(new Span("优先显示")
+        {
+            Style = "font-size:11px;font-weight:600;color:var(--text-subtle);padding:0 6px;"
+        });
+        var prioTrack = new Div
+        {
+            Class = "segmented-control",
+            Style = "display:grid;grid-template-columns:repeat(3, minmax(0, 1fr));gap:2px;padding:2px;border-radius:8px;background:var(--view-mode-bg);"
+        };
+        prioTrack.Children.Add(BuildSortSegment("文件", null, activePriority == SortPriority.Files, dark, () => HandleSortPriority(SortPriority.Files)));
+        prioTrack.Children.Add(BuildSortSegment("文件夹", null, activePriority == SortPriority.Folders, dark, () => HandleSortPriority(SortPriority.Folders)));
+        prioTrack.Children.Add(BuildSortSegment("无", null, activePriority == SortPriority.None, dark, () => HandleSortPriority(SortPriority.None)));
+        prioWrap.Children.Add(prioTrack);
+        popup.Children.Add(prioWrap);
+
+        return WrapPopupWithOuterShadow(popup, posStyle, 336f, dark);
     }
 
-    internal CollectionManagerDialog? ActiveCollectionManager { get; private set; }
-    internal Func<CollectionManagerDialog, Window, Task>? PresentCollectionManagerAsync { get; set; }
-
-    private void OnManageCollections(object? sender, RoutedEventArgs e) =>
-        _ = OpenCollectionManagerAsync();
-
-    internal async Task OpenCollectionManagerAsync(FileTag? target = null, bool startCreate = false, FileTag? createParent = null, bool startRename = false)
+    private Div BuildSortOptionRow(string key, string label, bool selected, string accentHex, Action onClick)
     {
-        CloseDropdowns();
-        if (ViewModel?.FileTagService is not { } service) return;
-        var owner = TopLevel.GetTopLevel(this) as Window;
-        if (owner == null) return;
-        var dialog = new CollectionManagerDialog(
-            service,
-            initialTarget: target ?? (!startCreate ? ViewModel.CurrentTag : null),
-            startCreate: startCreate,
-            createParent: createParent,
-            startRename: startRename,
-            navigateAsync: tag => ViewModel.NavigateToTagAsync(tag));
-        ActiveCollectionManager = dialog;
-        try
+        var hovered = _hoveredKey == key;
+        var bg = selected
+            ? (hovered ? "var(--interaction-selected-hover)" : "var(--interaction-selected)")
+            : (hovered ? "var(--interaction-hover)" : "transparent");
+        var fg = selected ? "var(--accent)" : "var(--text-primary)";
+        var weight = selected ? "600" : "400";
+
+        var row = new Div
         {
-            if (PresentCollectionManagerAsync != null)
+            Style = $"height:28px;padding:0 8px;border-radius:7px;display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:6px;background:{bg};color:{fg};font-size:12px;font-weight:{weight};cursor:pointer;transition:background-color 110ms ease;",
+            OnClick = e =>
             {
-                await PresentCollectionManagerAsync(dialog, owner);
-            }
-            else
+                e.StopPropagation();
+                onClick();
+            },
+            OnPointerEnter = _ => { _hoveredKey = key; Invalidate(); },
+            OnPointerLeave = _ => { if (_hoveredKey == key) { _hoveredKey = null; Invalidate(); } }
+        };
+        row.Children.Add(new Span(label) { Style = "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" });
+        if (selected)
+        {
+            row.Children.Add(FluentIcon.CreatePathIcon(AppIcons.Checkmark, 12, accentHex));
+        }
+        return row;
+    }
+
+    private static Div BuildSortSegment(string label, string? iconPath, bool active, bool dark, Action onClick)
+    {
+        var bg = active ? "var(--view-mode-selected)" : "transparent";
+        var shadow = active ? "var(--shadow-pill-active)" : "none";
+        var fg = active ? "var(--accent)" : "var(--text-secondary)";
+        var weight = active ? "600" : "400";
+        var iconHex = active
+            ? (dark ? "#8AB4FF" : "#2463D4")
+            : (dark ? "#A4AAB5" : "#59606B");
+
+        var btn = new Div
+        {
+            Class = active ? "segment-btn active" : "segment-btn",
+            Style = $"height:26px;border-radius:6px;display:inline-flex;flex-direction:row;align-items:center;justify-content:center;gap:5px;padding:0 6px;background:{bg};box-shadow:{shadow};color:{fg};font-size:12px;font-weight:{weight};cursor:pointer;white-space:nowrap;",
+            OnClick = e =>
             {
-                using var modalBlock = owner is MainWindow mainWindow
-                    ? mainWindow.BlockModalParentInteraction()
-                    : null;
-                await dialog.ShowDialog(owner);
+                e.StopPropagation();
+                onClick();
+            }
+        };
+        if (!string.IsNullOrEmpty(iconPath))
+        {
+            btn.Children.Add(FluentIcon.CreatePathIcon(iconPath, 12, iconHex));
+        }
+        btn.Children.Add(new Span(label));
+        return btn;
+    }
+
+    private Div BuildMoreDropdown(bool dark, bool canBatchRename)
+    {
+        var fl = _viewModel;
+        var showColumns = fl == null || fl.ViewMode is ViewMode.List or ViewMode.Tree;
+        var visibleCols = fl?.ColumnLayoutService.VisibleColumns ?? _fallbackVisibleColumns;
+        var accentHex = dark ? "#8AB4FF" : "#2463D4";
+
+        var (vpW, _) = GetViewportSize();
+        var anchorRect = ResolveTriggerRect(_moreBtnRef);
+        string posStyle;
+        if (anchorRect is { } anchor)
+        {
+            var left = Math.Clamp(anchor.Right - 300f, 12f, Math.Max(12f, vpW - 312f));
+            var top = anchor.Bottom + 4f;
+            posStyle = $"position:fixed;top:{top:0.#}px;left:{left:0.#}px;";
+        }
+        else
+        {
+            ScheduleAnchorSnap();
+            posStyle = "position:fixed;top:126px;right:16px;";
+        }
+
+        var popup = new Div
+        {
+            Ref = _activeDropdownPopupRef,
+            Class = "toolbar-popup more-panel",
+            Style = $"padding:11px 12px;{ResolvePopupGlassStyle()}display:flex;flex-direction:column;gap:12px;",
+            OnClick = e => e.StopPropagation()
+        };
+
+        // ── 显示列 (List / Tree only) ──
+        if (showColumns)
+        {
+            var colSection = new Div { Style = "display:flex;flex-direction:column;gap:6px;" };
+            colSection.Children.Add(new Span("显示列")
+            {
+                Style = "font-size:11px;font-weight:600;color:var(--text-subtle);padding:0 2px;"
+            });
+
+            var row1 = new Div { Style = "display:grid;grid-template-columns:102px minmax(0, 1fr) minmax(0, 1fr);gap:6px;" };
+            row1.Children.Add(BuildColumnChip(FileListColumn.Modified, "修改日期", (visibleCols & FileListColumns.Modified) != 0, accentHex));
+            row1.Children.Add(BuildColumnChip(FileListColumn.Size, "大小", (visibleCols & FileListColumns.Size) != 0, accentHex));
+            row1.Children.Add(BuildColumnChip(FileListColumn.Type, "种类", (visibleCols & FileListColumns.Type) != 0, accentHex));
+            colSection.Children.Add(row1);
+
+            var row2 = new Div { Style = "display:grid;grid-template-columns:repeat(2, minmax(0, 1fr));gap:6px;" };
+            row2.Children.Add(BuildColumnChip(FileListColumn.Created, "创建时间", (visibleCols & FileListColumns.Created) != 0, accentHex));
+            row2.Children.Add(BuildColumnChip(FileListColumn.Extension, "扩展名", (visibleCols & FileListColumns.Extension) != 0, accentHex));
+            colSection.Children.Add(row2);
+
+            popup.Children.Add(colSection);
+        }
+
+        // ── 工具 Bento grid ──
+        var toolsSection = new Div { Style = "display:flex;flex-direction:column;gap:6px;" };
+        toolsSection.Children.Add(new Span("工具")
+        {
+            Style = "font-size:11px;font-weight:600;color:var(--text-subtle);padding:0 2px;"
+        });
+
+        var toolsGrid = new Div
+        {
+            Style = "display:grid;grid-template-columns:repeat(2, minmax(0, 1fr));gap:6px;"
+        };
+
+        if (_showTagsInMore && _hiddenTagNodes.Count > 0)
+        {
+            var tagPair = TwoTone.Paths[AppIcons.Tag];
+            toolsGrid.Children.Add(BuildToolTile(
+                "tool-tags-overflow",
+                "更多收藏夹",
+                FluentIcon.CreateTwoTone(tagPair.Primary, tagPair.Accent, 16, dark ? "#ECEEF2" : "#374151", dark ? "#59DBFE" : "#0284C7"),
+                enabled: true,
+                fullWidth: false,
+                trailingChevron: false,
+                onClick: () =>
+                {
+                    _openDropdown = "tags-overflow";
+                    _anchorRect = _moreBtnRef.Current?.GetBoundingClientRect();
+                    _hoveredKey = null;
+                    Invalidate();
+                }));
+        }
+
+        toolsGrid.Children.Add(BuildToolTile(
+            "tool-collections",
+            "管理收藏夹",
+            FluentIcon.Create(AppIcons.StarOutline, 14, dark ? "#B8BEC8" : "#4A505A"),
+            enabled: true,
+            fullWidth: false,
+            trailingChevron: false,
+            onClick: () =>
+            {
+                CloseDropdowns();
+                OnManageCollections?.Invoke();
+            }));
+
+        var renamePair = TwoTone.Paths[AppIcons.Rename];
+        toolsGrid.Children.Add(BuildToolTile(
+            "tool-rename",
+            "批量重命名",
+            FluentIcon.CreateTwoTone(renamePair.Primary, renamePair.Accent, 16, dark ? "#ECEEF2" : "#374151", dark ? "#59DBFE" : "#0284C7"),
+            enabled: canBatchRename,
+            fullWidth: false,
+            trailingChevron: false,
+            onClick: () =>
+            {
+                // The popover may have been rendered before selection/navigation changed.
+                if (!CanBatchRenameSelection) return;
+                CloseDropdowns();
+                if (OnBatchRename != null) OnBatchRename();
+                else _viewModel?.RaiseRequestBatchRename();
+            }));
+
+        var serverFullWidth = !(_showTagsInMore && _hiddenTagNodes.Count > 0);
+        toolsGrid.Children.Add(BuildToolTile(
+            "tool-server",
+            "连接远程服务器",
+            FluentIcon.Create(AppIcons.ExternalDrive, 14, dark ? "#B8BEC8" : "#4A505A"),
+            enabled: true,
+            fullWidth: serverFullWidth,
+            trailingChevron: serverFullWidth,
+            onClick: () =>
+            {
+                CloseDropdowns();
+                OnConnectServer?.Invoke();
+            }));
+
+        toolsSection.Children.Add(toolsGrid);
+        popup.Children.Add(toolsSection);
+
+        return WrapPopupWithOuterShadow(popup, posStyle, 300f, dark);
+    }
+
+    private Div BuildTagsOverflowDropdown(
+        IReadOnlyList<FileTagNode> nodes,
+        string title,
+        global::AwAUI.Rect? anchorRect,
+        bool dark)
+    {
+        const float popupWidth = 240f;
+        var (vpW, _) = GetViewportSize();
+        string posStyle;
+        if (anchorRect is { Width: > 0, Height: > 0 } anchor)
+        {
+            var left = Math.Clamp(anchor.Left, 12f, Math.Max(12f, vpW - popupWidth - 12f));
+            var top = anchor.Bottom + 4f;
+            posStyle = $"position:fixed;top:{top:0.#}px;left:{left:0.#}px;";
+        }
+        else
+        {
+            ScheduleAnchorSnap();
+            posStyle = $"position:fixed;top:126px;right:{Math.Max(16f, 240f):0.#}px;";
+        }
+
+        var popup = new Div
+        {
+            Ref = _activeDropdownPopupRef,
+            Class = "toolbar-popup tags-overflow-popup",
+            Style = $"padding:6px;{ResolvePopupGlassStyle()}display:flex;flex-direction:column;gap:2px;",
+            OnClick = e => e.StopPropagation()
+        };
+
+        // TagMenuHeader: title left + 管理 action right
+        var header = new Div
+        {
+            Style = "height:28px;padding:0 6px 0 8px;display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:8px;"
+        };
+        header.Children.Add(new Span(title)
+        {
+            Style = "font-size:12px;font-weight:600;color:var(--text-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
+        });
+        var manageKey = "tag-ov-manage";
+        var manageBtn = new Div
+        {
+            Style = $"height:22px;padding:0 8px;border-radius:5px;font-size:11.5px;color:var(--accent);background:{(_hoveredKey == manageKey ? "var(--interaction-hover)" : "transparent")};display:inline-flex;align-items:center;cursor:pointer;white-space:nowrap;",
+            OnClick = e =>
+            {
+                e.StopPropagation();
+                CloseDropdowns();
+                OnManageCollections?.Invoke();
+            },
+            OnPointerEnter = _ => { _hoveredKey = manageKey; Invalidate(); },
+            OnPointerLeave = _ => { if (_hoveredKey == manageKey) { _hoveredKey = null; Invalidate(); } }
+        };
+        manageBtn.Children.Add(new Span("管理"));
+        header.Children.Add(manageBtn);
+        popup.Children.Add(header);
+
+        popup.Children.Add(new Div { Style = "height:1px;margin:2px 6px;background:var(--dialog-divider);" });
+
+        var list = new Div
+        {
+            Style = "display:flex;flex-direction:column;gap:1px;max-height:320px;overflow-y:auto;"
+        };
+
+        void AppendNodes(IReadOnlyList<FileTagNode> items, int depth)
+        {
+            foreach (var node in items)
+            {
+                var t = node.Tag;
+                var key = $"tag-ov-{depth}-{t.Name}";
+                var hovered = _hoveredKey == key;
+                var hasChildren = node.Children.Count > 0;
+                var expanded = hasChildren && string.Equals(_expandedTagGroupName, t.Name, StringComparison.OrdinalIgnoreCase);
+                var iconHex = t.ColorId != 0 && !string.IsNullOrWhiteSpace(t.ColorHex)
+                    ? t.ColorHex
+                    : (dark ? "#B8BEC8" : "#4A505A");
+                var row = new Div
+                {
+                    Style = $"min-height:30px;padding:0 10px 0 {10 + depth * 14}px;border-radius:8px;display:flex;flex-direction:row;align-items:center;gap:8px;background:{(hovered ? "var(--interaction-hover)" : "transparent")};color:var(--text-primary);font-size:12.5px;cursor:pointer;white-space:nowrap;",
+                    OnClick = e =>
+                    {
+                        e.StopPropagation();
+                        CloseDropdowns();
+                        if (OnTagFilterClick != null) OnTagFilterClick(t.Name);
+                        else if (_viewModel != null) RunAsync(_viewModel.NavigateToTagAsync(t));
+                    },
+                    OnPointerEnter = _ => { _hoveredKey = key; Invalidate(); },
+                    OnPointerLeave = _ => { if (_hoveredKey == key) { _hoveredKey = null; Invalidate(); } }
+                };
+                row.Attributes["title"] = t.DisplayName;
+                row.Children.Add(FluentIcon.CreatePathIcon(FileTagTree.IconGeometry(node), 14, iconHex));
+                row.Children.Add(new Span(t.DisplayName)
+                {
+                    Style = "flex:1;min-width:0;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
+                });
+                if (hasChildren)
+                {
+                    var expandBtn = new Div
+                    {
+                        Style = "width:18px;height:18px;border-radius:4px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;",
+                        OnClick = e =>
+                        {
+                            e.StopPropagation();
+                            _expandedTagGroupName = expanded ? null : t.Name;
+                            Invalidate();
+                        }
+                    };
+                    var chev = FluentIcon.CreatePathIcon(AppIcons.ChevronRight, 10, dark ? "#8E98A8" : "#737A86");
+                    if (expanded) chev.Style = "width:10px;height:10px;transform:rotate(90deg);";
+                    expandBtn.Children.Add(chev);
+                    row.Children.Add(expandBtn);
+                }
+                list.Children.Add(row);
+                if (expanded)
+                    AppendNodes(node.Children, depth + 1);
             }
         }
-        finally
-        {
-            if (ReferenceEquals(ActiveCollectionManager, dialog))
-                ActiveCollectionManager = null;
-        }
+
+        AppendNodes(nodes, 0);
+        popup.Children.Add(list);
+        return WrapPopupWithOuterShadow(popup, posStyle, popupWidth, dark);
     }
 
-    public bool TryCloseDropdown()
+    private Div BuildColumnChip(FileListColumn column, string label, bool isChecked, string accentHex)
     {
-        if (ToolbarTags.IsDropdownOpen)
-        {
-            ToolbarTags.CloseDropdown(); MoreBtn.Focus(); return true;
-        }
-        if (MoreDropdown.IsOpen)
-        {
-            MoreDropdown.IsOpen = false;
-            MoreBtn.Focus();
-            return true;
-        }
+        var key = $"col-{column}";
+        var hovered = _hoveredKey == key;
+        var bg = isChecked
+            ? (hovered ? "var(--interaction-selected-hover)" : "var(--interaction-selected)")
+            : (hovered ? "var(--more-tile-hover)" : "var(--more-tile-bg)");
+        var fg = isChecked ? "var(--accent)" : (hovered ? "var(--text-primary)" : "var(--text-secondary)");
+        var weight = isChecked ? "600" : "500";
 
-        if (SortDropdown.IsOpen)
+        var chip = new Div
         {
-            SortDropdown.IsOpen = false;
-            SortButton.Focus();
-            return true;
-        }
-
-        if (NewDropdown.IsOpen)
+            Style = $"height:32px;padding:0 10px;border-radius:7px;background:{bg};color:{fg};font-size:12px;font-weight:{weight};display:inline-flex;flex-direction:row;align-items:center;justify-content:center;gap:5px;cursor:pointer;white-space:nowrap;transition:background-color 110ms ease;",
+            OnClick = e =>
+            {
+                e.StopPropagation();
+                HandleColumnToggle(column);
+            },
+            OnPointerEnter = _ => { _hoveredKey = key; Invalidate(); },
+            OnPointerLeave = _ => { if (_hoveredKey == key) { _hoveredKey = null; Invalidate(); } }
+        };
+        if (isChecked)
         {
-            NewDropdown.IsOpen = false;
-            NewBtn.Focus();
-            return true;
+            chip.Children.Add(FluentIcon.CreatePathIcon(AppIcons.Checkmark, 10, accentHex));
         }
-
-        return false;
+        chip.Children.Add(new Span(label));
+        return chip;
     }
 
-    public void CloseDropdownsFromPointerSource(object? source)
+    private Div BuildToolTile(
+        string key,
+        string label,
+        Node icon,
+        bool enabled,
+        bool fullWidth,
+        bool trailingChevron,
+        Action onClick)
     {
-        var visual = source as Visual;
-        if (ToolbarTags.ContainsSource(visual)
-            || IsInsideVisual(visual, NewBtn)
-            || IsInsideVisual(visual, SortButton)
-            || IsInsideVisual(visual, MoreBtn)
-            || IsInsideVisual(visual, NewDropdown.Child as Visual)
-            || IsInsideVisual(visual, SortDropdown.Child as Visual)
-            || IsInsideVisual(visual, MoreDropdown.Child as Visual))
-            return;
+        var hovered = _hoveredKey == key && enabled;
+        var bg = hovered ? "var(--more-tile-hover)" : "var(--more-tile-bg)";
+        var fg = enabled ? "var(--text-primary)" : "var(--text-subtle)";
+        var spanStyle = fullWidth ? "grid-column:1 / span 2;" : "";
+        var opacity = enabled ? "1" : "0.52";
+        var cursor = enabled ? "pointer" : "default";
 
-        CloseDropdowns();
-    }
-
-    private static bool IsInsideVisual(Visual? visual, Visual? target)
-    {
-        if (target == null) return false;
-        for (; visual != null; visual = visual.GetVisualParent())
-            if (ReferenceEquals(visual, target))
-                return true;
-        return false;
-    }
-
-    private void OnDropdownStateChanged(object? sender, EventArgs e)
-    {
-        NewBtn.Classes.Set("dropdown-open", NewDropdown.IsOpen);
-        SortButton.Classes.Set("dropdown-open", SortDropdown.IsOpen);
-        if (SortDropdown.IsOpen) SyncSortMenu();
-        MoreBtn.Classes.Set("dropdown-open", MoreDropdown.IsOpen);
-        if (ReferenceEquals(sender, MoreDropdown) && MoreDropdown.IsOpen)
+        var tile = new Div
         {
-            SyncColumnToggles();
-            SyncInfoToggle();
-            UpdateActionAvailability();
-            if (MoreBtn.IsFocused)
-                FocusInitialMorePanelControl();
-        }
-        DropdownStateChanged?.Invoke();
-    }
-
-    private void OnToolbarTagsDropdownStateChanged() => DropdownStateChanged?.Invoke();
-
-    private void FocusInitialMorePanelControl()
-    {
-        Control? target = null;
-        if (_overflowActionsSection?.IsVisible == true && _overflowActions != null)
-            target = _overflowActions.Children.OfType<Button>().FirstOrDefault(b => b.IsVisible && b.IsEffectivelyEnabled);
-        if (target == null && _viewModeOverflowSection?.IsVisible == true)
-            target = _viewModeOverflowSection.GetVisualDescendants().OfType<ToggleButton>().FirstOrDefault(b => b.IsChecked == true && b.IsEffectivelyEnabled)
-                ?? _viewModeOverflowSection.GetVisualDescendants().OfType<ToggleButton>().FirstOrDefault(b => b.IsEffectivelyVisible && b.IsEffectivelyEnabled);
-        if (target == null && _overflowChipsRow?.IsVisible == true)
-            target = _overflowChipsRow.Children.OfType<Button>().FirstOrDefault(b => b.IsVisible && b.IsEffectivelyEnabled);
-        if (target == null && _tagsOverflowButton is { IsVisible: true, IsEffectivelyEnabled: true })
-            target = _tagsOverflowButton;
-        if (target == null && _columnsSection?.IsVisible == true)
-            target = _showModifiedColumn;
-        target ??= _manageCollectionsButton;
-        target?.Focus();
-    }
-
-    private async void OnConnectRemoteServer(object? sender, RoutedEventArgs e)
-    {
-        MoreDropdown.IsOpen = false;
-
-        var topLevel = TopLevel.GetTopLevel(this);
-        if (topLevel is not Window window) return;
-
-        var dialog = new RemoteConnectionDialog();
-        using var modalBlock = window is MainWindow mainWindow
-            ? mainWindow.BlockModalParentInteraction()
-            : null;
-        var result = await dialog.ShowDialog<RemoteServerInfo?>(window);
-        if (result != null && dialog.Connected && ViewModel != null)
+            Style = $"{spanStyle}height:38px;padding:0 11px;border-radius:7px;background:{bg};color:{fg};font-size:12px;font-weight:500;opacity:{opacity};display:flex;flex-direction:row;align-items:center;gap:8px;cursor:{cursor};box-sizing:border-box;transition:background-color 110ms ease;",
+            OnClick = e =>
+            {
+                e.StopPropagation();
+                if (enabled) onClick();
+            },
+            OnPointerEnter = _ => { if (enabled) { _hoveredKey = key; Invalidate(); } },
+            OnPointerLeave = _ => { if (_hoveredKey == key) { _hoveredKey = null; Invalidate(); } }
+        };
+        tile.Children.Add(icon);
+        tile.Children.Add(new Span(label)
         {
-            if (dialog.NavigationPath != null) await ViewModel.NavigateToAsync(dialog.NavigationPath);
-            else await ViewModel.ConnectToServerAsync(result);
+            Style = "flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
+        });
+        if (trailingChevron)
+        {
+            tile.Children.Add(FluentIcon.CreatePathIcon(
+                AppIcons.ChevronRight,
+                10,
+                ThemeStylesheet.IsDark ? "#8E98A8" : "#737A86"));
         }
-    }
-
-    private async void OnBatchRename(object? sender, RoutedEventArgs e)
-    {
-        MoreDropdown.IsOpen = false;
-
-        var topLevel = TopLevel.GetTopLevel(this);
-        if (topLevel is not Window window || ViewModel?.CanBatchRename != true) return;
-
-        var dialog = new BatchRenameDialog();
-        using var modalBlock = window is MainWindow mainWindow
-            ? mainWindow.BlockModalParentInteraction()
-            : null;
-        await dialog.ShowDialogAsync(window, ViewModel);
+        return tile;
     }
 }

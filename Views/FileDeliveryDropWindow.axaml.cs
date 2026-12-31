@@ -1,70 +1,100 @@
-using Avalonia.Input;
-using MacExplorer.Controls;
+using System;
+using Avalonia.Threading;
+using AwAUI.UI;
+using AppIcons = MacExplorer.Assets.Icons;
+using MacExplorer.AwAUI.Controls;
 using MacExplorer.Services;
 using MacExplorer.Services.Impl;
+using MacExplorer.Styles;
 
-namespace MacExplorer.Views;
+namespace MacExplorer.AwAUI.Views;
 
-public partial class FileDeliveryDropWindow : AppWindow
+/// <summary>
+/// Compact floating drop target shown beneath the macOS menu bar File Delivery icon
+/// whenever a file drag is detected anywhere on screen (1:1 match with Views/FileDeliveryDropWindow.axaml).
+/// </summary>
+public sealed class FileDeliveryDropView : global::AwAUI.UI.Component
 {
-    private readonly FileDeliveryService _delivery;
-    private readonly ILocalizationService? _localization;
+    public const double DefaultWidth = 240;
+    public static double HeightForWidth(double width) => width / Math.Sqrt(2);
 
-    public FileDeliveryDropWindow(FileDeliveryService delivery)
+    private readonly FileDeliveryService? _delivery;
+    private ILocalizationService? _localization;
+    private bool _dropHover;
+    private readonly EventHandler _stagingChanged;
+    private readonly Action _languageChanged;
+    private readonly Action<bool> _themeChanged;
+
+    public bool IsDropHovered => _dropHover;
+
+    public FileDeliveryDropView(FileDeliveryService? delivery = null)
     {
-        InitializeComponent();
         _delivery = delivery;
+        _stagingChanged = (_, _) => Dispatcher.UIThread.Post(() =>
+        {
+            if (IsMounted) Invalidate();
+        });
+        _languageChanged = () => Dispatcher.UIThread.Post(() =>
+        {
+            if (IsMounted) Invalidate();
+        });
+        _themeChanged = _ => Dispatcher.UIThread.Post(() =>
+        {
+            if (IsMounted) Invalidate();
+        });
+    }
+
+    public void SetDropHover(bool hover)
+    {
+        if (_dropHover == hover) return;
+        _dropHover = hover;
+        if (IsMounted) Invalidate();
+    }
+
+    protected override void OnMount()
+    {
+        base.OnMount();
+        if (_delivery != null)
+            _delivery.StagingChanged += _stagingChanged;
         _localization = LocalizationService.Current;
-        _delivery.StagingChanged += OnStagingChanged;
-        if (_localization != null) _localization.LanguageChanged += UpdateCount;
-        Closed += (_, _) =>
+        if (_localization != null)
+            _localization.LanguageChanged += _languageChanged;
+        ThemeStylesheet.Changed += _themeChanged;
+    }
+
+    protected override void OnUnmount()
+    {
+        if (_delivery != null)
+            _delivery.StagingChanged -= _stagingChanged;
+        if (_localization != null)
         {
-            _delivery.StagingChanged -= OnStagingChanged;
-            if (_localization != null) _localization.LanguageChanged -= UpdateCount;
-        };
-        if (OperatingSystem.IsWindows())
-            EnableWindowsDragDrop();
-        UpdateCount();
-    }
-
-    private void EnableWindowsDragDrop()
-    {
-        DragDrop.SetAllowDrop(this, true);
-        AddHandler(DragDrop.DragOverEvent, OnWindowsDragOver);
-        AddHandler(DragDrop.DragLeaveEvent, OnWindowsDragLeave);
-        AddHandler(DragDrop.DropEvent, OnWindowsDrop);
-    }
-
-    private void OnWindowsDragOver(object? sender, DragEventArgs e)
-    {
-#if WINDOWS
-        var paths = Platforms.Windows.Services.WindowsFileDeliveryHost.ExtractDroppedLocalPaths(e);
-        var hasFiles = paths.Length > 0;
-        e.DragEffects = hasFiles ? DragDropEffects.Copy : DragDropEffects.None;
-        SetDropHover(hasFiles);
-        e.Handled = true;
-#endif
-    }
-
-    private void OnWindowsDragLeave(object? sender, DragEventArgs e)
-    {
-        SetDropHover(false);
-    }
-
-    private void OnWindowsDrop(object? sender, DragEventArgs e)
-    {
-#if WINDOWS
-        SetDropHover(false);
-        var paths = Platforms.Windows.Services.WindowsFileDeliveryHost.ExtractDroppedLocalPaths(e);
-        if (paths.Length > 0)
-        {
-            try { _delivery.StagePaths(paths); } catch { }
-            e.Handled = true;
+            _localization.LanguageChanged -= _languageChanged;
+            _localization = null;
         }
-#endif
+        ThemeStylesheet.Changed -= _themeChanged;
+        base.OnUnmount();
     }
 
-    private void OnStagingChanged(object? sender, EventArgs e) => UpdateCount();
-    private void UpdateCount() => CountText.Text = LocalizationText.Get("delivery.count", _delivery.StagedPaths.Count);
-    internal void SetDropHover(bool hover) => DropSurface.Classes.Set("drag-over", hover);
+    protected override Node Build()
+    {
+        var count = _delivery?.StagedPaths.Count ?? 0;
+        var dropText = LocalizationText.Get("delivery.drop");
+        var countText = LocalizationText.Get("delivery.count", count);
+
+        var root = new Div
+        {
+            Class = _dropHover ? "delivery-drop-surface drag-over" : "delivery-drop-surface",
+            Style = "width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:16px;box-sizing:border-box;user-select:none;"
+        };
+        root.Children.Add(FluentIcon.CreatePathIcon(AppIcons.Download, 28, "currentColor"));
+        root.Children.Add(new Span(dropText)
+        {
+            Style = "font-size:var(--font-size-body, 13px);color:var(--text-primary);text-align:center;"
+        });
+        root.Children.Add(new Span(countText)
+        {
+            Style = "font-size:var(--font-size-caption, 11px);color:var(--text-secondary);text-align:center;"
+        });
+        return root;
+    }
 }

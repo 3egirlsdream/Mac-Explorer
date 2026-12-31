@@ -1,170 +1,334 @@
+using System;
 using System.Runtime.InteropServices;
-using Avalonia;
-using Avalonia.Controls;
-using Avalonia.Input;
-using Avalonia.Platform;
-using Avalonia.Styling;
 using Avalonia.Threading;
-using Avalonia.VisualTree;
-using MacExplorer.Platforms.MacOS;
-using MacExplorer.Services;
+using AwAUI;
+using AwAUI.Platform;
+using AwAUI.UI;
+using MacExplorer.Styles;
 
-namespace MacExplorer.Controls;
+namespace MacExplorer.AwAUI.Controls;
 
-internal sealed class VideoPreviewHost : NativeControlHost, IDisposable
+/// <summary>
+/// Native macOS AVKit (AVPlayerView) video preview hosted inside AwAUI's NativeViewHost
+/// reusing libMacExplorerNativeDrag.dylib's me_video_preview_* exports with async readiness,
+/// appearance sync, corner masking, key forwarding, and focus restoration.
+/// </summary>
+public sealed class AwVideoPreviewHost : global::AwAUI.UI.Component, IDisposable
 {
     private const string Library = "libMacExplorerNativeDrag.dylib";
+
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate void KeyCallback(ushort code);
+    private delegate void KeyCallback(ushort keyCode);
+
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate void StateCallback(int state);
+
+    private string _path;
+    private bool _squareCorners;
+    private double _cornerRadius = 10;
+    private double _bottomCornerRadius;
+    private bool _roundBottomLeft = true;
+    private bool _roundBottomRight = true;
+    private bool _hasBottomCorners;
+    private bool _active = true;
+    private bool _autoPlay;
+    private Action<ushort>? _onKey;
+    private Action<bool>? _onLoaded;
+
     private readonly KeyCallback _keyCallback;
     private readonly StateCallback _stateCallback;
-    private readonly bool _squareCorners;
-    private (double Radius, bool Left, bool Right)? _bottomCorners;
-    private readonly MemoryDiagnosticLifetime? _memoryLifetime;
-    private Control[] _ancestors = [];
-    private IntPtr _view;
-    private bool _attached;
+    private IntPtr _nsView;
+    private string? _loadedPath;
+    private bool _ready;
+    private bool _failed;
+    private bool _themeAtBuild;
     private bool _disposed;
 
-    internal VideoPreviewHost(Action<Key> onKey, Action<bool> onLoaded, bool squareCorners = false)
+    public bool IsReady => !_disposed && _ready;
+    public bool IsFailed => _failed;
+
+    // The inline panel owns its viewport height and can be shorter than the standalone preview.
+    internal bool FitPanelHeight { get; set; }
+
+    public bool SquareCorners
     {
-        _squareCorners = squareCorners;
-        _memoryLifetime = MemoryDiagnostics.Track(this, DiagnosticObjectKind.VideoPreview);
-        Focusable = false;
-        ActualThemeVariantChanged += (_, _) => ApplyAppearance();
+        get => _squareCorners;
+        set => _squareCorners = value;
+    }
+
+    public double CornerRadius
+    {
+        get => _cornerRadius;
+        set => _cornerRadius = value;
+    }
+
+    public bool Active
+    {
+        get => _active;
+        set
+        {
+            _active = value;
+            UpdateActive();
+        }
+    }
+
+    public bool AutoPlay
+    {
+        get => _autoPlay;
+        set => _autoPlay = value;
+    }
+
+    public AwVideoPreviewHost(string path, Action<ushort>? onKey = null, Action<bool>? onLoaded = null)
+    {
+        _path = path;
+        _themeAtBuild = ThemeStylesheet.IsDark;
+        _onKey = onKey;
+        _onLoaded = onLoaded;
         _keyCallback = code => Dispatcher.UIThread.Post(() =>
         {
-            if (!_disposed && IsEffectivelyVisible) onKey(MacKeyboardMonitor.FromKeyCode(code));
+            if (!_disposed && _nsView != IntPtr.Zero)
+                _onKey?.Invoke(code);
         });
         _stateCallback = state => Dispatcher.UIThread.Post(() =>
         {
-            if (!_disposed) onLoaded(state == 1);
+            if (_disposed) return;
+            if (state == 1)
+            {
+                _ready = true;
+                _failed = false;
+                if (_autoPlay && _active) Play();
+                _onLoaded?.Invoke(true);
+            }
+            else if (state == 2)
+            {
+                _ready = false;
+                _failed = true;
+                _onLoaded?.Invoke(false);
+            }
+            if (IsMounted) Invalidate();
         });
     }
 
-    internal void Load(string path)
+    protected override bool CanAdoptProps(global::AwAUI.UI.Component other)
+        => other is AwVideoPreviewHost && !_disposed;
+
+    protected override bool PropsEqual(global::AwAUI.UI.Component other)
     {
-        if (!OperatingSystem.IsMacOS())
-            throw new PlatformNotSupportedException("Native video preview host is macOS-only.");
-        _view = me_video_preview_create(_keyCallback, _stateCallback);
-        if (_view == IntPtr.Zero) throw new InvalidOperationException("Unable to create the native video view.");
-        me_video_preview_load(_view, path);
+        if (other is not AwVideoPreviewHost next) return false;
+        return string.Equals(_path, next._path, StringComparison.Ordinal)
+               && FitPanelHeight == next.FitPanelHeight
+               && _squareCorners == next._squareCorners
+               && Math.Abs(_cornerRadius - next._cornerRadius) < 0.1
+               && _hasBottomCorners == next._hasBottomCorners
+               && Math.Abs(_bottomCornerRadius - next._bottomCornerRadius) < 0.1
+               && _roundBottomLeft == next._roundBottomLeft
+               && _roundBottomRight == next._roundBottomRight
+               && _active == next._active
+               && _autoPlay == next._autoPlay
+               && _themeAtBuild == next._themeAtBuild;
     }
 
-    internal void Play()
+    protected override void AdoptProps(global::AwAUI.UI.Component other)
     {
-        if (_disposed || _view == IntPtr.Zero || !OperatingSystem.IsMacOS()) return;
-        var video = objc_msgSend(_view, sel_registerName("video"));
-        if (video == IntPtr.Zero) return;
-        var player = objc_msgSend(video, sel_registerName("player"));
-        if (player != IntPtr.Zero) objc_msgSend_void(player, sel_registerName("play"));
+        if (other is not AwVideoPreviewHost next) return;
+        var sourceChanged = !string.Equals(_path, next._path, StringComparison.Ordinal);
+        _path = next._path;
+        FitPanelHeight = next.FitPanelHeight;
+        _squareCorners = next._squareCorners;
+        _cornerRadius = next._cornerRadius;
+        _hasBottomCorners = next._hasBottomCorners;
+        _bottomCornerRadius = next._bottomCornerRadius;
+        _roundBottomLeft = next._roundBottomLeft;
+        _roundBottomRight = next._roundBottomRight;
+        _active = next._active;
+        _autoPlay = next._autoPlay;
+        _themeAtBuild = next._themeAtBuild;
+        _onKey = next._onKey;
+        _onLoaded = next._onLoaded;
+
+        if (_nsView != IntPtr.Zero)
+        {
+            if (sourceChanged)
+                LoadCurrentVideo();
+            ApplyAppearance();
+            UpdateActive();
+        }
+        if (sourceChanged && IsMounted) Invalidate();
     }
 
-    protected override IPlatformHandle CreateNativeControlCore(IPlatformHandle parent)
+    public void Play()
     {
-        _attached = true;
-        return new PlatformHandle(_view, "NSView");
+        if (_disposed || _nsView == IntPtr.Zero || !OperatingSystem.IsMacOS()) return;
+        try
+        {
+            var video = objc_msgSend(_nsView, sel_registerName("video"));
+            if (video == IntPtr.Zero) return;
+            var player = objc_msgSend(video, sel_registerName("player"));
+            if (player != IntPtr.Zero)
+                objc_msgSend_void(player, sel_registerName("play"));
+        }
+        catch { }
     }
 
-    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    public void SetBottomCornerRadius(double radius, bool leftRounded, bool rightRounded)
     {
-        _memoryLifetime?.Link((TopLevel.GetTopLevel(this) as AppWindow)?.DiagnosticId ?? 0);
-        _memoryLifetime?.SetState(DiagnosticObjectState.Attached);
-        base.OnAttachedToVisualTree(e);
-        _ancestors = this.GetVisualAncestors().OfType<Control>().ToArray();
-        foreach (var ancestor in _ancestors) ancestor.PropertyChanged += OnAncestorChanged;
+        _bottomCornerRadius = radius;
+        _roundBottomLeft = leftRounded;
+        _roundBottomRight = rightRounded;
+        _hasBottomCorners = true;
+        ApplyAppearance();
+    }
+
+    public void RefreshAppearance() => ApplyAppearance();
+
+    protected override Node Build()
+    {
+        if (!OperatingSystem.IsMacOS() || _disposed)
+            return new Div { Style = "flex:1;" };
+
+        EnsureNativeView();
+        if (_nsView == IntPtr.Zero || _failed)
+            return new Div { Style = "flex:1;" };
+
         ApplyAppearance();
         UpdateActive();
+
+        var hostRadiusCss = _hasBottomCorners && _bottomCornerRadius > 0
+            ? $"border-radius:0 0 {(_roundBottomRight ? _bottomCornerRadius : 0):0.#}px {(_roundBottomLeft ? _bottomCornerRadius : 0):0.#}px;overflow:hidden;"
+            : (!_squareCorners && _cornerRadius > 0 ? $"border-radius:0 0 {_cornerRadius:0.#}px {_cornerRadius:0.#}px;overflow:hidden;" : "");
+
+        return new NativeViewHost(new NativeViewHandle(_nsView, "NSView"))
+        {
+            Style = _ready
+                ? $"flex:1;width:100%;height:100%;min-height:{(FitPanelHeight ? 0 : 200)}px;{hostRadiusCss}"
+                : "position:absolute;left:-9999px;top:-9999px;width:1px;height:1px;"
+        };
     }
 
-    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    private void EnsureNativeView()
     {
-        base.OnPropertyChanged(change);
-        if (change.Property == IsVisibleProperty) UpdateActive();
+        if (_nsView == IntPtr.Zero)
+        {
+            try
+            {
+                _nsView = me_video_preview_create(_keyCallback, _stateCallback);
+            }
+            catch
+            {
+                _nsView = IntPtr.Zero;
+                _failed = true;
+                _onLoaded?.Invoke(false);
+                return;
+            }
+        }
+
+        if (_nsView != IntPtr.Zero && !string.Equals(_loadedPath, _path, StringComparison.Ordinal))
+            LoadCurrentVideo();
     }
 
-    private void OnAncestorChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    private void LoadCurrentVideo()
     {
-        if (e.Property == IsVisibleProperty || e.Property == Window.WindowStateProperty) UpdateActive();
+        if (_disposed || _nsView == IntPtr.Zero) return;
+        _loadedPath = _path;
+        _ready = false;
+        _failed = false;
+        try
+        {
+            me_video_preview_load(_nsView, _path);
+        }
+        catch
+        {
+            _failed = true;
+            _onLoaded?.Invoke(false);
+        }
     }
 
     private void UpdateActive()
     {
-        if (_disposed || _view == IntPtr.Zero) return;
-        var window = TopLevel.GetTopLevel(this) as Window;
-        var active = IsVisible && _ancestors.All(ancestor => ancestor.IsVisible) && window is { IsVisible: true }
-            && window.WindowState != WindowState.Minimized;
-        me_video_preview_active(_view, active);
+        if (_disposed || _nsView == IntPtr.Zero || !OperatingSystem.IsMacOS()) return;
+        try { me_video_preview_active(_nsView, _active && _ready); }
+        catch { }
     }
-
-    internal void RefreshAppearance() => ApplyAppearance();
-
-    internal void SetBottomCornerRadius(double radius, bool left, bool right)
-    {
-        var next = (radius, left, right);
-        if (_bottomCorners == next) return;
-        _bottomCorners = next;
-        ApplyAppearance();
-    }
-
-    internal void SetOccluded(bool occluded) => IsVisible = !occluded;
 
     private void ApplyAppearance()
     {
-        if (_disposed || _view == IntPtr.Zero) return;
-        var radius = this.TryFindResource("RadiusLg", out var value) && value is CornerRadius corners ? corners.TopLeft : 10;
-        me_video_preview_appearance(_view, ActualThemeVariant == ThemeVariant.Dark, _squareCorners ? 0 : radius);
-        if (_bottomCorners is { } bottom)
-            me_video_preview_bottom_corners(_view, bottom.Radius, bottom.Left, bottom.Right);
+        if (_disposed || _nsView == IntPtr.Zero || !OperatingSystem.IsMacOS()) return;
+        var dark = ThemeStylesheet.IsDark;
+        _themeAtBuild = dark;
+        try
+        {
+            var radius = _squareCorners ? 0 : Math.Max(0, _cornerRadius);
+            me_video_preview_appearance(_nsView, dark, radius);
+            if (_hasBottomCorners)
+                me_video_preview_bottom_corners(_nsView, _bottomCornerRadius, _roundBottomLeft, _roundBottomRight);
+        }
+        catch { }
     }
 
-    protected override void DestroyNativeControlCore(IPlatformHandle control)
-    {
-        ReleaseView();
-        _attached = false;
-    }
-
-    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    protected override void OnUnmount()
     {
         Dispose();
-        base.OnDetachedFromVisualTree(e);
+        base.OnUnmount();
     }
 
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
-        foreach (var ancestor in _ancestors) ancestor.PropertyChanged -= OnAncestorChanged;
-        _ancestors = [];
-        _memoryLifetime?.SetState(DiagnosticObjectState.Disposed);
-        if (_view == IntPtr.Zero) return;
-        if (TopLevel.GetTopLevel(this)?.TryGetPlatformHandle() is IMacOSTopLevelPlatformHandle root)
-            me_video_preview_restore_focus(_view, root.NSView);
-        me_video_preview_clear(_view);
-        // Keep the NSView alive until Avalonia releases its native attachment.
-        if (!_attached) ReleaseView();
-    }
-
-    private void ReleaseView()
-    {
-        if (_view == IntPtr.Zero) return;
-        me_video_preview_destroy(_view);
-        _view = IntPtr.Zero;
+        _ready = false;
+        if (_nsView == IntPtr.Zero) return;
+        try
+        {
+            var handle = App.DesktopLifetime.MainWindow?.TryGetPlatformHandle();
+            if (handle is { HandleDescriptor: "NSView" } mac && mac.Handle != IntPtr.Zero)
+                me_video_preview_restore_focus(_nsView, mac.Handle);
+        }
+        catch { }
+        try
+        {
+            me_video_preview_clear(_nsView);
+            me_video_preview_destroy(_nsView);
+        }
+        catch { }
+        _nsView = IntPtr.Zero;
         GC.KeepAlive(_keyCallback);
         GC.KeepAlive(_stateCallback);
     }
 
-    [DllImport(Library)] private static extern IntPtr me_video_preview_create(KeyCallback key, StateCallback state);
-    [DllImport(Library)] private static extern void me_video_preview_load(IntPtr view, [MarshalAs(UnmanagedType.LPUTF8Str)] string path);
-    [DllImport(Library)] private static extern void me_video_preview_active(IntPtr view, [MarshalAs(UnmanagedType.I1)] bool active);
-    [DllImport(Library)] private static extern void me_video_preview_appearance(IntPtr view, [MarshalAs(UnmanagedType.I1)] bool dark, double radius);
-    [DllImport(Library)] private static extern void me_video_preview_bottom_corners(IntPtr view, double radius, [MarshalAs(UnmanagedType.I1)] bool leftRounded, [MarshalAs(UnmanagedType.I1)] bool rightRounded);
-    [DllImport(Library)] private static extern void me_video_preview_restore_focus(IntPtr view, IntPtr root);
-    [DllImport(Library)] private static extern void me_video_preview_clear(IntPtr view);
-    [DllImport(Library)] private static extern void me_video_preview_destroy(IntPtr view);
-    [DllImport("/usr/lib/libobjc.A.dylib")] private static extern IntPtr sel_registerName(string name);
-    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")] private static extern IntPtr objc_msgSend(IntPtr receiver, IntPtr selector);
-    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")] private static extern void objc_msgSend_void(IntPtr receiver, IntPtr selector);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    private static extern IntPtr me_video_preview_create(KeyCallback key, StateCallback state);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void me_video_preview_load(IntPtr view, [MarshalAs(UnmanagedType.LPUTF8Str)] string path);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void me_video_preview_active(IntPtr view, [MarshalAs(UnmanagedType.I1)] bool active);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void me_video_preview_appearance(IntPtr view, [MarshalAs(UnmanagedType.I1)] bool dark, double radius);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void me_video_preview_bottom_corners(
+        IntPtr view,
+        double radius,
+        [MarshalAs(UnmanagedType.I1)] bool leftRounded,
+        [MarshalAs(UnmanagedType.I1)] bool rightRounded);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void me_video_preview_restore_focus(IntPtr view, IntPtr root);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void me_video_preview_clear(IntPtr view);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void me_video_preview_destroy(IntPtr view);
+
+    [DllImport("/usr/lib/libobjc.A.dylib")]
+    private static extern IntPtr sel_registerName([MarshalAs(UnmanagedType.LPUTF8Str)] string name);
+
+    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
+    private static extern IntPtr objc_msgSend(IntPtr receiver, IntPtr selector);
+
+    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
+    private static extern void objc_msgSend_void(IntPtr receiver, IntPtr selector);
 }

@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Runtime.CompilerServices;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.Input;
 using MacExplorer.Models;
@@ -49,6 +50,7 @@ public partial class FileListViewModel
 
     private bool _isRecentFilesCollapsed;
     private HomeWorkspaceService? _homeWorkspaceHistory;
+    private static readonly ConditionalWeakTable<HomeWorkspaceService, SidebarRecentFileItem[]> RecentFilesSnapshots = new();
 
     public bool ShowSidebarRecentFiles { get; set; }
     public bool ShowSidebarICloud { get; set; } = !OperatingSystem.IsWindows();
@@ -192,7 +194,9 @@ public partial class FileListViewModel
 
     internal void RefreshLocalDiskTreeItems()
     {
-        var previous = LocalDiskTreeItems.ToDictionary(item => PlatformPath.Normalize(item.Path), PlatformPath.Comparer);
+        var previous = new Dictionary<string, SidebarDiskTreeItem>(PlatformPath.Comparer);
+        foreach (var item in LocalDiskTreeItems)
+            previous.TryAdd(PlatformPath.Normalize(item.Path), item);
         var next = new List<SidebarDiskTreeItem>();
 
         var systemRoot = PlatformPath.Normalize(
@@ -209,11 +213,12 @@ public partial class FileListViewModel
             OnPropertyChanged(nameof(SystemDiskTreeItem));
         }
         next.Add(systemItem);
+        var nextPaths = new HashSet<string>(PlatformPath.Comparer) { systemRoot };
 
         foreach (var vol in LocalVolumes)
         {
             var norm = PlatformPath.Normalize(vol.Path);
-            if (PlatformPath.PathsEqual(norm, systemRoot)) continue;
+            if (!nextPaths.Add(norm)) continue;
             var item = CreateOrReuseDiskItem(previous, norm, vol.DisplayName, isSystemDisk: false);
             item.IsVisibleInSidebar = IsVolumeVisibleInSidebar(norm);
             next.Add(item);
@@ -450,7 +455,20 @@ public partial class FileListViewModel
         if (_homeWorkspaceHistory == null) return;
         _homeWorkspaceHistory.HistoryChanged += OnHomeUsageHistoryChanged;
         if (ShowSidebarRecentFiles)
+        {
+            SeedRecentOpenedFilesFromSnapshot(_homeWorkspaceHistory);
             _ = RefreshRecentOpenedFilesAsync();
+        }
+    }
+
+    private void SeedRecentOpenedFilesFromSnapshot(HomeWorkspaceService service)
+    {
+        if (RecentOpenedFiles.Count > 0 || !RecentFilesSnapshots.TryGetValue(service, out var cached) || cached.Length == 0)
+            return;
+        foreach (var item in cached)
+            RecentOpenedFiles.Add(item);
+        OnPropertyChanged(nameof(VisibleSidebarRecentFilesCount));
+        OnPropertyChanged(nameof(ShowSidebarRecentFilesSection));
     }
 
     internal void UnsubscribeRecentFilesHistory()
@@ -481,6 +499,8 @@ public partial class FileListViewModel
                 .Select(e => new SidebarRecentFileItem(e.Path, Path.GetFileName(e.Path)))
                 .Where(item => !string.IsNullOrWhiteSpace(item.Name))
                 .ToArray();
+
+            RecentFilesSnapshots.AddOrUpdate(service, files);
 
             Dispatcher.UIThread.Post(() =>
             {

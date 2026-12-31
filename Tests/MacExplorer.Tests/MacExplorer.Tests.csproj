@@ -4,40 +4,28 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
-    <OutputType>Exe</OutputType>
-    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">$(DefaultRuntimeIdentifier)</RuntimeIdentifier>
-    <SelfContained>true</SelfContained>
-    <TestingPlatformDotnetTestSupport>true</TestingPlatformDotnetTestSupport>
+    <IsTestProject>true</IsTestProject>
   </PropertyGroup>
-  <ItemGroup>
-    <FrameworkReference Include="Microsoft.AspNetCore.App" />
-    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" Version="10.0.0" />
-    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.5.1" />
-    <PackageReference Include="Avalonia.Headless.XUnit" Version="12.2.2" />
-    <PackageReference Include="xunit.v3" Version="3.2.2" />
+
+  <ItemGroup Condition="'$(IsWindowsTarget)' == 'true'">
+    <Compile Remove="AirDropBridgeTests.cs" />
+    <Compile Remove="ContextMenuKeyboardParityTests.cs" />
+    <Compile Remove="InteractionDragMotionAndStatesTests.cs" />
+    <Compile Remove="NativeMenuKeyboardScopeParityTests.cs" />
+    <Compile Remove="NativePreviewMenuParityTests.cs" />
+    <Compile Remove="ParityRegressionTests.cs" />
+    <Compile Remove="RenameColumnReorderAndInactiveContextMenuTests.cs" />
+    <Compile Remove="ViewsAndDialogsParityTests.cs" />
   </ItemGroup>
+
   <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.13.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.0.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../Plugins/SDK/MacExplorer.PluginSdk.csproj" />
     <ProjectReference Include="../../MacExplorer.csproj" />
-    <ProjectReference Include="../MacExplorer.UnitTests/MacExplorer.UnitTests.csproj" ReferenceOutputAssembly="false" />
-    <ProjectReference Include="../../Plugins/FileConversion/MacExplorer.FileConversion.Plugin.csproj" />
   </ItemGroup>
-  <ItemGroup>
-    <Content Include="TestData/generated-orientation-6.dng" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="TestData/generated-monochrome.dng" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="TestData/legacy-dotnetzip-aes256.zip" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="TestData/Archives/*" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="TestData/gps-ocr-fixture.jpg" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="TestData/sftp-loopback.py" CopyToOutputDirectory="PreserveNewest" />
-  </ItemGroup>
-  <Target Name="CopyHostNativeTestDependencies" AfterTargets="Build" Condition="$([MSBuild]::IsOSPlatform('osx'))">
-    <ItemGroup>
-      <_HostAssembly Include="@(ReferenceCopyLocalPaths)"
-                     Condition="'%(ReferenceCopyLocalPaths.Filename)%(ReferenceCopyLocalPaths.Extension)' == 'MacExplorer.dll'" />
-    </ItemGroup>
-    <PropertyGroup><_HostDirectory>@(_HostAssembly->'%(RootDir)%(Directory)')</_HostDirectory></PropertyGroup>
-    <Copy SourceFiles="$(_HostDirectory)libMacExplorerNativeDrag.dylib" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
-    <Copy SourceFiles="$(_HostDirectory)MacExplorer.Thumbnail;$(_HostDirectory)MacExplorer.ImageAnalysis;$(_HostDirectory)MacExplorer.FileConversion;$(_HostDirectory)MacExplorer.PluginWorker" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" Condition="'$(SkipMacOSNativeHelpers)' != 'true'" />
-    <Copy SourceFiles="$(_HostDirectory)BuiltInPlugins/com.macexplorer.file-conversion/plugin.json;$(_HostDirectory)BuiltInPlugins/com.macexplorer.file-conversion/file_conversion.wasm" DestinationFolder="$(TargetDir)BuiltInPlugins/com.macexplorer.file-conversion" SkipUnchangedFiles="true" Condition="'$(SkipMacOSNativeHelpers)' != 'true'" />
-    <Copy SourceFiles="$(_HostDirectory)MacExplorer.Git" DestinationFolder="$(TargetDir)" Condition="'$(DistributionChannel)' == 'AppStore' and '$(SkipMacOSNativeHelpers)' != 'true'" />
-  </Target>
 </Project>

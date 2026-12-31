@@ -1,20 +1,21 @@
-using Avalonia.Automation;
-using Avalonia.Controls;
-using Avalonia.Media;
-using MacExplorer.Controls;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using AwAUI.UI;
+using AppIcons = MacExplorer.Assets.Icons;
 using MacExplorer.Models;
 using MacExplorer.Services.Impl;
-using MacExplorer.ViewModels;
-using Icons = MacExplorer.Assets.Icons;
+using MacExplorer.Styles;
 
-namespace MacExplorer.Views;
+namespace MacExplorer.AwAUI.Controls;
 
-internal sealed record PreviewActionBarState
+public sealed record PreviewActionBarState
 {
     public string? CounterText { get; init; }
     public string? FileName { get; init; }
     public string? MetaText { get; init; }
     public bool CompactIdentity { get; init; }
+    public IReadOnlyList<FileTag>? Tags { get; init; }
     public bool ShowStepButtons { get; init; }
     public bool CanStepPrevious { get; init; }
     public bool CanStepNext { get; init; }
@@ -34,227 +35,341 @@ internal sealed record PreviewActionBarState
     public bool IsFirstPageEnabled { get; init; } = true;
     public bool ShowExtract { get; init; }
     public bool ShowTag { get; init; }
+    public bool IsTagPopupOpen { get; init; }
     public bool ShowOpen { get; init; }
     public bool OpenUsesPlayIcon { get; init; }
     public bool ShowQuickLook { get; init; }
     public bool ShowInfoToggle { get; init; }
     public bool IsInfoVisible { get; init; }
-    public bool ShowDelete { get; init; }
     public bool ShowReveal { get; init; }
     public bool ShowCopyPath { get; init; }
+    public bool ShowDelete { get; init; }
 }
 
-public sealed partial class PreviewActionBar : UserControl
+/// <summary>
+/// Liquid-glass pill PreviewActionBar matching Views/PreviewActionBar.axaml(.cs) &amp; GalleryStyles.axaml:
+/// flat ghost buttons inside one AwBackdropGlassSurface pill, no nested borders/pills,
+/// responsive context cluster (counter / name / meta / tag dots), 1px cluster divider, and full action set.
+/// </summary>
+public sealed class PreviewActionBar : global::AwAUI.UI.Component
 {
-    private bool _syncing;
-    private bool _openPopupsBelow;
-    private double _availableWidth = double.PositiveInfinity;
-    private PreviewActionBarState _state = new();
+    public PreviewActionBarState State { get; set; } = new();
+    public double AvailableWidth { get; set; } = double.PositiveInfinity;
 
-    public bool OpenPopupsBelow
+    public Action? PreviousClicked { get; set; }
+    public Action? NextClicked { get; set; }
+    public Action? BranchClicked { get; set; }
+    public Action? PlayVideoClicked { get; set; }
+    public Action? ZoomClicked { get; set; }
+    public Action<int>? RotateClicked { get; set; }
+    public Action<bool>? CheckerboardToggled { get; set; }
+    public Action? CopyImageClicked { get; set; }
+    public Action? CopyTextClicked { get; set; }
+    public Action? FirstPageClicked { get; set; }
+    public Action? ExtractClicked { get; set; }
+    public Action? TagClicked { get; set; }
+    public Action? OpenClicked { get; set; }
+    public Action? QuickLookClicked { get; set; }
+    public Action? InfoClicked { get; set; }
+    public Action? RevealClicked { get; set; }
+    public Action? CopyPathClicked { get; set; }
+    public Action? DeleteClicked { get; set; }
+
+    public bool HasVisibleContent
     {
-        get => _openPopupsBelow;
-        set
+        get
         {
-            if (_openPopupsBelow == value) return;
-            _openPopupsBelow = value;
-            UpdatePopupPlacement();
+            var s = State;
+            return !string.IsNullOrWhiteSpace(s.CounterText)
+                   || !string.IsNullOrWhiteSpace(s.FileName)
+                   || !string.IsNullOrWhiteSpace(s.MetaText)
+                   || (s.Tags is { Count: > 0 })
+                   || s.ShowStepButtons || s.ShowBranch || s.ShowPlayVideo || s.ShowZoom
+                   || s.ShowRotate || s.ShowCheckerboard || s.ShowCopyImage || s.ShowCopyText
+                   || s.ShowFirstPage || s.ShowExtract || s.ShowTag || s.ShowOpen
+                   || s.ShowQuickLook || s.ShowInfoToggle || s.ShowReveal || s.ShowCopyPath || s.ShowDelete;
         }
     }
 
-    public event Action? PreviousClicked;
-    public event Action? NextClicked;
-    public event Action? BranchClicked;
-    public event Action? PlayVideoClicked;
-    public event Action? ZoomClicked;
-    public event Action? RotateClicked;
-    public event Action<bool>? CheckerboardToggled;
-    public event Action? CopyImageClicked;
-    public event Action? CopyTextClicked;
-    public event Action? FirstPageClicked;
-    public event Action? ExtractClicked;
-    public event Action? TagClicked;
-    public event Action? OpenClicked;
-    public event Action? QuickLookClicked;
-    public event Action? InfoClicked;
-    public event Action? DeleteClicked;
-    public event Action? RevealClicked;
-    public event Action? CopyPathClicked;
-    public event Action? TagPopupClosed;
+    protected override bool CanAdoptProps(global::AwAUI.UI.Component other) => other is PreviewActionBar;
+    protected override bool PropsEqual(global::AwAUI.UI.Component other) => false;
 
-    internal bool IsTagPopupOpen => TagPopup.IsOpen;
-    internal bool IsAnyPopupOpen => TagPopup.IsOpen;
-    internal bool HasVisibleContent { get; private set; }
-
-    public PreviewActionBar()
+    // A mounted toolbar survives asynchronous preview loads and selection changes.
+    protected override void AdoptProps(global::AwAUI.UI.Component other)
     {
-        InitializeComponent();
-        PreviousButton.Click += (_, _) => PreviousClicked?.Invoke();
-        NextButton.Click += (_, _) => NextClicked?.Invoke();
-        BranchButton.Click += (_, _) => BranchClicked?.Invoke();
-        PlayVideoButton.Click += (_, _) => PlayVideoClicked?.Invoke();
-        ZoomButton.Click += (_, _) => { if (!_syncing) ZoomClicked?.Invoke(); };
-        RotateButton.Click += (_, _) => RotateClicked?.Invoke();
-        CheckerButton.Click += (_, _) => { if (!_syncing) CheckerboardToggled?.Invoke(CheckerButton.IsChecked == true); };
-        CopyImageButton.Click += (_, _) => CopyImageClicked?.Invoke();
-        CopyTextButton.Click += (_, _) => CopyTextClicked?.Invoke();
-        FirstPageButton.Click += (_, _) => FirstPageClicked?.Invoke();
-        ExtractButton.Click += (_, _) => ExtractClicked?.Invoke();
-        TagButton.Click += (_, _) => TagClicked?.Invoke();
-        OpenButton.Click += (_, _) => OpenClicked?.Invoke();
-        QuickLookButton.Click += (_, _) => QuickLookClicked?.Invoke();
-        InfoButton.Click += (_, _) => { if (!_syncing) InfoClicked?.Invoke(); };
-        RevealButton.Click += (_, _) => RevealClicked?.Invoke();
-        CopyPathButton.Click += (_, _) => CopyPathClicked?.Invoke();
-        DeleteButton.Click += (_, _) => DeleteClicked?.Invoke();
-        TagPopup.Opened += (_, _) => TagButton.Classes.Set("dropdown-open", true);
-        TagPopup.Closed += (_, _) =>
+        var next = (PreviewActionBar)other;
+        State = next.State;
+        AvailableWidth = next.AvailableWidth;
+        PreviousClicked = next.PreviousClicked;
+        NextClicked = next.NextClicked;
+        BranchClicked = next.BranchClicked;
+        PlayVideoClicked = next.PlayVideoClicked;
+        ZoomClicked = next.ZoomClicked;
+        RotateClicked = next.RotateClicked;
+        CheckerboardToggled = next.CheckerboardToggled;
+        CopyImageClicked = next.CopyImageClicked;
+        CopyTextClicked = next.CopyTextClicked;
+        FirstPageClicked = next.FirstPageClicked;
+        ExtractClicked = next.ExtractClicked;
+        TagClicked = next.TagClicked;
+        OpenClicked = next.OpenClicked;
+        QuickLookClicked = next.QuickLookClicked;
+        InfoClicked = next.InfoClicked;
+        RevealClicked = next.RevealClicked;
+        CopyPathClicked = next.CopyPathClicked;
+        DeleteClicked = next.DeleteClicked;
+    }
+
+    protected override Node Build()
+    {
+        var s = State;
+        var dark = ThemeStylesheet.IsDark;
+
+        var host = new Div
         {
-            TagButton.Classes.Set("dropdown-open", false);
-            TagHost.Content = null;
-            TagPopupClosed?.Invoke();
+            Style = "position:relative;flex-shrink:0;overflow:visible;"
         };
-    }
 
-    internal void ApplyState(PreviewActionBarState state)
-    {
-        _state = state;
-        _syncing = true;
-        try
+        var bar = new Div
         {
-            CounterText.Text = state.CounterText ?? string.Empty;
-            CounterPill.IsVisible = !string.IsNullOrWhiteSpace(state.CounterText);
+            Style = "position:relative;z-index:1;display:flex;flex-direction:row;align-items:center;gap:4px;padding:3px 6px;border-radius:999px;background:transparent;backdrop-filter:none;border:none;box-shadow:none;"
+        };
 
-            NameText.Text = state.FileName ?? string.Empty;
-            ToolTip.SetTip(NameText, state.FileName);
-            MetaText.Text = state.MetaText ?? string.Empty;
+        // Context cluster (counter pill + name/meta + Finder tag dots)
+        var showName = !s.CompactIdentity && AvailableWidth >= 560 && !string.IsNullOrWhiteSpace(s.FileName);
+        var showMeta = (!s.CompactIdentity && AvailableWidth >= 740 && !string.IsNullOrWhiteSpace(s.MetaText))
+                       || (s.CompactIdentity && string.IsNullOrWhiteSpace(s.FileName) && AvailableWidth >= 600 && !string.IsNullOrWhiteSpace(s.MetaText));
+        var hasCounter = !string.IsNullOrWhiteSpace(s.CounterText);
+        var hasTags = s.Tags is { Count: > 0 };
+        var hasContext = hasCounter || showName || showMeta || hasTags;
 
-            PreviousButton.IsVisible = state.ShowStepButtons;
-            PreviousButton.IsEnabled = state.CanStepPrevious;
-            NextButton.IsVisible = state.ShowStepButtons;
-            NextButton.IsEnabled = state.CanStepNext;
-            BranchButton.IsVisible = state.ShowBranch;
-            if (state.ShowBranch)
+        if (hasContext)
+        {
+            var ctx = new Div
             {
-                var branchLabel = LocalizationText.Get(state.IsBranchExpanded ? "preview.action.collapse" : "preview.action.expand");
-                BranchIcon.Data = Geometry.Parse(state.IsBranchExpanded ? Icons.ChevronUp : Icons.ChevronDown);
-                AutomationProperties.SetName(BranchButton, branchLabel);
-                ToolTip.SetTip(BranchButton, branchLabel);
+                Style = "display:flex;flex-direction:row;align-items:center;gap:6px;padding-left:4px;"
+            };
+            if (hasCounter)
+            {
+                ctx.Children.Add(new Div
+                {
+                    Style = "padding:1px 7px;border-radius:999px;background:var(--gallery-counter-pill);display:flex;align-items:center;",
+                    Children =
+                    {
+                        new Span(s.CounterText!)
+                        {
+                            Style = "font-size:11px;font-weight:500;color:var(--text-secondary);font-variant-numeric:tabular-nums;white-space:nowrap;"
+                        }
+                    }
+                });
             }
-
-            PlayVideoButton.IsVisible = state.ShowPlayVideo;
-            ZoomButton.IsVisible = state.ShowZoom;
-            ZoomButton.IsEnabled = state.IsZoomEnabled;
-            ZoomButton.IsChecked = state.ShowZoom && state.IsZoomed;
-            RotateButton.IsVisible = state.ShowRotate;
-            CheckerButton.IsVisible = state.ShowCheckerboard;
-            CheckerButton.IsChecked = state.ShowCheckerboard && state.IsCheckerboardChecked;
-            CopyImageButton.IsVisible = state.ShowCopyImage;
-            CopyTextButton.IsVisible = state.ShowCopyText;
-            CopyTextButton.IsEnabled = state.IsCopyTextEnabled;
-            FirstPageButton.IsVisible = state.ShowFirstPage;
-            FirstPageButton.IsEnabled = state.IsFirstPageEnabled;
-            ExtractButton.IsVisible = state.ShowExtract;
-            TagButton.IsVisible = state.ShowTag;
-
-            OpenButton.IsVisible = state.ShowOpen;
-            if (state.ShowOpen)
+            if (showName)
             {
-                OpenIcon.Data = Geometry.Parse(state.OpenUsesPlayIcon ? Icons.Play : Icons.Open);
-                var openTip = LocalizationText.Get(state.OpenUsesPlayIcon ? "preview.action.player.tip" : "file_gallery.action.open_tip");
-                ToolTip.SetTip(OpenButton, openTip);
+                var nameSpan = new Span(s.FileName!)
+                {
+                    Style = "max-width:190px;font-size:12px;font-weight:500;color:var(--text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
+                };
+                nameSpan.Attributes["title"] = s.FileName!;
+                ctx.Children.Add(nameSpan);
             }
-
-            QuickLookButton.IsVisible = state.ShowQuickLook;
-            InfoButton.IsVisible = state.ShowInfoToggle;
-            InfoButton.IsChecked = state.ShowInfoToggle && state.IsInfoVisible;
-            RevealButton.IsVisible = state.ShowReveal;
-            CopyPathButton.IsVisible = state.ShowCopyPath;
-            DeleteButton.IsVisible = state.ShowDelete;
-        }
-        finally { _syncing = false; }
-
-        UpdateResponsiveLayout();
-    }
-
-    internal void SetTags(IReadOnlyList<FileTag>? tags)
-    {
-        TagDotsPanel.Children.Clear();
-        if (tags == null || tags.Count == 0)
-        {
-            TagDotsPanel.IsVisible = false;
-            UpdateResponsiveLayout();
-            return;
-        }
-
-        var names = new List<string>(tags.Count);
-        foreach (var tag in tags.Take(5))
-        {
-            names.Add(tag.DisplayName);
-            IBrush brush = Color.TryParse(tag.ColorHex, out var color)
-                ? new SolidColorBrush(color)
-                : Brushes.Gray;
-            TagDotsPanel.Children.Add(new Border
+            if (showMeta)
             {
-                Classes = { "gallery-tag-dot" },
-                Background = brush
-            });
+                var metaSpan = new Span(s.MetaText!)
+                {
+                    Style = "max-width:220px;font-size:11px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums;"
+                };
+                metaSpan.Attributes["title"] = s.MetaText!;
+                ctx.Children.Add(metaSpan);
+            }
+            if (hasTags)
+            {
+                var dots = new Div
+                {
+                    Style = "display:flex;flex-direction:row;align-items:center;gap:4px;"
+                };
+                var names = new List<string>(s.Tags!.Count);
+                foreach (var tag in s.Tags.Take(5))
+                {
+                    names.Add(tag.DisplayName);
+                    var hex = string.IsNullOrWhiteSpace(tag.ColorHex)
+                        ? (tag.ColorId != 0 ? FileTagCatalog.ColorHex(tag.ColorId) : FileTagCatalog.CustomTagColor)
+                        : tag.ColorHex;
+                    dots.Children.Add(new Div
+                    {
+                        Style = $"width:7px;height:7px;border-radius:999px;background:{hex};flex-shrink:0;"
+                    });
+                }
+                dots.Attributes["title"] = string.Join(" · ", names);
+                ctx.Children.Add(dots);
+            }
+            bar.Children.Add(ctx);
         }
-        ToolTip.SetTip(TagDotsPanel, string.Join(" · ", names));
-        TagDotsPanel.IsVisible = true;
-        UpdateResponsiveLayout();
-    }
 
-    internal void UpdateAvailableWidth(double width)
-    {
-        _availableWidth = width > 0 ? width : double.PositiveInfinity;
-        UpdateResponsiveLayout();
-    }
-
-    internal void ToggleTagPopup(FileListViewModel viewModel, string filePath)
-    {
-        if (TagPopup.IsOpen)
+        var actions = new Div
         {
-            TagPopup.IsOpen = false;
-            return;
+            Style = "display:flex;flex-direction:row;align-items:center;gap:2px;"
+        };
+
+        var anyAction = false;
+        void AddAction(Node node) { actions.Children.Add(node); anyAction = true; }
+        void AddSeparatorIfNeeded()
+        {
+            if (anyAction) actions.Children.Add(BarDivider());
         }
-        var tree = new TagTreePanel(viewModel, [filePath]);
-        tree.CloseRequested += () => TagPopup.IsOpen = false;
-        TagHost.Content = tree;
-        TagPopup.IsOpen = true;
+
+        // Cluster 1: navigation & branch
+        if (s.ShowStepButtons)
+        {
+            AddAction(IconBtn(AppIcons.ChevronRight, "上一个 (←)", flipX: true, active: false, enabled: s.CanStepPrevious, dark, () => PreviousClicked?.Invoke()));
+            AddAction(IconBtn(AppIcons.ChevronRight, "下一个 (→)", flipX: false, active: false, enabled: s.CanStepNext, dark, () => NextClicked?.Invoke()));
+        }
+        if (s.ShowBranch)
+        {
+            var tip = LocalizationText.Get(s.IsBranchExpanded ? "preview.action.collapse" : "preview.action.expand");
+            AddAction(IconBtn(s.IsBranchExpanded ? AppIcons.ChevronUp : AppIcons.ChevronDown, tip, flipX: false, active: false, enabled: true, dark, () => BranchClicked?.Invoke()));
+        }
+        if (s.ShowPlayVideo)
+        {
+            AddAction(IconBtn(AppIcons.Play, "播放视频", flipX: false, active: false, enabled: true, dark, () => PlayVideoClicked?.Invoke()));
+        }
+
+        // Cluster 2: format-specific tools (image / text / pdf / archive)
+        var hasFormatTools = s.ShowRotate || s.ShowZoom || s.ShowCheckerboard || s.ShowCopyImage || s.ShowCopyText || s.ShowFirstPage || s.ShowExtract;
+        if (hasFormatTools)
+        {
+            AddSeparatorIfNeeded();
+            if (s.ShowRotate)
+            {
+                AddAction(IconBtn(AppIcons.RotateClockwise, "向左旋转 90°", flipX: true, active: false, enabled: true, dark, () => RotateClicked?.Invoke(-90)));
+                AddAction(IconBtn(AppIcons.RotateClockwise, "向右旋转 90°", flipX: false, active: false, enabled: true, dark, () => RotateClicked?.Invoke(90)));
+            }
+            if (s.ShowZoom)
+            {
+                AddAction(TextPill(s.IsZoomed ? "适应" : "放大", s.IsZoomed, s.IsZoomEnabled, "切换适应 / 放大", () => ZoomClicked?.Invoke()));
+            }
+            if (s.ShowCheckerboard)
+            {
+                AddAction(IconBtn(AppIcons.Checkerboard, "切换透明背景格", flipX: false, active: s.IsCheckerboardChecked, enabled: true, dark, () => CheckerboardToggled?.Invoke(!s.IsCheckerboardChecked)));
+            }
+            if (s.ShowCopyImage)
+            {
+                AddAction(IconBtn(AppIcons.Copy, "复制图片", flipX: false, active: false, enabled: true, dark, () => CopyImageClicked?.Invoke()));
+            }
+            if (s.ShowCopyText)
+            {
+                AddAction(IconBtn(AppIcons.Copy, "复制文本", flipX: false, active: false, enabled: s.IsCopyTextEnabled, dark, () => CopyTextClicked?.Invoke()));
+            }
+            if (s.ShowFirstPage)
+            {
+                AddAction(IconBtn(AppIcons.FilePdf, "回到第一页", flipX: false, active: false, enabled: s.IsFirstPageEnabled, dark, () => FirstPageClicked?.Invoke()));
+            }
+            if (s.ShowExtract)
+            {
+                AddAction(IconBtn(AppIcons.Extract, "解压到同名文件夹", flipX: false, active: false, enabled: true, dark, () => ExtractClicked?.Invoke()));
+            }
+        }
+
+        // Cluster 3: tags & file actions
+        if (s.ShowTag || s.ShowOpen || s.ShowQuickLook || s.ShowInfoToggle || s.ShowReveal || s.ShowCopyPath || s.ShowDelete)
+        {
+            AddSeparatorIfNeeded();
+            if (s.ShowTag)
+            {
+                AddAction(IconBtn(AppIcons.Tag, "标签 (T)", flipX: false, active: s.IsTagPopupOpen, enabled: true, dark, () => TagClicked?.Invoke()));
+            }
+            if (s.ShowOpen)
+            {
+                AddAction(IconBtn(s.OpenUsesPlayIcon ? AppIcons.Play : AppIcons.Open,
+                    LocalizationText.Get("file_gallery.action.open_tip"), false, false, true, dark, () => OpenClicked?.Invoke()));
+            }
+            if (s.ShowQuickLook)
+            {
+                AddAction(IconBtn(AppIcons.ExpandPreview, "系统快速查看 (Quick Look)", flipX: false, active: false, enabled: true, dark, () => QuickLookClicked?.Invoke()));
+            }
+            if (s.ShowInfoToggle)
+            {
+                AddAction(IconBtn(AppIcons.Info, "信息面板", flipX: false, active: s.IsInfoVisible, enabled: true, dark, () => InfoClicked?.Invoke()));
+            }
+            if (s.ShowReveal)
+                AddAction(IconBtn(AppIcons.Location, LocalizationText.Get("preview.action.reveal"),
+                    false, false, true, dark, () => RevealClicked?.Invoke()));
+            if (s.ShowCopyPath)
+                AddAction(IconBtn(AppIcons.CopyPath, LocalizationText.Get("ui.355"),
+                    false, false, true, dark, () => CopyPathClicked?.Invoke()));
+            if (s.ShowDelete)
+            {
+                AddAction(IconBtn(AppIcons.Delete, "移到废纸篓", flipX: false, active: false, enabled: true, dark, () => DeleteClicked?.Invoke(), danger: true));
+            }
+        }
+
+        if (hasContext && anyAction)
+            bar.Children.Add(BarDivider());
+        if (anyAction)
+            bar.Children.Add(actions);
+
+        host.Children.Add(new AwBackdropGlassSurface
+        {
+            CornerRadius = 15f,
+            IsPopupGlass = true,
+            ForceLiveBlur = true,
+            BlurRadius = dark ? 24f : 18f,
+            OuterShadow = ShadowPreset.PopupGlass,
+            RimThickness = 0.5f,
+            Child = bar
+        });
+        return host;
     }
 
-    internal void CloseTagPopup()
+    private static Node BarDivider()
+        => new Div { Style = "width:1px;height:14px;background:var(--workspace-divider);margin:0 2px;flex-shrink:0;" };
+
+    private static Node IconBtn(
+        string iconPath,
+        string title,
+        bool flipX,
+        bool active,
+        bool enabled,
+        bool dark,
+        Action onClick,
+        bool danger = false)
     {
-        if (TagPopup.IsOpen) TagPopup.IsOpen = false;
-        TagHost.Content = null;
+        var color = danger
+            ? "var(--danger)"
+            : active
+                ? "var(--accent)"
+                : (dark ? "#E5E7EB" : "#374151");
+        var bg = active ? "var(--interaction-selected)" : "transparent";
+        var opacity = enabled ? "1" : "0.38";
+        var cursor = enabled ? "pointer" : "default";
+        var icon = FluentIcon.Create(iconPath, 16, color);
+        Node inner = flipX
+            ? new Div { Style = "display:flex;align-items:center;justify-content:center;transform:scaleX(-1);", Children = { icon } }
+            : icon;
+        var btn = new Div
+        {
+            Style = $"width:26px;height:24px;border-radius:999px;background:{bg};opacity:{opacity};display:flex;align-items:center;justify-content:center;cursor:{cursor};flex-shrink:0;",
+            OnClick = enabled ? e => { e.StopPropagation(); onClick(); } : null,
+            Children = { inner }
+        };
+        btn.Attributes["title"] = title;
+        btn.Attributes["aria-label"] = title;
+        return btn;
     }
 
-    private void UpdatePopupPlacement()
+    private static Node TextPill(string label, bool active, bool enabled, string title, Action onClick)
     {
-        TagPopup.Placement = _openPopupsBelow ? PlacementMode.Bottom : PlacementMode.Top;
-        TagPopup.VerticalOffset = _openPopupsBelow ? 4 : -4;
-    }
-
-    private void UpdateResponsiveLayout()
-    {
-        var compact = _state.CompactIdentity;
-        var showName = !compact && _availableWidth >= 560 && !string.IsNullOrWhiteSpace(_state.FileName);
-        var showMeta = !compact && _availableWidth >= 740 && !string.IsNullOrWhiteSpace(_state.MetaText);
-        // When CompactIdentity is true (e.g. SuperPreview overlay or Gallery with InfoPanel open),
-        // still show ultra-short meta (like dimensions / rotation) if there is plenty of width in overlay mode.
-        if (compact && string.IsNullOrWhiteSpace(_state.FileName) && _availableWidth >= 600 && !string.IsNullOrWhiteSpace(_state.MetaText))
-            showMeta = true;
-
-        NameText.IsVisible = showName;
-        MetaText.IsVisible = showMeta;
-        IdentityStack.IsVisible = showName || showMeta;
-
-        var hasContext = CounterPill.IsVisible || IdentityStack.IsVisible || TagDotsPanel.IsVisible;
-        ContextCluster.IsVisible = hasContext;
-
-        var hasActions = ActionButtons.Children.Any(c => c.IsVisible);
-        ContextDivider.IsVisible = hasContext && hasActions;
-        HasVisibleContent = hasContext || hasActions;
+        var opacity = enabled ? "1" : "0.38";
+        var cursor = enabled ? "pointer" : "default";
+        var btn = new Div
+        {
+            Style = active
+                ? $"height:24px;padding:0 9px;border-radius:999px;background:var(--interaction-selected);color:var(--accent);font-size:11.5px;font-weight:500;opacity:{opacity};display:flex;align-items:center;cursor:{cursor};white-space:nowrap;flex-shrink:0;"
+                : $"height:24px;padding:0 9px;border-radius:999px;background:transparent;color:var(--text-primary);font-size:11.5px;opacity:{opacity};display:flex;align-items:center;cursor:{cursor};white-space:nowrap;flex-shrink:0;",
+            OnClick = enabled ? e => { e.StopPropagation(); onClick(); } : null,
+            Children = { new Span(label) }
+        };
+        btn.Attributes["title"] = title;
+        btn.Attributes["aria-label"] = title;
+        return btn;
     }
 }

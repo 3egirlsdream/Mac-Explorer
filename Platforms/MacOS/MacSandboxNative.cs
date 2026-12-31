@@ -13,6 +13,7 @@ internal static class MacSandboxNative
     private const string Library = "libMacExplorerNativeDrag.dylib";
     internal static string UserHome => Take(me_user_home())!;
     internal static string? DirectoryEntryName(string path) => Take(me_directory_entry_name(path));
+    internal static string? DisplayName(string path) => Take(me_display_name(path));
     internal static string TemporaryDirectory => Take(me_temporary_directory())!;
     internal static string ReadPlistValue(string path, string key) => Take(me_plist_value(path, key)) ?? "";
     internal static void OpenFile(string path, string? bundle = null)
@@ -242,7 +243,7 @@ internal static class MacSandboxNative
         if (fd < 0)
         {
             var err = Marshal.GetLastPInvokeError();
-            if (err == 13 /* EACCES */) throw new UnauthorizedAccessException(path);
+            if (err is 1 /* EPERM */ or 13 /* EACCES */) throw new UnauthorizedAccessException(path);
             if (err == 2 /* ENOENT */) throw new FileNotFoundException(path, path);
             throw new IOException(path, new System.ComponentModel.Win32Exception(err));
         }
@@ -254,7 +255,7 @@ internal static class MacSandboxNative
         if (fd < 0)
         {
             var err = Marshal.GetLastPInvokeError();
-            if (err == 13 /* EACCES */) throw new UnauthorizedAccessException(path);
+            if (err is 1 /* EPERM */ or 13 /* EACCES */) throw new UnauthorizedAccessException(path);
             if (err == 2 /* ENOENT */) throw new FileNotFoundException(path, path);
             throw new IOException(path, new System.ComponentModel.Win32Exception(err));
         }
@@ -417,6 +418,7 @@ internal static class MacSandboxNative
     }
     [DllImport(Library)] private static extern IntPtr me_user_home();
     [DllImport(Library)] private static extern IntPtr me_directory_entry_name([MarshalAs(UnmanagedType.LPUTF8Str)] string path);
+    [DllImport(Library)] private static extern IntPtr me_display_name([MarshalAs(UnmanagedType.LPUTF8Str)] string path);
     [DllImport(Library)] private static extern IntPtr me_temporary_directory();
     [DllImport(Library)] private static extern IntPtr me_plist_value([MarshalAs(UnmanagedType.LPUTF8Str)] string path, [MarshalAs(UnmanagedType.LPUTF8Str)] string key);
     [DllImport(Library)] [return: MarshalAs(UnmanagedType.I1)] private static extern bool me_open_file([MarshalAs(UnmanagedType.LPUTF8Str)] string path, [MarshalAs(UnmanagedType.LPUTF8Str)] string? bundle);

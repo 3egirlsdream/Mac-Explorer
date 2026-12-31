@@ -1,18 +1,21 @@
+using System;
+using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
 using System.Text.Json;
-using Avalonia;
-using Avalonia.Controls;
-using Avalonia.Controls.Primitives;
-using Avalonia.Controls.Shapes;
-using Avalonia.Input;
-using Avalonia.Layout;
-using Avalonia.Media;
+using System.Threading.Tasks;
 using Avalonia.Threading;
-using MacExplorer.Controls;
+using AwAUI;
+using AwAUI.Platform;
+using AwAUI.UI;
+using MacExplorer.AwAUI.Controls;
 using MacExplorer.PluginSdk;
-using Path = System.IO.Path;
+using MacExplorer.Styles;
+using AppIcons = MacExplorer.Assets.Icons;
 
-namespace MacExplorer.Controls.PluginUi;
+namespace MacExplorer.AwAUI.Controls.PluginUi;
 
 public sealed partial class PluginSurfaceRenderer
 {
@@ -24,862 +27,882 @@ public sealed partial class PluginSurfaceRenderer
 
     // ── Display & Feedback Primitives ────────────────────────────────────────
 
-    private Control BuildText(PluginUiV2Node node, PluginRenderScope scope, PluginBindingScope? bindingScope)
+    private Span BuildText(
+        PluginUiV2Node node,
+        PluginRenderScope scope,
+        MacExplorer.Controls.PluginUi.PluginBindingScope? bindingScope)
     {
-        var variant = GetString(node, "variant", "body");
-        bool selectable = GetBool(node, "selectable", false);
-        bool wrap = GetBool(node, "wrap", false);
-        TextBlock tb = selectable ? new SelectableTextBlock() : new TextBlock();
-        tb.Text = GetString(node, "text", "");
-        tb.TextWrapping = wrap ? TextWrapping.Wrap : TextWrapping.NoWrap;
-        tb.TextTrimming = wrap ? TextTrimming.None : TextTrimming.CharacterEllipsis;
-        tb.VerticalAlignment = VerticalAlignment.Center;
-        if (TryGetInt(node, "maxLines", out var maxLines) && maxLines > 0)
-            tb.MaxLines = maxLines;
+        SubscribeIfBound(node, "tone", scope);
+        SubscribeIfBound(node, "color", scope);
 
-        switch (variant)
+        var text = ResolveString(node, "text", bindingScope) ?? GetString(node, "value", "");
+        var variant = GetString(node, "variant", "body").ToLowerInvariant();
+        var wrap = GetBool(node, "wrap", false);
+        var selectable = GetBool(node, "selectable", false);
+        var maxLines = TryGetInt(node, "maxLines", out var ml) && ml > 0 ? ml : 0;
+
+        var baseCss = variant switch
         {
-            case "title":
-                tb.FontSize = 14;
-                tb.FontWeight = FontWeight.SemiBold;
-                break;
-            case "section":
-                tb.Classes.Add("settings-section-title");
-                break;
-            case "muted" or "caption":
-                tb.Classes.Add("settings-description");
-                if (variant == "caption") tb.FontSize = 11;
-                break;
-            case "mono":
-                tb.FontFamily = new FontFamily("Menlo, SF Mono, Consolas, monospace");
-                tb.FontSize = 11.5;
-                break;
-            default:
-                tb.Classes.Add("settings-label");
-                break;
-        }
-
-        if (node.Style?.FontSize is { } sfs && sfs > 0) tb.FontSize = Math.Clamp(sfs, 8, 96);
-        else if (TryGetDouble(node, "fontSize", out var fs) && fs > 0) tb.FontSize = Math.Clamp(fs, 8, 96);
-
-        if (node.Style?.FontWeight is { Length: > 0 } fw) tb.FontWeight = ParseFontWeight(fw);
-        else if (GetBool(node, "bold", false)) tb.FontWeight = FontWeight.SemiBold;
-
-        if (node.Style?.FontFamily is { Length: > 0 } ff) tb.FontFamily = new FontFamily(ff);
-        else if (GetBool(node, "monospace", false)) tb.FontFamily = new FontFamily("Menlo, SF Mono, Consolas, monospace");
-
-        if ((node.Style?.TextAlign ?? GetString(node, "textAlign")) is { Length: > 0 } ta)
-            tb.TextAlignment = ParseTextAlign(ta);
-
-        void ApplyColor(string? tone, string? hex)
-        {
-            if (!string.IsNullOrEmpty(hex))
-            {
-                if (TryParseBrush(hex, out var b)) tb.Foreground = b;
-                else scope.Add(tb.Bind(TextBlock.ForegroundProperty, tb.GetResourceObservable(hex)));
-            }
-            else if (!string.IsNullOrEmpty(tone))
-            {
-                scope.Add(tb.Bind(TextBlock.ForegroundProperty, tb.GetResourceObservable(GetBrushKey(tone, "TextPrimaryBrush"))));
-            }
-        }
-        ApplyColor(GetString(node, "tone"), node.Style?.Color ?? GetString(node, "color"));
-        BindString(node, "color", scope, bindingScope, c => ApplyColor(null, c));
-        BindString(node, "tone", scope, bindingScope, t => ApplyColor(t, null));
-        BindTextProperty(tb, node, "text", scope, bindingScope);
-        return tb;
-    }
-
-    private Control BuildIcon(PluginUiV2Node node, PluginRenderScope scope, PluginBindingScope? bindingScope)
-    {
-        double size = Math.Clamp(node.Style?.Width ?? GetDouble(node, "size", 16), 8, 128);
-        var icon = new PathIcon
-        {
-            Data = Geometry.Parse(PluginIconCatalog.Resolve(GetString(node, "icon", "apps"))),
-            Width = size,
-            Height = size,
-            VerticalAlignment = VerticalAlignment.Center,
-            HorizontalAlignment = HorizontalAlignment.Center
+            "title" => "font-size:14px;font-weight:600;color:var(--text-primary);",
+            "section" => "font-size:13px;font-weight:600;color:var(--text-secondary);",
+            "muted" => "font-size:12px;color:var(--text-muted);",
+            "caption" => "font-size:11px;color:var(--text-muted);",
+            "mono" => "font-family:var(--font-mono);font-size:11.5px;color:var(--text-primary);",
+            "danger" or "error" => "font-size:12px;color:var(--danger);",
+            "success" => "font-size:12px;color:var(--success);",
+            "warning" => "font-size:12px;color:var(--warning);",
+            _ => "font-size:13px;color:var(--text-primary);"
         };
 
-        void ApplyBrush(string? tone, string? color)
-        {
-            if (!string.IsNullOrEmpty(color))
-            {
-                if (TryParseBrush(color, out var b)) icon.Foreground = b;
-                else scope.Add(icon.Bind(PathIcon.ForegroundProperty, icon.GetResourceObservable(color)));
-            }
-            else
-            {
-                scope.Add(icon.Bind(PathIcon.ForegroundProperty, icon.GetResourceObservable(GetBrushKey(tone, "TextPrimaryBrush"))));
-            }
-        }
+        var sb = new StringBuilder();
+        sb.Append(baseCss).Append("min-width:0;line-height:1.4;");
+        if (maxLines > 0)
+            sb.Append($"display:-webkit-box;-webkit-line-clamp:{maxLines};-webkit-box-orient:vertical;overflow:hidden;text-overflow:ellipsis;white-space:normal;");
+        else if (wrap)
+            sb.Append("white-space:normal;word-break:break-word;");
+        else
+            sb.Append("white-space:nowrap;overflow:hidden;text-overflow:ellipsis;");
 
-        ApplyBrush(GetString(node, "tone"), node.Style?.Color ?? GetString(node, "color"));
-        BindString(node, "icon", scope, bindingScope, k => icon.Data = Geometry.Parse(PluginIconCatalog.Resolve(k)));
-        BindString(node, "tone", scope, bindingScope, t => ApplyBrush(t, null));
-        BindString(node, "color", scope, bindingScope, c => ApplyBrush(null, c));
-        return icon;
+        if (selectable) sb.Append("user-select:text;");
+        if (TryGetDouble(node, "fontSize", out var pfs) && pfs > 0)
+            sb.Append("font-size:").Append(FmtPx(Math.Clamp(pfs, 8, 96))).Append(';');
+        if (GetBool(node, "bold", false))
+            sb.Append("font-weight:600;");
+        if (GetBool(node, "monospace", false))
+            sb.Append("font-family:var(--font-mono);");
+
+        var textAlign = node.Style?.TextAlign ?? GetString(node, "textAlign", "");
+        if (!string.IsNullOrEmpty(textAlign))
+            sb.Append("text-align:").Append(MapTextAlignCss(textAlign)).Append(';');
+
+        var tone = ResolveString(node, "tone", bindingScope);
+        if (!string.IsNullOrEmpty(tone))
+            sb.Append("color:").Append(ResolveToneCssVar(tone)).Append(';');
+        var color = ResolveString(node, "color", bindingScope);
+        if (!string.IsNullOrEmpty(color))
+            sb.Append("color:").Append(ResolveColorCss(color)).Append(';');
+
+        // Zoom and opacity labels change during pointer movement. Update just the text.
+        if (!TryGetBinding(node, "text", out var binding) || binding == null)
+            return new Span(text) { Style = sb.ToString() };
+
+        var content = new State<string>(text);
+        var span = new Span { Style = sb.ToString() };
+        span.Children.Add(Text.Bind(() => content.Value));
+        SubscribeBinding(binding, scope, () => RunOnUi(() =>
+            content.Value = ResolveString(node, "text", bindingScope) ?? GetString(node, "value", "")));
+        return span;
     }
 
-    private Control BuildBadge(PluginUiV2Node node, PluginRenderScope scope, PluginBindingScope? bindingScope)
+    private Node BuildIcon(
+        PluginUiV2Node node,
+        PluginRenderScope scope,
+        MacExplorer.Controls.PluginUi.PluginBindingScope? bindingScope)
     {
-        var variant = (GetString(node, "variant", "pill") ?? "pill").ToLowerInvariant();
+        SubscribeIfBound(node, "icon", scope);
+        SubscribeIfBound(node, "tone", scope);
+        SubscribeIfBound(node, "color", scope);
+
+        var name = ResolveString(node, "icon", bindingScope);
+        if (string.IsNullOrEmpty(name)) name = ResolveString(node, "name", bindingScope) ?? "apps";
+        var size = (float)Math.Clamp(node.Style?.Width ?? GetDouble(node, "size", 16), 8, 128);
+        var path = MacExplorer.Controls.PluginUi.PluginIconCatalog.Resolve(name);
+        var colorRaw = ResolveString(node, "color", bindingScope) ?? node.Style?.Color;
+        var tone = ResolveString(node, "tone", bindingScope);
+        var hex = !string.IsNullOrEmpty(colorRaw) ? ResolveColorHexFallback(colorRaw) : ResolveToneHex(tone);
+        return FluentIcon.Create(path, size, hex);
+    }
+
+    private Node BuildBadge(
+        PluginUiV2Node node,
+        PluginRenderScope scope,
+        MacExplorer.Controls.PluginUi.PluginBindingScope? bindingScope)
+    {
+        SubscribeIfBound(node, "text", scope);
+        SubscribeIfBound(node, "tone", scope);
+        SubscribeIfBound(node, "color", scope);
+
+        var variant = GetString(node, "variant", "pill").ToLowerInvariant();
         if (variant == "dot")
         {
-            var dot = new Ellipse
-            {
-                Width = GetDouble(node, "size", 7),
-                Height = GetDouble(node, "size", 7),
-                Opacity = 0.85,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            scope.Add(dot.Bind(Shape.FillProperty, dot.GetResourceObservable(GetBrushKey(GetString(node, "tone", "success"), "SuccessBrush"))));
-            BindString(node, "tone", scope, bindingScope, t => scope.Add(dot.Bind(Shape.FillProperty, dot.GetResourceObservable(GetBrushKey(t, "SuccessBrush")))));
-            return dot;
+            var dotTone = ResolveString(node, "tone", bindingScope);
+            if (string.IsNullOrEmpty(dotTone)) dotTone = "success";
+            var sz = Math.Max(5, GetDouble(node, "size", 7));
+            var dotColor = ResolveString(node, "color", bindingScope);
+            var fill = !string.IsNullOrEmpty(dotColor) ? ResolveColorCss(dotColor) : ResolveToneCssVar(dotTone);
+            return new Div { Style = $"width:{FmtPx(sz)};height:{FmtPx(sz)};border-radius:999px;background:{fill};opacity:0.85;flex-shrink:0;" };
         }
 
-        var label = new TextBlock
-        {
-            Text = GetString(node, "text", ""),
-            FontSize = variant == "chip" ? 11.5 : 11,
-            FontWeight = variant is "chip" or "overlay" ? FontWeight.Medium : FontWeight.SemiBold,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        if (variant is "chip" or "status")
-            label.FontFamily = new FontFamily("Menlo, SF Mono, Consolas, monospace");
-        BindTextProperty(label, node, "text", scope, bindingScope);
+        var text = ResolveString(node, "text", bindingScope) ?? GetString(node, "label", "");
+        var tone = ResolveString(node, "tone", bindingScope) ?? "neutral";
+        var customColor = ResolveString(node, "color", bindingScope);
+        var iconKey = ResolveString(node, "icon", bindingScope);
 
-        Control inner = label;
-        var iconKey = GetString(node, "icon");
+        string bg;
+        string fg;
+        if (!string.IsNullOrEmpty(customColor) && variant != "overlay")
+        {
+            bg = ResolveColorCss(customColor);
+            fg = "#FFFFFF";
+        }
+        else
+        {
+            (bg, fg, _) = ResolveSoftBadgeColors(tone, variant);
+        }
+
+        var pad = variant switch { "status" => "0 5px", "count" => "1px 6px", "overlay" => "4px 10px", _ => "2.5px 8px" };
+        var radius = variant is "count" or "overlay" ? "999px" : variant is "chip" or "status" ? "4px" : "6px";
+        var font = variant is "chip" or "status" ? "font-family:var(--font-mono);font-size:11px;" : "font-size:11px;";
+        var shadow = variant == "overlay" ? "box-shadow:0 1px 6px rgba(0,0,0,0.14);" : "";
+        var el = new Div
+        {
+            Style = $"display:inline-flex;flex-direction:row;align-items:center;justify-content:center;gap:4px;padding:{pad};border-radius:{radius};background:{bg};color:{fg};{font}font-weight:{(variant is "chip" or "overlay" ? "500" : "600")};white-space:nowrap;flex-shrink:0;{shadow}{(variant is "count" or "status" ? "min-width:18px;height:18px;" : "")}"
+        };
         if (!string.IsNullOrEmpty(iconKey))
-        {
-            var icon = new PathIcon { Data = Geometry.Parse(PluginIconCatalog.Resolve(iconKey)), Width = 10, Height = 10, VerticalAlignment = VerticalAlignment.Center };
-            scope.Add(icon.Bind(PathIcon.ForegroundProperty, icon.GetResourceObservable("TextMutedBrush")));
-            inner = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Children = { icon, label } };
-        }
-
-        var pill = new Border
-        {
-            CornerRadius = new CornerRadius(variant is "count" or "overlay" ? 999 : variant is "chip" or "status" ? 4 : 6),
-            Padding = variant switch
-            {
-                "status" => new Thickness(0),
-                "count" => new Thickness(6, 1),
-                "overlay" => new Thickness(10, 4),
-                _ => new Thickness(8, 2.5)
-            },
-            MinWidth = variant is "count" or "status" ? 18 : 0,
-            Height = variant == "status" ? 18 : double.NaN,
-            VerticalAlignment = VerticalAlignment.Center,
-            Child = inner
-        };
-        if (GetString(node, "tooltip") is { Length: > 0 } tip) ToolTip.SetTip(pill, tip);
-
-        void ApplyTone(string? tone, string? hex)
-        {
-            if (variant == "overlay")
-            {
-                bool isAccent = string.Equals(tone, "accent", StringComparison.OrdinalIgnoreCase);
-                pill.Background = isAccent ? new SolidColorBrush(Color.FromArgb(215, 0, 114, 245)) : new SolidColorBrush(Color.FromArgb(185, 24, 24, 28));
-                pill.BoxShadow = new BoxShadows(new BoxShadow { OffsetX = 0, OffsetY = 1, Blur = 6, Color = Color.FromArgb(36, 0, 0, 0) });
-                label.Foreground = Brushes.White;
-                return;
-            }
-            if (!string.IsNullOrEmpty(hex) && TryParseBrush(hex, out var custom))
-            {
-                pill.Background = custom;
-                label.Foreground = Brushes.White;
-                return;
-            }
-            if (variant == "chip")
-            {
-                scope.Add(pill.Bind(Border.BackgroundProperty, pill.GetResourceObservable("SurfaceMutedBrush")));
-                scope.Add(label.Bind(TextBlock.ForegroundProperty, label.GetResourceObservable("TextSecondaryBrush")));
-                return;
-            }
-            switch ((tone ?? "neutral").ToLowerInvariant())
-            {
-                case "accent":
-                    scope.Add(pill.Bind(Border.BackgroundProperty, pill.GetResourceObservable("InteractionSelectedBrush")));
-                    scope.Add(label.Bind(TextBlock.ForegroundProperty, label.GetResourceObservable("AccentBrush")));
-                    break;
-                case "success":
-                    scope.Add(pill.Bind(Border.BackgroundProperty, pill.GetResourceObservable("GitSuccessBgBrush")));
-                    scope.Add(label.Bind(TextBlock.ForegroundProperty, label.GetResourceObservable("SuccessBrush")));
-                    break;
-                case "warning":
-                    scope.Add(pill.Bind(Border.BackgroundProperty, pill.GetResourceObservable("GitWarningBgBrush")));
-                    scope.Add(label.Bind(TextBlock.ForegroundProperty, label.GetResourceObservable("WarningBrush")));
-                    break;
-                case "danger" or "error":
-                    scope.Add(pill.Bind(Border.BackgroundProperty, pill.GetResourceObservable("GitDangerBgBrush")));
-                    scope.Add(label.Bind(TextBlock.ForegroundProperty, label.GetResourceObservable("DangerBrush")));
-                    break;
-                default:
-                    scope.Add(pill.Bind(Border.BackgroundProperty, pill.GetResourceObservable("SurfaceMutedBrush")));
-                    scope.Add(label.Bind(TextBlock.ForegroundProperty, label.GetResourceObservable("TextMutedBrush")));
-                    break;
-            }
-        }
-
-        string curTone = GetString(node, "tone");
-        string curColor = GetString(node, "color");
-        ApplyTone(curTone, curColor);
-        BindString(node, "color", scope, bindingScope, c => { curColor = c; ApplyTone(curTone, curColor); });
-        BindString(node, "tone", scope, bindingScope, t => { curTone = t; ApplyTone(curTone, curColor); });
-        return pill;
+            el.Children.Add(FluentIcon.Create(MacExplorer.Controls.PluginUi.PluginIconCatalog.Resolve(iconKey), 10, ThemeStylesheet.IsDark ? "#9CA3AF" : "#59606B"));
+        el.Children.Add(new Span(text) { Style = $"color:{fg};white-space:nowrap;line-height:1.1;" });
+        return el;
     }
 
-    private Control BuildChip(PluginUiV2Node node, PluginRenderScope scope, PluginBindingScope? bindingScope)
+    private Div BuildChip(
+        PluginUiV2Node node,
+        PluginRenderScope scope,
+        MacExplorer.Controls.PluginUi.PluginBindingScope? bindingScope)
     {
-        bool active = GetBool(node, "active", false);
-        bool removable = GetBool(node, "removable", false);
-        var labelText = GetString(node, "label", GetString(node, "text", ""));
+        SubscribeIfBound(node, "label", scope);
+        SubscribeIfBound(node, "text", scope);
+        SubscribeIfBound(node, "active", scope);
+        SubscribeIfBound(node, "count", scope);
 
-        var tb = new TextBlock { Classes = { "tag-label" }, Text = labelText, VerticalAlignment = VerticalAlignment.Center };
-        BindTextProperty(tb, node, "label", scope, bindingScope);
-        BindTextProperty(tb, node, "text", scope, bindingScope);
+        var active = ResolveBool(node, "active", bindingScope, false);
+        var removable = GetBool(node, "removable", false);
+        var label = ResolveString(node, "label", bindingScope);
+        if (string.IsNullOrEmpty(label)) label = ResolveString(node, "text", bindingScope) ?? "";
+        var countText = ResolveString(node, "count", bindingScope) ?? "";
 
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
-        if (GetString(node, "icon") is { Length: > 0 } iconKey)
-            row.Children.Add(new PathIcon { Data = Geometry.Parse(PluginIconCatalog.Resolve(iconKey)), Width = 11, Height = 11, VerticalAlignment = VerticalAlignment.Center });
-        row.Children.Add(tb);
-
-        if (GetString(node, "count") is { Length: > 0 } countText)
+        var chip = new Div
         {
-            var cntTb = new TextBlock { Classes = { "tag-count-text" }, Text = countText };
-            BindTextProperty(cntTb, node, "count", scope, bindingScope);
-            row.Children.Add(new Border { Classes = { "tag-count" }, Child = cntTb });
-        }
-
+            Class = active ? "tag-chip active" : "tag-chip",
+            Style = "display:inline-flex;flex-direction:row;align-items:center;gap:5px;cursor:pointer;white-space:nowrap;flex-shrink:0;",
+            OnClick = _ => FireEvent(node, "click", null, null, bindingScope)
+        };
+        var iconKey = ResolveString(node, "icon", bindingScope);
+        if (!string.IsNullOrEmpty(iconKey))
+            chip.Children.Add(FluentIcon.Create(MacExplorer.Controls.PluginUi.PluginIconCatalog.Resolve(iconKey), 11, ThemeStylesheet.IsDark ? "#D1D5DB" : "#4A505A"));
+        chip.Children.Add(new Span(label) { Class = "tag-label", Style = "white-space:nowrap;" });
+        if (!string.IsNullOrEmpty(countText))
+            chip.Children.Add(new Span(countText) { Class = "tag-count" });
         if (removable)
         {
-            var closeBtn = new AppButton
+            var closeBtn = new Div
             {
-                Classes = { "ghost", "compact", "icon-action", "small" },
-                Width = 16, Height = 16, MinWidth = 16, MinHeight = 16, Padding = new Thickness(0),
-                Content = new PathIcon { Data = Geometry.Parse(PluginIconCatalog.Resolve("close")), Width = 9, Height = 9 }
+                Class = "btn ghost compact icon-btn",
+                Style = "width:16px;height:16px;min-width:16px;min-height:16px;padding:0;flex-shrink:0;",
+                OnClick = e =>
+                {
+                    e.StopPropagation();
+                    FireEvent(node, "remove", null, null, bindingScope);
+                }
             };
-            closeBtn.Click += (_, e) => { e.Handled = true; FireEvent(node, "remove", bindingScope: bindingScope); };
-            row.Children.Add(closeBtn);
+            closeBtn.Children.Add(FluentIcon.Create(MacExplorer.Controls.PluginUi.PluginIconCatalog.Resolve("close"), 9, ThemeStylesheet.IsDark ? "#9CA3AF" : "#59606B"));
+            chip.Children.Add(closeBtn);
         }
-
-        var btn = new AppButton { Classes = { "tag-chip" }, Content = row, VerticalAlignment = VerticalAlignment.Center };
-        btn.Classes.Set("active", active);
-        BindBool(node, "active", scope, bindingScope, v => btn.Classes.Set("active", v));
-        btn.Click += (_, _) => FireEvent(node, "click", bindingScope: bindingScope);
-        if (GetString(node, "tooltip") is { Length: > 0 } tip && !HasBinding(node, "tooltip"))
-            ToolTip.SetTip(btn, tip);
-        return btn;
+        return chip;
     }
 
-    private Control BuildBanner(PluginUiV2Node node, PluginRenderScope scope, PluginBindingScope? bindingScope)
+    private Div BuildBanner(
+        PluginUiV2Node node,
+        PluginRenderScope scope,
+        MacExplorer.Controls.PluginUi.PluginBindingScope? bindingScope)
     {
-        var severity = (GetString(node, "severity", "info") ?? "info").ToLowerInvariant();
-        var (bg, iconKey, brushKey) = severity switch
+        SubscribeIfBound(node, "title", scope);
+        SubscribeIfBound(node, "message", scope);
+        var severity = GetString(node, "severity", "info").ToLowerInvariant();
+        var (bg, fgVar, fgHex, iconFallback) = severity switch
         {
-            "danger" or "error" => (Color.FromArgb(26, 255, 59, 48), "warning", "DangerBrush"),
-            "warning" => (Color.FromArgb(28, 255, 159, 10), "warning", "WarningBrush"),
-            "success" => (Color.FromArgb(24, 52, 199, 89), "check", "SuccessBrush"),
-            _ => (Color.FromArgb(22, 0, 122, 255), "eye", "AccentBrush")
+            "danger" or "error" => ("var(--git-danger-bg)", "var(--danger)", ThemeStylesheet.IsDark ? "#F87171" : "#BF3B43", "warning"),
+            "warning" => ("var(--git-warning-bg)", "var(--warning)", ThemeStylesheet.IsDark ? "#FBBF24" : "#946200", "warning"),
+            "success" => ("var(--git-success-bg)", "var(--success)", ThemeStylesheet.IsDark ? "#34D399" : "#23784D", "check"),
+            _ => ("rgba(0,122,255,0.09)", "var(--accent)", ThemeStylesheet.IsDark ? "#60A5FA" : "#2463D4", "eye")
         };
 
-        var stack = new StackPanel { Spacing = 5 };
-        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        var icon = new PathIcon { Data = Geometry.Parse(PluginIconCatalog.Resolve(GetString(node, "icon") is { Length: > 0 } ic ? ic : iconKey)), Width = 13, Height = 13, VerticalAlignment = VerticalAlignment.Center };
-        scope.Add(icon.Bind(PathIcon.ForegroundProperty, icon.GetResourceObservable(brushKey)));
-        var title = new TextBlock { Text = GetString(node, "title", ""), FontSize = 12, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
-        scope.Add(title.Bind(TextBlock.ForegroundProperty, title.GetResourceObservable(brushKey)));
-        BindTextProperty(title, node, "title", scope, bindingScope);
-        head.Children.Add(icon);
-        head.Children.Add(title);
-        stack.Children.Add(head);
-
-        var msg = new TextBlock { Text = GetString(node, "message", ""), Classes = { "settings-description" }, TextWrapping = TextWrapping.Wrap };
-        BindTextProperty(msg, node, "message", scope, bindingScope);
-        msg.IsVisible = !string.IsNullOrEmpty(msg.Text) || HasBinding(node, "message");
-        stack.Children.Add(msg);
-
+        var box = new Div { Style = $"display:flex;flex-direction:column;gap:5px;padding:8px 10px;border-radius:10px;background:{bg};min-width:0;" };
+        var title = ResolveString(node, "title", bindingScope) ?? "";
+        var msg = ResolveString(node, "message", bindingScope);
+        if (string.IsNullOrEmpty(msg)) msg = ResolveString(node, "text", bindingScope) ?? "";
+        if (title.Length > 0)
+        {
+            var head = new Div { Style = "display:flex;flex-direction:row;align-items:center;gap:6px;min-width:0;" };
+            var iconKey = ResolveString(node, "icon", bindingScope);
+            if (string.IsNullOrEmpty(iconKey)) iconKey = iconFallback;
+            head.Children.Add(FluentIcon.Create(MacExplorer.Controls.PluginUi.PluginIconCatalog.Resolve(iconKey), 13, fgHex));
+            head.Children.Add(new Span(title) { Style = $"font-size:12px;font-weight:600;color:{fgVar};min-width:0;line-height:1.35;" });
+            box.Children.Add(head);
+        }
+        if (msg.Length > 0)
+            box.Children.Add(new Span(msg) { Style = "font-size:12px;color:var(--text-secondary);line-height:1.4;white-space:normal;word-break:break-word;" });
         if (node.Children is { Length: > 0 })
         {
-            var actionsRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(0, 2, 0, 0) };
-            foreach (var c in node.Children) actionsRow.Children.Add(RenderNode(c, scope, bindingScope, actionsRow));
-            stack.Children.Add(actionsRow);
+            var actions = new Div { Style = "display:flex;flex-direction:row;flex-wrap:wrap;align-items:center;gap:6px;margin-top:2px;" };
+            foreach (var c in node.Children)
+                actions.Children.Add(RenderNode(c, scope, bindingScope, null));
+            box.Children.Add(actions);
         }
-
-        return new Border
-        {
-            Background = new SolidColorBrush(bg),
-            CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(10, 8),
-            Child = stack
-        };
+        return box;
     }
 
-    private Control BuildProgress(PluginUiV2Node node, PluginRenderScope scope, PluginBindingScope? bindingScope)
+    private Node BuildProgress(
+        PluginUiV2Node node,
+        PluginRenderScope scope,
+        MacExplorer.Controls.PluginUi.PluginBindingScope? bindingScope)
     {
+        SubscribeIfBound(node, "value", scope);
+        SubscribeIfBound(node, "progress", scope);
+        SubscribeIfBound(node, "indeterminate", scope);
+
         var variant = GetString(node, "variant", "bar").ToLowerInvariant();
-        bool indeterminate = GetBool(node, "indeterminate", false);
-        double value = GetDouble(node, "value", GetDouble(node, "progress", 0));
-        if (TryGetBinding(node, "indeterminate", out var indBind) && indBind != null)
-            indeterminate = _model.EvaluateV2Bool(indBind, bindingScope);
-        if (TryGetBinding(node, "value", out var valBind) && valBind != null)
-            value = _model.EvaluateV2Double(valBind, value, bindingScope);
-        else if (TryGetBinding(node, "progress", out var pBind) && pBind != null)
-            value = _model.EvaluateV2Double(pBind, value, bindingScope);
+        var indeterminate = ResolveBool(node, "indeterminate", bindingScope, false);
+        var val = ResolveDouble(node, "value", bindingScope, ResolveDouble(node, "progress", bindingScope, 0));
+        var norm = Math.Clamp(val / 100.0, 0.0, 1.0);
+        var tone = GetString(node, "tone", "accent").ToLowerInvariant();
+        var toneColor = tone switch
+        {
+            "success" => "var(--success)",
+            "warning" => "var(--warning)",
+            "danger" or "error" => "var(--danger)",
+            "muted" => "var(--text-muted)",
+            _ => null
+        };
 
         if (variant == "ring")
         {
-            double size = Math.Clamp(GetDouble(node, "size", 18), 10, 96);
-            var ring = new AnimatedProgressRing
+            return new AwAnimatedProgressRing
             {
-                Width = size,
-                Height = size,
-                StrokeThickness = Math.Clamp(GetDouble(node, "strokeThickness", 2), 1, 8),
-                IsIndeterminate = indeterminate,
-                Value = Math.Clamp(value, 0, 100),
-                IsAnimating = true,
-                VerticalAlignment = VerticalAlignment.Center
+                Size = (float)Math.Clamp(GetDouble(node, "size", 18), 10, 96),
+                StrokeWidth = (float)Math.Clamp(GetDouble(node, "strokeThickness", 2), 1, 8),
+                IsIndeterminate = indeterminate && _active,
+                Value = norm
             };
-            scope.Add(ring.Bind(AnimatedProgressRing.TrackBrushProperty, ring.GetResourceObservable("SurfaceMutedBrush")));
-            scope.Add(ring.Bind(AnimatedProgressRing.StartBrushProperty, ring.GetResourceObservable(GetBrushKey(GetString(node, "tone", "accent"), "AccentBrush"))));
-            scope.Add(ring.Bind(AnimatedProgressRing.EndBrushProperty, ring.GetResourceObservable(GetBrushKey(GetString(node, "tone", "accent"), "AccentBrush"))));
-            BindDouble(node, "value", scope, bindingScope, v => ring.Value = Math.Clamp(v, 0, 100));
-            BindDouble(node, "progress", scope, bindingScope, v => ring.Value = Math.Clamp(v, 0, 100));
-            BindBool(node, "indeterminate", scope, bindingScope, ind => ring.IsIndeterminate = ind);
-            scope.AddLifecycle(() => ring.IsAnimating = false, () => ring.IsAnimating = true);
-            return ring;
         }
 
-        var bar = new AnimatedProgressBar
+        return new AwAnimatedProgressBar
         {
-            Height = Math.Clamp(GetDouble(node, "height", 5), 3, 18),
-            IsIndeterminate = indeterminate,
-            Value = Math.Clamp(value, 0, 100),
-            IsAnimating = true,
-            VerticalAlignment = VerticalAlignment.Center
+            Height = (float)Math.Clamp(GetDouble(node, "height", 5), 3, 18),
+            IsIndeterminate = indeterminate && _active,
+            IsWarning = tone == "warning",
+            FillColor = toneColor,
+            Value = norm
         };
-        scope.Add(bar.Bind(AnimatedProgressBar.TrackBrushProperty, bar.GetResourceObservable("SurfaceMutedBrush")));
-        scope.Add(bar.Bind(AnimatedProgressBar.StartBrushProperty, bar.GetResourceObservable(GetBrushKey(GetString(node, "tone", "accent"), "AccentBrush"))));
-        scope.Add(bar.Bind(AnimatedProgressBar.EndBrushProperty, bar.GetResourceObservable(GetBrushKey(GetString(node, "tone", "accent"), "AccentBrush"))));
-        BindDouble(node, "value", scope, bindingScope, v => bar.Value = Math.Clamp(v, 0, 100));
-        BindDouble(node, "progress", scope, bindingScope, v => bar.Value = Math.Clamp(v, 0, 100));
-        BindBool(node, "indeterminate", scope, bindingScope, ind => bar.IsIndeterminate = ind);
-        scope.AddLifecycle(() => bar.IsAnimating = false, () => bar.IsAnimating = true);
-        return bar;
     }
 
     // ── Input & Action Primitives ────────────────────────────────────────────
 
-    private Control BuildButton(PluginUiV2Node node, PluginRenderScope scope, PluginBindingScope? bindingScope)
+    private Div BuildButton(
+        PluginUiV2Node node,
+        PluginRenderScope scope,
+        MacExplorer.Controls.PluginUi.PluginBindingScope? bindingScope,
+        bool enabled)
     {
-        var style = GetString(node, "style", "secondary");
-        var iconKey = GetString(node, "icon");
-        var labelText = GetString(node, "label", "");
-        bool iconOnly = string.IsNullOrEmpty(labelText) && !HasBinding(node, "label") && !string.IsNullOrEmpty(iconKey);
+        SubscribeIfBound(node, "label", scope);
+        SubscribeIfBound(node, "text", scope);
+        SubscribeIfBound(node, "icon", scope);
+        SubscribeIfBound(node, "tooltip", scope);
 
-        var btn = new AppButton();
-        if (style is "primary" or "secondary" or "ghost") btn.Classes.Add(style);
-        else btn.Classes.Add("secondary");
-        if (GetBool(node, "compact", true)) btn.Classes.Add("compact");
-        if (iconOnly) { btn.Classes.Add("icon-action"); btn.Classes.Add("small"); }
-        if (GetBool(node, "stretch", false))
+        var label = ResolveString(node, "label", bindingScope);
+        if (string.IsNullOrEmpty(label)) label = ResolveString(node, "text", bindingScope);
+        var iconName = ResolveString(node, "icon", bindingScope);
+        var tooltip = ResolveString(node, "tooltip", bindingScope);
+        var iconPath = !string.IsNullOrEmpty(iconName) ? MacExplorer.Controls.PluginUi.PluginIconCatalog.Resolve(iconName) : null;
+        var isIconOnly = string.IsNullOrEmpty(label) && iconPath != null;
+
+        var rawStyle = GetString(node, "style", GetString(node, "variant", "secondary")).ToLowerInvariant();
+        var isDanger = rawStyle == "danger";
+        var variant = rawStyle switch
         {
-            btn.HorizontalAlignment = HorizontalAlignment.Stretch;
-            btn.HorizontalContentAlignment = HorizontalAlignment.Center;
-        }
-        if (node.Style?.CornerRadius is { } cr) btn.CornerRadius = new CornerRadius(Math.Clamp(cr, 0, 999));
-
-        if (!string.IsNullOrEmpty(iconKey) && !iconOnly)
-        {
-            var ic = new PathIcon { Data = Geometry.Parse(PluginIconCatalog.Resolve(iconKey)), Width = 12, Height = 12, VerticalAlignment = VerticalAlignment.Center };
-            BindString(node, "icon", scope, bindingScope, k => ic.Data = Geometry.Parse(PluginIconCatalog.Resolve(k)));
-            var tb = new TextBlock { Text = labelText, VerticalAlignment = VerticalAlignment.Center };
-            BindTextProperty(tb, node, "label", scope, bindingScope);
-            btn.Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center, Children = { ic, tb } };
-        }
-        else if (!string.IsNullOrEmpty(iconKey))
-        {
-            var ic = new PathIcon { Data = Geometry.Parse(PluginIconCatalog.Resolve(iconKey)), Width = 13, Height = 13 };
-            BindString(node, "icon", scope, bindingScope, k => ic.Data = Geometry.Parse(PluginIconCatalog.Resolve(k)));
-            btn.Content = ic;
-        }
-        else
-        {
-            var tb = new TextBlock { Text = labelText, VerticalAlignment = VerticalAlignment.Center };
-            BindTextProperty(tb, node, "label", scope, bindingScope);
-            btn.Content = tb;
-        }
-
-        if (GetString(node, "tooltip") is { Length: > 0 } tip && !HasBinding(node, "tooltip"))
-            ToolTip.SetTip(btn, tip);
-
-        btn.Click += (_, _) =>
-        {
-            if (GetString(node, "setKey") is { Length: > 0 } setKey &&
-                node.Props != null && node.Props.TryGetValue("setValue", out var setVal))
-                _model.TrySet(setKey, setVal);
-
-            var openUrl = GetString(node, "openUrl");
-            if (!string.IsNullOrWhiteSpace(openUrl))
-                _onOpenUrl?.Invoke(openUrl);
-
-            if (GetString(node, "copyText") is { Length: > 0 } copyText)
-                _onCopyText?.Invoke(copyText);
-
-            FireEvent(node, "click", bindingScope: bindingScope);
+            "primary" => "primary",
+            "ghost" => "ghost",
+            "danger" => "secondary",
+            _ => "secondary"
         };
+
+        var btn = GlobalControls.Button(
+            isIconOnly ? null : label,
+            () =>
+            {
+                if (!enabled) return;
+                if (GetString(node, "setKey", "") is { Length: > 0 } setKey &&
+                    node.Props != null && node.Props.TryGetValue("setValue", out var setVal))
+                {
+                    _model.TrySet(setKey, setVal);
+                }
+                var openUrl = GetString(node, "openUrl", "");
+                if (!string.IsNullOrWhiteSpace(openUrl))
+                    _onOpenUrl?.Invoke(openUrl);
+                var copyText = GetString(node, "copyText", "");
+                if (!string.IsNullOrEmpty(copyText))
+                    _onCopyText?.Invoke(copyText);
+                FireEvent(node, "click", null, null, bindingScope);
+            },
+            variant,
+            compact: GetBool(node, "compact", true),
+            iconPath: iconPath,
+            iconSize: isIconOnly ? 13 : 12,
+            title: tooltip,
+            isIconOnly: isIconOnly,
+            enabled: enabled);
+
+        var extra = "flex-shrink:0;white-space:nowrap;";
+        if (isDanger) extra = AppendStyle(extra, "background:var(--danger);color:var(--btn-danger-fg);box-shadow:none;");
+        if (GetBool(node, "stretch", false)) extra = AppendStyle(extra, "width:100%;justify-content:center;");
+        if (node.Style?.CornerRadius is { } cr) extra = AppendStyle(extra, $"border-radius:{FmtPx(Math.Clamp(cr, 0, 999))};");
+        btn.Style = AppendStyle(btn.Style, extra);
         return btn;
     }
 
-    private Control BuildSegmented(PluginUiV2Node node, PluginRenderScope scope, PluginBindingScope? bindingScope)
+    private Div BuildSegmented(
+        PluginUiV2Node node,
+        PluginRenderScope scope,
+        MacExplorer.Controls.PluginUi.PluginBindingScope? bindingScope,
+        bool enabled)
     {
-        bool stretch = GetBool(node, "stretch", false);
-        var container = new Border
+        SubscribeIfBound(node, "value", scope);
+        SubscribeIfBound(node, "options", scope);
+
+        var stretch = GetBool(node, "stretch", false);
+        var options = ResolveOptions(node, bindingScope);
+        var current = ResolveString(node, "value", bindingScope) ?? options.FirstOrDefault()?.Value ?? "";
+        var itemH = node.Style?.Height is > 0 ? node.Style.Height.Value : 26;
+        var radius = Math.Clamp(node.Style?.CornerRadius ?? 8.5, 0, 999);
+
+        var track = new Div
         {
-            Classes = { "settings-pill-track" },
-            CornerRadius = new CornerRadius(Math.Clamp(node.Style?.CornerRadius ?? 8.5, 0, 999)),
-            Padding = new Thickness(2.5),
-            VerticalAlignment = VerticalAlignment.Center,
-            HorizontalAlignment = stretch ? HorizontalAlignment.Stretch : HorizontalAlignment.Left
+            Class = "settings-pill-track",
+            Style = $"display:flex;flex-direction:row;flex-wrap:nowrap;max-width:100%;align-items:center;gap:3px;padding:2.5px;border-radius:{FmtPx(radius)};{(stretch ? "width:100%;" : "flex-shrink:0;")}"
         };
-        string? boundKey = GetBindingPath(node, "value");
-        string currentVal = boundKey != null
-            ? (_model.Get(boundKey, bindingScope)?.GetString() ?? GetString(node, "value", ""))
-            : GetString(node, "value", "");
-
-        var buttons = new List<(string Value, AppButton Button)>();
-        void SyncActive(string activeVal)
+        var stretchPad = options.Count >= 3 ? "6px" : "8px";
+        var compactPad = options.Count >= 4 ? "9px" : "10px";
+        foreach (var opt in options)
         {
-            foreach (var (val, b) in buttons)
-                b.Classes.Set("active", string.Equals(val, activeVal, StringComparison.Ordinal));
-        }
-
-        void Populate(List<PluginSelectOption> options)
-        {
-            buttons.Clear();
-            Panel hostPanel;
-            if (stretch)
+            var isActive = string.Equals(opt.Value, current, StringComparison.Ordinal);
+            var captured = opt.Value;
+            var item = new Div
             {
-                var grid = new Grid { ColumnSpacing = 3 };
-                for (int i = 0; i < Math.Max(1, options.Count); i++)
-                    grid.ColumnDefinitions.Add(new ColumnDefinition(1, GridUnitType.Star));
-                hostPanel = grid;
-            }
-            else
-            {
-                hostPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3 };
-            }
-
-            for (int idx = 0; idx < options.Count; idx++)
-            {
-                var opt = options[idx];
-                var btn = new AppButton
-                {
-                    Classes = { "settings-pill-item" },
-                    Content = new TextBlock { Text = opt.Label, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis },
-                    Height = node.Style?.Height is > 0 ? node.Style.Height.Value : 26,
-                    MinHeight = 24,
-                    CornerRadius = new CornerRadius(6.5),
-                    Padding = stretch ? new Thickness(8, 0) : new Thickness(12, 0),
-                    MinWidth = stretch ? 0 : 52
-                };
-                if (!string.IsNullOrEmpty(opt.Description)) ToolTip.SetTip(btn, opt.Description);
-                var val = opt.Value;
-                btn.Click += (_, _) =>
-                {
-                    currentVal = val;
-                    SyncActive(val);
-                    if (boundKey != null) _model.TrySetString(boundKey, val);
-                    FireEvent(node, "change", JsonSerializer.SerializeToElement(val, PluginJsonContext.Default.String), bindingScope: bindingScope);
-                };
-                if (hostPanel is Grid) Grid.SetColumn(btn, idx);
-                buttons.Add((val, btn));
-                hostPanel.Children.Add(btn);
-            }
-            SyncActive(currentVal);
-            container.Child = hostPanel;
-        }
-
-        Populate(TryGetBinding(node, "options", out var optBind) && optBind != null
-            ? ParseOptionsElement(_model.EvaluateV2Element(optBind, bindingScope))
-            : GetOptions(node));
-
-        if (boundKey != null)
-        {
-            scope.Add(_model.Subscribe(boundKey, el =>
-            {
-                if (el is { ValueKind: JsonValueKind.String } s)
-                {
-                    currentVal = s.GetString() ?? "";
-                    RunOnUi(() => SyncActive(currentVal));
-                }
-            }));
-        }
-        if (TryGetBinding(node, "options", out var ob) && ob != null)
-            SubscribeBinding(ob, scope, () => Populate(ParseOptionsElement(_model.EvaluateV2Element(ob, bindingScope))));
-        return container;
-    }
-
-    private Control BuildSlider(PluginUiV2Node node, PluginRenderScope scope, PluginBindingScope? bindingScope)
-    {
-        double min = GetDouble(node, "min", 0);
-        double max = GetDouble(node, "max", 100);
-        double step = GetDouble(node, "step", 1);
-        var boundKey = GetBindingPath(node, "value");
-        double initial = TryGetBinding(node, "value", out var vb) && vb != null
-            ? _model.EvaluateV2Double(vb, GetDouble(node, "value", min), bindingScope)
-            : GetDouble(node, "value", min);
-
-        var slider = new Slider
-        {
-            Minimum = min,
-            Maximum = max,
-            Value = Math.Clamp(initial, min, max),
-            SmallChange = step,
-            LargeChange = step * 10,
-            TickFrequency = step,
-            IsSnapToTickEnabled = GetBool(node, "snap", false),
-            VerticalAlignment = VerticalAlignment.Center,
-            MinWidth = node.Style?.MinWidth ?? GetDouble(node, "minWidth", 120)
-        };
-
-        bool updating = false;
-        slider.PropertyChanged += (_, e) =>
-        {
-            if (e.Property != RangeBase.ValueProperty || updating) return;
-            double v = slider.Value;
-            if (boundKey != null)
-            {
-                updating = true;
-                try { _model.TrySetDouble(boundKey, v); }
-                finally { updating = false; }
-            }
-            FireEvent(node, "change", JsonSerializer.SerializeToElement(v, PluginJsonContext.Default.Double), bindingScope: bindingScope);
-        };
-
-        if (boundKey != null)
-        {
-            scope.Add(_model.Subscribe(boundKey, el =>
-            {
-                if (updating) return;
-                if (el is { ValueKind: JsonValueKind.Number } num && num.TryGetDouble(out var d))
-                {
-                    RunOnUi(() =>
+                Class = isActive ? "settings-pill-item active" : "settings-pill-item",
+                Style = $"display:flex;flex-direction:row;align-items:center;justify-content:center;padding:0 {(stretch ? stretchPad : compactPad)};height:{FmtPx(itemH)};min-height:24px;border-radius:6.5px;cursor:{(enabled ? "pointer" : "default")};white-space:nowrap;font-size:12px;{(stretch ? "flex:1 1 auto;min-width:0;overflow:hidden;" : "min-width:0;flex-shrink:0;")}",
+                OnClick = enabled
+                    ? _ =>
                     {
-                        updating = true;
-                        try { slider.Value = Math.Clamp(d, min, max); }
-                        finally { updating = false; }
-                    });
+                        if (string.Equals(current, captured, StringComparison.Ordinal)) return;
+                        WriteBinding(node, "value", ToJsonElement(captured));
+                        FireEvent(node, "change", ToJsonElement(captured), null, bindingScope);
+                        TriggerRebuildImmediate();
+                    }
+                    : null
+            };
+            if (!string.IsNullOrEmpty(opt.Description)) item.Attributes["title"] = opt.Description;
+            item.Children.Add(new Span(opt.Label)
+            {
+                Style = stretch
+                    ? "white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.2;"
+                    : "white-space:nowrap;flex-shrink:0;line-height:1.2;"
+            });
+            track.Children.Add(item);
+        }
+        return track;
+    }
+
+    private Div BuildSlider(
+        PluginUiV2Node node,
+        PluginRenderScope scope,
+        MacExplorer.Controls.PluginUi.PluginBindingScope? bindingScope,
+        bool enabled)
+    {
+        SubscribeIfBound(node, "value", scope);
+
+        var min = GetDouble(node, "min", 0);
+        var max = GetDouble(node, "max", 100);
+        if (max <= min) max = min + 1;
+        var step = Math.Max(0.0001, GetDouble(node, "step", 1));
+        var snap = GetBool(node, "snap", false);
+        var boundKey = GetBindingPath(node, "value");
+        var sliderKey = StableNodeKey(node, "slider", bindingScope);
+        var current = boundKey != null
+            ? Math.Clamp(ResolveDouble(node, "value", bindingScope, min), min, max)
+            : (_localSliderValues.TryGetValue(sliderKey, out var cached) ? Math.Clamp(cached, min, max) : Math.Clamp(GetDouble(node, "value", min), min, max));
+        var pct = Math.Clamp((current - min) / (max - min) * 100.0, 0.0, 100.0);
+        var minW = node.Style?.MinWidth ?? GetDouble(node, "minWidth", 120);
+
+        var trackRef = new Ref<Element>();
+        var fillDiv = new Div { Style = $"height:100%;width:{pct:0.##}%;background:{(enabled ? "var(--slider-fill)" : "var(--slider-disabled-fill)")};border-radius:999px;pointer-events:none;" };
+        var thumbDiv = new Div
+        {
+            Style = $"position:absolute;top:50%;left:{pct:0.##}%;width:14px;height:14px;margin-left:-7px;margin-top:-7px;border-radius:999px;background:{(enabled ? "var(--slider-thumb)" : "var(--slider-disabled-thumb)")};border:1px solid var(--slider-thumb-border);box-shadow:var(--switch-knob-shadow);pointer-events:none;"
+        };
+        var valueLabel = new Span(FormatSliderValue(current, step))
+        {
+            Style = "font-size:11px;font-family:var(--font-mono);color:var(--text-muted);min-width:34px;text-align:right;flex-shrink:0;"
+        };
+
+        var dragging = false;
+        var dragPointerId = -1L;
+
+        double ComputeValueFromWindowX(double windowX)
+        {
+            var r = trackRef.Current?.GetBoundingClientRect() ?? default;
+            var w = Math.Max(1.0, r.Width);
+            var ratio = Math.Clamp((windowX - r.X) / w, 0.0, 1.0);
+            var raw = min + ratio * (max - min);
+            if (snap || step >= 1)
+                raw = min + Math.Round((raw - min) / step) * step;
+            return Math.Clamp(Math.Round(raw, 4), min, max);
+        }
+
+        void CommitValue(double next, bool immediate)
+        {
+            current = next;
+            if (boundKey != null) _model.TrySetDouble(boundKey, next);
+            else _localSliderValues[sliderKey] = next;
+            FireEvent(node, "change", ToJsonElement(next), null, bindingScope);
+            if (immediate) TriggerRebuildImmediate();
+            else ScheduleRebuild();
+        }
+
+        var trackWrap = new Div
+        {
+            Ref = trackRef,
+            TabIndex = enabled ? 0 : -1,
+            Style = $"position:relative;flex:1;min-width:{FmtPx(minW)};height:22px;display:flex;align-items:center;cursor:{(enabled ? "pointer" : "default")};",
+            OnPointerDown = enabled
+                ? e =>
+                {
+                    if (e.Button != PointerButtons.Left) return;
+                    e.StopPropagation();
+                    dragging = true;
+                    dragPointerId = e.PointerId;
+                    e.CurrentTarget?.SetPointerCapture(e.PointerId);
+                    CommitValue(ComputeValueFromWindowX(e.Position.X), immediate: false);
                 }
-            }));
-        }
-        return slider;
+                : null,
+            OnPointerMove = enabled
+                ? e =>
+                {
+                    if (!dragging || e.PointerId != dragPointerId) return;
+                    if ((e.Buttons & PointerButtons.Left) == 0)
+                    {
+                        dragging = false;
+                        e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
+                        dragPointerId = -1L;
+                        return;
+                    }
+                    e.StopPropagation();
+                    CommitValue(ComputeValueFromWindowX(e.Position.X), immediate: false);
+                }
+                : null,
+            OnPointerUp = enabled
+                ? e =>
+                {
+                    if (!dragging || e.PointerId != dragPointerId) return;
+                    dragging = false;
+                    e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
+                    dragPointerId = -1L;
+                    e.StopPropagation();
+                    TriggerRebuildImmediate();
+                }
+                : null,
+            OnPointerCancel = e =>
+            {
+                if (!dragging || e.PointerId != dragPointerId) return;
+                dragging = false;
+                e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
+                dragPointerId = -1L;
+            },
+            OnKeyDown = enabled
+                ? ke =>
+                {
+                    var dir = ke.Key is "ArrowRight" or "ArrowUp" ? 1 : (ke.Key is "ArrowLeft" or "ArrowDown" ? -1 : 0);
+                    if (dir == 0) return;
+                    ke.StopPropagation();
+                    CommitValue(Math.Clamp(current + dir * step, min, max), immediate: true);
+                }
+                : null
+        };
+        var rail = new Div { Style = "width:100%;height:5px;border-radius:999px;background:var(--slider-rail);overflow:hidden;pointer-events:none;" };
+        rail.Children.Add(fillDiv);
+        trackWrap.Children.Add(rail);
+        trackWrap.Children.Add(thumbDiv);
+
+        var row = new Div { Style = "display:flex;flex-direction:row;align-items:center;gap:8px;width:100%;min-width:0;" };
+        row.Children.Add(trackWrap);
+        if (GetBool(node, "showValue", true))
+            row.Children.Add(valueLabel);
+        return row;
     }
 
-    private Control BuildToggle(PluginUiV2Node node, PluginRenderScope scope, PluginBindingScope? bindingScope)
-    {
-        var boundKey = GetBindingPath(node, "value");
-        bool initial = TryGetBinding(node, "value", out var vb) && vb != null
-            ? _model.EvaluateV2Bool(vb, bindingScope)
-            : GetBool(node, "value", false);
+    private static string FormatSliderValue(double v, double step)
+        => step < 1 ? v.ToString("0.##", CultureInfo.InvariantCulture) : Math.Round(v).ToString("0", CultureInfo.InvariantCulture);
 
-        var sw = new ToggleSwitch { Classes = { "compact" }, IsChecked = initial, OnContent = "", OffContent = "", VerticalAlignment = VerticalAlignment.Center };
-        bool updating = false;
-        sw.IsCheckedChanged += (_, _) =>
+    private Div BuildToggle(
+        PluginUiV2Node node,
+        PluginRenderScope scope,
+        MacExplorer.Controls.PluginUi.PluginBindingScope? bindingScope,
+        bool enabled)
+    {
+        SubscribeIfBound(node, "value", scope);
+        var on = ResolveBool(node, "value", bindingScope, false);
+        var label = ResolveString(node, "label", bindingScope) ?? "";
+
+        var sw = GlobalControls.CompactToggleSwitch(on, next =>
         {
-            if (updating) return;
-            bool val = sw.IsChecked == true;
-            if (boundKey != null)
+            if (!enabled) return;
+            WriteBinding(node, "value", ToJsonElement(next));
+            FireEvent(node, "change", ToJsonElement(next), null, bindingScope);
+            TriggerRebuildImmediate();
+        });
+        sw.TabIndex = enabled ? 0 : -1;
+        sw.OnKeyDown = enabled
+            ? ke =>
             {
-                updating = true;
-                try { _model.TrySetBool(boundKey, val); }
-                finally { updating = false; }
+                if (ke.Key is " " or "Space" or "Enter")
+                {
+                    ke.StopPropagation();
+                    var next = !on;
+                    WriteBinding(node, "value", ToJsonElement(next));
+                    FireEvent(node, "change", ToJsonElement(next), null, bindingScope);
+                    TriggerRebuildImmediate();
+                }
             }
-            FireEvent(node, "change", JsonSerializer.SerializeToElement(val, PluginJsonContext.Default.Boolean), bindingScope: bindingScope);
-        };
+            : null;
 
-        if (boundKey != null)
-        {
-            scope.Add(_model.Subscribe(boundKey, el =>
-            {
-                if (updating) return;
-                bool next = PluginDataModel.IsTruthy(el);
-                RunOnUi(() => { updating = true; try { sw.IsChecked = next; } finally { updating = false; } });
-            }));
-        }
-
-        var label = GetString(node, "label");
-        if (string.IsNullOrEmpty(label)) return sw;
-        return new StackPanel
-        {
-            Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center,
-            Children = { sw, new TextBlock { Text = label, Classes = { "settings-label" }, VerticalAlignment = VerticalAlignment.Center } }
-        };
+        if (label.Length == 0) return sw;
+        var row = new Div { Style = "display:flex;flex-direction:row;align-items:center;gap:8px;min-width:0;" };
+        row.Children.Add(sw);
+        row.Children.Add(new Span(label) { Style = "font-size:12px;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;" });
+        return row;
     }
 
-    private Control BuildCheckbox(PluginUiV2Node node, PluginRenderScope scope, PluginBindingScope? bindingScope)
+    private Div BuildCheckbox(
+        PluginUiV2Node node,
+        PluginRenderScope scope,
+        MacExplorer.Controls.PluginUi.PluginBindingScope? bindingScope,
+        bool enabled)
     {
-        var boundKey = GetBindingPath(node, "value");
-        bool initial = TryGetBinding(node, "value", out var vb) && vb != null
-            ? _model.EvaluateV2Bool(vb, bindingScope)
-            : GetBool(node, "value", false);
+        SubscribeIfBound(node, "value", scope);
+        var on = ResolveBool(node, "value", bindingScope, false);
+        var label = ResolveString(node, "label", bindingScope) ?? "";
 
-        var cb = new CheckBox
+        void Toggle()
         {
-            IsChecked = initial,
-            Content = GetString(node, "label", ""),
-            VerticalAlignment = VerticalAlignment.Center
+            if (!enabled) return;
+            var next = !on;
+            WriteBinding(node, "value", ToJsonElement(next));
+            FireEvent(node, "change", ToJsonElement(next), null, bindingScope);
+            TriggerRebuildImmediate();
+        }
+
+        var row = new Div
+        {
+            TabIndex = enabled ? 0 : -1,
+            Style = $"display:flex;flex-direction:row;align-items:center;gap:8px;min-width:0;cursor:{(enabled ? "pointer" : "default")};",
+            OnClick = enabled ? _ => Toggle() : null,
+            OnKeyDown = enabled
+                ? ke =>
+                {
+                    if (ke.Key is " " or "Space" or "Enter")
+                    {
+                        ke.StopPropagation();
+                        Toggle();
+                    }
+                }
+                : null
         };
-        if (string.IsNullOrEmpty(cb.Content?.ToString())) cb.Content = null;
-
-        bool updating = false;
-        cb.IsCheckedChanged += (_, _) =>
+        var box = new Div
         {
-            if (updating) return;
-            bool val = cb.IsChecked == true;
-            if (boundKey != null)
+            Style = $"width:16px;height:16px;border-radius:4px;flex-shrink:0;display:flex;align-items:center;justify-content:center;{(on ? "background:var(--accent);color:#FFFFFF;" : "background:var(--checkbox-surface);")}"
+        };
+        if (on)
+            box.Children.Add(FluentIcon.Create(AppIcons.Checkmark, 11, "#FFFFFF"));
+        row.Children.Add(box);
+        if (label.Length > 0)
+            row.Children.Add(new Span(label) { Style = "font-size:12px;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;" });
+        return row;
+    }
+
+    private Node BuildTextInput(
+        PluginUiV2Node node,
+        PluginRenderScope scope,
+        MacExplorer.Controls.PluginUi.PluginBindingScope? bindingScope,
+        bool enabled)
+    {
+        SubscribeIfBound(node, "value", scope);
+        var variant = GetString(node, "variant", "default").ToLowerInvariant();
+        var multiline = GetBool(node, "multiline", variant == "commit");
+        var isPassword = variant == "password" || GetBool(node, "secret", false);
+        var isInline = GetBool(node, "inline", false);
+        var value = ResolveString(node, "value", bindingScope) ?? "";
+        var placeholder = GetString(node, "placeholder", "");
+        var readOnly = GetBool(node, "readOnly", false);
+        var debounceMs = Math.Clamp((int)GetDouble(node, "debounceMs", 220), 0, 2000);
+        var inputKey = StableNodeKey(node, "input", bindingScope);
+        var inputRef = new Ref<Element>();
+
+        void EmitChange(string next)
+        {
+            if (!HasEvent(node, "change")) return;
+            if (debounceMs <= 0)
             {
-                updating = true;
-                try { _model.TrySetBool(boundKey, val); }
-                finally { updating = false; }
+                FireEvent(node, "change", ToJsonElement(next), null, bindingScope);
+                return;
             }
-            FireEvent(node, "change", JsonSerializer.SerializeToElement(val, PluginJsonContext.Default.Boolean), bindingScope: bindingScope);
-        };
-
-        if (boundKey != null)
-        {
-            scope.Add(_model.Subscribe(boundKey, el =>
+            var captured = next;
+            var timer = ReplaceTimerTick(inputKey, debounceMs, () =>
             {
-                if (updating) return;
-                bool next = PluginDataModel.IsTruthy(el);
-                RunOnUi(() => { updating = true; try { cb.IsChecked = next; } finally { updating = false; } });
-            }));
+                FireEvent(node, "change", ToJsonElement(captured), null, bindingScope);
+            });
+            timer.Start();
         }
-        return cb;
-    }
 
-    private Control BuildTextInput(PluginUiV2Node node, PluginRenderScope scope, PluginBindingScope? bindingScope)
-    {
-        var variant = (GetString(node, "variant", "default") ?? "default").ToLowerInvariant();
-        bool multiline = GetBool(node, "multiline", variant == "commit");
-        bool isPassword = variant == "password" || GetBool(node, "secret", false);
-        var boundKey = GetBindingPath(node, "value");
-        string initial = TryGetBinding(node, "value", out var vb) && vb != null
-            ? _model.EvaluateV2String(vb, GetString(node, "value", ""), bindingScope)
-            : GetString(node, "value", "");
-
-        var tb = new TextBox
+        void HandleInput(string next)
         {
-            Text = initial,
-            PlaceholderText = GetString(node, "placeholder", ""),
-            AcceptsReturn = multiline,
-            IsReadOnly = GetBool(node, "readOnly", false),
-            PasswordChar = isPassword ? '•' : '\0',
-            TextWrapping = multiline ? TextWrapping.Wrap : TextWrapping.NoWrap,
-            VerticalContentAlignment = multiline ? VerticalAlignment.Top : VerticalAlignment.Center
-        };
-        if (GetBool(node, "inline", false)) tb.Classes.Add("settings-inline-input");
+            var prevHadValue = value.Length > 0;
+            value = next;
+            var toggleSearchClear = variant == "search" && enabled && !readOnly && prevHadValue != (next.Length > 0);
+            WriteBinding(node, "value", ToJsonElement(next), suppressRebuild: !toggleSearchClear);
+            EmitChange(next);
+        }
+
+        void HandleKeyDown(KeyEvent ke, string currentVal)
+        {
+            if (ke.Key != "Enter") return;
+            var isPrimary = ke.Modifiers.HasFlag(KeyModifiers.Meta) || ke.Modifiers.HasFlag(KeyModifiers.Control);
+            if (multiline && !isPrimary) return;
+            if (HasEvent(node, "submit"))
+            {
+                ke.StopPropagation();
+                FireEvent(node, "submit", ToJsonElement(currentVal), null, bindingScope);
+            }
+        }
 
         if (variant == "search")
         {
-            tb.Classes.Add("search-input");
-            tb.Background = Brushes.Transparent;
-            tb.BorderBrush = Brushes.Transparent;
-            tb.BorderThickness = new Thickness(0);
-            tb.FontSize = 12;
-            tb.Padding = new Thickness(6, 0, 2, 0);
-            tb.MinHeight = 26;
-            tb.Height = 26;
-        }
-        else if (variant == "commit")
-        {
-            tb.Background = Brushes.Transparent;
-            tb.BorderBrush = Brushes.Transparent;
-            tb.BorderThickness = new Thickness(0);
-            tb.CornerRadius = new CornerRadius(6);
-            tb.Padding = new Thickness(7, 5);
-            tb.FontSize = 12;
-            tb.MinHeight = node.Style?.MinHeight ?? GetDouble(node, "minHeight", 62);
-            tb.MaxHeight = node.Style?.MaxHeight ?? GetDouble(node, "maxHeight", 120);
-        }
-        else
-        {
-            tb.Height = multiline ? double.NaN : (node.Style?.Height ?? 30);
-            tb.MinHeight = multiline ? (node.Style?.MinHeight ?? GetDouble(node, "minHeight", 64)) : 30;
-            tb.MaxHeight = multiline ? (node.Style?.MaxHeight ?? GetDouble(node, "maxHeight", 140)) : 30;
-            if (multiline) tb.Classes.Add("multiline");
-        }
-
-        AppButton? clearBtn = null;
-        bool updating = false;
-        int debounceMs = Math.Clamp((int)GetDouble(node, "debounceMs", 220), 0, 2000);
-        DispatcherTimer? changeDebounce = null;
-        bool hasChangeHandler = TryGetAction(node, "change", out _) || (node.LocalOn != null && node.LocalOn.ContainsKey("change"));
-        if (hasChangeHandler && debounceMs > 0)
-        {
-            changeDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(debounceMs) };
-            changeDebounce.Tick += (_, _) =>
+            var wrap = new Div
             {
-                changeDebounce.Stop();
-                FireEvent(node, "change", JsonSerializer.SerializeToElement(tb.Text ?? "", PluginJsonContext.Default.String), bindingScope: bindingScope);
+                Style = "display:flex;flex-direction:row;align-items:center;gap:6px;height:28px;padding:0 8px;border-radius:8px;background:var(--surface-muted);box-shadow:var(--shadow-settings);width:100%;min-width:0;"
             };
-            scope.Add(new DisposableAction(() => changeDebounce.Stop()));
-        }
-
-        tb.TextChanged += (_, _) =>
-        {
-            if (clearBtn != null) clearBtn.IsVisible = !string.IsNullOrEmpty(tb.Text);
-            if (updating) return;
-            var val = tb.Text ?? "";
-            if (boundKey != null)
+            wrap.Children.Add(FluentIcon.Create(MacExplorer.Controls.PluginUi.PluginIconCatalog.Resolve("search"), 12, ThemeStylesheet.IsDark ? "#9CA3AF" : "#59606B"));
+            var searchText = value;
+            var searchInput = new Input
             {
-                updating = true;
-                try { _model.TrySetString(boundKey, val); }
-                finally { updating = false; }
-            }
-            if (hasChangeHandler)
-            {
-                if (debounceMs == 0) FireEvent(node, "change", JsonSerializer.SerializeToElement(val, PluginJsonContext.Default.String), bindingScope: bindingScope);
-                else if (changeDebounce != null) { changeDebounce.Stop(); changeDebounce.Start(); }
-            }
-        };
-
-        tb.KeyDown += (_, e) =>
-        {
-            if (e.Key == Key.Enter && (!multiline || e.KeyModifiers.HasFlag(KeyModifiers.Meta) || e.KeyModifiers.HasFlag(KeyModifiers.Control)))
-            {
-                if (TryGetAction(node, "submit", out var _submitAction) || (node.LocalOn != null && node.LocalOn.ContainsKey("submit")))
-                {
-                    FireEvent(node, "submit", JsonSerializer.SerializeToElement(tb.Text ?? "", PluginJsonContext.Default.String), bindingScope: bindingScope);
-                    e.Handled = true;
-                }
-            }
-        };
-
-        if (boundKey != null)
-        {
-            scope.Add(_model.Subscribe(boundKey, el =>
-            {
-                if (updating) return;
-                var next = el is { ValueKind: JsonValueKind.String } s ? (s.GetString() ?? "") : "";
-                RunOnUi(() =>
-                {
-                    if (tb.Text == next) return;
-                    updating = true;
-                    try { tb.Text = next; }
-                    finally { updating = false; }
-                });
-            }));
-        }
-
-        if (variant == "search")
-        {
-            var searchIcon = new PathIcon { Data = Geometry.Parse(PluginIconCatalog.Resolve("search")), Width = 12, Height = 12, VerticalAlignment = VerticalAlignment.Center };
-            scope.Add(searchIcon.Bind(PathIcon.ForegroundProperty, searchIcon.GetResourceObservable("TextMutedBrush")));
-            clearBtn = new AppButton
-            {
-                Classes = { "ghost", "compact", "icon-action", "small" },
-                IsVisible = !string.IsNullOrEmpty(tb.Text),
-                Width = 18, Height = 18, Padding = new Thickness(0),
-                Content = new PathIcon { Data = Geometry.Parse(PluginIconCatalog.Resolve("close")), Width = 10, Height = 10 }
+                Ref = inputRef,
+                Class = isInline ? "search-input settings-inline-input" : "search-input",
+                Style = "flex:1 1 0;min-width:0;background:transparent;border:none;font-size:12px;height:26px;padding:0;caret-color:var(--input-caret);",
+                Value = value,
+                Placeholder = placeholder,
+                ReadOnly = readOnly,
+                Disabled = !enabled,
+                OnInput = e => { searchText = e.Value ?? ""; HandleInput(searchText); },
+                OnKeyDown = ke => HandleKeyDown(ke, searchText)
             };
-            clearBtn.Click += (_, _) => { tb.Text = ""; tb.Focus(); };
-            var innerGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), VerticalAlignment = VerticalAlignment.Center };
-            Grid.SetColumn(searchIcon, 0); Grid.SetColumn(tb, 1); Grid.SetColumn(clearBtn, 2);
-            innerGrid.Children.Add(searchIcon); innerGrid.Children.Add(tb); innerGrid.Children.Add(clearBtn);
-            var wrap = new Border { Height = 28, Padding = new Thickness(8, 0), CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(0), ClipToBounds = false, Child = innerGrid };
-            scope.Add(wrap.Bind(Border.BackgroundProperty, wrap.GetResourceObservable("SurfaceMutedBrush")));
-            scope.Add(wrap.Bind(Border.BoxShadowProperty, wrap.GetResourceObservable("SettingsSurfaceShadow")));
+            wrap.Children.Add(searchInput);
+            if (value.Length > 0 && enabled && !readOnly)
+            {
+                var clearBtn = GlobalControls.Button(null, () =>
+                {
+                    if (_inputDebounceTimers.TryGetValue(inputKey, out var t)) t.Stop();
+                    WriteBinding(node, "value", ToJsonElement(""));
+                    FireEvent(node, "change", ToJsonElement(""), null, bindingScope);
+                    TriggerRebuildImmediate();
+                    RunOnUi(() => inputRef.Current?.Focus());
+                }, "ghost", compact: true, iconPath: MacExplorer.Controls.PluginUi.PluginIconCatalog.Resolve("close"), iconSize: 10, isIconOnly: true);
+                clearBtn.Style = AppendStyle(clearBtn.Style, "width:18px;height:18px;min-width:18px;min-height:18px;padding:0;flex-shrink:0;");
+                wrap.Children.Add(clearBtn);
+            }
             return wrap;
         }
-        if (variant == "commit")
+
+        if (multiline)
         {
-            var wrap = new Border { CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(0), Padding = new Thickness(2), ClipToBounds = false, Child = tb };
-            scope.Add(wrap.Bind(Border.BackgroundProperty, wrap.GetResourceObservable("SurfaceMutedBrush")));
-            scope.Add(wrap.Bind(Border.BoxShadowProperty, wrap.GetResourceObservable("SettingsSurfaceShadow")));
-            return wrap;
+            var minH = node.Style?.MinHeight ?? GetDouble(node, "minHeight", variant == "commit" ? 62 : 64);
+            var maxH = node.Style?.MaxHeight ?? GetDouble(node, "maxHeight", variant == "commit" ? 120 : 140);
+            var cur = value;
+            var css = variant == "commit"
+                ? $"width:100%;min-width:0;box-sizing:border-box;padding:7px 8px;border-radius:8px;background:var(--surface-muted);box-shadow:var(--shadow-settings);font-size:12px;line-height:1.4;min-height:{FmtPx(minH)};max-height:{FmtPx(maxH)};resize:none;caret-color:var(--input-caret);"
+                : $"width:100%;min-width:0;box-sizing:border-box;padding:7px 8px;border-radius:7px;{(isInline ? "background:transparent;box-shadow:none;" : "background:var(--surface-elevated);box-shadow:var(--shadow-control);")}font-size:12px;line-height:1.4;min-height:{FmtPx(minH)};max-height:{FmtPx(maxH)};resize:none;caret-color:var(--input-caret);";
+            return new TextArea
+            {
+                Ref = inputRef,
+                Class = isInline ? "search-input settings-inline-input" : "search-input",
+                Style = css,
+                Value = value,
+                Placeholder = placeholder,
+                ReadOnly = readOnly,
+                Disabled = !enabled,
+                OnInput = e => { cur = e.Value ?? ""; HandleInput(cur); },
+                OnKeyDown = ke => HandleKeyDown(ke, cur)
+            };
         }
-        return tb;
+
+        var singleVal = value;
+        var singleH = node.Style?.Height is > 0 ? node.Style.Height.Value : 30;
+        var singleCss = $"width:100%;min-width:0;box-sizing:border-box;padding:0 8px;height:{FmtPx(singleH)};min-height:{FmtPx(singleH)};border-radius:7px;{(isInline ? "background:transparent;box-shadow:none;" : "background:var(--surface-elevated);box-shadow:var(--shadow-control);")}font-size:12px;caret-color:var(--input-caret);";
+        return new Input
+        {
+            Ref = inputRef,
+            Class = isInline ? "search-input settings-inline-input" : "search-input",
+            Style = singleCss,
+            Value = value,
+            Placeholder = placeholder,
+            InputType = isPassword ? "password" : "text",
+            IsSensitive = isPassword,
+            ReadOnly = readOnly,
+            Disabled = !enabled,
+            OnInput = e => { singleVal = e.Value ?? ""; HandleInput(singleVal); },
+            OnKeyDown = ke => HandleKeyDown(ke, singleVal)
+        };
     }
 
-    private Control BuildNumberInput(PluginUiV2Node node, PluginRenderScope scope, PluginBindingScope? bindingScope)
+    private DispatcherTimer ReplaceTimerTick(string key, int ms, Action onTick)
     {
-        double min = GetDouble(node, "min", -1_000_000);
-        double max = GetDouble(node, "max", 1_000_000);
-        double step = GetDouble(node, "step", 1);
-        var boundKey = GetBindingPath(node, "value");
-        double initial = TryGetBinding(node, "value", out var vb) && vb != null
-            ? _model.EvaluateV2Double(vb, GetDouble(node, "value", min), bindingScope)
-            : GetDouble(node, "value", min);
-
-        double requestedWidth = node.Style?.Width ?? GetDouble(node, "width", 128);
-        double minInputWidth = max >= 100 || step < 1 ? 116 : 96;
-        var num = new NumericUpDown
+        if (_inputDebounceTimers.TryGetValue(key, out var old))
+            old.Stop();
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(ms) };
+        timer.Tick += (_, _) =>
         {
-            Width = Math.Max(requestedWidth, minInputWidth),
-            MinWidth = minInputWidth,
-            Height = node.Style?.Height ?? 30,
-            Minimum = (decimal)min,
-            Maximum = (decimal)max,
-            Increment = (decimal)Math.Max(0.0001, step),
-            Value = (decimal)Math.Clamp(initial, min, max),
-            IsEnabled = !GetBool(node, "readOnly", false),
-            FormatString = step < 1 ? "0.##" : "0",
-            VerticalContentAlignment = VerticalAlignment.Center
+            timer.Stop();
+            if (!_disposed) onTick();
+        };
+        _inputDebounceTimers[key] = timer;
+        return timer;
+    }
+
+    private Node BuildNumberInput(
+        PluginUiV2Node node,
+        PluginRenderScope scope,
+        MacExplorer.Controls.PluginUi.PluginBindingScope? bindingScope,
+        bool enabled)
+    {
+        SubscribeIfBound(node, "value", scope);
+        var min = GetDouble(node, "min", -1_000_000);
+        var max = GetDouble(node, "max", 1_000_000);
+        var step = Math.Max(0.0001, GetDouble(node, "step", 1));
+        var readOnly = GetBool(node, "readOnly", false);
+        var boundKey = GetBindingPath(node, "value");
+        var initial = Math.Clamp(ResolveDouble(node, "value", bindingScope, min), min, max);
+        var requestedW = node.Style?.Width ?? GetDouble(node, "width", 128);
+        var minW = max >= 100 || step < 1 ? 116 : 96;
+        var totalW = Math.Max(requestedW, minW);
+        var h = node.Style?.Height is > 0 ? node.Style.Height.Value : 30;
+        var fmt = step < 1 ? "0.##" : "0";
+        var aspectGroup = GetString(node, "aspectRatioGroup", "");
+        var aspectInitial = initial;
+
+        string FormatNum(double v) => v.ToString(fmt, CultureInfo.InvariantCulture);
+
+        var inputEl = new Input
+        {
+            Class = "search-input settings-inline-input",
+            InputType = "text",
+            Value = FormatNum(initial),
+            ReadOnly = readOnly,
+            Disabled = !enabled,
+            Style = $"flex:1 1 0;min-width:44px;height:{FmtPx(h - 2)};padding:0 6px;border:none;background:transparent;text-align:center;font-family:var(--font-mono);font-size:12px;caret-color:var(--input-caret);"
         };
 
-        var aspectGroup = GetString(node, "aspectRatioGroup");
-        double aspectInitial = initial;
+        void ApplyNumericValue(double raw, bool syncAspect, bool updateInputField, bool suppressSelfRebuild = false)
+        {
+            var clamped = Math.Clamp(step >= 1 ? Math.Round(raw) : Math.Round(raw, 4), min, max);
+            if (updateInputField) inputEl.Value = FormatNum(clamped);
+            if (syncAspect && !string.IsNullOrWhiteSpace(aspectGroup) && aspectInitial > 0)
+                SyncAspectGroup(aspectGroup, node.Id, clamped, aspectInitial);
+            if (boundKey != null)
+            {
+                if (suppressSelfRebuild) _suppressBindingRebuildDepth++;
+                try
+                {
+                    if (step >= 1) _model.TrySet(boundKey, ToJsonElement((int)Math.Round(clamped)));
+                    else _model.TrySetDouble(boundKey, clamped);
+                }
+                finally
+                {
+                    if (suppressSelfRebuild) _suppressBindingRebuildDepth--;
+                }
+            }
+            FireEvent(node, "change", ToJsonElement(clamped), null, bindingScope);
+        }
+
         if (!string.IsNullOrWhiteSpace(aspectGroup) && aspectInitial > 0)
         {
             if (!_aspectGroups.TryGetValue(aspectGroup, out var list))
                 _aspectGroups[aspectGroup] = list = [];
-            list.Add((node.Id, num, aspectInitial));
-        }
-
-        bool updating = false;
-        num.ValueChanged += (_, args) =>
-        {
-            if (updating) return;
-            double v = (double)(args.NewValue ?? 0);
-            if (!string.IsNullOrWhiteSpace(aspectGroup) && aspectInitial > 0)
-                SyncAspectGroup(aspectGroup, node.Id, v, aspectInitial);
-            if (boundKey != null)
+            list.Add(new AspectGroupEntry(node.Id, aspectInitial, min, max, v =>
             {
-                updating = true;
-                try
+                inputEl.Value = FormatNum(v);
+                if (boundKey != null)
                 {
-                    if (step >= 1) _model.TrySet(boundKey, JsonSerializer.SerializeToElement((int)Math.Round(v), PluginJsonContext.Default.Int32));
+                    if (step >= 1) _model.TrySet(boundKey, ToJsonElement((int)Math.Round(v)));
                     else _model.TrySetDouble(boundKey, v);
-                }
-                finally { updating = false; }
-            }
-            FireEvent(node, "change", JsonSerializer.SerializeToElement(v, PluginJsonContext.Default.Double), bindingScope: bindingScope);
-        };
-
-        if (boundKey != null)
-        {
-            scope.Add(_model.Subscribe(boundKey, el =>
-            {
-                if (updating) return;
-                if (el is { ValueKind: JsonValueKind.Number } n && n.TryGetDouble(out var d))
-                {
-                    RunOnUi(() => { updating = true; try { num.Value = (decimal)Math.Clamp(d, min, max); } finally { updating = false; } });
                 }
             }));
         }
 
-        var suffix = GetString(node, "suffix");
-        if (string.IsNullOrWhiteSpace(suffix)) return num;
-        return new StackPanel
+        var current = initial;
+        inputEl.OnInput = e =>
         {
-            Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center,
-            Children = { num, new TextBlock { Text = suffix, Classes = { "settings-description" }, VerticalAlignment = VerticalAlignment.Center } }
+            if (double.TryParse(e.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed))
+            {
+                current = Math.Clamp(parsed, min, max);
+                ApplyNumericValue(parsed, syncAspect: true, updateInputField: false, suppressSelfRebuild: true);
+            }
         };
+        inputEl.OnKeyDown = ke =>
+        {
+            if (ke.Key == "ArrowUp") { ke.StopPropagation(); current = Math.Clamp(current + step, min, max); ApplyNumericValue(current, true, true); TriggerRebuildImmediate(); }
+            else if (ke.Key == "ArrowDown") { ke.StopPropagation(); current = Math.Clamp(current - step, min, max); ApplyNumericValue(current, true, true); TriggerRebuildImmediate(); }
+        };
+
+        var decBtn = new Div
+        {
+            Class = "btn ghost compact",
+            Style = $"width:26px;height:{FmtPx(h)};padding:0;border-right:1px solid var(--dialog-divider);border-radius:0;display:flex;align-items:center;justify-content:center;flex-shrink:0;cursor:{(enabled && !readOnly ? "pointer" : "default")};",
+            OnClick = enabled && !readOnly
+                ? _ =>
+                {
+                    current = Math.Clamp(current - step, min, max);
+                    ApplyNumericValue(current, syncAspect: true, updateInputField: true);
+                    TriggerRebuildImmediate();
+                }
+                : null
+        };
+        decBtn.Children.Add(new Span("−") { Style = "font-size:13px;line-height:1;color:var(--text-secondary);" });
+
+        var incBtn = new Div
+        {
+            Class = "btn ghost compact",
+            Style = $"width:26px;height:{FmtPx(h)};padding:0;border-left:1px solid var(--dialog-divider);border-radius:0;display:flex;align-items:center;justify-content:center;flex-shrink:0;cursor:{(enabled && !readOnly ? "pointer" : "default")};",
+            OnClick = enabled && !readOnly
+                ? _ =>
+                {
+                    current = Math.Clamp(current + step, min, max);
+                    ApplyNumericValue(current, syncAspect: true, updateInputField: true);
+                    TriggerRebuildImmediate();
+                }
+                : null
+        };
+        incBtn.Children.Add(new Span("+") { Style = "font-size:13px;line-height:1;color:var(--text-secondary);" });
+
+        var stepper = new Div
+        {
+            Style = $"display:flex;flex-direction:row;align-items:center;width:{FmtPx(totalW)};min-width:{FmtPx(minW)};height:{FmtPx(h)};border-radius:7px;background:var(--surface-elevated);box-shadow:var(--shadow-control);overflow:hidden;flex-shrink:0;"
+        };
+        stepper.Children.Add(decBtn);
+        stepper.Children.Add(inputEl);
+        stepper.Children.Add(incBtn);
+
+        var suffix = GetString(node, "suffix", "");
+        if (string.IsNullOrWhiteSpace(suffix)) return stepper;
+        var row = new Div { Style = "display:flex;flex-direction:row;align-items:center;gap:6px;flex-shrink:0;" };
+        row.Children.Add(stepper);
+        row.Children.Add(new Span(suffix) { Style = "font-size:11px;color:var(--text-muted);flex-shrink:0;white-space:nowrap;" });
+        return row;
     }
 
     private void SyncAspectGroup(string groupName, string changedId, double newValue, double changedInitial)
@@ -889,184 +912,382 @@ public sealed partial class PluginSurfaceRenderer
         _syncingAspect = true;
         try
         {
-            double ratio = newValue / changedInitial;
-            foreach (var (id, input, initial) in list)
+            var ratio = newValue / changedInitial;
+            foreach (var entry in list)
             {
-                if (string.Equals(id, changedId, StringComparison.Ordinal)) continue;
-                var target = Math.Round(initial * ratio);
-                input.Value = (decimal)Math.Clamp(target, (double)input.Minimum, (double)input.Maximum);
+                if (string.Equals(entry.Id, changedId, StringComparison.Ordinal)) continue;
+                var target = Math.Clamp(Math.Round(entry.Initial * ratio), entry.Min, entry.Max);
+                entry.UpdateValue(target);
             }
         }
-        finally { _syncingAspect = false; }
+        finally
+        {
+            _syncingAspect = false;
+        }
     }
 
-    private Control BuildSelect(PluginUiV2Node node, PluginRenderScope scope, PluginBindingScope? bindingScope)
+    private Div BuildSelect(
+        PluginUiV2Node node,
+        PluginRenderScope scope,
+        MacExplorer.Controls.PluginUi.PluginBindingScope? bindingScope,
+        bool enabled)
     {
+        SubscribeIfBound(node, "value", scope);
+        SubscribeIfBound(node, "options", scope);
+
+        var options = ResolveOptions(node, bindingScope);
+        var display = GetString(node, "display", GetString(node, "variant", "")).ToLowerInvariant();
+        if (options.Count <= 4 && display is "segmented" or "pills" or "chips")
+            return BuildSegmented(node, scope, bindingScope, enabled);
+
+        var current = ResolveString(node, "value", bindingScope) ?? "";
+        var placeholder = GetString(node, "placeholder", "请选择…");
+        var matchedIndex = options.FindIndex(o => string.Equals(o.Value, current, StringComparison.Ordinal));
+        var hasMatch = matchedIndex >= 0;
+        var selectedLabel = hasMatch ? options[matchedIndex].Label : placeholder;
+        var height = node.Style?.Height is > 0 ? node.Style.Height.Value : 28;
+
         var boundKey = GetBindingPath(node, "value");
-        string currentVal = TryGetBinding(node, "value", out var vb) && vb != null
-            ? _model.EvaluateV2String(vb, GetString(node, "value", ""), bindingScope)
-            : GetString(node, "value", "");
+        var baseId = !string.IsNullOrEmpty(node.Id)
+            ? node.Id
+            : (!string.IsNullOrEmpty(boundKey)
+                ? boundKey
+                : $"__sel.{placeholder}.{string.Join('|', options.Select(o => o.Value))}");
+        var selectKey = bindingScope?.ItemId is { Length: > 0 } iid ? $"{baseId}@{iid}" : baseId;
+        var isOpen = string.Equals(_selectOpenKey, selectKey, StringComparison.Ordinal);
 
-        var combo = new AppComboBox { Height = node.Style?.Height ?? 30, VerticalAlignment = VerticalAlignment.Center };
-        var options = new List<PluginSelectOption>();
-        bool updating = false;
-
-        void Populate(List<PluginSelectOption> next)
+        var wrapper = new Div
         {
-            options = next;
-            updating = true;
-            try
-            {
-                combo.Items.Clear();
-                foreach (var opt in options)
-                    combo.Items.Add(new ComboBoxItem { Content = opt.Label, Tag = opt.Value });
-                int idx = options.FindIndex(o => string.Equals(o.Value, currentVal, StringComparison.Ordinal));
-                combo.SelectedIndex = idx;
-            }
-            finally { updating = false; }
-        }
-
-        Populate(TryGetBinding(node, "options", out var optBind) && optBind != null
-            ? ParseOptionsElement(_model.EvaluateV2Element(optBind, bindingScope))
-            : GetOptions(node));
-
-        combo.SelectionChanged += (_, _) =>
-        {
-            if (updating || combo.SelectedItem is not ComboBoxItem item || item.Tag is not string val) return;
-            currentVal = val;
-            if (boundKey != null)
-            {
-                updating = true;
-                try { _model.TrySetString(boundKey, val); }
-                finally { updating = false; }
-            }
-            FireEvent(node, "change", JsonSerializer.SerializeToElement(val, PluginJsonContext.Default.String), bindingScope: bindingScope);
+            Style = isOpen ? "position:relative;min-width:64px;z-index:600;" : "position:relative;min-width:64px;"
         };
 
-        if (boundKey != null)
+        if (!_selectTriggerRefs.TryGetValue(selectKey, out var triggerRef))
         {
-            scope.Add(_model.Subscribe(boundKey, el =>
-            {
-                if (updating || el is not { ValueKind: JsonValueKind.String } s) return;
-                currentVal = s.GetString() ?? "";
-                RunOnUi(() =>
+            triggerRef = new Ref<Element>();
+            _selectTriggerRefs[selectKey] = triggerRef;
+        }
+        var trigger = new Div
+        {
+            Ref = triggerRef,
+            Class = isOpen ? "plugin-select-trigger open" : "plugin-select-trigger",
+            Style = $"height:{FmtPx(height)};min-height:{FmtPx(height)};width:100%;min-width:64px;display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:6px;padding:0 8px 0 10px;border-radius:7px;background:var(--surface-elevated);box-shadow:var(--control-surface-shadow);cursor:{(enabled ? "pointer" : "default")};box-sizing:border-box;",
+            OnClick = enabled
+                ? e =>
                 {
-                    updating = true;
-                    try
-                    {
-                        int idx = options.FindIndex(o => string.Equals(o.Value, currentVal, StringComparison.Ordinal));
-                        if (idx >= 0) combo.SelectedIndex = idx;
-                    }
-                    finally { updating = false; }
-                });
-            }));
-        }
-        if (TryGetBinding(node, "options", out var ob) && ob != null)
-            SubscribeBinding(ob, scope, () => Populate(ParseOptionsElement(_model.EvaluateV2Element(ob, bindingScope))));
-        return combo;
-    }
-
-    private Control BuildColorPicker(PluginUiV2Node node, PluginRenderScope scope, PluginBindingScope? bindingScope)
-    {
-        var boundKey = GetBindingPath(node, "value");
-        bool allowAlpha = GetBool(node, "allowAlpha", true);
-        var presetColors = GetStringArray(node, "presets");
-        if (presetColors.Length == 0) presetColors = DefaultPaletteSwatches;
-        string current = TryGetBinding(node, "value", out var vb) && vb != null
-            ? _model.EvaluateV2String(vb, GetString(node, "value", "#FFFFFF"), bindingScope)
-            : GetString(node, "value", "#FFFFFF");
-        if (string.IsNullOrWhiteSpace(current)) current = "#FFFFFF";
-
-        var swatch = new Border
-        {
-            Width = 20, Height = 20, CornerRadius = new CornerRadius(5),
-            BorderThickness = new Thickness(1), VerticalAlignment = VerticalAlignment.Center
-        };
-        scope.Add(swatch.Bind(Border.BorderBrushProperty, swatch.GetResourceObservable("WorkspaceDividerBrush")));
-        var hexLabel = new TextBlock { FontFamily = new FontFamily("Menlo, SF Mono, Consolas, monospace"), FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center };
-        scope.Add(hexLabel.Bind(TextBlock.ForegroundProperty, hexLabel.GetResourceObservable("TextPrimaryBrush")));
-
-        void ApplyColor(string hex)
-        {
-            current = hex;
-            hexLabel.Text = hex;
-            swatch.Background = TryParseBrush(hex, out var b) ? b : Brushes.White;
-        }
-        ApplyColor(current);
-
-        var palette = new ColorPalette();
-        palette.Configure(presetColors, current, GetString(node, "description"), allowAlpha);
-        var flyout = new Flyout { Content = palette, Placement = PlacementMode.BottomEdgeAlignedLeft };
-
-        palette.ColorChanged += next =>
-        {
-            ApplyColor(next);
-            if (boundKey != null) _model.TrySetString(boundKey, next);
-            FireEvent(node, "change", JsonSerializer.SerializeToElement(next, PluginJsonContext.Default.String), bindingScope: bindingScope);
-        };
-        palette.ResetRequested += () =>
-        {
-            var fallback = GetString(node, "default", "#FFFFFF");
-            ApplyColor(fallback);
-            palette.SetSelection(fallback);
-            if (boundKey != null) _model.TrySetString(boundKey, fallback);
-            FireEvent(node, "change", JsonSerializer.SerializeToElement(fallback, PluginJsonContext.Default.String), bindingScope: bindingScope);
-        };
-
-        var btn = new AppButton
-        {
-            Classes = { "secondary", "compact" },
-            Flyout = flyout,
-            Height = 30,
-            Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, Children = { swatch, hexLabel } }
-        };
-
-        if (boundKey != null)
-        {
-            scope.Add(_model.Subscribe(boundKey, el =>
-            {
-                if (el is { ValueKind: JsonValueKind.String } s)
-                {
-                    var next = s.GetString() ?? "#FFFFFF";
-                    RunOnUi(() => { ApplyColor(next); palette.SetSelection(next); });
+                    e.StopPropagation();
+                    _colorOpenKey = null;
+                    _selectOpenKey = isOpen ? null : selectKey;
+                    TriggerRebuildImmediate();
                 }
-            }));
+                : null
+        };
+        trigger.Children.Add(new Span(selectedLabel)
+        {
+            Style = $"flex:1 1 0;min-width:0;font-size:12px;line-height:1.2;color:{(hasMatch ? "var(--text-primary)" : "var(--text-muted)")};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"
+        });
+        trigger.Children.Add(FluentIcon.Create(
+            AppIcons.ChevronDown,
+            12,
+            ThemeStylesheet.IsDark ? "#9CA3AF" : "#59606B"));
+        wrapper.Children.Add(trigger);
+
+        if (isOpen)
+        {
+            var alignRight = string.Equals(GetString(node, "popoverAlign", "right"), "right", StringComparison.OrdinalIgnoreCase);
+            var anchorCss = alignRight ? "right:0;" : "left:0;";
+            var menuRef = new Ref<Element>();
+            var menu = new Div
+            {
+                Ref = menuRef,
+                Class = "plugin-select-popover",
+                Style = "position:relative;z-index:1;width:100%;max-height:220px;overflow-y:auto;overflow-x:hidden;border-radius:10px;background:transparent;backdrop-filter:none;border:none;padding:4px;display:flex;flex-direction:column;gap:1px;box-sizing:border-box;",
+                OnClick = e => e.StopPropagation()
+            };
+
+            if (options.Count == 0)
+            {
+                menu.Children.Add(new Span("暂无选项") { Style = "padding:6px 10px;font-size:12px;color:var(--text-muted);white-space:nowrap;" });
+            }
+            else
+            {
+                var checkColor = ThemeStylesheet.IsDark ? "#8AB4FF" : "#2463D4";
+                foreach (var opt in options)
+                {
+                    var isSelected = string.Equals(opt.Value, current, StringComparison.Ordinal);
+                    var captured = opt.Value;
+                    var row = new Div
+                    {
+                        Class = isSelected ? "plugin-select-option selected" : "plugin-select-option",
+                        Style = $"height:26px;min-height:26px;display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:10px;padding:0 8px;border-radius:6px;cursor:pointer;flex-shrink:0;{(isSelected ? "background:var(--interaction-selected);font-weight:500;" : "font-weight:400;")}",
+                        OnClick = e =>
+                        {
+                            e.StopPropagation();
+                            _selectOpenKey = null;
+                            if (!string.Equals(current, captured, StringComparison.Ordinal))
+                            {
+                                WriteBinding(node, "value", ToJsonElement(captured));
+                                FireEvent(node, "change", ToJsonElement(captured), null, bindingScope);
+                            }
+                            TriggerRebuildImmediate();
+                        }
+                    };
+                    if (!string.IsNullOrEmpty(opt.Description))
+                        row.Attributes["title"] = opt.Description;
+                    row.Children.Add(new Span(opt.Label)
+                    {
+                        Style = "font-size:12px;line-height:1.2;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;"
+                    });
+                    if (isSelected)
+                        row.Children.Add(FluentIcon.Create(AppIcons.Checkmark, 12, checkColor));
+                    menu.Children.Add(row);
+                }
+            }
+
+            wrapper.Children.Add(AwBackdropGlassSurface.CreatePopupHost(
+                menu,
+                $"position:absolute;top:{FmtPx(height + 4)};{anchorCss}min-width:100%;width:max-content;max-width:260px;z-index:600;",
+                cornerRadius: 10f));
+            wrapper.Children.Add(new LightDismissWatcher
+            {
+                Key = $"plugin-select-dismiss:{selectKey}",
+                SurfaceGetter = () => menuRef.Current,
+                ExcludedElementsGetter = () => _selectTriggerRefs.Values.Select(r => r.Current),
+                OnDismiss = () =>
+                {
+                    if (_selectOpenKey == null) return;
+                    _selectOpenKey = null;
+                    TriggerRebuildImmediate();
+                }
+            });
         }
-        return btn;
+
+        return wrapper;
     }
 
-    private Control BuildFilePicker(PluginUiV2Node node, PluginRenderScope scope, PluginBindingScope? bindingScope)
+    private Div BuildColorPicker(
+        PluginUiV2Node node,
+        PluginRenderScope scope,
+        MacExplorer.Controls.PluginUi.PluginBindingScope? bindingScope,
+        bool enabled)
     {
+        SubscribeIfBound(node, "value", scope);
+
+        var allowAlpha = GetBool(node, "allowAlpha", true);
+        var presets = GetStringArray(node, "presets");
+        if (presets.Length == 0) presets = DefaultPaletteSwatches;
+        var defaultHex = GetString(node, "default", "#FFFFFF");
+        var current = ResolveString(node, "value", bindingScope) ?? defaultHex;
+        if (string.IsNullOrWhiteSpace(current)) current = defaultHex;
+        var pickerKey = StableNodeKey(node, "color", bindingScope);
+        var isOpen = string.Equals(_colorOpenKey, pickerKey, StringComparison.Ordinal);
+
+        if (!_colorTriggerRefs.TryGetValue(pickerKey, out var triggerRef))
+        {
+            triggerRef = new Ref<Element>();
+            _colorTriggerRefs[pickerKey] = triggerRef;
+        }
+
+        void SetColor(string hex, bool close)
+        {
+            if (close) _colorOpenKey = null;
+            WriteBinding(node, "value", ToJsonElement(hex));
+            FireEvent(node, "change", ToJsonElement(hex), null, bindingScope);
+            TriggerRebuildImmediate();
+        }
+
+        var wrapper = new Div { Style = isOpen ? "position:relative;flex-shrink:0;z-index:600;" : "position:relative;flex-shrink:0;" };
+        var btn = new Div
+        {
+            Ref = triggerRef,
+            Class = "btn secondary compact",
+            Style = "height:30px;display:inline-flex;flex-direction:row;align-items:center;gap:7px;padding:0 10px;",
+            OnClick = enabled
+                ? e =>
+                {
+                    e.StopPropagation();
+                    _selectOpenKey = null;
+                    _colorOpenKey = isOpen ? null : pickerKey;
+                    TriggerRebuildImmediate();
+                }
+                : null
+        };
+        btn.Children.Add(new Div
+        {
+            Style = $"width:18px;height:18px;border-radius:5px;background:{ResolveColorCss(current)};border:1px solid var(--workspace-divider);flex-shrink:0;"
+        });
+        btn.Children.Add(new Span(current) { Style = "font-family:var(--font-mono);font-size:11.5px;color:var(--text-primary);white-space:nowrap;" });
+        wrapper.Children.Add(btn);
+
+        if (isOpen)
+        {
+            var panelRef = new Ref<Element>();
+            var panel = new Div
+            {
+                Ref = panelRef,
+                Style = "position:relative;z-index:1;width:220px;padding:10px;display:flex;flex-direction:column;gap:8px;background:transparent;",
+                OnClick = e => e.StopPropagation()
+            };
+            wrapper.Children.Add(new LightDismissWatcher
+            {
+                Key = $"plugin-color-dismiss:{pickerKey}",
+                SurfaceGetter = () => panelRef.Current,
+                ExcludedElementsGetter = () => _colorTriggerRefs.Values.Select(r => r.Current),
+                OnDismiss = () =>
+                {
+                    if (_colorOpenKey == null) return;
+                    _colorOpenKey = null;
+                    TriggerRebuildImmediate();
+                }
+            });
+
+            var desc = GetString(node, "description", "");
+            if (!string.IsNullOrEmpty(desc))
+                panel.Children.Add(new Span(desc) { Style = "font-size:11px;color:var(--text-muted);" });
+
+            var swatchGrid = new Div { Style = "display:grid;grid-template-columns:repeat(6, 26px);gap:6px;" };
+            foreach (var swatchHex in presets)
+            {
+                var captured = swatchHex;
+                var selected = string.Equals(StripAlpha(swatchHex), StripAlpha(current), StringComparison.OrdinalIgnoreCase);
+                var sw = new Div
+                {
+                    Style = $"width:26px;height:26px;border-radius:6px;background:{ResolveColorCss(swatchHex)};cursor:pointer;{(selected ? "box-shadow:0 0 0 2px var(--accent);" : "border:1px solid var(--workspace-divider);")}",
+                    OnClick = e => { e.StopPropagation(); SetColor(captured, close: false); }
+                };
+                sw.Attributes["title"] = swatchHex;
+                swatchGrid.Children.Add(sw);
+            }
+            panel.Children.Add(swatchGrid);
+
+            var hexDraft = current;
+            var hexInput = new Input
+            {
+                Class = "search-input",
+                Value = current,
+                Placeholder = "#RRGGBB",
+                Style = "flex:1;height:26px;padding:0 8px;border-radius:6px;background:var(--surface-elevated);box-shadow:var(--shadow-control);font-family:var(--font-mono);font-size:11.5px;caret-color:var(--input-caret);",
+                OnInput = e =>
+                {
+                    hexDraft = (e.Value ?? "").Trim();
+                    if (IsValidHexColor(hexDraft))
+                        SetColor(hexDraft, close: false);
+                },
+                OnKeyDown = ke =>
+                {
+                    if (ke.Key == "Enter" && IsValidHexColor(hexDraft))
+                    {
+                        ke.StopPropagation();
+                        SetColor(hexDraft, close: true);
+                    }
+                }
+            };
+            var resetBtn = GlobalControls.Button("重置", () => SetColor(defaultHex, close: false), "ghost", compact: true);
+            var hexRow = new Div { Style = "display:flex;flex-direction:row;align-items:center;gap:6px;" };
+            hexRow.Children.Add(hexInput);
+            hexRow.Children.Add(resetBtn);
+            panel.Children.Add(hexRow);
+
+            if (allowAlpha)
+            {
+                var (a, r, g, b) = ParseArgbOrDefault(current);
+                var alphaPct = Math.Round(a / 255.0 * 100.0);
+                var alphaTrackRef = new Ref<Element>();
+                var alphaFill = new Div { Style = $"height:100%;width:{alphaPct:0}%;background:var(--slider-fill);border-radius:999px;pointer-events:none;" };
+                var alphaRail = new Div { Style = "width:100%;height:5px;border-radius:999px;background:var(--slider-rail);overflow:hidden;pointer-events:none;" };
+                alphaRail.Children.Add(alphaFill);
+                var alphaRow = new Div { Style = "display:flex;flex-direction:row;align-items:center;gap:6px;" };
+                alphaRow.Children.Add(new Span("透明度") { Style = "font-size:11px;color:var(--text-muted);flex-shrink:0;" });
+                var alphaHit = new Div
+                {
+                    Ref = alphaTrackRef,
+                    Style = "flex:1;height:18px;display:flex;align-items:center;cursor:pointer;",
+                    OnPointerDown = e =>
+                    {
+                        e.StopPropagation();
+                        var rect = alphaTrackRef.Current?.GetBoundingClientRect() ?? default;
+                        var frac = Math.Clamp((e.Position.X - rect.X) / Math.Max(1.0, rect.Width), 0.0, 1.0);
+                        var na = (byte)Math.Round(frac * 255.0);
+                        SetColor($"#{na:X2}{r:X2}{g:X2}{b:X2}", close: false);
+                    }
+                };
+                alphaHit.Children.Add(alphaRail);
+                alphaRow.Children.Add(alphaHit);
+                alphaRow.Children.Add(new Span($"{alphaPct:0}%") { Style = "font-size:11px;font-family:var(--font-mono);color:var(--text-muted);min-width:32px;text-align:right;" });
+                panel.Children.Add(alphaRow);
+            }
+
+            wrapper.Children.Add(AwBackdropGlassSurface.CreatePopupHost(
+                panel,
+                "position:absolute;top:34px;left:0;z-index:600;",
+                cornerRadius: 10f));
+        }
+
+        return wrapper;
+    }
+
+    private static string StripAlpha(string hex)
+        => hex.StartsWith('#') && hex.Length == 9 ? "#" + hex[3..] : hex;
+
+    private static bool IsValidHexColor(string s)
+        => s.StartsWith('#') && s.Length is 4 or 7 or 9 && s.AsSpan(1).ToString().All(c => Uri.IsHexDigit(c));
+
+    private static (byte A, byte R, byte G, byte B) ParseArgbOrDefault(string hex)
+    {
+        if (hex.StartsWith('#') && hex.Length == 9 &&
+            byte.TryParse(hex.AsSpan(1, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var a) &&
+            byte.TryParse(hex.AsSpan(3, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var r) &&
+            byte.TryParse(hex.AsSpan(5, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var g) &&
+            byte.TryParse(hex.AsSpan(7, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var b))
+            return (a, r, g, b);
+        if (hex.StartsWith('#') && hex.Length == 7 &&
+            byte.TryParse(hex.AsSpan(1, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var r2) &&
+            byte.TryParse(hex.AsSpan(3, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var g2) &&
+            byte.TryParse(hex.AsSpan(5, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var b2))
+            return (255, r2, g2, b2);
+        return (255, 255, 255, 255);
+    }
+
+    private Div BuildFilePicker(
+        PluginUiV2Node node,
+        PluginRenderScope scope,
+        MacExplorer.Controls.PluginUi.PluginBindingScope? bindingScope,
+        bool enabled)
+    {
+        SubscribeIfBound(node, "value", scope);
+
         var mode = GetString(node, "mode", "file").ToLowerInvariant();
-        bool allowMultiple = GetBool(node, "allowMultiple", false);
+        var allowMultiple = GetBool(node, "allowMultiple", false);
         var extensions = GetStringArray(node, "extensions");
         var title = GetString(node, "title", mode == "directory" ? "选择文件夹" : mode == "save" ? "选择保存路径" : "选择文件");
         var buttonLabel = GetString(node, "buttonLabel", "选择…");
         var boundKey = GetBindingPath(node, "value");
 
-        var pathTb = new TextBox
+        var display = "";
+        if (TryGetBinding(node, "value", out var vb) && vb != null)
         {
-            Text = TryGetBinding(node, "value", out var vb) && vb != null ? _model.EvaluateV2String(vb, "", bindingScope) : GetString(node, "value", ""),
-            PlaceholderText = GetString(node, "placeholder", ""),
-            IsReadOnly = true,
-            Height = 30,
-            VerticalContentAlignment = VerticalAlignment.Center
-        };
-        var pickBtn = new AppButton { Classes = { "secondary", "compact" }, Content = buttonLabel, Height = 30 };
+            var el = _model.EvaluateV2Element(vb, bindingScope);
+            if (el is { ValueKind: JsonValueKind.String } s) display = s.GetString() ?? "";
+            else if (el is { ValueKind: JsonValueKind.Array } a) display = string.Join(", ", a.EnumerateArray().Select(x => Path.GetFileName(x.GetString() ?? "")));
+        }
+        else
+        {
+            display = GetString(node, "value", "");
+        }
 
-        pickBtn.Click += async (_, _) =>
+        async Task PickAsync()
         {
             try
             {
                 string? single = null;
                 string[]? many = null;
                 if (mode == "directory")
-                {
                     single = _pickDirectory != null ? await _pickDirectory(title, _disposeCts.Token) : null;
-                }
                 else if (mode == "save")
                 {
-                    single = _saveFile != null ? await _saveFile(title, GetString(node, "suggestedName"), extensions.Length > 0 ? extensions : null, _disposeCts.Token) : null;
+                    var suggested = GetString(node, "suggestedName", "");
+                    single = _saveFile != null
+                        ? await _saveFile(title, string.IsNullOrEmpty(suggested) ? null : suggested, extensions.Length > 0 ? extensions : null, _disposeCts.Token)
+                        : null;
                 }
                 else
                 {
@@ -1077,39 +1298,38 @@ public sealed partial class PluginSurfaceRenderer
                 if (allowMultiple && many is { Length: > 0 })
                 {
                     if (mode != "save" && mode != "directory") _onDropPaths?.Invoke(many);
-                    var el = JsonSerializer.SerializeToElement(many, PluginJsonContext.Default.StringArray);
-                    pathTb.Text = string.Join(", ", many.Select(Path.GetFileName));
+                    var el = ToJsonElement(many);
                     if (boundKey != null) _model.TrySet(boundKey, el);
-                    FireEvent(node, "change", el, bindingScope: bindingScope);
+                    FireEvent(node, "change", el, null, bindingScope);
+                    RunOnUi(TriggerRebuildImmediate);
                 }
                 else if (!string.IsNullOrWhiteSpace(single))
                 {
                     if (mode != "save" && mode != "directory") _onDropPaths?.Invoke([single]);
-                    var el = JsonSerializer.SerializeToElement(single, PluginJsonContext.Default.String);
-                    pathTb.Text = single;
+                    var el = ToJsonElement(single);
                     if (boundKey != null) _model.TrySetString(boundKey, single);
-                    FireEvent(node, "change", el, bindingScope: bindingScope);
+                    FireEvent(node, "change", el, null, bindingScope);
+                    RunOnUi(TriggerRebuildImmediate);
                 }
             }
             catch { }
-        };
-
-        if (boundKey != null)
-        {
-            scope.Add(_model.Subscribe(boundKey, el =>
-            {
-                RunOnUi(() =>
-                {
-                    if (el is { ValueKind: JsonValueKind.String } s) pathTb.Text = s.GetString() ?? "";
-                    else if (el is { ValueKind: JsonValueKind.Array } a) pathTb.Text = string.Join(", ", a.EnumerateArray().Select(x => Path.GetFileName(x.GetString() ?? "")));
-                    else pathTb.Text = "";
-                });
-            }));
         }
 
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 8 };
-        Grid.SetColumn(pathTb, 0); Grid.SetColumn(pickBtn, 1);
-        grid.Children.Add(pathTb); grid.Children.Add(pickBtn);
-        return grid;
+        var pathBox = new Input
+        {
+            Class = "search-input",
+            Value = display,
+            Placeholder = GetString(node, "placeholder", ""),
+            ReadOnly = true,
+            Disabled = !enabled,
+            Style = "flex:1 1 0;min-width:0;height:30px;padding:0 8px;border-radius:7px;background:var(--surface-elevated);box-shadow:var(--shadow-control);font-size:12px;"
+        };
+        var pickBtn = GlobalControls.Button(buttonLabel, () => { if (enabled) _ = PickAsync(); }, "secondary", compact: true, enabled: enabled);
+        pickBtn.Style = AppendStyle(pickBtn.Style, "height:30px;flex-shrink:0;");
+
+        var row = new Div { Style = "display:flex;flex-direction:row;align-items:center;gap:8px;width:100%;min-width:0;" };
+        row.Children.Add(pathBox);
+        row.Children.Add(pickBtn);
+        return row;
     }
 }

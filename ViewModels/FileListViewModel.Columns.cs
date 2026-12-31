@@ -506,6 +506,7 @@ public partial class FileListViewModel
             if (!_columnBranches.Contains(branch) || !ReferenceEquals(branch.Load, load))
                 return;
 
+            SyncActiveCloudDownloadStates(snapshot.Entries);
             branch.State.RawEntries = snapshot.RawEntries;
             branch.State.Entries = snapshot.Entries;
             branch.State.IsLoading = false;

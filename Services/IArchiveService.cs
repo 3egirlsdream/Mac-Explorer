@@ -32,6 +32,13 @@ public interface IArchiveService
     Task<string> ExtractEntryToTempAsync(
         string archivePath, string entryKey, string? password = null);
 
+    /// <summary>
+    /// Releases a temporary preview extraction previously returned by
+    /// <see cref="ExtractEntryToTempAsync"/>. Implementations must only delete
+    /// GUID temporary roots they created themselves.
+    /// </summary>
+    bool TryReleaseTemporaryPreviewFile(string path) => false;
+
     /// <summary>检测压缩包是否加密（通过尝试读取第一个文件条目流）。</summary>
     bool IsEncrypted(string archivePath);
 

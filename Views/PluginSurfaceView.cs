@@ -1,34 +1,38 @@
+using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
+using System.Linq;
 using System.Text.Json;
-using Avalonia;
-using Avalonia.Controls;
-using Avalonia.Controls.Shapes;
+using System.Threading;
+using System.Threading.Tasks;
 using Avalonia.Input;
-using Avalonia.Input.Platform;
-using Path = System.IO.Path;
-using Avalonia.Layout;
-using Avalonia.Media;
 using Avalonia.Threading;
-using MacExplorer.Controls;
+using AwAUI.UI;
+using MacExplorer.AwAUI.Controls;
+using MacExplorer.AwAUI.Controls.PluginUi;
+using MacExplorer.AwAUI.Services;
+using MacExplorer.AwAUI.Views.Dialogs;
 using MacExplorer.Controls.PluginUi;
 using MacExplorer.PluginSdk;
 using MacExplorer.Services;
 using MacExplorer.Services.Impl;
 using MacExplorer.Services.Plugins;
-using MacExplorer.ViewModels;
-using MacExplorer.Views.Dialogs;
+using Microsoft.Extensions.DependencyInjection;
 
-namespace MacExplorer.Views;
+namespace MacExplorer.AwAUI.Views;
 
 /// <summary>
-/// Reusable A2UI v1 &amp; v2 Surface host view. Embeds cleanly in <see cref="PluginSurfaceDialog"/>,
-/// legacy dialog wrappers (Form/Panel/Result), or full tab pages inside <see cref="ExplorerWorkspaceView"/>.
-/// Handles reactive DataModel patching, node-level `patchNodes`, shortcuts, nested modals, and lifecycle cleanup.
+/// Full 1:1 AwAUI port of Views/PluginSurfaceView.cs.
+/// Reusable A2UI v1 &amp; v2 Surface host view supporting persistent renderer instance,
+/// reactive DataModel patching, node-level `patchNodes`, shortcuts, nested modals,
+/// stale-while-revalidate hydration, broadcast refresh, session recovery, and lifecycle cleanup.
 /// </summary>
-public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabChangeAware
+public sealed class AwPluginSurfaceView : global::AwAUI.UI.Component, IDisposable
 {
     private const int MaxOutboundDataModelBytes = 1024 * 1024;
     private const int WarningOutboundDataModelBytes = 256 * 1024;
+
     private readonly string _pluginId;
     private PluginSession? _session;
     private bool _ownsSession;
@@ -36,6 +40,7 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
     private readonly List<string> _transientAuthorizedRoots = [];
     private readonly CancellationTokenSource _lifetime;
     private readonly bool _showEmbeddedHeader;
+    private bool _hideHeader;
     private readonly PluginDataModel _dataModel;
     private HashSet<string>? _sendDataKeys;
     private PluginSurfaceShortcut[] _shortcuts = [];
@@ -43,35 +48,25 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
     private readonly Func<string?, string?>? _localImageResolver;
     private readonly bool _allowNetworkImagesOverride;
 
-    private readonly TextBlock _titleText = new() { FontSize = 14, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock _subtitleText = new() { Classes = { "settings-description" }, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-    private readonly StackPanel _headerActions = new() { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-    private readonly List<(AppButton Button, bool BaseEnabled)> _headerActionButtons = [];
-    private readonly ContentControl _bodyHost = new();
-    private readonly AnimatedProgressRing _loadingRing = new()
-    {
-        Width = 12,
-        Height = 12,
-        StrokeThickness = 1.6,
-        IsIndeterminate = true,
-        IsAnimating = false,
-        Opacity = 0,
-        IsHitTestVisible = false,
-        VerticalAlignment = VerticalAlignment.Center,
-        HorizontalAlignment = HorizontalAlignment.Center
-    };
-    private Ellipse? _footerStatusDot;
-    private bool _footerDotWantVisible;
-    private readonly DispatcherTimer _loadingShowDelayTimer;
-    private readonly TextBlock _statusText = new() { Classes = { "settings-description" }, FontSize = 11.5, TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis };
-    private readonly Border _hydrationErrorBanner = new() { IsVisible = false, Padding = new Thickness(12, 6), BorderThickness = new Thickness(0, 0, 0, 1) };
-    private readonly TextBlock _hydrationErrorText = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
-    private readonly Border _footerBar;
-    private readonly List<IDisposable> _footerSubscriptions = [];
-    private IDisposable? _footerDotBrushSub;
+    private string _subtitle = string.Empty;
+    private PluginUiAction[] _headerActions = [];
+    private string _statusText = string.Empty;
+    private string _hydrationErrorMessage = string.Empty;
+    private bool _hydrationErrorVisible;
+
     private readonly bool _hasWorkspaceFooter;
+    private string _footerLeftText = string.Empty;
+    private string _footerRightText = string.Empty;
+    private string? _footerTone;
+    private bool _footerDotWantVisible;
+    private readonly List<IDisposable> _footerSubscriptions = [];
+
+    private readonly DispatcherTimer _loadingShowDelayTimer;
+    private bool _showLoadingRing;
 
     private PluginSurfaceRenderer? _renderer;
+    private Node? _renderedBody;
+    private bool _renderedRootShouldFill;
     private PluginContributionCoordinator? _coordinator;
     private DispatcherTimer? _refreshTimer;
     private string _surfaceId;
@@ -79,32 +74,39 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
     private bool _isHydrating;
     private bool _busy;
     private bool _disposed;
+    private bool _isMounted;
     private bool _pendingBroadcastRefresh;
     private bool _mountActionFired;
     private bool _workspaceVisible = true;
+
+    public bool DisposeOnUnmount { get; set; } = true;
 
     public string PluginId => _pluginId;
     public string SurfaceId => _surfaceId;
     public string CurrentTitle { get; private set; }
     public string? CurrentIcon { get; private set; }
-    public StackPanel HeaderActionsHost => _headerActions;
-    internal bool HasPendingBroadcastRefresh => _pendingBroadcastRefresh;
-    internal bool IsHydrating => _isHydrating;
-    internal bool HasLiveSession => _session != null;
-    internal int RootRebuildCount { get; private set; }
+    public PluginUiAction[] CurrentHeaderActions => _headerActions;
+    public bool HasPendingBroadcastRefresh => _pendingBroadcastRefresh;
+    public bool IsHydrating => _isHydrating;
+    public bool HasLiveSession => _session != null;
+    public int RootRebuildCount { get; private set; }
+    public PluginDataModel DataModel => _dataModel;
+    public PluginSurfaceRenderer? Renderer => _renderer;
+
     public event Action<string, string?>? HeaderChanged;
+    public event Action<PluginUiAction[]>? HeaderActionsChanged;
     public event Action<PluginResult?>? Completed;
     public event Action<string>? OpenDirectoryRequested;
     public event Action<string, string, Dictionary<string, JsonElement>?>? NavigateSurfaceRequested;
     public event Action<string?>? DirectoryChangedRequested;
 
-    public PluginSurfaceView(
+    public AwPluginSurfaceView(
         PluginSession session,
         PluginInvocation invocation,
         PluginSurfaceSchema initial,
-        bool ownsSession,
-        bool showEmbeddedHeader,
-        CancellationToken token,
+        bool ownsSession = false,
+        bool showHeader = true,
+        CancellationToken ct = default,
         string[]? transientAuthorizedRoots = null)
         : this(
             session.Manifest.Id,
@@ -114,9 +116,9 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
             invocation,
             SurfaceV1ToV2Adapter.ConvertSchema(initial),
             ownsSession,
-            showEmbeddedHeader,
+            showHeader,
             hydrating: false,
-            token,
+            ct,
             transientAuthorizedRoots,
             localEventHandler: null,
             localImageResolver: null,
@@ -124,13 +126,13 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
     {
     }
 
-    public PluginSurfaceView(
+    public AwPluginSurfaceView(
         PluginSession session,
         PluginInvocation invocation,
         PluginSurfaceV2Schema initial,
-        bool ownsSession,
-        bool showEmbeddedHeader,
-        CancellationToken token,
+        bool ownsSession = false,
+        bool showHeader = true,
+        CancellationToken ct = default,
         string[]? transientAuthorizedRoots = null)
         : this(
             session.Manifest.Id,
@@ -140,9 +142,9 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
             invocation,
             initial,
             ownsSession,
-            showEmbeddedHeader,
+            showHeader,
             hydrating: false,
-            token,
+            ct,
             transientAuthorizedRoots,
             localEventHandler: null,
             localImageResolver: null,
@@ -150,7 +152,7 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
     {
     }
 
-    internal static PluginSurfaceView CreateLocal(
+    public static AwPluginSurfaceView CreateLocal(
         PluginSurfaceV2Schema schema,
         Func<string, string?, string, Dictionary<string, JsonElement>?, Task>? onEvent = null,
         Func<string?, string?>? resolveImagePath = null,
@@ -172,21 +174,27 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
             localImageResolver: resolveImagePath,
             allowNetworkImagesOverride: allowNetworkImages);
 
-    internal static PluginSurfaceView CreateHydrating(
+    public static AwPluginSurfaceView CreateHydrating(
         string pluginId,
         string fallbackTitle,
         string? fallbackIcon,
         PluginSurfaceSchema snapshot,
-        bool showEmbeddedHeader,
+        bool showHeader,
         CancellationToken token)
-        => CreateHydrating(pluginId, fallbackTitle, fallbackIcon, SurfaceV1ToV2Adapter.ConvertSchema(snapshot), showEmbeddedHeader, token);
+        => CreateHydrating(
+            pluginId,
+            fallbackTitle,
+            fallbackIcon,
+            SurfaceV1ToV2Adapter.ConvertSchema(snapshot),
+            showHeader,
+            token);
 
-    internal static PluginSurfaceView CreateHydrating(
+    public static AwPluginSurfaceView CreateHydrating(
         string pluginId,
         string fallbackTitle,
         string? fallbackIcon,
         PluginSurfaceV2Schema snapshot,
-        bool showEmbeddedHeader,
+        bool showHeader,
         CancellationToken token)
         => new(
             pluginId,
@@ -196,7 +204,7 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
             invocation: null,
             initial: snapshot,
             ownsSession: false,
-            showEmbeddedHeader: showEmbeddedHeader,
+            showEmbeddedHeader: showHeader,
             hydrating: true,
             token: token,
             transientAuthorizedRoots: null,
@@ -204,7 +212,7 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
             localImageResolver: null,
             allowNetworkImagesOverride: false);
 
-    private PluginSurfaceView(
+    private AwPluginSurfaceView(
         string pluginId,
         string fallbackTitle,
         string? fallbackIcon,
@@ -224,12 +232,14 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
         _session = session;
         _ownsSession = ownsSession;
         _invocation = invocation;
-        if (transientAuthorizedRoots != null) _transientAuthorizedRoots.AddRange(transientAuthorizedRoots);
+        if (transientAuthorizedRoots != null)
+            AddTransientAuthorizedRoots(transientAuthorizedRoots);
         _localEventHandler = localEventHandler;
         _localImageResolver = localImageResolver;
         _allowNetworkImagesOverride = allowNetworkImagesOverride;
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
         _showEmbeddedHeader = showEmbeddedHeader;
+        _hideHeader = initial.HideHeader;
         _isHydrating = hydrating;
         _busy = hydrating;
         _surfaceId = string.IsNullOrWhiteSpace(initial.SurfaceId) ? "main" : initial.SurfaceId;
@@ -241,77 +251,16 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
             : null;
         _shortcuts = initial.Shortcuts ?? [];
 
-        Styles.Add(new DialogSettingsStyles());
-        if (showEmbeddedHeader)
-            this.Bind(BackgroundProperty, this.GetResourceObservable("WorkspaceContentBrush"));
-
-        _hydrationErrorText.Bind(TextBlock.ForegroundProperty, _hydrationErrorText.GetResourceObservable("DangerBrush"));
-        _hydrationErrorBanner.Bind(Border.BorderBrushProperty, _hydrationErrorBanner.GetResourceObservable("WorkspaceDividerBrush"));
-        _hydrationErrorBanner.Bind(Border.BackgroundProperty, _hydrationErrorBanner.GetResourceObservable("SurfaceMutedBrush"));
-        _hydrationErrorBanner.Child = _hydrationErrorText;
-
-        _hasWorkspaceFooter = !string.IsNullOrWhiteSpace(initial.FooterLeftKey) || !string.IsNullOrWhiteSpace(initial.FooterRightKey);
+        _hasWorkspaceFooter = !string.IsNullOrWhiteSpace(initial.FooterLeftKey)
+            || !string.IsNullOrWhiteSpace(initial.FooterRightKey);
         _loadingShowDelayTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(160) };
-        _loadingShowDelayTimer.Tick += (_, _) =>
-        {
-            _loadingShowDelayTimer.Stop();
-            if (!_disposed && _busy)
-                SetLoadingRingVisible(true);
-        };
+        _loadingShowDelayTimer.Tick += OnLoadingShowDelayTick;
 
         if (_hasWorkspaceFooter)
-        {
-            _footerBar = BuildWorkspaceFooter(initial.FooterLeftKey, initial.FooterRightKey, initial.FooterToneKey);
-        }
-        else
-        {
-            _footerBar = new Border
-            {
-                Padding = new Thickness(12, 4),
-                Child = _statusText
-            };
-        }
+            InitWorkspaceFooterSubscriptions(initial.FooterLeftKey, initial.FooterRightKey, initial.FooterToneKey);
 
         if (hydrating)
-            SetLoadingRingVisible(true);
-
-        bool renderEmbeddedHeader = showEmbeddedHeader && !initial.HideHeader;
-        var root = new Grid
-        {
-            RowDefinitions = renderEmbeddedHeader ? new RowDefinitions("Auto,Auto,*,Auto") : new RowDefinitions("Auto,*,Auto")
-        };
-        if (renderEmbeddedHeader)
-        {
-            var headerBar = BuildEmbeddedHeader();
-            Grid.SetRow(headerBar, 0);
-            Grid.SetRow(_hydrationErrorBanner, 1);
-            Grid.SetRow(_bodyHost, 2);
-            Grid.SetRow(_footerBar, 3);
-            root.Children.Add(headerBar);
-            root.Children.Add(_hydrationErrorBanner);
-            root.Children.Add(_bodyHost);
-            root.Children.Add(_footerBar);
-        }
-        else
-        {
-            Grid.SetRow(_hydrationErrorBanner, 0);
-            Grid.SetRow(_bodyHost, 1);
-            Grid.SetRow(_footerBar, 2);
-            root.Children.Add(_hydrationErrorBanner);
-            root.Children.Add(_bodyHost);
-            root.Children.Add(_footerBar);
-            if (!_hasWorkspaceFooter)
-            {
-                // Non-intrusive top-right floating spinner overlay for headerless dialogs without a workspace footer.
-                _loadingRing.HorizontalAlignment = HorizontalAlignment.Right;
-                _loadingRing.VerticalAlignment = VerticalAlignment.Top;
-                _loadingRing.Margin = new Thickness(0, 10, 12, 0);
-                Grid.SetRow(_loadingRing, 1);
-                root.Children.Add(_loadingRing);
-            }
-        }
-
-        Content = root;
+            _showLoadingRing = true;
 
         ApplyHeader(initial.Title, initial.Subtitle, initial.HeaderActions, initial.StatusText);
         RebuildBody(initial.Root);
@@ -320,69 +269,37 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
         if (_coordinator != null)
             _coordinator.SurfaceRefreshRequested += OnCoordinatorSurfaceRefreshRequested;
 
-        AttachedToVisualTree += (_, _) => UpdateRefreshTimer();
-        DetachedFromVisualTree += (_, _) => UpdateRefreshTimer();
-        PropertyChanged += (_, e) => { if (e.Property == IsVisibleProperty) UpdateRefreshTimer(); };
-
         if (!hydrating && initial.RefreshIntervalSeconds > 0)
             ConfigureRefreshTimer(initial.RefreshIntervalSeconds);
-
-        KeyDown += OnSurfaceKeyDown;
     }
 
-    internal PluginDataModel DataModel => _dataModel;
-    internal PluginSurfaceRenderer? Renderer => _renderer;
-    internal Dictionary<string, JsonElement> GetDataModelSnapshot() => _dataModel.Snapshot();
+    public Dictionary<string, JsonElement> GetDataModelSnapshot() => _dataModel.Snapshot();
 
-    internal Task ApplyLocalUpdateAsync(PluginSurfaceV2Update update) => ApplyUpdateAsync(update);
+    public Task ApplyLocalUpdateAsync(PluginSurfaceV2Update update) => ApplyUpdateAsync(update);
 
-    private void OnSurfaceKeyDown(object? sender, KeyEventArgs e)
+    public void InvokeHeaderAction(PluginUiAction action)
     {
-        if (_disposed || _shortcuts.Length == 0) return;
-        foreach (var sc in _shortcuts)
-        {
-            if (string.IsNullOrWhiteSpace(sc.Key)) continue;
-            if (!Enum.TryParse<Key>(sc.Key, ignoreCase: true, out var targetKey) || e.Key != targetKey) continue;
-            bool needMeta = sc.Modifiers?.Any(m => m.Equals("Meta", StringComparison.OrdinalIgnoreCase) || m.Equals("Cmd", StringComparison.OrdinalIgnoreCase)) == true;
-            bool needCtrl = sc.Modifiers?.Any(m => m.Equals("Control", StringComparison.OrdinalIgnoreCase) || m.Equals("Ctrl", StringComparison.OrdinalIgnoreCase)) == true;
-            bool needAlt = sc.Modifiers?.Any(m => m.Equals("Alt", StringComparison.OrdinalIgnoreCase) || m.Equals("Option", StringComparison.OrdinalIgnoreCase)) == true;
-            bool needShift = sc.Modifiers?.Any(m => m.Equals("Shift", StringComparison.OrdinalIgnoreCase)) == true;
-            if (e.KeyModifiers.HasFlag(KeyModifiers.Meta) != needMeta ||
-                e.KeyModifiers.HasFlag(KeyModifiers.Control) != needCtrl ||
-                e.KeyModifiers.HasFlag(KeyModifiers.Alt) != needAlt ||
-                e.KeyModifiers.HasFlag(KeyModifiers.Shift) != needShift)
-                continue;
+        if (_disposed || !action.Enabled || _busy) return;
+        _ = DispatchEventAsync(action.Id, null, "header_action", action.Payload);
+    }
 
-            if (sc.LocalActions is { Length: > 0 })
-                _dataModel.ExecuteLocalActions(sc.LocalActions);
-            if (!string.IsNullOrWhiteSpace(sc.ActionId))
-                _ = DispatchEventAsync(sc.ActionId, null, "shortcut", null);
-            e.Handled = true;
-            return;
+    public void AddTransientAuthorizedRoots(IEnumerable<string> paths)
+    {
+        foreach (var p in paths)
+        {
+            if (!string.IsNullOrWhiteSpace(p) && !_transientAuthorizedRoots.Contains(p, StringComparer.Ordinal))
+                _transientAuthorizedRoots.Add(p);
         }
     }
 
-    private void ConfigureRefreshTimer(int refreshIntervalSeconds)
-    {
-        _refreshTimer?.Stop();
-        _refreshTimer = null;
-        if (refreshIntervalSeconds <= 0) return;
-        _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(Math.Clamp(refreshIntervalSeconds, 3, 300)) };
-        _refreshTimer.Tick += (_, _) =>
-        {
-            if (!_disposed && !_busy && _session != null && _workspaceVisible && IsEffectivelyVisible)
-                _ = DispatchEventAsync("refresh", null, "timer", null, silent: true);
-        };
-    }
-
-    internal void AttachLiveSession(
+    public void AttachLiveSession(
         PluginSession session,
         PluginInvocation invocation,
         PluginSurfaceSchema liveSchema,
         bool ownsSession = true)
         => AttachLiveSession(session, invocation, SurfaceV1ToV2Adapter.ConvertSchema(liveSchema), ownsSession);
 
-    internal void AttachLiveSession(
+    public void AttachLiveSession(
         PluginSession session,
         PluginInvocation invocation,
         PluginSurfaceV2Schema liveSchema,
@@ -401,7 +318,9 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
         _invocation = invocation;
         _ownsSession = ownsSession;
         _isHydrating = false;
-        _hydrationErrorBanner.IsVisible = false;
+        _hydrationErrorVisible = false;
+        _hydrationErrorMessage = string.Empty;
+        _hideHeader = liveSchema.HideHeader;
         _surfaceId = string.IsNullOrWhiteSpace(liveSchema.SurfaceId) ? _surfaceId : liveSchema.SurfaceId;
         _sendDataKeys = liveSchema.SendDataKeys is { } keys
             ? new HashSet<string>(keys.Where(k => !string.IsNullOrWhiteSpace(k)), StringComparer.Ordinal)
@@ -421,73 +340,388 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
 
         _busy = false;
         _loadingShowDelayTimer.Stop();
-        SetLoadingRingVisible(false);
+        _showLoadingRing = false;
         ApplyHeader(liveSchema.Title, liveSchema.Subtitle, liveSchema.HeaderActions, liveSchema.StatusText);
-        UpdateHeaderActionsEnabled();
 
         ConfigureRefreshTimer(liveSchema.RefreshIntervalSeconds);
         UpdateRefreshTimer();
+        RequestInvalidate();
     }
 
-    internal void ShowHydrationError(string message)
+    public void ShowHydrationError(string message)
     {
         if (_disposed) return;
         _isHydrating = false;
         SetBusy(false);
-        _hydrationErrorText.Text = message;
-        _hydrationErrorBanner.IsVisible = !string.IsNullOrWhiteSpace(message);
+        _hydrationErrorMessage = message ?? string.Empty;
+        _hydrationErrorVisible = !string.IsNullOrWhiteSpace(_hydrationErrorMessage);
         if (!_hasWorkspaceFooter)
-        {
-            _statusText.Text = message;
-            UpdateFooterVisibility();
-        }
-    }
-
-    private static string? SerializeRootNode(PluginUiV2Node? rootNode)
-    {
-        if (rootNode == null) return null;
-        try { return JsonSerializer.Serialize(rootNode, PluginJsonContext.Default.PluginUiV2Node); }
-        catch { return null; }
-    }
-
-    private Control BuildEmbeddedHeader()
-    {
-        var grid = new Grid
-        {
-            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto"),
-            ColumnSpacing = 8,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        Grid.SetColumn(_titleText, 0);
-        Grid.SetColumn(_subtitleText, 1);
-        grid.Children.Add(_titleText);
-        grid.Children.Add(_subtitleText);
-        if (!_hasWorkspaceFooter)
-        {
-            var ringSlot = new Grid { Width = 14, Height = 14, VerticalAlignment = VerticalAlignment.Center };
-            ringSlot.Children.Add(_loadingRing);
-            Grid.SetColumn(ringSlot, 2);
-            grid.Children.Add(ringSlot);
-        }
-        Grid.SetColumn(_headerActions, 3);
-        grid.Children.Add(_headerActions);
-
-        var bar = new Border
-        {
-            Padding = new Thickness(14, 8, 14, 8),
-            BorderThickness = new Thickness(0, 0, 0, 1),
-            Child = grid
-        };
-        bar.Bind(Border.BorderBrushProperty, bar.GetResourceObservable("WorkspaceDividerBrush"));
-        return bar;
+            _statusText = _hydrationErrorMessage;
+        RequestInvalidate();
     }
 
     public Task DispatchExternalEventAsync(string actionId, Dictionary<string, JsonElement>? payload = null)
         => DispatchEventAsync(actionId, null, "external", payload);
 
+    public void UpdateActivity(bool workspaceVisible)
+    {
+        _workspaceVisible = workspaceVisible;
+        UpdateRefreshTimer();
+    }
+
+    public void NotifySurfaceRefresh(string pluginId, string? targetSurfaceId)
+        => OnCoordinatorSurfaceRefreshRequested(pluginId, targetSurfaceId);
+
+    protected override void OnMount()
+    {
+        base.OnMount();
+        _isMounted = true;
+        if (!_disposed && _coordinator == null)
+        {
+            _coordinator = App.Services?.GetService(typeof(PluginContributionCoordinator)) as PluginContributionCoordinator;
+            if (_coordinator != null)
+                _coordinator.SurfaceRefreshRequested += OnCoordinatorSurfaceRefreshRequested;
+        }
+        UpdateRefreshTimer();
+    }
+
+    protected override void OnUnmount()
+    {
+        _isMounted = false;
+        if (DisposeOnUnmount)
+            Dispose();
+        else
+            UpdateRefreshTimer();
+        base.OnUnmount();
+    }
+
+    protected override Node Build()
+    {
+        var renderEmbeddedHeader = _showEmbeddedHeader && !_hideHeader;
+        var rootStyle = "position:relative;display:flex;flex-direction:column;flex:1;min-height:0;min-width:0;width:100%;height:100%;outline:none;";
+        if (_showEmbeddedHeader)
+            rootStyle += "background:var(--workspace-content-bg);";
+
+        var root = new Div
+        {
+            Style = rootStyle,
+            OnKeyDown = OnSurfaceKeyDown
+        };
+        root.Attributes["tabindex"] = "0";
+
+        if (renderEmbeddedHeader)
+            root.Children.Add(BuildEmbeddedHeader());
+
+        if (_hydrationErrorVisible && !string.IsNullOrWhiteSpace(_hydrationErrorMessage))
+        {
+            root.Children.Add(new Div
+            {
+                Style = "padding:6px 12px;background:var(--surface-muted);border-bottom:1px solid var(--workspace-divider);flex-shrink:0;",
+                Children =
+                {
+                    new Span(_hydrationErrorMessage)
+                    {
+                        Style = "font-size:12px;color:var(--danger);white-space:pre-wrap;line-height:1.4;"
+                    }
+                }
+            });
+        }
+
+        var bodyHost = new Div
+        {
+            Style = "position:relative;flex:1;min-height:0;min-width:0;display:flex;flex-direction:column;overflow:hidden;"
+        };
+        if (_renderer?.RefreshBindings() is { } refreshed)
+            _renderedBody = refreshed;
+        if (_renderedBody != null)
+        {
+            if (_renderedRootShouldFill && _renderedBody is ElementNode bodyEl)
+            {
+                var raw = bodyEl.Style.Text ?? string.Empty;
+                if (!raw.Contains("flex:1", StringComparison.OrdinalIgnoreCase))
+                    bodyEl.Style = raw.Length == 0
+                        ? "flex:1;min-height:0;height:100%;"
+                        : (raw.EndsWith(';') ? raw + "flex:1;min-height:0;height:100%;" : raw + ";flex:1;min-height:0;height:100%;");
+            }
+            bodyHost.Children.Add(_renderedBody);
+        }
+
+        if (!renderEmbeddedHeader && !_hasWorkspaceFooter && _showLoadingRing)
+        {
+            bodyHost.Children.Add(new Div
+            {
+                Style = "position:absolute;top:10px;right:12px;width:12px;height:12px;pointer-events:none;z-index:20;display:flex;align-items:center;justify-content:center;",
+                Children = { CreateLoadingRing() }
+            });
+        }
+
+        root.Children.Add(bodyHost);
+
+        if (_hasWorkspaceFooter)
+            root.Children.Add(BuildWorkspaceFooter());
+        else if (!string.IsNullOrWhiteSpace(_statusText))
+            root.Children.Add(BuildSimpleFooter());
+
+        return root;
+    }
+
+    private Node BuildEmbeddedHeader()
+    {
+        var bar = new Div
+        {
+            Style = "display:flex;flex-direction:row;align-items:center;gap:8px;padding:8px 14px;border-bottom:1px solid var(--workspace-divider);flex-shrink:0;min-height:40px;box-sizing:border-box;"
+        };
+
+        bar.Children.Add(new Span(CurrentTitle)
+        {
+            Style = "font-size:14px;font-weight:600;color:var(--text-primary);white-space:nowrap;flex-shrink:0;"
+        });
+
+        var sub = new Span(string.IsNullOrWhiteSpace(_subtitle) ? "" : "·  " + _subtitle)
+        {
+            Style = "flex:1;min-width:0;font-size:12px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"
+        };
+        bar.Children.Add(sub);
+
+        if (!_hasWorkspaceFooter)
+        {
+            var ringSlot = new Div
+            {
+                Style = "width:14px;height:14px;display:flex;align-items:center;justify-content:center;flex-shrink:0;"
+            };
+            if (_showLoadingRing)
+                ringSlot.Children.Add(CreateLoadingRing());
+            bar.Children.Add(ringSlot);
+        }
+
+        if (_headerActions.Length > 0)
+        {
+            var actions = new Div
+            {
+                Style = "display:flex;flex-direction:row;align-items:center;gap:8px;flex-shrink:0;"
+            };
+            foreach (var act in _headerActions)
+            {
+                var captured = act;
+                var variant = captured.Style is "primary" or "secondary" or "ghost" ? captured.Style : "secondary";
+                actions.Children.Add(GlobalControls.Button(
+                    captured.Label,
+                    () => InvokeHeaderAction(captured),
+                    variant,
+                    compact: true,
+                    enabled: captured.Enabled && !_busy));
+            }
+            bar.Children.Add(actions);
+        }
+
+        return bar;
+    }
+
+    private Node BuildWorkspaceFooter()
+    {
+        var bar = new Div
+        {
+            Style = "height:28px;min-height:28px;padding:0 12px;border-top:1px solid var(--workspace-divider);background:var(--workspace-content-bg);display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:12px;flex-shrink:0;box-sizing:border-box;"
+        };
+
+        bar.Children.Add(new Span(_footerLeftText)
+        {
+            Style = "flex:1;min-width:0;font-size:11.5px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"
+        });
+
+        var right = new Div
+        {
+            Style = "display:flex;flex-direction:row;align-items:center;gap:6px;flex-shrink:0;"
+        };
+
+        // Fixed 12x12 indicator slot: swaps status dot <-> compact AwAnimatedProgressRing in place with zero layout shift.
+        var indicatorSlot = new Div
+        {
+            Style = "width:12px;height:12px;display:flex;align-items:center;justify-content:center;flex-shrink:0;"
+        };
+        if (_showLoadingRing)
+        {
+            indicatorSlot.Children.Add(CreateLoadingRing());
+        }
+        else if (_footerDotWantVisible)
+        {
+            var dotColor = ResolveFooterToneCssColor(_footerTone);
+            indicatorSlot.Children.Add(new Div
+            {
+                Style = $"width:6.5px;height:6.5px;border-radius:999px;background:{dotColor};flex-shrink:0;"
+            });
+        }
+
+        right.Children.Add(indicatorSlot);
+        right.Children.Add(new Span(_footerRightText)
+        {
+            Style = "font-size:11.5px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"
+        });
+
+        bar.Children.Add(right);
+        return bar;
+    }
+
+    private Node BuildSimpleFooter() => new Div
+    {
+        Style = "padding:4px 12px;flex-shrink:0;",
+        Children =
+        {
+            new Span(_statusText)
+            {
+                Style = "font-size:11.5px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"
+            }
+        }
+    };
+
+    private static AwAnimatedProgressRing CreateLoadingRing() => new()
+    {
+        Size = 12f,
+        StrokeWidth = 1.6f,
+        IsIndeterminate = true
+    };
+
+    private static string ResolveFooterToneCssColor(string? tone)
+    {
+        var normalized = (tone ?? string.Empty).Trim().ToLowerInvariant();
+        return normalized switch
+        {
+            "danger" or "error" => "var(--danger)",
+            "warning" => "var(--warning)",
+            "accent" => "var(--accent)",
+            "muted" or "neutral" => "var(--text-muted)",
+            _ => "var(--success)"
+        };
+    }
+
+    private void InitWorkspaceFooterSubscriptions(string? leftKey, string? rightKey, string? toneKey)
+    {
+        if (!string.IsNullOrWhiteSpace(leftKey))
+        {
+            _footerLeftText = ReadStringKey(leftKey);
+            _footerSubscriptions.Add(_dataModel.Subscribe(leftKey, el =>
+            {
+                var txt = el is { ValueKind: JsonValueKind.String } sv ? (sv.GetString() ?? string.Empty) : string.Empty;
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (_disposed || string.Equals(_footerLeftText, txt, StringComparison.Ordinal)) return;
+                    _footerLeftText = txt;
+                    RequestInvalidate();
+                });
+            }));
+        }
+        if (!string.IsNullOrWhiteSpace(rightKey))
+        {
+            _footerRightText = ReadStringKey(rightKey);
+            _footerSubscriptions.Add(_dataModel.Subscribe(rightKey, el =>
+            {
+                var txt = el is { ValueKind: JsonValueKind.String } sv ? (sv.GetString() ?? string.Empty) : string.Empty;
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (_disposed || string.Equals(_footerRightText, txt, StringComparison.Ordinal)) return;
+                    _footerRightText = txt;
+                    RequestInvalidate();
+                });
+            }));
+        }
+        if (!string.IsNullOrWhiteSpace(toneKey))
+        {
+            ApplyFooterTone(_dataModel.Get(toneKey) is { ValueKind: JsonValueKind.String } s ? s.GetString() : "success");
+            _footerSubscriptions.Add(_dataModel.Subscribe(toneKey, el =>
+            {
+                var tone = el is { ValueKind: JsonValueKind.String } sv ? sv.GetString() : null;
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (_disposed) return;
+                    ApplyFooterTone(tone);
+                    RequestInvalidate();
+                });
+            }));
+        }
+    }
+
+    private void ApplyFooterTone(string? tone)
+    {
+        _footerTone = tone;
+        var normalized = (tone ?? string.Empty).Trim().ToLowerInvariant();
+        _footerDotWantVisible = !string.IsNullOrEmpty(normalized) && normalized != "none";
+    }
+
+    private string ReadStringKey(string key)
+        => _dataModel.Get(key) is { ValueKind: JsonValueKind.String } s ? (s.GetString() ?? string.Empty) : string.Empty;
+
+    private void OnLoadingShowDelayTick(object? sender, EventArgs e)
+    {
+        _loadingShowDelayTimer.Stop();
+        if (!_disposed && _busy && !_showLoadingRing)
+        {
+            _showLoadingRing = true;
+            RequestInvalidate();
+        }
+    }
+
+    private void OnSurfaceKeyDown(KeyEvent ke)
+    {
+        if (_disposed || _shortcuts.Length == 0) return;
+        if (!ShortcutDispatcher.TryMapKey(ke.Key, out var pressedKey)) return;
+        var mods = ShortcutDispatcher.MapModifiers(ke.Modifiers);
+
+        foreach (var sc in _shortcuts)
+        {
+            if (string.IsNullOrWhiteSpace(sc.Key)) continue;
+            if (!TryParseShortcutKey(sc.Key, out var targetKey) || pressedKey != targetKey) continue;
+
+            var needMeta = sc.Modifiers?.Any(m => m.Equals("Meta", StringComparison.OrdinalIgnoreCase) || m.Equals("Cmd", StringComparison.OrdinalIgnoreCase)) == true;
+            var needCtrl = sc.Modifiers?.Any(m => m.Equals("Control", StringComparison.OrdinalIgnoreCase) || m.Equals("Ctrl", StringComparison.OrdinalIgnoreCase)) == true;
+            var needAlt = sc.Modifiers?.Any(m => m.Equals("Alt", StringComparison.OrdinalIgnoreCase) || m.Equals("Option", StringComparison.OrdinalIgnoreCase)) == true;
+            var needShift = sc.Modifiers?.Any(m => m.Equals("Shift", StringComparison.OrdinalIgnoreCase)) == true;
+
+            if (mods.HasFlag(KeyModifiers.Meta) != needMeta ||
+                mods.HasFlag(KeyModifiers.Control) != needCtrl ||
+                mods.HasFlag(KeyModifiers.Alt) != needAlt ||
+                mods.HasFlag(KeyModifiers.Shift) != needShift)
+            {
+                continue;
+            }
+
+            if (sc.LocalActions is { Length: > 0 })
+                _dataModel.ExecuteLocalActions(sc.LocalActions);
+            if (!string.IsNullOrWhiteSpace(sc.ActionId))
+                _ = DispatchEventAsync(sc.ActionId, null, "shortcut", null);
+            ke.PreventDefault();
+            ke.StopPropagation();
+            return;
+        }
+    }
+
+    private static bool TryParseShortcutKey(string raw, out Avalonia.Input.Key key)
+    {
+        if (Enum.TryParse(raw, ignoreCase: true, out key) && key != Avalonia.Input.Key.None)
+            return true;
+        return ShortcutDispatcher.TryMapKey(raw, out key);
+    }
+
+    private void ConfigureRefreshTimer(int refreshIntervalSeconds)
+    {
+        _refreshTimer?.Stop();
+        _refreshTimer?.Dispose();
+        _refreshTimer = null;
+        if (refreshIntervalSeconds <= 0) return;
+
+        _refreshTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromSeconds(Math.Clamp(refreshIntervalSeconds, 3, 300))
+        };
+        _refreshTimer.Tick += (_, _) =>
+        {
+            if (!_disposed && !_busy && _session != null && _workspaceVisible && _isMounted)
+                _ = DispatchEventAsync("refresh", null, "timer", null, silent: true);
+        };
+    }
+
     private void UpdateRefreshTimer()
     {
-        bool visible = !_disposed && _workspaceVisible && IsEffectivelyVisible;
+        var visible = !_disposed && _workspaceVisible && _isMounted;
         _renderer?.SetActive(visible);
         if (_refreshTimer != null)
         {
@@ -501,107 +735,49 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
         }
     }
 
-    internal void UpdateActivity(bool workspaceVisible)
-    {
-        _workspaceVisible = workspaceVisible;
-        UpdateRefreshTimer();
-    }
-
-    internal void NotifySurfaceRefresh(string pluginId, string? targetSurfaceId)
-        => OnCoordinatorSurfaceRefreshRequested(pluginId, targetSurfaceId);
-
-    void IWorkspaceTabChangeAware.OnTabChanging(ExplorerTabViewModel? oldTab, ExplorerTabViewModel? newTab)
-    {
-        if (ReferenceEquals(oldTab, newTab)) return;
-        Dispatcher.UIThread.Post(UpdateRefreshTimer);
-    }
-
     private void ApplyHeader(string? title, string? subtitle, PluginUiAction[]? headerActions, string? statusText)
     {
         if (!string.IsNullOrWhiteSpace(title))
-        {
             CurrentTitle = title;
-            _titleText.Text = title;
-        }
         if (subtitle != null)
-        {
-            _subtitleText.Text = string.IsNullOrWhiteSpace(subtitle) ? "" : "·  " + subtitle;
-            _subtitleText.IsVisible = !string.IsNullOrWhiteSpace(subtitle);
-        }
+            _subtitle = subtitle;
         if (headerActions != null)
         {
-            _headerActions.Children.Clear();
-            _headerActionButtons.Clear();
-            foreach (var act in headerActions)
-            {
-                var btn = new AppButton
-                {
-                    Content = act.Label,
-                    IsEnabled = act.Enabled && !_busy
-                };
-                btn.Classes.Add(act.Style is "primary" or "secondary" or "ghost" ? act.Style : "secondary");
-                btn.Classes.Add("compact");
-                var id = act.Id;
-                var payload = act.Payload;
-                btn.Click += (_, _) => _ = DispatchEventAsync(id, null, "header_action", payload);
-                _headerActionButtons.Add((btn, act.Enabled));
-                _headerActions.Children.Add(btn);
-            }
+            _headerActions = headerActions;
+            HeaderActionsChanged?.Invoke(_headerActions);
         }
         if (statusText != null)
-            _statusText.Text = statusText;
-        UpdateFooterVisibility();
+            _statusText = statusText;
         HeaderChanged?.Invoke(CurrentTitle, subtitle);
-    }
-
-    private void UpdateHeaderActionsEnabled()
-    {
-        foreach (var (btn, baseEnabled) in _headerActionButtons)
-            btn.IsEnabled = baseEnabled && !_busy;
     }
 
     private void RebuildBody(PluginUiV2Node? rootNode)
     {
         _renderer?.Dispose();
         _renderer = null;
+        _renderedBody = null;
+        _renderedRootShouldFill = ShouldFillRoot(rootNode);
         _renderedRootJson = SerializeRootNode(rootNode);
         if (rootNode == null)
-        {
-            _bodyHost.Content = null;
             return;
-        }
+
         RootRebuildCount++;
         var bridge = App.Services?.GetService(typeof(PluginHostUiBridge)) as PluginHostUiBridge ?? new PluginHostUiBridge();
         _renderer = new PluginSurfaceRenderer(
             _dataModel,
-            path => ResolveDisplayImagePath(path),
+            ResolveDisplayImagePath,
             (actionId, nodeId, eventType, payload) => _ = DispatchEventAsync(actionId, nodeId, eventType, payload),
-            active: !_disposed && _workspaceVisible && IsEffectivelyVisible,
+            active: !_disposed && _workspaceVisible && _isMounted,
             allowNetworkImages: _session?.AllowsNetworkImages ?? _allowNetworkImagesOverride,
             pickDirectory: bridge.PickDirectoryAsync,
             pickFiles: bridge.PickFilesAsync,
             saveFile: bridge.SaveFileAsync,
-            onDropPaths: paths =>
-            {
-                foreach (var p in paths)
-                {
-                    if (!_transientAuthorizedRoots.Contains(p, StringComparer.Ordinal))
-                        _transientAuthorizedRoots.Add(p);
-                }
-            },
-            onCopyText: text =>
-            {
-                if (TopLevel.GetTopLevel(this) is Window win && win.Clipboard != null)
-                    _ = win.Clipboard.SetTextAsync(text);
-            },
-            onOpenUrl: url =>
-            {
-                if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https")
-                {
-                    try { Process.Start(new ProcessStartInfo(uri.ToString()) { UseShellExecute = true }); } catch { }
-                }
-            });
-        _bodyHost.Content = _renderer.RenderV2(rootNode);
+            onDropPaths: AddTransientAuthorizedRoots,
+            onCopyText: text => _ = CopyTextToClipboardAsync(text),
+            onOpenUrl: OpenExternalUrl,
+            requestRebuild: RequestInvalidate);
+
+        _renderedBody = _renderer.RenderV2(rootNode);
         if (!_mountActionFired && !_disposed && !_isHydrating && _session != null &&
             rootNode.On != null && rootNode.On.TryGetValue("mount", out var mountAction) &&
             !string.IsNullOrWhiteSpace(mountAction))
@@ -650,6 +826,7 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
         if (_busy || _session == null || _invocation == null) return;
         if (!silent) SetBusy(true);
         else _busy = true;
+
         try
         {
             if (!_dataModel.TrySnapshot(
@@ -663,9 +840,10 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
             }
             if (outboundDataBytes > WarningOutboundDataModelBytes)
             {
-                System.Diagnostics.Debug.WriteLine(
+                Debug.WriteLine(
                     $"Plugin surface {_session.Manifest.Id}:{_surfaceId} is sending {outboundDataBytes} bytes of DataModel on every event.");
             }
+
             var req = new PluginSurfaceV2EventRequest
             {
                 SurfaceVersion = _session.Manifest.ApiVersion >= 4 ? PluginProtocol.A2UiVersion : 1,
@@ -678,6 +856,7 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
                 DataModel = outboundDataModel,
                 FormValues = formValues
             };
+
             var eventTimeout = TimeSpan.FromSeconds(180);
             var roots = _transientAuthorizedRoots.Count > 0 ? _transientAuthorizedRoots.ToArray() : null;
             PluginSurfaceV2Update update;
@@ -696,29 +875,49 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
                     req, roots, eventTimeout, _lifetime.Token);
             }
             if (_disposed) return;
-            await ApplyUpdateAsync(update);
+            var appliedChanges = false;
+            if (Dispatcher.UIThread.CheckAccess())
+                appliedChanges = await ApplyUpdateAsync(update, silent);
+            else
+                appliedChanges = await Dispatcher.UIThread.InvokeAsync(() => ApplyUpdateAsync(update, silent));
+            if (silent && !appliedChanges && _busy)
+            {
+                // Avoid triggering unnecessary full-view invalidations on silent no-op timer ticks.
+                _busy = false;
+                _loadingShowDelayTimer.Stop();
+                _showLoadingRing = false;
+                if (!_disposed && _session != null && _pendingBroadcastRefresh && _workspaceVisible && _isMounted)
+                {
+                    _pendingBroadcastRefresh = false;
+                    _ = DispatchEventAsync("refresh", null, "broadcast", null);
+                }
+                return;
+            }
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
             if (!_disposed)
             {
-                _statusText.Text = ex.Message;
-                UpdateFooterVisibility();
-                if (TopLevel.GetTopLevel(this) is Window win)
-                    AppToast.ShowError(win, ex.Message);
+                _statusText = ex.Message;
+                ToastManager.Show(ex.Message, "error");
+                RequestInvalidate();
             }
         }
         finally
         {
-            if (!_disposed) SetBusy(false);
+            if (!_disposed && _busy) SetBusy(false);
         }
     }
 
-    private async Task ApplyUpdateAsync(PluginSurfaceV2Update update)
+    private async Task<bool> ApplyUpdateAsync(PluginSurfaceV2Update update, bool silent = false)
     {
+        var changed = false;
         if (update.PatchData != null || update.RemoveDataKeys != null)
+        {
             _dataModel.ApplyPatch(update.PatchData, update.RemoveDataKeys);
+            changed = true;
+        }
 
         if (update.ValidationErrors is { Count: > 0 })
         {
@@ -726,30 +925,50 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
             foreach (var (field, msg) in update.ValidationErrors)
                 errPatch[$"__errors.{field}"] = JsonSerializer.SerializeToElement(msg, PluginJsonContext.Default.String);
             _dataModel.ApplyPatch(errPatch);
+            changed = true;
         }
 
         if (update.ReplaceRoot != null)
+        {
             RebuildBody(update.ReplaceRoot);
+            changed = true;
+        }
         else if (update.PatchNodes is { Length: > 0 } && _renderer != null)
+        {
             _renderer.ApplyPatches(update.PatchNodes);
+            changed = true;
+        }
 
         if (!string.IsNullOrWhiteSpace(update.FocusNodeId) && _renderer != null)
+        {
             _renderer.FocusNode(update.FocusNodeId);
+            changed = true;
+        }
 
         if (update.Title != null || update.Subtitle != null || update.HeaderActions != null || update.StatusText != null)
+        {
             ApplyHeader(update.Title, update.Subtitle, update.HeaderActions, update.StatusText);
+            changed = true;
+        }
 
         if (update.HostActions is { Length: > 0 })
+        {
             await ExecuteHostActionsAsync(update.HostActions);
+            changed = true;
+        }
+
+        if (changed || !silent)
+            RequestInvalidate();
 
         if (update.Completed)
         {
             Completed?.Invoke(update.Result);
-            return;
+            return true;
         }
 
         if (!update.Completed && update.Result is { } inlineResult && _session != null && _invocation != null)
         {
+            changed = true;
             if (inlineResult.Outputs is { Length: > 0 })
             {
                 await PluginOutputCommitter.CommitAsync(
@@ -757,46 +976,61 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
                     _invocation.Files,
                     _session.WorkDirectory,
                     _lifetime.Token);
-                foreach (var dir in _invocation.Files.Select(f => Path.GetDirectoryName(f.Path)).OfType<string>().Distinct(StringComparer.Ordinal))
+                foreach (var dir in _invocation.Files
+                    .Select(f => Path.GetDirectoryName(f.Path))
+                    .OfType<string>()
+                    .Distinct(StringComparer.Ordinal))
+                {
                     DirectoryChangedRequested?.Invoke(dir);
+                }
             }
             if (!string.IsNullOrEmpty(inlineResult.ClipboardText) &&
-                _session.Manifest.Permissions.Contains(PluginPermissions.Clipboard, StringComparer.Ordinal) &&
-                TopLevel.GetTopLevel(this) is Window win && win.Clipboard != null)
+                _session.Manifest.Permissions.Contains(PluginPermissions.Clipboard, StringComparer.Ordinal))
             {
-                await win.Clipboard.SetTextAsync(inlineResult.ClipboardText);
+                await CopyTextToClipboardAsync(inlineResult.ClipboardText);
             }
         }
 
         if (update.ConfirmModal is { } confirm)
+        {
+            changed = true;
             _ = OpenConfirmModalAsync(confirm);
+        }
         else if (update.FormModal is { } form && !string.IsNullOrWhiteSpace(update.FormModalSubmitActionId))
+        {
+            changed = true;
             _ = OpenFormModalAsync(form, update.FormModalSubmitActionId);
+        }
         else if (update.ChildSurfaceV2 is { } childV2)
+        {
+            changed = true;
             _ = OpenChildSurfaceAsync(childV2);
+        }
         else if (update.ChildSurface is { } child)
+        {
+            changed = true;
             _ = OpenChildSurfaceAsync(SurfaceV1ToV2Adapter.ConvertSchema(child));
+        }
+
+        return changed;
     }
 
     private async Task ExecuteHostActionsAsync(PluginHostAction[] actions)
     {
-        var topWindow = TopLevel.GetTopLevel(this) as Window;
         foreach (var act in actions)
         {
-            switch ((act.Type ?? "").ToLowerInvariant())
+            switch ((act.Type ?? string.Empty).ToLowerInvariant())
             {
                 case "toast":
-                    if (topWindow != null && !string.IsNullOrWhiteSpace(act.Message))
+                    if (!string.IsNullOrWhiteSpace(act.Message))
                     {
-                        if (string.Equals(act.Severity, "error", StringComparison.OrdinalIgnoreCase))
-                            AppToast.ShowError(topWindow, act.Message);
-                        else
-                            AppToast.ShowSuccess(topWindow, act.Message);
+                        var isError = string.Equals(act.Severity, "error", StringComparison.OrdinalIgnoreCase);
+                        ToastManager.Show(act.Message, isError ? "error" : "success");
                     }
                     break;
                 case "copy_text":
-                    if (topWindow?.Clipboard != null && act.Message != null)
-                        await topWindow.Clipboard.SetTextAsync(act.Message);
+                    if (act.Message != null)
+                        await CopyTextToClipboardAsync(act.Message);
                     break;
                 case "open_folder":
                     if (!string.IsNullOrWhiteSpace(act.Target))
@@ -815,14 +1049,14 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
                         NavigateSurfaceRequested?.Invoke(_pluginId, act.Target, act.Payload);
                     break;
                 case "open_plugin_settings":
-                    if (topWindow != null && _session?.Manifest.SettingsSchema is { } settingsSchema &&
+                    if (_session?.Manifest.SettingsSchema is { } settingsSchema &&
                         App.Services?.GetService(typeof(PluginManager)) is PluginManager pm)
                     {
-                        var saved = await PluginFormDialog.ShowPluginSettingsAsync(
-                            topWindow, pm.Storage, _pluginId, settingsSchema);
+                        var saved = await AwPluginSurfaceDialog.ShowPluginSettingsAsync(
+                            pm.Storage, _pluginId, settingsSchema);
                         if (saved && !_disposed)
                         {
-                            AppToast.ShowSuccess(topWindow, LocalizationText.Get("已保存插件配置。"));
+                            ToastManager.Show(LocalizationText.Get("已保存插件配置。"), "success");
                             Dispatcher.UIThread.Post(() => _ = DispatchEventAsync("refresh", null, "settings_saved", null));
                         }
                     }
@@ -845,22 +1079,18 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
 
     private async Task OpenConfirmModalAsync(PluginConfirmModal confirm)
     {
-        if (TopLevel.GetTopLevel(this) is not Window owner) return;
-        var dialog = new ConfirmDialog(
+        var confirmed = await AwCoreDialogs.ConfirmAsync(
             string.IsNullOrWhiteSpace(confirm.Title) ? LocalizationText.Get("确认操作") : confirm.Title,
             confirm.Message,
             string.IsNullOrWhiteSpace(confirm.ConfirmLabel) ? LocalizationText.Get("确定") : confirm.ConfirmLabel,
             string.IsNullOrWhiteSpace(confirm.CancelLabel) ? LocalizationText.Get("取消") : confirm.CancelLabel);
-        var confirmed = await dialog.ShowDialog<bool>(owner);
         if (confirmed && !_disposed)
             await DispatchEventAsync(confirm.SubmitActionId, null, "confirm", confirm.Payload);
     }
 
     private async Task OpenFormModalAsync(PluginFormSchema form, string submitActionId)
     {
-        if (TopLevel.GetTopLevel(this) is not Window owner) return;
-        var dialog = new PluginFormDialog(form);
-        var values = await dialog.ShowDialog<Dictionary<string, JsonElement>?>(owner);
+        var values = await AwPluginSurfaceDialog.ShowFormModalAsync(form);
         if (values != null && !_disposed)
             await DispatchEventAsync(submitActionId, null, "form_submit", null, values);
     }
@@ -869,10 +1099,10 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
     {
         try
         {
-            if (_session == null || _invocation == null || TopLevel.GetTopLevel(this) is not Window owner) return;
+            if (_session == null || _invocation == null) return;
             var roots = _transientAuthorizedRoots.Count > 0 ? _transientAuthorizedRoots.ToArray() : null;
-            var dialog = new PluginSurfaceDialog(_session, _invocation, child, ownsSession: false, _lifetime.Token, roots);
-            var result = await dialog.ShowDialog<PluginResult?>(owner);
+            var result = await AwPluginSurfaceDialog.ShowSurfaceModalAsync(
+                _session, _invocation, child, ownsSession: false, _lifetime.Token, roots);
             if (result != null && !_disposed)
             {
                 DirectoryChangedRequested?.Invoke(null);
@@ -881,8 +1111,8 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
         }
         catch (Exception ex) when (!_disposed)
         {
-            _statusText.Text = ex.Message;
-            UpdateFooterVisibility();
+            _statusText = ex.Message;
+            RequestInvalidate();
         }
     }
 
@@ -910,14 +1140,6 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
         }
     }
 
-    private void SetLoadingRingVisible(bool visible)
-    {
-        _loadingRing.IsAnimating = visible;
-        _loadingRing.Opacity = visible ? 1 : 0;
-        if (_footerStatusDot != null)
-            _footerStatusDot.Opacity = visible ? 0 : (_footerDotWantVisible ? 1 : 0);
-    }
-
     private void SetBusy(bool busy)
     {
         _busy = busy;
@@ -929,140 +1151,67 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
         else
         {
             _loadingShowDelayTimer.Stop();
-            SetLoadingRingVisible(false);
+            _showLoadingRing = false;
         }
-        UpdateHeaderActionsEnabled();
-        UpdateFooterVisibility();
-        if (!busy && !_disposed && _session != null && _pendingBroadcastRefresh && _workspaceVisible && IsEffectivelyVisible)
+        RequestInvalidate();
+        if (!busy && !_disposed && _session != null && _pendingBroadcastRefresh && _workspaceVisible && _isMounted)
         {
             _pendingBroadcastRefresh = false;
             _ = DispatchEventAsync("refresh", null, "broadcast", null);
         }
     }
 
-    private Border BuildWorkspaceFooter(string? leftKey, string? rightKey, string? toneKey)
+    private void RequestInvalidate()
     {
-        var leftTb = new TextBlock
-        {
-            FontSize = 11.5,
-            VerticalAlignment = VerticalAlignment.Center,
-            TextTrimming = TextTrimming.CharacterEllipsis
-        };
-        leftTb.Bind(TextBlock.ForegroundProperty, leftTb.GetResourceObservable("TextMutedBrush"));
-
-        var rightTb = new TextBlock
-        {
-            FontSize = 11.5,
-            VerticalAlignment = VerticalAlignment.Center,
-            TextTrimming = TextTrimming.CharacterEllipsis
-        };
-        rightTb.Bind(TextBlock.ForegroundProperty, rightTb.GetResourceObservable("TextMutedBrush"));
-
-        var dot = new Ellipse
-        {
-            Width = 6.5,
-            Height = 6.5,
-            VerticalAlignment = VerticalAlignment.Center,
-            HorizontalAlignment = HorizontalAlignment.Center
-        };
-        _footerStatusDot = dot;
-        _footerDotWantVisible = !string.IsNullOrWhiteSpace(toneKey);
-        dot.Opacity = _footerDotWantVisible ? 1 : 0;
-
-        void ApplyDotTone(string? tone)
-        {
-            _footerDotBrushSub?.Dispose();
-            var normalized = (tone ?? "").Trim().ToLowerInvariant();
-            _footerDotWantVisible = !string.IsNullOrEmpty(normalized) && normalized != "none";
-            var brushKey = normalized switch
-            {
-                "danger" or "error" => "DangerBrush",
-                "warning" => "WarningBrush",
-                "accent" => "AccentBrush",
-                "muted" or "neutral" => "TextMutedBrush",
-                _ => "SuccessBrush"
-            };
-            _footerDotBrushSub = dot.Bind(Shape.FillProperty, dot.GetResourceObservable(brushKey));
-            dot.Opacity = _loadingRing.IsAnimating ? 0 : (_footerDotWantVisible ? 1 : 0);
-        }
-
-        if (!string.IsNullOrWhiteSpace(leftKey))
-        {
-            leftTb.Text = _dataModel.Get(leftKey) is { ValueKind: JsonValueKind.String } s ? (s.GetString() ?? "") : "";
-            _footerSubscriptions.Add(_dataModel.Subscribe(leftKey, el =>
-            {
-                var txt = el is { ValueKind: JsonValueKind.String } sv ? (sv.GetString() ?? "") : "";
-                Dispatcher.UIThread.Post(() => leftTb.Text = txt);
-            }));
-        }
-        if (!string.IsNullOrWhiteSpace(rightKey))
-        {
-            rightTb.Text = _dataModel.Get(rightKey) is { ValueKind: JsonValueKind.String } s ? (s.GetString() ?? "") : "";
-            _footerSubscriptions.Add(_dataModel.Subscribe(rightKey, el =>
-            {
-                var txt = el is { ValueKind: JsonValueKind.String } sv ? (sv.GetString() ?? "") : "";
-                Dispatcher.UIThread.Post(() => rightTb.Text = txt);
-            }));
-        }
-        if (!string.IsNullOrWhiteSpace(toneKey))
-        {
-            ApplyDotTone(_dataModel.Get(toneKey) is { ValueKind: JsonValueKind.String } s ? s.GetString() : "success");
-            _footerSubscriptions.Add(_dataModel.Subscribe(toneKey, el =>
-            {
-                var t = el is { ValueKind: JsonValueKind.String } sv ? sv.GetString() : null;
-                Dispatcher.UIThread.Post(() => ApplyDotTone(t));
-            }));
-        }
-
-        // Fixed 12x12 indicator slot: swaps status dot <-> compact AnimatedProgressRing in place with zero layout shift.
-        var indicatorSlot = new Grid
-        {
-            Width = 12,
-            Height = 12,
-            VerticalAlignment = VerticalAlignment.Center,
-            Children = { dot, _loadingRing }
-        };
-
-        var rightStack = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 6,
-            VerticalAlignment = VerticalAlignment.Center,
-            Children = { indicatorSlot, rightTb }
-        };
-
-        var grid = new Grid
-        {
-            ColumnDefinitions = new ColumnDefinitions("*,Auto"),
-            ColumnSpacing = 12,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        Grid.SetColumn(leftTb, 0);
-        Grid.SetColumn(rightStack, 1);
-        grid.Children.Add(leftTb);
-        grid.Children.Add(rightStack);
-
-        var bar = new Border
-        {
-            Height = 28,
-            Padding = new Thickness(12, 0),
-            BorderThickness = new Thickness(0, 1, 0, 0),
-            Child = grid
-        };
-        bar.Bind(Border.BorderBrushProperty, bar.GetResourceObservable("WorkspaceDividerBrush"));
-        bar.Bind(Border.BackgroundProperty, bar.GetResourceObservable("WorkspaceContentBrush"));
-        return bar;
+        if (_disposed || !_isMounted) return;
+        if (Dispatcher.UIThread.CheckAccess()) Invalidate();
+        else Dispatcher.UIThread.Post(() => { if (!_disposed && _isMounted) Invalidate(); });
     }
 
-    private void UpdateFooterVisibility()
+    private static string? SerializeRootNode(PluginUiV2Node? rootNode)
     {
-        if (_hasWorkspaceFooter)
+        if (rootNode == null) return null;
+        try { return JsonSerializer.Serialize(rootNode, PluginJsonContext.Default.PluginUiV2Node); }
+        catch { return null; }
+    }
+
+    private static async Task CopyTextToClipboardAsync(string text)
+    {
+        if (App.Services?.GetService<IClipboardService>() is { } clipboard)
         {
-            _footerBar.IsVisible = true;
+            await clipboard.CopyTextAsync(text);
             return;
         }
-        _statusText.IsVisible = !string.IsNullOrWhiteSpace(_statusText.Text);
-        _footerBar.IsVisible = _statusText.IsVisible;
+        if (App.DesktopLifetime.MainWindow?.Clipboard is { } winClip)
+            await winClip.SetTextAsync(text);
+    }
+
+    private static void OpenExternalUrl(string url)
+    {
+        if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https")
+        {
+            try { Process.Start(new ProcessStartInfo(uri.ToString()) { UseShellExecute = true }); } catch { }
+        }
+    }
+
+    private static bool ShouldFillRoot(PluginUiV2Node? root)
+    {
+        if (root == null) return false;
+        var type = (root.Type ?? string.Empty).ToLowerInvariant();
+        if (type is "pane" or "split_pane" or "grid" or "dock" or "tabs" or "scroll" or "overlay")
+            return true;
+        if (root.Style?.FlexGrow is > 0)
+            return true;
+        if (root.Children != null)
+        {
+            foreach (var c in root.Children)
+            {
+                if (c.Style?.FlexGrow is > 0) return true;
+                if (c.Props != null && c.Props.TryGetValue("flexGrow", out var fg) && fg.ValueKind == JsonValueKind.Number && fg.TryGetDouble(out var d) && d > 0)
+                    return true;
+            }
+        }
+        return false;
     }
 
     public void Dispose()
@@ -1070,23 +1219,24 @@ public sealed class PluginSurfaceView : UserControl, IDisposable, IWorkspaceTabC
         if (_disposed) return;
         _disposed = true;
         _loadingShowDelayTimer.Stop();
-        _loadingRing.IsAnimating = false;
+        _loadingShowDelayTimer.Dispose();
+        _showLoadingRing = false;
         foreach (var sub in _footerSubscriptions) sub.Dispose();
         _footerSubscriptions.Clear();
-        _footerDotBrushSub?.Dispose();
-        _footerDotBrushSub = null;
         if (_coordinator != null)
         {
             _coordinator.SurfaceRefreshRequested -= OnCoordinatorSurfaceRefreshRequested;
             _coordinator = null;
         }
         _refreshTimer?.Stop();
+        _refreshTimer?.Dispose();
         _refreshTimer = null;
         _pendingBroadcastRefresh = false;
         try { _lifetime.Cancel(); } catch { }
         _lifetime.Dispose();
         _renderer?.Dispose();
         _renderer = null;
+        _renderedBody = null;
         if (_ownsSession && _session != null)
             _ = _session.DisposeAsync();
     }

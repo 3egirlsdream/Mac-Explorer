@@ -1,12 +1,12 @@
 using System.Text.Json;
-using Avalonia.Controls;
+using AwAUI.UI;
 using MacExplorer.PluginSdk;
 
-namespace MacExplorer.Controls.PluginUi;
+namespace MacExplorer.AwAUI.Controls.PluginUi;
 
 /// <summary>
-/// Tracks disposable resources scoped to a single rendered node subtree so `patchNodes`
-/// and `repeat` updates cleanly release subscriptions, timers, and image handles.
+/// Tracks disposable resources scoped to a single rendered node subtree so <c>patchNodes</c>
+/// and <c>repeat</c> updates cleanly release subscriptions, timers, and image handles.
 /// </summary>
 public sealed class PluginRenderScope : IDisposable
 {
@@ -18,7 +18,11 @@ public sealed class PluginRenderScope : IDisposable
 
     public void Add(IDisposable disposable)
     {
-        if (_disposed) { disposable.Dispose(); return; }
+        if (_disposed)
+        {
+            disposable.Dispose();
+            return;
+        }
         _disposables.Add(disposable);
     }
 
@@ -65,19 +69,20 @@ public sealed class PluginRenderScope : IDisposable
 }
 
 /// <summary>
-/// Registry mapping rendered node IDs to their live Avalonia controls, parent containers,
-/// model definitions, and disposable scopes for zero-flicker `patchNodes` operations.
+/// Registry mapping rendered node IDs to their live AwAUI nodes, parent containers,
+/// model definitions, focus hooks, and disposable scopes for zero-flicker <c>patchNodes</c> operations.
 /// </summary>
 public sealed class PluginNodeRegistry
 {
     public sealed class Entry
     {
         public required string Id { get; init; }
-        public required Control Control { get; set; }
+        public required Node Element { get; set; }
         public required PluginUiV2Node Node { get; set; }
         public required PluginRenderScope Scope { get; set; }
-        public required PluginBindingScope? BindingScope { get; init; }
-        public Control? ParentContainer { get; set; }
+        public required MacExplorer.Controls.PluginUi.PluginBindingScope? BindingScope { get; init; }
+        public Node? ParentContainer { get; set; }
+        public Action? FocusAction { get; set; }
     }
 
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
@@ -86,21 +91,23 @@ public sealed class PluginNodeRegistry
 
     public void Register(
         string id,
-        Control control,
+        Node element,
         PluginUiV2Node node,
         PluginRenderScope scope,
-        PluginBindingScope? bindingScope,
-        Control? parentContainer)
+        MacExplorer.Controls.PluginUi.PluginBindingScope? bindingScope,
+        Node? parentContainer,
+        Action? focusAction = null)
     {
         if (string.IsNullOrWhiteSpace(id)) return;
         _entries[id] = new Entry
         {
             Id = id,
-            Control = control,
+            Element = element,
             Node = node,
             Scope = scope,
             BindingScope = bindingScope,
-            ParentContainer = parentContainer
+            ParentContainer = parentContainer,
+            FocusAction = focusAction
         };
     }
 

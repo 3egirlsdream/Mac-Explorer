@@ -1,18 +1,14 @@
+using System.Net;
 using System.Net.Http;
 using System.Text;
-using Avalonia;
-using Avalonia.Media.Imaging;
-using Avalonia.Platform;
 using MacExplorer.Services;
-using MacExplorer.Services.Plugins.Capabilities;
-using MacExplorer.Services.Preview;
 using SkiaSharp;
 
-namespace MacExplorer.Controls.PluginUi;
+namespace MacExplorer.AwAUI.Controls.PluginUi;
 
 /// <summary>
-/// Permission-gated async remote image loader for A2UI v2 `imageUrl` support.
-/// Strictly requires manifest `network` permission, allows only http/https URLs,
+/// Permission-gated async remote image loader for A2UI v2 <c>imageUrl</c> support.
+/// Strictly requires manifest <c>network</c> permission at the caller, allows only http/https URLs,
 /// bounds concurrency (4), timeout (15s), and payload size (10 MiB).
 /// </summary>
 internal static class PluginRemoteImageLoader
@@ -21,7 +17,7 @@ internal static class PluginRemoteImageLoader
     private static readonly SemaphoreSlim Gate = new(4, 4);
     private static readonly HttpClient SharedHttp = CreateClient();
 
-    public static Func<string, int, CancellationToken, Task<Bitmap?>>? DownloadOverride { get; set; }
+    public static Func<string, int, CancellationToken, Task<global::AwAUI.Graphics.Bitmap?>>? DownloadOverride { get; set; }
 
     public static bool IsAllowedUrl(string? url)
         => !string.IsNullOrWhiteSpace(url)
@@ -29,7 +25,7 @@ internal static class PluginRemoteImageLoader
            && Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri)
            && uri.Scheme is "http" or "https";
 
-    public static async Task<Bitmap?> LoadAsync(
+    public static async Task<global::AwAUI.Graphics.Bitmap?> LoadAsync(
         string url,
         int maxEdge,
         CancellationToken token)
@@ -43,7 +39,8 @@ internal static class PluginRemoteImageLoader
         {
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(token);
             timeoutCts.CancelAfter(TimeSpan.FromSeconds(15));
-            using var response = await SharedHttp.GetAsync(url.Trim(), HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
+            using var response = await SharedHttp
+                .GetAsync(url.Trim(), HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
                 .ConfigureAwait(false);
             if (!response.IsSuccessStatusCode) return null;
             if (response.Content.Headers.ContentLength is > MaxRemoteImageBytes) return null;
@@ -64,7 +61,8 @@ internal static class PluginRemoteImageLoader
             {
                 if (LooksLikeSvg(url, mediaType, bytes))
                     return DecodeSvgBitmap(bytes, maxEdge);
-                return BoundedImageDecoder.Decode(bytes, maxEdge, timeoutCts.Token);
+                using var sk = BoundedImageDecoder.DecodeSkia(bytes, maxEdge, timeoutCts.Token);
+                return PluginVisualImage.CopySkToAwBitmap(sk);
             }, timeoutCts.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
@@ -94,7 +92,7 @@ internal static class PluginRemoteImageLoader
                (head.StartsWith("<?xml", StringComparison.OrdinalIgnoreCase) && head.Contains("<svg", StringComparison.OrdinalIgnoreCase));
     }
 
-    private static Bitmap? DecodeSvgBitmap(byte[] bytes, int maxEdge)
+    private static global::AwAUI.Graphics.Bitmap? DecodeSvgBitmap(byte[] bytes, int maxEdge)
     {
         try
         {
@@ -103,10 +101,10 @@ internal static class PluginRemoteImageLoader
             var picture = svg?.Picture;
             if (picture == null || picture.CullRect.Width <= 0 || picture.CullRect.Height <= 0)
                 return null;
-            int targetEdge = Math.Clamp(maxEdge <= 0 ? 128 : maxEdge, 16, 1024);
-            float scale = Math.Min(targetEdge / picture.CullRect.Width, targetEdge / picture.CullRect.Height);
-            int w = Math.Max(1, (int)Math.Round(picture.CullRect.Width * scale));
-            int h = Math.Max(1, (int)Math.Round(picture.CullRect.Height * scale));
+            var targetEdge = Math.Clamp(maxEdge <= 0 ? 128 : maxEdge, 16, 1024);
+            var scale = Math.Min(targetEdge / picture.CullRect.Width, targetEdge / picture.CullRect.Height);
+            var w = Math.Max(1, (int)Math.Round(picture.CullRect.Width * scale));
+            var h = Math.Max(1, (int)Math.Round(picture.CullRect.Height * scale));
             var info = new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Premul);
             using var surface = SKSurface.Create(info);
             if (surface == null) return null;
@@ -114,10 +112,8 @@ internal static class PluginRemoteImageLoader
             surface.Canvas.Scale(scale);
             surface.Canvas.Translate(-picture.CullRect.Left, -picture.CullRect.Top);
             surface.Canvas.DrawPicture(picture);
-            var wb = new WriteableBitmap(new PixelSize(w, h), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
-            using (var fb = wb.Lock())
-                surface.ReadPixels(info, fb.Address, fb.RowBytes, 0, 0);
-            return wb;
+            surface.Canvas.Flush();
+            return PluginVisualImage.CopySkSurfaceToAwBitmap(surface, info);
         }
         catch
         {
@@ -130,7 +126,7 @@ internal static class PluginRemoteImageLoader
         var handler = new SocketsHttpHandler
         {
             PooledConnectionLifetime = TimeSpan.FromMinutes(2),
-            AutomaticDecompression = System.Net.DecompressionMethods.All
+            AutomaticDecompression = DecompressionMethods.All
         };
         return new HttpClient(handler)
         {

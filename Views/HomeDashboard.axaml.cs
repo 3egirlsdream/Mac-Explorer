@@ -1,929 +1,3789 @@
+using System;
 using System.Collections.Concurrent;
-using System.ComponentModel;
-using Avalonia;
-using Avalonia.Automation;
-using Avalonia.Controls;
-using Avalonia.Controls.Shapes;
-using Avalonia.Input;
-using Avalonia.Interactivity;
-using Avalonia.Layout;
-using Avalonia.Media;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Threading;
+using System.Threading.Tasks;
 using Avalonia.Threading;
-using MacExplorer.Controls;
+using AwAUI.Graphics;
+using AwAUI.UI;
+using AppIcons = MacExplorer.Assets.Icons;
+using MacExplorer.AwAUI.Controls;
+using MacExplorer.AwAUI.Services;
+using MacExplorer.AwAUI.Views.Dialogs;
 using MacExplorer.Models;
+using MacExplorer.Platforms.MacCatalyst.Services;
+using MacExplorer.Platforms.MacOS;
 using MacExplorer.Services;
 using MacExplorer.Services.Impl;
+using MacExplorer.Styles;
 using MacExplorer.ViewModels;
 using Microsoft.Extensions.DependencyInjection;
-using Icons = MacExplorer.Assets.Icons;
 
-namespace MacExplorer.Views;
+namespace MacExplorer.AwAUI.Views;
 
-public partial class HomeDashboard : UserControl
+/// <summary>
+/// 1:1 port of Views/HomeView.axaml + Views/HomeDashboard.axaml + Assets/HomeStyles.axaml:
+/// - Single-row header: 38px search box (live OmniboxSuggestion dropdown, clear btn, ⌘K badge) + 38px Customize popover (4 toggles)
+/// - Storage &amp; Devices: balanced grid (1 horizontal, 2→2 cols, 3→3 cols, 4→4 cols, 5→3 cols) with 5px blue/amber (≥85%) bar
+/// - Workgroups strip: balanced horizontal preset cards (auto-hidden when empty)
+/// - Equal-height 50/50 Bento row: 常用目录 (Git pill snug beside name, Open/Pin/Copy hover swap) + 刚刚处理 (全部/下载/编辑)
+/// - 收藏与标签: 列表/网格 mini segmented control, colored tag pills toolbar with hairline divider, list rows &amp; Launchpad grid + HomeFolderTransitionView
+/// </summary>
+public sealed class HomeDashboardView : ReactiveViewComponent
 {
     private const string AllTagKey = "__all__";
     private const int CollectionPageSize = 24;
+    private const int MaxSuggestions = 12;
+    private const int MaxThumbCacheEntries = 256;
+    private const int ColdLoadCoalesceMs = 180;
+    private const int InitialCollectionMetaLimit = 96;
     private static readonly TimeSpan PeriodicRefreshInterval = TimeSpan.FromSeconds(30);
-    private static readonly TimeSpan FinderReconcileCooldown = TimeSpan.FromMinutes(2);
-    private static readonly ConcurrentDictionary<string, Geometry> IconGeometries = new(StringComparer.Ordinal);
 
-    private static Geometry GetIconGeometry(string pathData)
-        => IconGeometries.GetOrAdd(pathData, static data => Geometry.Parse(data));
+    private static readonly ConditionalWeakTable<IServiceProvider, HomeSnapshotCache> SnapshotCaches = new();
 
-    private FileListViewModel? _navigation;
-    private IFileTagService? _tags;
-    private HomeWorkspaceService? _workspace;
-    private ISettingsService? _settings;
-    private IDiskInformationService? _diskInfo;
-    private IVolumeMonitorService? _volumes;
-    private IPinnedFolderService? _pinned;
-    private StartupSnapshotService? _snapshot;
-    private HomeItemActions? _actions;
-    private ILocalizationService? _language;
+    private readonly HomeSnapshotCache _snapshotCache;
+    private readonly FileListViewModel _fileList;
+    private readonly IServiceProvider _services;
+    private readonly Action<string> _navigate;
+    private readonly Action<string> _openPage;
+    private readonly Action? _onOpenScriptEditor;
 
-    private string? _renderedStorageSignature;
-    private string? _renderedPresetsSignature;
-    private string? _renderedFoldersSignature;
-    private string? _renderedInboxSignature;
-    private string? _renderedTagPillsSignature;
-    private string? _renderedCollectionsSignature;
+    private readonly HomeWorkspaceService? _workspace;
+    private readonly HomeScriptRunner? _scriptRunner;
+    private readonly IFileTagService? _tags;
+    private readonly ISettingsService? _settings;
+    private readonly IDiskInformationService? _diskInfo;
+    private readonly IVolumeMonitorService? _volumes;
+    private readonly IPinnedFolderService? _pinned;
+    private readonly StartupSnapshotService? _snapshot;
+    private readonly IClipboardService? _clipboard;
+    private readonly IApplicationLauncherService? _launcher;
+    private readonly IThumbnailService? _thumbnails;
 
-    private CancellationTokenSource? _disksCancellation;
-    private CancellationTokenSource? _workspacesCancellation;
-    private CancellationTokenSource? _inboxCancellation;
-    private CancellationTokenSource? _collectionsCancellation;
-    private CancellationTokenSource? _collectionEntriesCancellation;
-    private CancellationTokenSource? _finderReconcileCancellation;
-    private long _lastFinderReconcileUtcTicks;
-
-    private HomeSectionPreferences _prefs = new();
-    private HomeInboxFilter _inboxFilter = HomeInboxFilter.All;
-    private string _activeTagKey = AllTagKey;
+    private readonly Action<bool> _themeChanged;
+    private readonly Action _folderStyleChanged;
+    private readonly Action _languageChanged;
+    private CancellationTokenSource? _loadCts;
+    private CancellationTokenSource? _suggestionCts;
+    private readonly ConcurrentDictionary<string, Avalonia.Media.Imaging.Bitmap?> _thumbCache;
+    private readonly ConcurrentDictionary<string, byte> _thumbInflight;
+    private readonly ConcurrentDictionary<string, byte> _metaInflight = new(StringComparer.Ordinal);
+    private int _thumbInvalidateQueued;
+    private readonly Ref<Element> _bodyRef = new();
+    private float _measuredBodyWidth = 900f;
+    private bool _measureQueued;
     private int _collectionVisibleLimit = CollectionPageSize;
-    private bool _attached;
-    private bool _connected;
-    private bool _windowVisible = true;
-    private bool _needsVisibleRefresh;
+    private bool _hasWarmSnapshot;
+    private bool _hasDisks;
+    private bool _hasFrequentFolders;
+    private bool _hasRecent;
+    private bool _hasCollections;
+    private bool _isInitialLoading;
 
-    private bool _storageDirty = true;
-    private bool _workspacesDirty = true;
-    private bool _inboxDirty = true;
-    private bool _collectionsDirty = true;
-    private int _selfCollectionVerifyDepth;
-    private DateTime _lastStorageLoadedUtc;
-    private DateTime _lastInboxLoadedUtc;
+    // Header search & popovers
+    private string _query = "";
+    private readonly Ref<Element> _searchInputRef = new();
+    private int _searchFocusSeq;
+    private bool _showSuggestions;
+    private List<OmniboxSuggestion> _suggestions = [];
+    private int _selectedSuggestionIndex = -1;
+    private bool _showCustomizePopover;
+    private bool _showWorkgroupsPopover;
+    private readonly Ref<Element> _customizeBtnRef = new();
+    private readonly Ref<Element> _workgroupsBtnRef = new();
+    private readonly Ref<Element> _suggestionsPopRef = new();
+    private readonly Ref<Element> _customizePopRef = new();
+    private readonly Ref<Element> _workgroupsPopRef = new();
 
-    private IReadOnlyList<DiskInfo> _currentDisks = [];
-    private TabGroupPreset[] _currentPresets = [];
+    public bool HasOpenPopup => _showCustomizePopover || _showWorkgroupsPopover || (_showSuggestions && _suggestions.Count > 0);
+    public Action<HomeDashboardView?>? OnBind { get; set; }
+    public Action? OnBeforeOpenPopup { get; set; }
+    public Func<global::AwAUI.Point, bool>? OnExternalTriggerClick { get; set; }
+
+    public void DismissPopovers()
+    {
+        if (!HasOpenPopup) return;
+        _showCustomizePopover = false;
+        _showWorkgroupsPopover = false;
+        _showSuggestions = false;
+        _selectedSuggestionIndex = -1;
+        if (IsMounted) Invalidate();
+    }
+
+    public void FocusOmnibox()
+    {
+        var seq = ++_searchFocusSeq;
+        if (TryFocusSearchInput())
+            return;
+        ScheduleFocusSearchInput(seq, attempt: 0);
+    }
+
+    private bool TryFocusSearchInput()
+    {
+        if (_searchInputRef.Current is not global::AwAUI.UI.InputElement inputEl)
+            return false;
+        if (!inputEl.IsFocused)
+            inputEl.Focus();
+        inputEl.SelectAll();
+        var hasQuery = !string.IsNullOrEmpty(_query) || !string.IsNullOrEmpty(inputEl.Value);
+        return inputEl.IsFocused && (!hasQuery || inputEl.SelectionEnd > inputEl.SelectionStart);
+    }
+
+    private void ScheduleFocusSearchInput(int seq, int attempt)
+    {
+        var priority = attempt == 0 ? DispatcherPriority.Loaded : DispatcherPriority.Background;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!IsMounted || _searchFocusSeq != seq) return;
+            if (TryFocusSearchInput()) return;
+            if (attempt < 5) ScheduleFocusSearchInput(seq, attempt + 1);
+        }, priority);
+    }
+
+    // Persisted module visibility & view preferences (HomeWorkspaceService)
+    private HomeSectionPreferences _prefs = new();
+
+    // Data state
+    private IReadOnlyList<DiskInfo> _disks = [];
+    private TabGroupPreset[] _presets = [];
+    private HashSet<string> _pinnedPaths = new(StringComparer.Ordinal);
+    private IReadOnlyList<FrequentFolderDisplay> _frequentFolders = [];
+    private HomeInboxFilter _inboxFilter = HomeInboxFilter.All;
+    private IReadOnlyList<HomeRecentItem> _recentItems = [];
     private IReadOnlyList<FileTag> _loadedTags = [];
     private Dictionary<string, IReadOnlyList<string>> _tagPaths = new(StringComparer.Ordinal);
     private Dictionary<string, List<FileTag>> _pathTags = new(StringComparer.Ordinal);
     private string[] _allUniqueCollectionPaths = [];
-    private Dictionary<string, FileSystemEntry> _entryCache = new(StringComparer.Ordinal);
-    private int _lastStorageColumns = -1;
-    private bool _lastStorageCompact;
-    private int _lastPresetColumns = -1;
-    private bool? _lastBentoTwoColumn;
+    private Dictionary<string, CollectionItemMeta> _collectionMeta = new(StringComparer.Ordinal);
+    private string _activeTagKey = AllTagKey;
 
-    public HomeDashboard()
+    // Hover states
+    private string? _hoveredCollectionPath;
+
+    // Launchpad overlay state
+    private ExpandedCollectionState? _expandedOverlay;
+
+    // Drag-out / drop-target state & double-open guard
+    private readonly FileDragService.DoubleClickTracker _openTracker = new();
+    private string? _dragPendingPath;
+    private global::AwAUI.Point _dragPendingStart;
+    private bool _suppressNextClick;
+    private bool _collectionsDropActive;
+
+    // Optional callbacks wired by shell/host to avoid cross-component coupling
+    internal Action<TabGroupPreset>? OnApplyPreset { get; set; }
+    internal Func<string, bool>? CanRestorePresetFolderOverrideForTests { get; set; }
+    public Action? OnManageCollections { get; set; }
+    public Action<string, bool>? OnOpenEntry { get; set; }
+    public Action<string>? OnOpenInNewTab { get; set; }
+    public Action<string>? OnPreviewEntry { get; set; }
+
+    internal Node BuildForTests() => Build();
+    internal void ReloadPresetsForTests() => LoadPresets();
+    internal void SetWorkgroupsPopoverOpenForTests(bool open) => _showWorkgroupsPopover = open;
+
+    private sealed record FrequentFolderDisplay(string FullPath, string Name, string ParentPath, DateTime LastUsedUtc, string? GitBranch);
+    private sealed record ExpandedCollectionState(FileTag? Tag, string Title, string? AccentColor, IReadOnlyList<HomeFolderOverlayItem> Items);
+    private sealed record CollectionItemMeta(
+        bool IsDirectory,
+        string MetaText,
+        IReadOnlyList<HomeScriptCommand> ScriptCommands,
+        bool IsScript,
+        long Size = 0,
+        DateTime LastModifiedUtc = default);
+    private sealed record CollectionsSnapshot(
+        IReadOnlyList<FileTag> Tags,
+        Dictionary<string, IReadOnlyList<string>> TagPaths,
+        Dictionary<string, List<FileTag>> PathTags,
+        string[] AllUniquePaths,
+        Dictionary<string, CollectionItemMeta> Meta,
+        IReadOnlyList<(string TagName, string FilePath)> Memberships);
+
+    private sealed class HomeSnapshotCache
     {
-        InitializeComponent();
-        SetupCollectionsDrop();
-        AttachedToVisualTree += (_, _) => { _attached = true; Connect(); };
-        DetachedFromVisualTree += (_, _) => { _attached = false; Disconnect(); };
-        DataContextChanged += (_, _) => { if (_attached) Connect(); };
-    }
+        private readonly object _gate = new();
+        private int _prewarmStarted;
+        private int _subscriptionsAttached;
+        private bool _diskSnapshotAttempted;
+        private IReadOnlyDictionary<string, HomeScriptCommand[]>? _lastCommandsSnapshot;
 
-    internal void SetWindowVisible(bool visible)
-    {
-        if (_windowVisible == visible)
-            return;
-        _windowVisible = visible;
-        if (!visible)
+        public ConcurrentDictionary<string, Avalonia.Media.Imaging.Bitmap?> ThumbCache { get; } = new(StringComparer.Ordinal);
+        public ConcurrentDictionary<string, byte> ThumbInflight { get; } = new(StringComparer.Ordinal);
+
+        public IReadOnlyList<DiskInfo> Disks { get; private set; } = [];
+        public bool HasDisks { get; private set; }
+        public TabGroupPreset[] Presets { get; private set; } = [];
+        public bool HasPresets { get; private set; }
+        public HashSet<string> PinnedPaths { get; private set; } = new(StringComparer.Ordinal);
+        public IReadOnlyList<FrequentFolderDisplay> FrequentFolders { get; private set; } = [];
+        public bool HasFrequentFolders { get; private set; }
+        public bool TryGetRecent(HomeInboxFilter filter, out IReadOnlyList<HomeRecentItem> items)
         {
-            CancelLoads();
-            return;
+            lock (_gate)
+                return _recentByFilter.TryGetValue(filter, out items!);
         }
-        if (_attached && _connected && _navigation?.IsHomePage == true
-            && (_needsVisibleRefresh || _storageDirty || _workspacesDirty || _inboxDirty || _collectionsDirty))
-        {
-            _needsVisibleRefresh = false;
-            _ = RefreshAfterWindowVisibleAsync();
-        }
-    }
+        private readonly Dictionary<HomeInboxFilter, IReadOnlyList<HomeRecentItem>> _recentByFilter = [];
+        public CollectionsSnapshot? Collections { get; private set; }
+        public float MeasuredBodyWidth { get; private set; } = 900f;
+        public bool HasMeasuredBodyWidth { get; private set; }
+        public bool HasWarmSnapshot { get; private set; }
+        public bool RestoredFromDiskSnapshot { get; private set; }
 
-    private async Task RefreshAfterWindowVisibleAsync()
-    {
-        try
-        {
-            if (TopLevel.GetTopLevel(this) is Window window
-                && Avalonia.Rendering.Composition.ElementComposition.GetElementVisual(window)?.Compositor is { } compositor)
-                await compositor.RequestCommitAsync();
-            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-        }
-        catch { }
+        public bool StorageDirty { get; private set; } = true;
+        public bool WorkspacesDirty { get; private set; } = true;
+        public bool InboxDirty { get; private set; } = true;
+        public bool CollectionsDirty { get; private set; } = true;
+        public DateTime LastStorageLoadedUtc { get; private set; }
+        public DateTime LastInboxLoadedUtc { get; private set; }
 
-        if (_attached && _connected && _windowVisible && _navigation?.IsHomePage == true)
-            await RefreshDirtyAsync();
-    }
+        public bool TryBeginPrewarm() => Interlocked.CompareExchange(ref _prewarmStarted, 1, 0) == 0;
 
-    private void Connect()
-    {
-        var next = DataContext as FileListViewModel;
-        var services = App.Services;
-        if (next == null || services == null)
+        public void EnsureDirtySubscriptions(
+            HomeWorkspaceService? workspace,
+            IFileTagService? tags,
+            IVolumeMonitorService? volumes,
+            IPinnedFolderService? pinned,
+            ISettingsService? settings)
         {
-            Disconnect();
-            return;
-        }
-
-        if (_connected)
-        {
-            if (ReferenceEquals(_navigation, next))
+            if (Interlocked.CompareExchange(ref _subscriptionsAttached, 1, 0) != 0)
                 return;
-            if (_navigation != null)
-                _navigation.PropertyChanged -= OnNavigationChanged;
-            _navigation = next;
-            _navigation.PropertyChanged += OnNavigationChanged;
-            _actions?.UpdateNavigation(_navigation);
-            if (_navigation.IsHomePage)
+            if (workspace != null)
             {
-                if (_windowVisible) _ = RefreshDirtyAsync();
-                else _needsVisibleRefresh = true;
+                _lastCommandsSnapshot = workspace.GetAllCommandsSnapshot();
+                workspace.HistoryChanged += (_, e) =>
+                {
+                    var args = e as HomeHistoryChangedEventArgs;
+                    lock (_gate)
+                    {
+                        if (args == null || args.FoldersChanged) WorkspacesDirty = true;
+                        if (args == null || args.FilesChanged)
+                        {
+                            InboxDirty = true;
+                            _recentByFilter.Clear();
+                        }
+                    }
+                };
+                workspace.PreferencesChanged += (_, _) =>
+                {
+                    var latest = workspace.GetAllCommandsSnapshot();
+                    lock (_gate)
+                    {
+                        if (!ReferenceEquals(latest, _lastCommandsSnapshot))
+                        {
+                            _lastCommandsSnapshot = latest;
+                            CollectionsDirty = true;
+                        }
+                    }
+                };
             }
-            else
-                CancelLoads();
-            return;
+            if (tags != null)
+                tags.TagsChanged += (_, _) => { lock (_gate) CollectionsDirty = true; };
+            if (volumes != null)
+                volumes.VolumesChanged += () => { lock (_gate) StorageDirty = true; };
+            if (pinned != null)
+                pinned.Changed += (_, _) => { lock (_gate) WorkspacesDirty = true; };
+            if (settings != null)
+            {
+                settings.SettingChanged += key =>
+                {
+                    if (key == TabGroupPresets.SettingKey)
+                        lock (_gate) WorkspacesDirty = true;
+                };
+            }
         }
 
-        Disconnect();
-        _navigation = next;
-        _tags = services.GetService<IFileTagService>();
+        public bool TryRestoreFromStartupSnapshot(
+            StartupSnapshotService? snapshotService,
+            HomeWorkspaceService? workspace,
+            string homeDir)
+        {
+            if (snapshotService == null) return false;
+            lock (_gate)
+            {
+                if (HasWarmSnapshot || _diskSnapshotAttempted)
+                    return RestoredFromDiskSnapshot;
+                _diskSnapshotAttempted = true;
+            }
+
+            StartupSnapshot? snap;
+            try { snap = snapshotService.GetSnapshot(); }
+            catch { snap = null; }
+            if (snap == null) return false;
+
+            var commandsMap = workspace?.GetAllCommandsSnapshot();
+            var restoredAny = false;
+
+            IReadOnlyList<DiskInfo>? disks = null;
+            if (snap.Disks.Length > 0)
+            {
+                disks = snap.Disks.Where(d => !string.IsNullOrWhiteSpace(d.Path)).Take(6).ToArray();
+                if (disks.Count > 0) restoredAny = true;
+                else disks = null;
+            }
+
+            TabGroupPreset[]? presets = null;
+            if (snap.Presets.Length > 0)
+            {
+                presets = snap.Presets.Take(6).ToArray();
+                restoredAny = true;
+            }
+
+            IReadOnlyList<FrequentFolderDisplay>? frequent = null;
+            if (snap.FrequentFolders.Length > 0)
+            {
+                frequent = snap.FrequentFolders.Take(5).Select(row =>
+                {
+                    var entry = row.Entry.ToEntry();
+                    var name = InterfaceLocationNames.Get(entry.FullPath, homeDir) ?? entry.Name;
+                    if (string.IsNullOrEmpty(name)) name = entry.FullPath;
+                    var parent = HomePathFormatting.FormatParentPath(entry.FullPath, homeDir);
+                    return new FrequentFolderDisplay(entry.FullPath, name, parent, row.LastUsedUtc, row.GitBranch);
+                }).ToArray();
+                restoredAny = true;
+            }
+
+            IReadOnlyList<HomeRecentItem>? inbox = null;
+            if (snap.InboxItems.Length > 0)
+            {
+                inbox = snap.InboxItems.Take(5).Select(row =>
+                    new HomeRecentItem(
+                        row.Entry.FullPath,
+                        row.Entry.IsDirectory,
+                        row.TimestampUtc,
+                        row.IsFromDownloads,
+                        row.IsRecorded)).ToArray();
+                restoredAny = true;
+            }
+
+            CollectionsSnapshot? collections = null;
+            if (snap.CollectionTags.Length > 0 || snap.CollectionMemberships.Length > 0)
+            {
+                var memberships = snap.CollectionMemberships
+                    .Select(m => (m.TagName, m.FilePath))
+                    .ToArray();
+                var meta = new Dictionary<string, CollectionItemMeta>(snap.CollectionEntries.Length, StringComparer.Ordinal);
+                foreach (var entry in snap.CollectionEntries)
+                    meta[entry.FullPath] = BuildCollectionItemMetaFromSnapshot(entry, commandsMap);
+                collections = BuildCollectionsSnapshot(snap.CollectionTags, memberships, meta);
+                restoredAny = true;
+            }
+
+            if (!restoredAny) return false;
+
+            lock (_gate)
+            {
+                if (HasWarmSnapshot) return RestoredFromDiskSnapshot;
+                if (disks != null)
+                {
+                    Disks = disks;
+                    HasDisks = true;
+                }
+                if (presets != null)
+                {
+                    Presets = presets;
+                    HasPresets = true;
+                }
+                if (frequent != null)
+                {
+                    FrequentFolders = frequent;
+                    HasFrequentFolders = true;
+                }
+                if (inbox != null)
+                {
+                    _recentByFilter[HomeInboxFilter.All] = inbox;
+                }
+                if (collections != null)
+                {
+                    Collections = collections;
+                }
+                HasWarmSnapshot = true;
+                RestoredFromDiskSnapshot = true;
+            }
+            return true;
+        }
+
+        public void SetDisks(IReadOnlyList<DiskInfo> disks, bool isLive = true)
+        {
+            lock (_gate)
+            {
+                Disks = disks;
+                HasDisks = true;
+                HasWarmSnapshot = true;
+                if (isLive)
+                {
+                    StorageDirty = false;
+                    LastStorageLoadedUtc = DateTime.UtcNow;
+                }
+            }
+        }
+
+        public void SetPresets(TabGroupPreset[] presets)
+        {
+            lock (_gate)
+            {
+                Presets = presets;
+                HasPresets = true;
+            }
+        }
+
+        public void SetFrequentFolders(HashSet<string> pinnedPaths, IReadOnlyList<FrequentFolderDisplay> rows, bool isLive = true)
+        {
+            lock (_gate)
+            {
+                PinnedPaths = pinnedPaths;
+                FrequentFolders = rows;
+                HasFrequentFolders = true;
+                HasWarmSnapshot = true;
+                if (isLive)
+                    WorkspacesDirty = false;
+            }
+        }
+
+        public void SetRecent(HomeInboxFilter filter, IReadOnlyList<HomeRecentItem> items, bool isLive = true)
+        {
+            lock (_gate)
+            {
+                _recentByFilter[filter] = items;
+                HasWarmSnapshot = true;
+                if (isLive && filter == HomeInboxFilter.All)
+                {
+                    InboxDirty = false;
+                    LastInboxLoadedUtc = DateTime.UtcNow;
+                }
+            }
+        }
+
+        public void ClearRecentFiltersExcept(HomeInboxFilter keep)
+        {
+            lock (_gate)
+            {
+                if (_recentByFilter.Count <= 1) return;
+                if (_recentByFilter.TryGetValue(keep, out var kept))
+                {
+                    _recentByFilter.Clear();
+                    _recentByFilter[keep] = kept;
+                }
+                else
+                {
+                    _recentByFilter.Clear();
+                }
+            }
+        }
+
+        public void SetCollections(CollectionsSnapshot snapshot, bool isLive = true)
+        {
+            lock (_gate)
+            {
+                Collections = snapshot;
+                HasWarmSnapshot = true;
+                if (isLive)
+                    CollectionsDirty = false;
+            }
+        }
+
+        public void ClearRestoredFromDiskFlag()
+        {
+            lock (_gate)
+                RestoredFromDiskSnapshot = false;
+        }
+
+        public void MarkStorageDirty() { lock (_gate) StorageDirty = true; }
+        public void MarkWorkspacesDirty() { lock (_gate) WorkspacesDirty = true; }
+        public void MarkInboxDirty() { lock (_gate) InboxDirty = true; }
+        public void MarkCollectionsDirty() { lock (_gate) CollectionsDirty = true; }
+
+        public void MergeCollectionMeta(IReadOnlyDictionary<string, CollectionItemMeta> updates)
+        {
+            if (updates.Count == 0) return;
+            lock (_gate)
+            {
+                if (Collections == null) return;
+                var merged = new Dictionary<string, CollectionItemMeta>(Collections.Meta, StringComparer.Ordinal);
+                foreach (var kv in updates)
+                    merged[kv.Key] = kv.Value;
+                Collections = Collections with { Meta = merged };
+            }
+        }
+
+        public void SetMeasuredBodyWidth(float width)
+        {
+            lock (_gate)
+            {
+                MeasuredBodyWidth = width;
+                HasMeasuredBodyWidth = true;
+            }
+        }
+
+        public (bool NeedStorage, bool NeedWorkspaces, bool NeedInbox, bool NeedCollections) GetDirtyFlags(
+            HomeSectionPreferences prefs,
+            HomeInboxFilter inboxFilter,
+            bool hasDiskInfo,
+            bool hasWorkspaceOrPinned,
+            bool hasWorkspace,
+            bool hasTags)
+        {
+            var now = DateTime.UtcNow;
+            lock (_gate)
+            {
+                var needStorage = prefs.ShowStorage && hasDiskInfo
+                    && (StorageDirty || now - LastStorageLoadedUtc > PeriodicRefreshInterval);
+                var needWorkspaces = prefs.ShowWorkspaces && hasWorkspaceOrPinned
+                    && (WorkspacesDirty || !HasFrequentFolders);
+                var hasRecentForFilter = _recentByFilter.ContainsKey(inboxFilter);
+                var needInbox = prefs.ShowInbox && hasWorkspace
+                    && (InboxDirty || !hasRecentForFilter || now - LastInboxLoadedUtc > PeriodicRefreshInterval);
+                var needCollections = prefs.ShowCollections && hasTags
+                    && (CollectionsDirty || Collections == null);
+                return (needStorage, needWorkspaces, needInbox, needCollections);
+            }
+        }
+
+        public HomeSnapshotCopy Capture(HomeInboxFilter filter)
+        {
+            lock (_gate)
+            {
+                _recentByFilter.TryGetValue(filter, out var recent);
+                return new HomeSnapshotCopy(
+                    HasWarmSnapshot,
+                    RestoredFromDiskSnapshot,
+                    HasDisks, Disks,
+                    HasPresets, Presets,
+                    HasFrequentFolders, new HashSet<string>(PinnedPaths, StringComparer.Ordinal), FrequentFolders,
+                    recent != null, recent ?? [],
+                    Collections,
+                    HasMeasuredBodyWidth, MeasuredBodyWidth);
+            }
+        }
+    }
+
+    private sealed record HomeSnapshotCopy(
+        bool HasWarmSnapshot,
+        bool RestoredFromDiskSnapshot,
+        bool HasDisks,
+        IReadOnlyList<DiskInfo> Disks,
+        bool HasPresets,
+        TabGroupPreset[] Presets,
+        bool HasFrequentFolders,
+        HashSet<string> PinnedPaths,
+        IReadOnlyList<FrequentFolderDisplay> FrequentFolders,
+        bool HasRecent,
+        IReadOnlyList<HomeRecentItem> RecentItems,
+        CollectionsSnapshot? Collections,
+        bool HasMeasuredBodyWidth,
+        float MeasuredBodyWidth);
+
+    private static HomeSnapshotCache GetOrCreateCache(IServiceProvider services)
+        => SnapshotCaches.GetValue(services, static _ => new HomeSnapshotCache());
+
+    public static void Prewarm(IServiceProvider services, FileListViewModel? fileList = null)
+    {
+        if (services == null) return;
+        var cache = GetOrCreateCache(services);
+        if (!cache.TryBeginPrewarm()) return;
+
+        var workspace = services.GetService<HomeWorkspaceService>();
+        var tags = services.GetService<IFileTagService>();
+        var settings = services.GetService<ISettingsService>();
+        var diskInfo = services.GetService<IDiskInformationService>();
+        var volumes = services.GetService<IVolumeMonitorService>();
+        var pinned = services.GetService<IPinnedFolderService>();
+        var snapshot = services.GetService<StartupSnapshotService>();
+        var thumbnails = services.GetService<IThumbnailService>();
+        var homeDir = !string.IsNullOrWhiteSpace(fileList?.HomeDirectory) ? fileList.HomeDirectory : RuntimePaths.HomeDirectory;
+
+        cache.EnsureDirtySubscriptions(workspace, tags, volumes, pinned, settings);
+        cache.TryRestoreFromStartupSnapshot(snapshot, workspace, homeDir);
+
+        FireAndForget(PrewarmCoreAsync(cache, workspace, tags, settings, diskInfo, pinned, snapshot, thumbnails, homeDir), "HomeDashboard.Prewarm");
+    }
+
+    private static async Task PrewarmCoreAsync(
+        HomeSnapshotCache cache,
+        HomeWorkspaceService? workspace,
+        IFileTagService? tags,
+        ISettingsService? settings,
+        IDiskInformationService? diskInfo,
+        IPinnedFolderService? pinned,
+        StartupSnapshotService? snapshotService,
+        IThumbnailService? thumbnails,
+        string homeDir)
+    {
+        var presets = ReadPresets(settings);
+        cache.SetPresets(presets);
+
+        var tasks = new List<Task>(4);
+        if (diskInfo != null)
+        {
+            tasks.Add(Task.Run(async () =>
+            {
+                var disks = await FetchDisksCoreAsync(diskInfo, CancellationToken.None).ConfigureAwait(false);
+                if (disks != null)
+                {
+                    cache.SetDisks(disks);
+                    PersistDisksSnapshot(snapshotService, disks);
+                }
+            }));
+        }
+        if (workspace != null || pinned != null)
+        {
+            tasks.Add(Task.Run(async () =>
+            {
+                var result = await FetchFrequentFoldersCoreAsync(workspace, pinned, homeDir, CancellationToken.None).ConfigureAwait(false);
+                if (result != null)
+                {
+                    cache.SetFrequentFolders(result.Value.PinnedPaths, result.Value.Rows);
+                    PersistWorkspacesSnapshot(snapshotService, presets, result.Value.Rows);
+                }
+            }));
+        }
+        if (workspace != null)
+        {
+            tasks.Add(Task.Run(async () =>
+            {
+                var recent = await FetchRecentFilesCoreAsync(workspace, homeDir, HomeInboxFilter.All, CancellationToken.None).ConfigureAwait(false);
+                if (recent != null)
+                {
+                    cache.SetRecent(HomeInboxFilter.All, recent);
+                    PersistInboxSnapshot(snapshotService, recent);
+                    PrewarmThumbnails(cache, thumbnails, recent.Select(r => r.Path));
+                }
+            }));
+        }
+        if (tags != null)
+        {
+            tasks.Add(Task.Run(async () =>
+            {
+                var snapshot = await FetchCollectionsCoreAsync(tags, workspace, InitialCollectionMetaLimit, CancellationToken.None).ConfigureAwait(false);
+                if (snapshot != null)
+                {
+                    cache.SetCollections(snapshot);
+                    PersistCollectionsSnapshot(snapshotService, snapshot);
+                    PrewarmThumbnails(cache, thumbnails, snapshot.AllUniquePaths.Take(CollectionPageSize));
+                }
+            }));
+        }
+        await Task.WhenAll(tasks).ConfigureAwait(false);
+        cache.ClearRestoredFromDiskFlag();
+    }
+
+    private static void PrewarmThumbnails(HomeSnapshotCache cache, IThumbnailService? thumbnails, IEnumerable<string> paths)
+    {
+        if (thumbnails == null) return;
+        foreach (var path in paths)
+        {
+            if (cache.ThumbCache.ContainsKey(path)) continue;
+            if (!CanRequestHomeThumbnail(thumbnails, path)) continue;
+            if (!cache.ThumbInflight.TryAdd(path, 1)) continue;
+            FireAndForget(LoadThumbnailIntoCacheAsync(cache, thumbnails, path, onLoaded: null), "HomePrewarmThumb");
+        }
+    }
+
+    public HomeDashboardView(
+        FileListViewModel fileList,
+        IServiceProvider services,
+        Action<string> navigate,
+        Action<string> openPage)
+        : this(fileList, services, navigate, openPage, onOpenScriptEditor: null)
+    {
+    }
+
+    public HomeDashboardView(
+        FileListViewModel fileList,
+        IServiceProvider services,
+        Action<string> navigate,
+        Action<string> openPage,
+        Action? onOpenScriptEditor = null)
+    {
+        _fileList = fileList;
+        _services = services;
+        _navigate = navigate;
+        _openPage = openPage;
+        _onOpenScriptEditor = onOpenScriptEditor;
+
         _workspace = services.GetService<HomeWorkspaceService>();
+        _scriptRunner = services.GetService<HomeScriptRunner>();
+        _tags = services.GetService<IFileTagService>();
         _settings = services.GetService<ISettingsService>();
         _diskInfo = services.GetService<IDiskInformationService>();
         _volumes = services.GetService<IVolumeMonitorService>();
         _pinned = services.GetService<IPinnedFolderService>();
         _snapshot = services.GetService<StartupSnapshotService>();
-        var files = services.GetService<IFileService>();
-        var runner = services.GetService<HomeScriptRunner>();
-        if (_tags == null || _workspace == null || files == null || runner == null)
-        {
-            StatusMessage.Text = LocalizationText.Get("工作台服务尚未初始化。");
-            StatusMessage.IsVisible = true;
-            _navigation = null;
-            return;
-        }
-        _connected = true;
-        _actions = new(this, _navigation, files, _tags, _workspace, runner, SetStatus);
-        _language = LocalizationService.Current;
-        if (_language != null) _language.LanguageChanged += OnLanguageChanged;
-        _navigation.PropertyChanged += OnNavigationChanged;
-        _tags.TagsChanged += OnTagsChanged;
-        _workspace.HistoryChanged += OnHistoryChanged;
-        _workspace.PreferencesChanged += OnPreferencesChanged;
-        if (_settings != null) _settings.SettingChanged += OnSettingChanged;
-        if (_volumes != null) _volumes.VolumesChanged += OnVolumesChanged;
-        if (_pinned != null) _pinned.Changed += OnPinnedChanged;
+        _clipboard = services.GetService<IClipboardService>();
+        _launcher = services.GetService<IApplicationLauncherService>();
+        _thumbnails = services.GetService<IThumbnailService>();
 
-        _windowVisible = TopLevel.GetTopLevel(this) is not Window { IsVisible: false };
-        MarkAllDirty();
-        _prefs = _workspace.GetSectionPreferences();
-        ApplySectionPreferences();
-        if (_navigation.IsHomePage)
-        {
-            var renderedSnapshot = RestoreFromStartupSnapshot();
-            if (!_windowVisible)
-            {
-                _needsVisibleRefresh = true;
-            }
-            else if (renderedSnapshot)
-                _ = RefreshAfterInitialFrameAsync();
-            else
-                _ = RefreshDirtyAsync();
-        }
+        _snapshotCache = GetOrCreateCache(services);
+        _snapshotCache.EnsureDirtySubscriptions(_workspace, _tags, _volumes, _pinned, _settings);
+        _snapshotCache.TryRestoreFromStartupSnapshot(_snapshot, _workspace, ResolveHomeDir());
+        _thumbCache = _snapshotCache.ThumbCache;
+        _thumbInflight = _snapshotCache.ThumbInflight;
+
+        _themeChanged = _ => Invalidate();
+        _folderStyleChanged = () => Dispatcher.UIThread.Post(() => { if (IsMounted) Invalidate(); });
+        _languageChanged = () => Dispatcher.UIThread.Post(() => { if (IsMounted) Invalidate(); });
+        ReadPreferences();
+        HydrateFromCache();
     }
 
-    private void Disconnect()
+    protected override bool CanAdoptProps(global::AwAUI.UI.Component other)
+        => other is HomeDashboardView next && ReferenceEquals(_fileList, next._fileList) && ReferenceEquals(_services, next._services);
+
+    protected override bool PropsEqual(global::AwAUI.UI.Component other)
+        => other is HomeDashboardView next && ReferenceEquals(_fileList, next._fileList) && ReferenceEquals(_services, next._services);
+
+    protected override void AdoptProps(global::AwAUI.UI.Component other)
     {
-        _connected = false;
-        if (_language != null) _language.LanguageChanged -= OnLanguageChanged;
-        _language = null;
-        if (_navigation != null) _navigation.PropertyChanged -= OnNavigationChanged;
-        if (_tags != null) _tags.TagsChanged -= OnTagsChanged;
+        if (other is not HomeDashboardView next) return;
+        OnBind = next.OnBind;
+        OnBeforeOpenPopup = next.OnBeforeOpenPopup;
+        OnExternalTriggerClick = next.OnExternalTriggerClick;
+        OnApplyPreset = next.OnApplyPreset;
+        OnManageCollections = next.OnManageCollections;
+        OnOpenEntry = next.OnOpenEntry;
+        OnOpenInNewTab = next.OnOpenInNewTab;
+        OnPreviewEntry = next.OnPreviewEntry;
+        if (IsMounted) OnBind?.Invoke(this);
+    }
+
+    protected override void OnMount()
+    {
+        base.OnMount();
+        OnBind?.Invoke(this);
+        ThemeStylesheet.Changed += _themeChanged;
+        SvgIconCache.FolderStyleChanged += _folderStyleChanged;
+        if (LocalizationService.Current != null)
+            LocalizationService.Current.LanguageChanged += _languageChanged;
         if (_workspace != null)
         {
-            _workspace.HistoryChanged -= OnHistoryChanged;
-            _workspace.PreferencesChanged -= OnPreferencesChanged;
+            _workspace.HistoryChanged += OnWorkspaceHistoryChanged;
+            _workspace.PreferencesChanged += OnWorkspacePreferencesChanged;
         }
-        if (_settings != null) _settings.SettingChanged -= OnSettingChanged;
+        if (_tags != null) _tags.TagsChanged += OnTagsChanged;
+        if (_volumes != null) _volumes.VolumesChanged += OnVolumesChanged;
+        if (_pinned != null) _pinned.Changed += OnPinnedChanged;
+        if (_settings != null) _settings.SettingChanged += OnSettingChanged;
+
+        ReadPreferences();
+        HydrateFromCache();
+        if (_snapshotCache.RestoredFromDiskSnapshot)
+        {
+            // Legacy Avalonia fast-path: paint frame 0 from StartupSnapshot immediately,
+            // then reconcile dirty slices after the initial frame settles.
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!IsMounted) return;
+                RefreshDirty();
+            }, DispatcherPriority.Background);
+        }
+        else if (!_hasWarmSnapshot)
+        {
+            ReloadAll(isColdInitial: true);
+        }
+        else
+        {
+            RefreshDirty();
+        }
+        QueueMeasureBodyWidth();
+    }
+
+    protected override void OnUnmount()
+    {
+        _searchFocusSeq++;
+        OnBind?.Invoke(null);
+        ThemeStylesheet.Changed -= _themeChanged;
+        SvgIconCache.FolderStyleChanged -= _folderStyleChanged;
+        if (LocalizationService.Current != null)
+            LocalizationService.Current.LanguageChanged -= _languageChanged;
+        if (_workspace != null)
+        {
+            _workspace.HistoryChanged -= OnWorkspaceHistoryChanged;
+            _workspace.PreferencesChanged -= OnWorkspacePreferencesChanged;
+        }
+        if (_tags != null) _tags.TagsChanged -= OnTagsChanged;
         if (_volumes != null) _volumes.VolumesChanged -= OnVolumesChanged;
         if (_pinned != null) _pinned.Changed -= OnPinnedChanged;
+        if (_settings != null) _settings.SettingChanged -= OnSettingChanged;
 
-        CancelLoads();
-        StorageGrid.Children.Clear();
-        PresetStrip.Children.Clear();
-        FrequentFoldersList.Children.Clear();
-        InboxList.Children.Clear();
-        TagPillsPanel.Children.Clear();
-        CollectionsListPanel.Children.Clear();
-        CollectionsGridPanel.Children.Clear();
-        CollectionsShowMoreButton.IsVisible = false;
-        _currentDisks = [];
-        _currentPresets = [];
-        _loadedTags = [];
-        _tagPaths.Clear();
-        _pathTags.Clear();
-        _allUniqueCollectionPaths = [];
-        _entryCache.Clear();
-        ClearRenderedSignatures();
-        MarkAllDirty();
-        _actions?.Dispose();
-        _navigation = null;
-        _tags = null;
-        _workspace = null;
-        _settings = null;
-        _diskInfo = null;
-        _volumes = null;
-        _pinned = null;
-        _snapshot = null;
-        _actions = null;
+        CancelCts(ref _loadCts);
+        CancelCts(ref _suggestionCts);
+        base.OnUnmount();
     }
 
-    private void MarkAllDirty()
+    private void QueueMeasureBodyWidth()
     {
-        ClearRenderedSignatures();
-        _storageDirty = true;
-        _workspacesDirty = true;
-        _inboxDirty = true;
-        _collectionsDirty = true;
-        _lastStorageLoadedUtc = default;
-        _lastInboxLoadedUtc = default;
+        if (_measureQueued) return;
+        _measureQueued = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            _measureQueued = false;
+            if (!IsMounted) return;
+            var rect = _bodyRef.Current?.GetBoundingClientRect();
+            if (rect is { Width: > 60f } r)
+            {
+                var contentW = MathF.Max(200f, r.Width - 48f);
+                if (MathF.Abs(contentW - _measuredBodyWidth) > 8f)
+                {
+                    _measuredBodyWidth = contentW;
+                    _snapshotCache.SetMeasuredBodyWidth(contentW);
+                    Invalidate();
+                }
+                else if (!_snapshotCache.HasMeasuredBodyWidth)
+                {
+                    _snapshotCache.SetMeasuredBodyWidth(contentW);
+                }
+            }
+        }, DispatcherPriority.Loaded);
     }
 
-    private void CancelLoads()
+    private static string Loc(string key, string fallback)
     {
-        Cancel(ref _disksCancellation);
-        Cancel(ref _workspacesCancellation);
-        Cancel(ref _inboxCancellation);
-        Cancel(ref _collectionsCancellation);
-        Cancel(ref _collectionEntriesCancellation);
-        Cancel(ref _finderReconcileCancellation);
+        var text = LocalizationText.Get(key);
+        return string.IsNullOrWhiteSpace(text) || string.Equals(text, key, StringComparison.Ordinal)
+            ? fallback
+            : text;
     }
 
-    private static void Cancel(ref CancellationTokenSource? cts)
+    private static string LocFmt(string key, string fallback, params object[] args)
     {
-        cts?.Cancel();
-        cts?.Dispose();
+        var text = LocalizationText.Get(key, args);
+        return string.IsNullOrWhiteSpace(text) || string.Equals(text, key, StringComparison.Ordinal)
+            ? string.Format(fallback, args)
+            : text;
+    }
+
+    private static void CancelCts(ref CancellationTokenSource? cts)
+    {
+        if (cts == null) return;
+        cts.Cancel();
+        cts.Dispose();
         cts = null;
     }
 
-    private static void ClearIfCurrent(ref CancellationTokenSource? field, CancellationTokenSource current)
+    private static void FireAndForget(Task? task, string? context = null)
     {
-        if (ReferenceEquals(field, current))
+        if (task == null) return;
+        GC.KeepAlive(ObserveAsync(task, context));
+    }
+
+    private static async Task ObserveAsync(Task task, string? context)
+    {
+        try
         {
-            field = null;
-            current.Dispose();
+            await task.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            var tag = string.IsNullOrWhiteSpace(context) ? "HomeDashboard" : context;
+            Console.Error.WriteLine($"[{tag}] {ex.Message}");
         }
     }
 
-    private void OnLanguageChanged()
+    private void OnWorkspaceHistoryChanged(object? sender, EventArgs e)
         => Dispatcher.UIThread.Post(() =>
         {
-            MarkAllDirty();
-            if (_attached && _navigation?.IsHomePage == true)
+            if (!IsMounted) return;
+            var args = e as HomeHistoryChangedEventArgs;
+            if (args == null || args.FoldersChanged)
             {
-                if (_windowVisible) _ = RefreshDirtyAsync();
-                else _needsVisibleRefresh = true;
+                _snapshotCache.MarkWorkspacesDirty();
+                FireAndForget(LoadFrequentFoldersAsync(CancellationToken.None));
+            }
+            if (args == null || args.FilesChanged)
+            {
+                _snapshotCache.MarkInboxDirty();
+                _snapshotCache.ClearRecentFiltersExcept(_inboxFilter);
+                FireAndForget(LoadRecentFilesAsync(CancellationToken.None));
             }
         });
 
-    private void OnNavigationChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName != nameof(FileListViewModel.IsHomePage)) return;
-        if (_navigation?.IsHomePage == true)
+    private void OnWorkspacePreferencesChanged(object? sender, EventArgs e)
+        => Dispatcher.UIThread.Post(() =>
         {
-            if (_windowVisible) _ = RefreshDirtyAsync();
-            else _needsVisibleRefresh = true;
-        }
-        else CancelLoads();
-    }
+            if (!IsMounted) return;
+            ReadPreferences();
+            Invalidate();
+            var (_, _, _, needCollections) = _snapshotCache.GetDirtyFlags(
+                _prefs, _inboxFilter, _diskInfo != null, _workspace != null || _pinned != null, _workspace != null, _tags != null);
+            if (needCollections)
+                FireAndForget(LoadCollectionsAsync(CancellationToken.None));
+        });
 
     private void OnTagsChanged(object? sender, EventArgs e)
-    {
-        if (Volatile.Read(ref _selfCollectionVerifyDepth) > 0) return;
-        Dispatcher.UIThread.Post(() =>
-        {
-            _collectionsDirty = true;
-            if (_attached && _navigation?.IsHomePage == true)
-            {
-                if (_windowVisible) _ = RefreshCollectionsAsync();
-                else _needsVisibleRefresh = true;
-            }
-        });
-    }
-
-    private void OnHistoryChanged(object? sender, EventArgs e)
         => Dispatcher.UIThread.Post(() =>
         {
-            var foldersChanged = e is not HomeHistoryChangedEventArgs typed || typed.FoldersChanged;
-            var filesChanged = e is not HomeHistoryChangedEventArgs typedFiles || typedFiles.FilesChanged;
-            if (foldersChanged) _workspacesDirty = true;
-            if (filesChanged) _inboxDirty = true;
-            if (!_attached || _navigation?.IsHomePage != true) return;
-            if (!_windowVisible) { _needsVisibleRefresh = true; return; }
-            if (foldersChanged) _ = RefreshWorkspacesAsync();
-            if (filesChanged) _ = RefreshInboxAsync(debounce: true);
+            _snapshotCache.MarkCollectionsDirty();
+            if (IsMounted) FireAndForget(LoadCollectionsAsync(CancellationToken.None));
         });
-
-    private void OnPreferencesChanged(object? sender, EventArgs e)
-        => Dispatcher.UIThread.Post(() =>
-        {
-            if (!_attached || _workspace == null) return;
-            var previous = _prefs;
-            _prefs = _workspace.GetSectionPreferences();
-            ApplySectionPreferences();
-            if (_navigation?.IsHomePage != true) return;
-            if (_prefs.ShowStorage && !previous.ShowStorage && _storageDirty) _ = RefreshStorageAsync();
-            if (_prefs.ShowWorkspaces && !previous.ShowWorkspaces && _workspacesDirty) _ = RefreshWorkspacesAsync();
-            if (_prefs.ShowInbox && !previous.ShowInbox && _inboxDirty) _ = RefreshInboxAsync();
-            if (_prefs.ShowCollections)
-            {
-                if (!previous.ShowCollections && _collectionsDirty) _ = RefreshCollectionsAsync();
-                else if (_prefs.CollectionViewMode != previous.CollectionViewMode) _ = RenderCollectionsBodyAsync();
-                else _ = RenderCollectionsBodyAsync(); // Script commands may have changed.
-            }
-        });
-
-    private void OnSettingChanged(string key)
-    {
-        if (key != TabGroupPresets.SettingKey) return;
-        Dispatcher.UIThread.Post(() =>
-        {
-            _workspacesDirty = true;
-            if (_attached && _navigation?.IsHomePage == true)
-            {
-                if (_windowVisible) _ = RefreshWorkspacesAsync();
-                else _needsVisibleRefresh = true;
-            }
-        });
-    }
 
     private void OnVolumesChanged()
         => Dispatcher.UIThread.Post(() =>
         {
-            _storageDirty = true;
-            if (_attached && _navigation?.IsHomePage == true)
-            {
-                if (_windowVisible) _ = RefreshStorageAsync();
-                else _needsVisibleRefresh = true;
-            }
+            _snapshotCache.MarkStorageDirty();
+            if (IsMounted) FireAndForget(LoadDisksAsync(CancellationToken.None));
         });
 
     private void OnPinnedChanged(object? sender, EventArgs e)
         => Dispatcher.UIThread.Post(() =>
         {
-            _workspacesDirty = true;
-            if (_attached && _navigation?.IsHomePage == true)
-            {
-                if (_windowVisible) _ = RefreshWorkspacesAsync();
-                else _needsVisibleRefresh = true;
-            }
+            _snapshotCache.MarkWorkspacesDirty();
+            if (IsMounted) FireAndForget(LoadFrequentFoldersAsync(CancellationToken.None));
         });
 
-    private void SetStatus(string text)
+    private void OnSettingChanged(string key)
     {
-        StatusMessage.Text = text;
-        StatusMessage.IsVisible = !string.IsNullOrEmpty(text);
-    }
-
-    private void ApplySectionPreferences()
-    {
-        var isGrid = string.Equals(_prefs.CollectionViewMode, HomeCollectionViewModes.Grid, StringComparison.OrdinalIgnoreCase);
-        SetActiveClass(CollectionsListButton, !isGrid);
-        SetActiveClass(CollectionsGridButton, isGrid);
-        CollectionsListPanel.IsVisible = !isGrid;
-        CollectionsGridPanel.IsVisible = isGrid;
-
-        StorageSection.IsVisible = _prefs.ShowStorage && _currentDisks.Count > 0;
-        var showPresetsStrip = _prefs.ShowWorkspaces && _currentPresets.Length > 0;
-        WorkgroupsStripSection.IsVisible = showPresetsStrip;
-        WorkgroupsActionButton.IsVisible = !showPresetsStrip;
-        WorkspacesSection.IsVisible = _prefs.ShowWorkspaces;
-        InboxSection.IsVisible = _prefs.ShowInbox;
-        MiddleBentoGrid.IsVisible = _prefs.ShowWorkspaces || _prefs.ShowInbox;
-        CollectionsSection.IsVisible = _prefs.ShowCollections;
-        AllHiddenHint.IsVisible = !_prefs.ShowStorage && !_prefs.ShowWorkspaces && !_prefs.ShowInbox && !_prefs.ShowCollections;
-
-        UpdateResponsiveLayout(DashboardRoot.Bounds.Width);
-    }
-
-    private void OnDashboardSizeChanged(object? sender, SizeChangedEventArgs e)
-        => UpdateResponsiveLayout(e.NewSize.Width);
-
-    private void UpdateResponsiveLayout(double width)
-    {
-        if (width <= 0) width = 900;
-
-        if (_currentDisks.Count > 0)
+        if (key == TabGroupPresets.SettingKey)
         {
-            var compactSingle = _currentDisks.Count == 1 && width >= 540;
-            var targetStorageCols = width >= 640 ? 3 : width >= 430 ? 2 : 1;
-            if (targetStorageCols != _lastStorageColumns || compactSingle != _lastStorageCompact)
+            Dispatcher.UIThread.Post(() =>
             {
-                _lastStorageColumns = targetStorageCols;
-                _lastStorageCompact = compactSingle;
-                RenderStorageCardsIfChanged(_currentDisks, targetStorageCols, compactSingle);
-            }
-        }
-
-        if (_currentPresets.Length > 0)
-        {
-            var maxCols = width >= 680 ? 3 : width >= 420 ? 2 : 1;
-            var targetPresetCols = Math.Min(maxCols, _currentPresets.Length);
-            if (targetPresetCols != _lastPresetColumns)
-            {
-                _lastPresetColumns = targetPresetCols;
-                RenderPresetsIfChanged(_currentPresets, targetPresetCols);
-            }
-        }
-
-        var twoCol = _prefs.ShowWorkspaces && _prefs.ShowInbox && width >= 660;
-        if (twoCol != _lastBentoTwoColumn || MiddleBentoGrid.ColumnDefinitions.Count == 0)
-        {
-            _lastBentoTwoColumn = twoCol;
-            MiddleBentoGrid.ColumnDefinitions.Clear();
-            MiddleBentoGrid.RowDefinitions.Clear();
-            if (twoCol)
-            {
-                MiddleBentoGrid.ColumnDefinitions.Add(new ColumnDefinition(1, GridUnitType.Star));
-                MiddleBentoGrid.ColumnDefinitions.Add(new ColumnDefinition(1, GridUnitType.Star));
-                MiddleBentoGrid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
-                Grid.SetRow(WorkspacesSection, 0);
-                Grid.SetColumn(WorkspacesSection, 0);
-                Grid.SetRow(InboxSection, 0);
-                Grid.SetColumn(InboxSection, 1);
-            }
-            else
-            {
-                MiddleBentoGrid.ColumnDefinitions.Add(new ColumnDefinition(1, GridUnitType.Star));
-                MiddleBentoGrid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
-                MiddleBentoGrid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
-                Grid.SetRow(WorkspacesSection, 0);
-                Grid.SetColumn(WorkspacesSection, 0);
-                Grid.SetRow(InboxSection, _prefs.ShowWorkspaces ? 1 : 0);
-                Grid.SetColumn(InboxSection, 0);
-            }
-        }
-    }
-
-    private void ClearRenderedSignatures()
-    {
-        _renderedStorageSignature = null;
-        _renderedPresetsSignature = null;
-        _renderedFoldersSignature = null;
-        _renderedInboxSignature = null;
-        _renderedTagPillsSignature = null;
-        _renderedCollectionsSignature = null;
-    }
-
-    private async Task RefreshAfterInitialFrameAsync()
-    {
-        try
-        {
-            if (TopLevel.GetTopLevel(this) is MainWindow window)
-                await window.WaitForInitialFrameAsync();
-            else
-                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-        }
-        catch { }
-
-        if (_attached && _navigation?.IsHomePage == true)
-            await RefreshDirtyAsync();
-    }
-
-    private bool RestoreFromStartupSnapshot()
-    {
-        if (_actions == null || _navigation == null || _workspace == null)
-            return false;
-        if (_snapshot?.GetSnapshot() is not { } snap)
-            return false;
-
-        var renderedAny = false;
-        var homeDir = _navigation.HomeDirectory;
-        var width = DashboardRoot.Bounds.Width > 0 ? DashboardRoot.Bounds.Width : 900;
-
-        if (_prefs.ShowStorage && snap.Disks.Length > 0)
-        {
-            var count = 0;
-            foreach (var d in snap.Disks)
-                if (!string.IsNullOrWhiteSpace(d.Path)) count++;
-            if (count > 0)
-            {
-                var limit = Math.Min(count, 6);
-                var disks = new DiskInfo[limit];
-                var idx = 0;
-                foreach (var d in snap.Disks)
+                _snapshotCache.MarkWorkspacesDirty();
+                if (!IsMounted) return;
+                if (LoadPresets())
                 {
-                    if (string.IsNullOrWhiteSpace(d.Path)) continue;
-                    disks[idx++] = d;
-                    if (idx == limit) break;
+                    PersistWorkspacesSnapshot(_snapshot, _presets, _frequentFolders);
+                    Invalidate();
                 }
-                _currentDisks = disks;
-                StorageSection.IsVisible = true;
-                _lastStorageCompact = _currentDisks.Count == 1 && width >= 540;
-                _lastStorageColumns = width >= 640 ? 3 : width >= 430 ? 2 : 1;
-                RenderStorageCardsIfChanged(_currentDisks, _lastStorageColumns, _lastStorageCompact);
-                renderedAny = true;
-            }
-            StartupProfiler.Mark("home_snap_storage_done", once: true);
+            });
         }
-
-        if (_prefs.ShowWorkspaces)
-        {
-            if (snap.Presets.Length > 0)
-            {
-                var presetLen = Math.Min(snap.Presets.Length, 6);
-                var presets = presetLen == snap.Presets.Length ? snap.Presets : snap.Presets[..presetLen];
-                _currentPresets = presets;
-                WorkgroupsStripSection.IsVisible = true;
-                WorkgroupsActionButton.IsVisible = false;
-                var maxCols = width >= 680 ? 3 : width >= 420 ? 2 : 1;
-                _lastPresetColumns = Math.Min(maxCols, presets.Length);
-                RenderPresetsIfChanged(_currentPresets, _lastPresetColumns);
-                renderedAny = true;
-            }
-            if (snap.FrequentFolders.Length > 0)
-            {
-                var count = snap.FrequentFolders.Length;
-                var entries = new FileSystemEntry[count];
-                var times = new Dictionary<string, DateTime>(count, StringComparer.Ordinal);
-                Dictionary<string, string>? branches = null;
-                for (var i = 0; i < count; i++)
-                {
-                    var row = snap.FrequentFolders[i];
-                    var entry = row.Entry.ToEntry();
-                    entries[i] = entry;
-                    times[entry.FullPath] = row.LastUsedUtc;
-                    if (!string.IsNullOrWhiteSpace(row.GitBranch))
-                    {
-                        branches ??= new Dictionary<string, string>(count, StringComparer.Ordinal);
-                        branches[entry.FullPath] = row.GitBranch!;
-                    }
-                }
-                RenderFrequentFoldersIfChanged(entries, homeDir, times, branches ?? new Dictionary<string, string>(0, StringComparer.Ordinal), _actions);
-                renderedAny = true;
-            }
-            StartupProfiler.Mark("home_snap_workspaces_done", once: true);
-        }
-
-        if (_prefs.ShowInbox && _inboxFilter == HomeInboxFilter.All && snap.InboxItems.Length > 0)
-        {
-            var count = snap.InboxItems.Length;
-            var entries = new FileSystemEntry[count];
-            var times = new Dictionary<string, DateTime>(count, StringComparer.Ordinal);
-            for (var i = 0; i < count; i++)
-            {
-                var row = snap.InboxItems[i];
-                var entry = row.Entry.ToEntry();
-                entries[i] = entry;
-                times[entry.FullPath] = row.TimestampUtc;
-            }
-            RenderInboxIfChanged(entries, homeDir, times, _actions);
-            renderedAny = true;
-            StartupProfiler.Mark("home_snap_inbox_done", once: true);
-        }
-
-        if (_prefs.ShowCollections && (snap.CollectionTags.Length > 0 || snap.CollectionMemberships.Length > 0))
-        {
-            var memberships = new (string TagName, string FilePath)[snap.CollectionMemberships.Length];
-            for (var i = 0; i < snap.CollectionMemberships.Length; i++)
-                memberships[i] = (snap.CollectionMemberships[i].TagName, snap.CollectionMemberships[i].FilePath);
-            var cached = new CachedTagCollectionsSnapshot(snap.CollectionTags, memberships);
-            void RenderCollectionsNow()
-            {
-                if (!_attached || _navigation?.IsHomePage != true) return;
-                ApplyCollectionSnapshot(BuildCollectionSnapshot(cached));
-                foreach (var snapEntry in snap.CollectionEntries)
-                    _entryCache[snapEntry.FullPath] = snapEntry.ToEntry();
-                RenderTagPillsIfChanged();
-                RenderCollectionsBodyFromCache();
-                StartupProfiler.Mark("home_snap_collections_done", once: true);
-            }
-            if (Environment.GetEnvironmentVariable("MACEXPLORER_DEFER_HOME_COLLECTIONS") == "1")
-                Dispatcher.UIThread.Post(RenderCollectionsNow, DispatcherPriority.Loaded);
-            else
-                RenderCollectionsNow();
-            renderedAny = true;
-        }
-
-        if (renderedAny)
-            StartupProfiler.Mark("home_snapshot_rendered", once: true);
-        return renderedAny;
     }
 
-    private async Task RefreshDirtyAsync()
+    private void ReadPreferences()
     {
-        if (!_attached || _navigation?.IsHomePage != true) return;
-        var now = DateTime.UtcNow;
-        var needStorage = _prefs.ShowStorage && _disksCancellation == null && (_storageDirty || now - _lastStorageLoadedUtc > PeriodicRefreshInterval);
-        var needWorkspaces = _prefs.ShowWorkspaces && _workspacesCancellation == null && _workspacesDirty;
-        var needInbox = _prefs.ShowInbox && _inboxCancellation == null && (_inboxDirty || now - _lastInboxLoadedUtc > PeriodicRefreshInterval);
-        var needCollections = _prefs.ShowCollections && _collectionsCancellation == null && _collectionsDirty;
+        if (_workspace != null)
+            _prefs = _workspace.GetSectionPreferences().Normalize();
+    }
+
+    private void SaveSectionPrefs(HomeSectionPreferences next)
+    {
+        _prefs = next.Normalize();
+        _workspace?.SaveSectionPreferences(_prefs);
+        _snapshot?.Update(current => current with { HomePreferences = _prefs });
+        Invalidate();
+    }
+
+    private void HydrateFromCache()
+    {
+        var snap = _snapshotCache.Capture(_inboxFilter);
+        _hasWarmSnapshot = snap.HasWarmSnapshot;
+        if (snap.HasMeasuredBodyWidth)
+            _measuredBodyWidth = snap.MeasuredBodyWidth;
+
+        if (snap.HasPresets)
+            _presets = snap.Presets;
+        else
+            LoadPresets();
+
+        if (snap.HasDisks)
+        {
+            _disks = snap.Disks;
+            _hasDisks = true;
+        }
+        if (snap.HasFrequentFolders)
+        {
+            _pinnedPaths = snap.PinnedPaths;
+            _frequentFolders = snap.FrequentFolders;
+            _hasFrequentFolders = true;
+        }
+        if (snap.HasRecent)
+        {
+            _recentItems = snap.RecentItems;
+            _hasRecent = true;
+        }
+        if (snap.Collections != null)
+        {
+            _loadedTags = snap.Collections.Tags;
+            _tagPaths = snap.Collections.TagPaths;
+            _pathTags = snap.Collections.PathTags;
+            _allUniqueCollectionPaths = snap.Collections.AllUniquePaths;
+            _collectionMeta = snap.Collections.Meta;
+            _hasCollections = true;
+            if (_activeTagKey != AllTagKey && !_tagPaths.ContainsKey(_activeTagKey))
+                _activeTagKey = AllTagKey;
+        }
+    }
+
+    private void RefreshDirty()
+    {
+        var (needStorage, needWorkspaces, needInbox, needCollections) = _snapshotCache.GetDirtyFlags(
+            _prefs, _inboxFilter, _diskInfo != null, _workspace != null || _pinned != null, _workspace != null, _tags != null);
+
+        _snapshotCache.ClearRestoredFromDiskFlag();
+
+        var presetsChanged = needWorkspaces && LoadPresets();
+        if (presetsChanged && IsMounted)
+            Invalidate();
 
         if (!needStorage && !needWorkspaces && !needInbox && !needCollections)
             return;
 
-        SetStatus("");
+        CancelCts(ref _loadCts);
+        var cts = new CancellationTokenSource();
+        _loadCts = cts;
+        var ct = cts.Token;
+
+        if (needStorage) FireAndForget(LoadDisksAsync(ct));
+        if (needWorkspaces) FireAndForget(LoadFrequentFoldersAsync(ct));
+        if (needInbox) FireAndForget(LoadRecentFilesAsync(ct));
+        if (needCollections) FireAndForget(LoadCollectionsAsync(ct));
+    }
+
+    private void ReloadAll(bool isColdInitial = false)
+    {
+        CancelCts(ref _loadCts);
+        var cts = new CancellationTokenSource();
+        _loadCts = cts;
+        var ct = cts.Token;
+
+        var presetsChanged = LoadPresets();
+
+        if (isColdInitial && (_diskInfo != null || _workspace != null || _pinned != null || _tags != null))
+        {
+            _isInitialLoading = true;
+            FireAndForget(LoadInitialBatchAsync(ct), "HomeDashboard.InitialLoad");
+            return;
+        }
+
+        if (presetsChanged && IsMounted)
+            Invalidate();
+        FireAndForget(LoadDisksAsync(ct));
+        FireAndForget(LoadFrequentFoldersAsync(ct));
+        FireAndForget(LoadRecentFilesAsync(ct));
+        FireAndForget(LoadCollectionsAsync(ct));
+    }
+
+    private async Task LoadInitialBatchAsync(CancellationToken ct)
+    {
+        var homeDir = ResolveHomeDir();
+        var inboxFilter = _inboxFilter;
+        var disksTask = _diskInfo != null ? FetchDisksCoreAsync(_diskInfo, ct) : Task.FromResult<IReadOnlyList<DiskInfo>?>(null);
+        var freqTask = (_workspace != null || _pinned != null)
+            ? FetchFrequentFoldersCoreAsync(_workspace, _pinned, homeDir, ct)
+            : Task.FromResult<(HashSet<string> PinnedPaths, IReadOnlyList<FrequentFolderDisplay> Rows)?>(null);
+        var recentTask = _workspace != null
+            ? FetchRecentFilesCoreAsync(_workspace, homeDir, inboxFilter, ct)
+            : Task.FromResult<IReadOnlyList<HomeRecentItem>?>(null);
+        var collectionsTask = _tags != null
+            ? FetchCollectionsCoreAsync(_tags, _workspace, Math.Max(InitialCollectionMetaLimit, _collectionVisibleLimit), ct)
+            : Task.FromResult<CollectionsSnapshot?>(null);
+
+        var allTasks = Task.WhenAll(disksTask, freqTask, recentTask, collectionsTask);
+        using var deadlineCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var completed = await Task.WhenAny(allTasks, Task.Delay(ColdLoadCoalesceMs, deadlineCts.Token)).ConfigureAwait(false);
+        deadlineCts.Cancel();
+        if (ct.IsCancellationRequested) return;
+
+        IReadOnlyList<DiskInfo>? disks = disksTask.IsCompletedSuccessfully ? disksTask.Result : null;
+        (HashSet<string> PinnedPaths, IReadOnlyList<FrequentFolderDisplay> Rows)? freq = freqTask.IsCompletedSuccessfully ? freqTask.Result : null;
+        IReadOnlyList<HomeRecentItem>? recent = recentTask.IsCompletedSuccessfully ? recentTask.Result : null;
+        CollectionsSnapshot? collections = collectionsTask.IsCompletedSuccessfully ? collectionsTask.Result : null;
+
+        if (disks != null) { _snapshotCache.SetDisks(disks); PersistDisksSnapshot(_snapshot, disks); }
+        if (freq != null) { _snapshotCache.SetFrequentFolders(freq.Value.PinnedPaths, freq.Value.Rows); PersistWorkspacesSnapshot(_snapshot, _presets, freq.Value.Rows); }
+        if (recent != null)
+        {
+            _snapshotCache.SetRecent(inboxFilter, recent);
+            if (inboxFilter == HomeInboxFilter.All) PersistInboxSnapshot(_snapshot, recent);
+        }
+        if (collections != null) { _snapshotCache.SetCollections(collections); PersistCollectionsSnapshot(_snapshot, collections); }
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!IsMounted || ct.IsCancellationRequested) return;
+            var changed = false;
+            if (disks != null) changed |= ApplyDisks(disks);
+            if (freq != null) changed |= ApplyFrequentFolders(freq.Value.PinnedPaths, freq.Value.Rows);
+            if (recent != null && inboxFilter == _inboxFilter) changed |= ApplyRecentFiles(recent);
+            if (collections != null) changed |= ApplyCollections(collections);
+            _hasWarmSnapshot = _hasWarmSnapshot || disks != null || freq != null || recent != null || collections != null;
+            if (completed == allTasks)
+            {
+                _isInitialLoading = false;
+                changed = true;
+            }
+            else if (changed)
+            {
+                _isInitialLoading = false;
+            }
+            if (changed) Invalidate();
+        });
+
+        if (completed != allTasks)
+        {
+            if (!disksTask.IsCompleted)
+                FireAndForget(CommitLateSliceAsync(disksTask, ct, d => { _snapshotCache.SetDisks(d); return ApplyDisks(d); }), "HomeDashboard.LateDisks");
+            if (!freqTask.IsCompleted)
+                FireAndForget(CommitLateSliceAsync(freqTask, ct, f => { _snapshotCache.SetFrequentFolders(f!.Value.PinnedPaths, f.Value.Rows); return ApplyFrequentFolders(f.Value.PinnedPaths, f.Value.Rows); }), "HomeDashboard.LateFrequent");
+            if (!recentTask.IsCompleted)
+                FireAndForget(CommitLateSliceAsync(recentTask, ct, r => { _snapshotCache.SetRecent(inboxFilter, r); return inboxFilter == _inboxFilter && ApplyRecentFiles(r); }), "HomeDashboard.LateRecent");
+            if (!collectionsTask.IsCompleted)
+                FireAndForget(CommitLateSliceAsync(collectionsTask, ct, c => { _snapshotCache.SetCollections(c); return ApplyCollections(c); }), "HomeDashboard.LateCollections");
+            try
+            {
+                await allTasks.ConfigureAwait(false);
+            }
+            catch { }
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!IsMounted || ct.IsCancellationRequested) return;
+                if (_isInitialLoading)
+                {
+                    _isInitialLoading = false;
+                    Invalidate();
+                }
+            });
+        }
+    }
+
+    private async Task CommitLateSliceAsync<T>(Task<T?> task, CancellationToken ct, Func<T, bool> apply)
+    {
+        T? value;
+        try { value = await task.ConfigureAwait(false); }
+        catch { return; }
+        if (value == null || ct.IsCancellationRequested) return;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!IsMounted || ct.IsCancellationRequested) return;
+            var changed = apply(value);
+            _hasWarmSnapshot = true;
+            if (changed) Invalidate();
+        });
+    }
+
+    private static TabGroupPreset[] ReadPresets(ISettingsService? settings)
+    {
         try
         {
-            var tasks = new List<Task>(4);
-            if (needStorage) tasks.Add(RefreshStorageAsync());
-            if (needWorkspaces) tasks.Add(RefreshWorkspacesAsync());
-            if (needInbox) tasks.Add(RefreshInboxAsync());
-            if (needCollections) tasks.Add(RefreshCollectionsAsync());
-            await Task.WhenAll(tasks);
+            return settings != null ? TabGroupPresets.Read(settings).Take(6).ToArray() : [];
+        }
+        catch
+        {
+            return [];
+        }
+    }
+
+    private bool LoadPresets()
+    {
+        var next = ReadPresets(_settings);
+        _snapshotCache.SetPresets(next);
+        if (PresetsEqual(_presets, next)) return false;
+        _presets = next;
+        return true;
+    }
+
+    private static bool PresetsEqual(TabGroupPreset[] a, TabGroupPreset[] b)
+    {
+        if (a.Length != b.Length) return false;
+        for (var i = 0; i < a.Length; i++)
+        {
+            if (a[i].Id != b[i].Id
+                || !string.Equals(a[i].Name, b[i].Name, StringComparison.Ordinal)
+                || !a[i].Session.Paths.SequenceEqual(b[i].Session.Paths, StringComparer.Ordinal))
+                return false;
+        }
+        return true;
+    }
+
+    private static async Task<IReadOnlyList<DiskInfo>?> FetchDisksCoreAsync(IDiskInformationService diskInfo, CancellationToken ct)
+    {
+        try
+        {
+            var disks = await Task.Run(() => diskInfo.GetLocalDisksAsync(ct), ct).ConfigureAwait(false);
+            return disks.Where(d => !string.IsNullOrWhiteSpace(d.Path)).Take(6).ToArray();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private bool ApplyDisks(IReadOnlyList<DiskInfo> bounded)
+    {
+        var wasHas = _hasDisks;
+        _hasDisks = true;
+        if (wasHas && _disks.SequenceEqual(bounded))
+            return false;
+        _disks = bounded;
+        return true;
+    }
+
+    private async Task LoadDisksAsync(CancellationToken ct)
+    {
+        if (_diskInfo == null) return;
+        var bounded = await FetchDisksCoreAsync(_diskInfo, ct).ConfigureAwait(false);
+        if (bounded == null || ct.IsCancellationRequested) return;
+        _snapshotCache.SetDisks(bounded);
+        PersistDisksSnapshot(_snapshot, bounded);
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!IsMounted || ct.IsCancellationRequested) return;
+            if (ApplyDisks(bounded))
+                Invalidate();
+        });
+    }
+
+    private static async Task<(HashSet<string> PinnedPaths, IReadOnlyList<FrequentFolderDisplay> Rows)?> FetchFrequentFoldersCoreAsync(
+        HomeWorkspaceService? workspace,
+        IPinnedFolderService? pinned,
+        string homeDir,
+        CancellationToken ct)
+    {
+        try
+        {
+            var pinnedPaths = new HashSet<string>(StringComparer.Ordinal);
+            IReadOnlyList<PinnedFolder>? pins = null;
+            if (pinned != null)
+            {
+                pins = await pinned.GetAllAsync().ConfigureAwait(false);
+                foreach (var p in pins)
+                {
+                    if (!string.IsNullOrEmpty(p.FolderPath))
+                        pinnedPaths.Add(p.FolderPath);
+                }
+            }
+
+            IReadOnlyList<FrequentFolderDisplay> rows;
+            if (workspace != null)
+            {
+                var freq = await workspace.GetFrequentFoldersAsync(homeDir, pinnedPaths, count: 5, ct).ConfigureAwait(false);
+                rows = freq.Select(f =>
+                {
+                    var name = InterfaceLocationNames.Get(f.Path, homeDir)
+                        ?? Path.GetFileName(f.Path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                    if (string.IsNullOrEmpty(name)) name = f.Path;
+                    var parent = HomePathFormatting.FormatParentPath(f.Path, homeDir);
+                    var branch = FindGitBranchName(f.Path);
+                    return new FrequentFolderDisplay(f.Path, name, parent, f.LastUsedUtc, branch);
+                }).ToArray();
+            }
+            else
+            {
+                rows = [];
+            }
+
+            if (rows.Count == 0 && pins is { Count: > 0 })
+            {
+                rows = pins.Take(5).Select(p =>
+                    new FrequentFolderDisplay(
+                        p.FolderPath,
+                        InterfaceLocationNames.Get(p.FolderPath, homeDir) ?? p.DisplayName,
+                        HomePathFormatting.FormatParentPath(p.FolderPath, homeDir),
+                        default,
+                        FindGitBranchName(p.FolderPath))).ToArray();
+            }
+
+            return (pinnedPaths, rows);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private bool ApplyFrequentFolders(HashSet<string> pinnedPaths, IReadOnlyList<FrequentFolderDisplay> rows)
+    {
+        var wasHas = _hasFrequentFolders;
+        _hasFrequentFolders = true;
+        var pinsSame = _pinnedPaths.SetEquals(pinnedPaths);
+        var rowsSame = _frequentFolders.SequenceEqual(rows);
+        if (wasHas && pinsSame && rowsSame)
+            return false;
+        _pinnedPaths = pinnedPaths;
+        _frequentFolders = rows;
+        return true;
+    }
+
+    private async Task LoadFrequentFoldersAsync(CancellationToken ct)
+    {
+        if (_workspace == null && _pinned == null) return;
+        var homeDir = ResolveHomeDir();
+        var result = await FetchFrequentFoldersCoreAsync(_workspace, _pinned, homeDir, ct).ConfigureAwait(false);
+        if (result == null || ct.IsCancellationRequested) return;
+        _snapshotCache.SetFrequentFolders(result.Value.PinnedPaths, result.Value.Rows);
+        PersistWorkspacesSnapshot(_snapshot, _presets, result.Value.Rows);
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!IsMounted || ct.IsCancellationRequested) return;
+            if (ApplyFrequentFolders(result.Value.PinnedPaths, result.Value.Rows))
+                Invalidate();
+        });
+    }
+
+    private static async Task<IReadOnlyList<HomeRecentItem>?> FetchRecentFilesCoreAsync(
+        HomeWorkspaceService workspace,
+        string homeDir,
+        HomeInboxFilter filter,
+        CancellationToken ct)
+    {
+        try
+        {
+            var items = await workspace.GetInboxFilesAsync(homeDir, filter, count: 5, ct).ConfigureAwait(false);
+            return items
+                .Where(item => !HomePathFormatting.IsSystemTemporaryPath(item.Path, homeDir))
+                .ToArray();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private bool ApplyRecentFiles(IReadOnlyList<HomeRecentItem> filtered)
+    {
+        var wasHas = _hasRecent;
+        _hasRecent = true;
+        if (wasHas && _recentItems.SequenceEqual(filtered))
+            return false;
+        _recentItems = filtered;
+        return true;
+    }
+
+    private async Task LoadRecentFilesAsync(CancellationToken ct)
+    {
+        if (_workspace == null) return;
+        var homeDir = ResolveHomeDir();
+        var filter = _inboxFilter;
+        var filtered = await FetchRecentFilesCoreAsync(_workspace, homeDir, filter, ct).ConfigureAwait(false);
+        if (filtered == null || ct.IsCancellationRequested) return;
+        _snapshotCache.SetRecent(filter, filtered);
+        if (filter == HomeInboxFilter.All)
+            PersistInboxSnapshot(_snapshot, filtered);
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!IsMounted || ct.IsCancellationRequested || filter != _inboxFilter) return;
+            if (ApplyRecentFiles(filtered))
+                Invalidate();
+        });
+    }
+
+    private static async Task<CollectionsSnapshot?> FetchCollectionsCoreAsync(
+        IFileTagService tags,
+        HomeWorkspaceService? workspace,
+        int metaLimit,
+        CancellationToken ct)
+    {
+        try
+        {
+            var cached = await tags.GetCachedCollectionsSnapshotAsync(ct).ConfigureAwait(false);
+            var grouped = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (tagName, filePath) in cached.Memberships)
+            {
+                if (!grouped.TryGetValue(tagName, out var set))
+                    grouped[tagName] = set = new HashSet<string>(StringComparer.Ordinal);
+                set.Add(filePath);
+            }
+
+            var tagPaths = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+            var pathTags = new Dictionary<string, List<FileTag>>(StringComparer.Ordinal);
+            foreach (var tag in cached.Tags)
+            {
+                var paths = grouped.TryGetValue(tag.Name, out var set)
+                    ? set.OrderBy(Path.GetFileName, StringComparer.CurrentCultureIgnoreCase)
+                        .ThenBy(p => p, StringComparer.Ordinal)
+                        .ToArray()
+                    : [];
+                tagPaths[TagKey(tag)] = paths;
+                foreach (var p in paths)
+                {
+                    if (!pathTags.TryGetValue(p, out var list))
+                        pathTags[p] = list = [];
+                    list.Add(tag);
+                }
+            }
+
+            var allUnique = pathTags.Keys
+                .OrderBy(Path.GetFileName, StringComparer.CurrentCultureIgnoreCase)
+                .ThenBy(p => p, StringComparer.Ordinal)
+                .ToArray();
+
+            var meta = await Task.Run(() =>
+            {
+                var dict = new Dictionary<string, CollectionItemMeta>(StringComparer.Ordinal);
+                var commandsMap = workspace?.GetAllCommandsSnapshot();
+                var count = Math.Min(allUnique.Length, Math.Max(CollectionPageSize, metaLimit));
+                for (var i = 0; i < count; i++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var p = allUnique[i];
+                    dict[p] = BuildCollectionItemMeta(p, commandsMap);
+                }
+                return dict;
+            }, ct).ConfigureAwait(false);
+
+            return new CollectionsSnapshot(cached.Tags, tagPaths, pathTags, allUnique, meta, cached.Memberships);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static CollectionsSnapshot BuildCollectionsSnapshot(
+        IReadOnlyList<FileTag> tags,
+        IReadOnlyList<(string TagName, string FilePath)> memberships,
+        Dictionary<string, CollectionItemMeta> meta)
+    {
+        var grouped = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (tagName, filePath) in memberships)
+        {
+            if (!grouped.TryGetValue(tagName, out var set))
+                grouped[tagName] = set = new HashSet<string>(StringComparer.Ordinal);
+            set.Add(filePath);
+        }
+
+        var tagPaths = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+        var pathTags = new Dictionary<string, List<FileTag>>(StringComparer.Ordinal);
+        foreach (var tag in tags)
+        {
+            var paths = grouped.TryGetValue(tag.Name, out var set)
+                ? set.OrderBy(Path.GetFileName, StringComparer.CurrentCultureIgnoreCase)
+                    .ThenBy(p => p, StringComparer.Ordinal)
+                    .ToArray()
+                : [];
+            tagPaths[TagKey(tag)] = paths;
+            foreach (var p in paths)
+            {
+                if (!pathTags.TryGetValue(p, out var list))
+                    pathTags[p] = list = [];
+                list.Add(tag);
+            }
+        }
+
+        var allUnique = pathTags.Keys
+            .OrderBy(Path.GetFileName, StringComparer.CurrentCultureIgnoreCase)
+            .ThenBy(p => p, StringComparer.Ordinal)
+            .ToArray();
+
+        return new CollectionsSnapshot(tags, tagPaths, pathTags, allUnique, meta, memberships);
+    }
+
+    private static CollectionItemMeta BuildCollectionItemMetaFromSnapshot(
+        SnapshotEntry entry,
+        IReadOnlyDictionary<string, HomeScriptCommand[]>? commandsMap)
+    {
+        var isDir = entry.IsDirectory;
+        var metaText = FormatEntryMeta(isDir, entry.Size, entry.LastModifiedUtc);
+        var isScript = !isDir && HomeScriptCommand.IsScript(entry.FullPath);
+        IReadOnlyList<HomeScriptCommand> cmds = [];
+        if (!isDir && commandsMap != null && Path.IsPathFullyQualified(entry.FullPath))
+        {
+            try
+            {
+                var key = HomeWorkspaceService.NormalizePath(entry.FullPath);
+                if (commandsMap.TryGetValue(key, out var found) && found.Length > 0)
+                    cmds = found;
+            }
+            catch { }
+        }
+        return new CollectionItemMeta(isDir, metaText, cmds, isScript, entry.Size, entry.LastModifiedUtc);
+    }
+
+    private static CollectionItemMeta BuildCollectionItemMeta(
+        string path,
+        IReadOnlyDictionary<string, HomeScriptCommand[]>? commandsMap)
+    {
+        var isDir = false;
+        long size = 0;
+        var lastWriteUtc = default(DateTime);
+        try
+        {
+            if (Directory.Exists(path))
+            {
+                isDir = true;
+                var di = new DirectoryInfo(path);
+                if (di.Exists) lastWriteUtc = di.LastWriteTimeUtc;
+            }
+            else
+            {
+                var fi = new FileInfo(path);
+                if (fi.Exists)
+                {
+                    size = fi.Length;
+                    lastWriteUtc = fi.LastWriteTimeUtc;
+                }
+            }
+        }
+        catch { }
+        var metaText = lastWriteUtc == default ? "" : FormatEntryMeta(isDir, size, lastWriteUtc);
+        var isScript = !isDir && HomeScriptCommand.IsScript(path);
+        IReadOnlyList<HomeScriptCommand> cmds = [];
+        if (!isDir && commandsMap != null && Path.IsPathFullyQualified(path))
+        {
+            try
+            {
+                var key = HomeWorkspaceService.NormalizePath(path);
+                if (commandsMap.TryGetValue(key, out var found) && found.Length > 0)
+                    cmds = found;
+            }
+            catch { }
+        }
+        return new CollectionItemMeta(isDir, metaText, cmds, isScript, size, lastWriteUtc);
+    }
+
+    private static void PersistDisksSnapshot(StartupSnapshotService? snapshotService, IReadOnlyList<DiskInfo> disks)
+    {
+        if (snapshotService == null) return;
+        var arr = disks as DiskInfo[] ?? disks.ToArray();
+        snapshotService.Update(current => current with { Disks = arr });
+    }
+
+    private static void PersistWorkspacesSnapshot(
+        StartupSnapshotService? snapshotService,
+        TabGroupPreset[] presets,
+        IReadOnlyList<FrequentFolderDisplay> rows)
+    {
+        if (snapshotService == null) return;
+        var folderSnapshot = rows.Select(r => new SnapshotFolderRow(
+            new SnapshotEntry(r.FullPath, r.Name, string.Empty, true, 0, r.LastUsedUtc, r.LastUsedUtc),
+            r.LastUsedUtc,
+            r.GitBranch)).ToArray();
+        snapshotService.Update(current => current with
+        {
+            Presets = presets,
+            FrequentFolders = folderSnapshot
+        });
+    }
+
+    private static void PersistInboxSnapshot(
+        StartupSnapshotService? snapshotService,
+        IReadOnlyList<HomeRecentItem> items)
+    {
+        if (snapshotService == null) return;
+        var inboxSnapshot = items.Select(item =>
+        {
+            var name = Path.GetFileName(item.Path);
+            if (string.IsNullOrEmpty(name)) name = item.Path;
+            return new SnapshotInboxRow(
+                new SnapshotEntry(item.Path, name, item.IsDirectory ? string.Empty : Path.GetExtension(name), item.IsDirectory, 0, item.TimestampUtc, item.TimestampUtc),
+                item.TimestampUtc,
+                item.IsFromDownloads,
+                item.IsRecorded);
+        }).ToArray();
+        snapshotService.Update(current => current with { InboxItems = inboxSnapshot });
+    }
+
+    private static void PersistCollectionsSnapshot(StartupSnapshotService? snapshotService, CollectionsSnapshot snapshot)
+    {
+        if (snapshotService == null) return;
+        var tags = snapshot.Tags as FileTag[] ?? snapshot.Tags.ToArray();
+        var memberships = snapshot.Memberships.Take(500).Select(m => new SnapshotTagMembership(m.TagName, m.FilePath)).ToArray();
+        var entries = snapshot.AllUniquePaths
+            .Take(CollectionPageSize)
+            .Select(p =>
+            {
+                if (!snapshot.Meta.TryGetValue(p, out var m)) return null;
+                var name = Path.GetFileName(p);
+                if (string.IsNullOrEmpty(name)) name = p;
+                return new SnapshotEntry(
+                    p,
+                    name,
+                    m.IsDirectory ? string.Empty : Path.GetExtension(name),
+                    m.IsDirectory,
+                    m.Size,
+                    m.LastModifiedUtc,
+                    m.LastModifiedUtc);
+            })
+            .Where(e => e != null)
+            .Cast<SnapshotEntry>()
+            .ToArray();
+        snapshotService.Update(current => current with
+        {
+            CollectionTags = tags,
+            CollectionMemberships = memberships,
+            CollectionEntries = entries
+        });
+    }
+
+    private bool CollectionsEqual(CollectionsSnapshot next)
+    {
+        if (!_hasCollections) return false;
+        if (!_loadedTags.SequenceEqual(next.Tags)) return false;
+        if (!_allUniqueCollectionPaths.SequenceEqual(next.AllUniquePaths, StringComparer.Ordinal)) return false;
+        if (_tagPaths.Count != next.TagPaths.Count) return false;
+        foreach (var kv in next.TagPaths)
+        {
+            if (!_tagPaths.TryGetValue(kv.Key, out var existing) || !existing.SequenceEqual(kv.Value, StringComparer.Ordinal))
+                return false;
+        }
+        if (_collectionMeta.Count != next.Meta.Count) return false;
+        foreach (var kv in next.Meta)
+        {
+            if (!_collectionMeta.TryGetValue(kv.Key, out var existing)) return false;
+            if (existing.IsDirectory != kv.Value.IsDirectory
+                || !string.Equals(existing.MetaText, kv.Value.MetaText, StringComparison.Ordinal)
+                || existing.IsScript != kv.Value.IsScript
+                || !existing.ScriptCommands.SequenceEqual(kv.Value.ScriptCommands))
+                return false;
+        }
+        return true;
+    }
+
+    private bool ApplyCollections(CollectionsSnapshot next)
+    {
+        var same = CollectionsEqual(next);
+        _hasCollections = true;
+        if (same) return false;
+        _loadedTags = next.Tags;
+        _tagPaths = next.TagPaths;
+        _pathTags = next.PathTags;
+        _allUniqueCollectionPaths = next.AllUniquePaths;
+        _collectionMeta = next.Meta;
+        if (_activeTagKey != AllTagKey && !_tagPaths.ContainsKey(_activeTagKey))
+            _activeTagKey = AllTagKey;
+        return true;
+    }
+
+    private async Task LoadCollectionsAsync(CancellationToken ct)
+    {
+        if (_tags == null) return;
+        var snapshot = await FetchCollectionsCoreAsync(_tags, _workspace, Math.Max(InitialCollectionMetaLimit, _collectionVisibleLimit), ct).ConfigureAwait(false);
+        if (snapshot == null || ct.IsCancellationRequested) return;
+        _snapshotCache.SetCollections(snapshot);
+        PersistCollectionsSnapshot(_snapshot, snapshot);
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!IsMounted || ct.IsCancellationRequested) return;
+            if (ApplyCollections(snapshot))
+                Invalidate();
+        });
+    }
+
+    private void QueueEnsureCollectionMeta(List<string> missingPaths)
+    {
+        if (missingPaths.Count == 0) return;
+        var batch = missingPaths.Where(p => _metaInflight.TryAdd(p, 1)).ToArray();
+        if (batch.Length == 0) return;
+        FireAndForget(EnsureCollectionMetaAsync(batch), "HomeDashboard.CollectionMeta");
+    }
+
+    private async Task EnsureCollectionMetaAsync(string[] paths)
+    {
+        try
+        {
+            var updates = await Task.Run(() =>
+            {
+                var commandsMap = _workspace?.GetAllCommandsSnapshot();
+                var dict = new Dictionary<string, CollectionItemMeta>(paths.Length, StringComparer.Ordinal);
+                foreach (var p in paths)
+                    dict[p] = BuildCollectionItemMeta(p, commandsMap);
+                return dict;
+            }).ConfigureAwait(false);
+            _snapshotCache.MergeCollectionMeta(updates);
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!IsMounted) return;
+                foreach (var kv in updates)
+                    _collectionMeta[kv.Key] = kv.Value;
+                Invalidate();
+            });
+        }
+        finally
+        {
+            foreach (var p in paths)
+                _metaInflight.TryRemove(p, out _);
+        }
+    }
+
+    private async Task RefreshSuggestionsAsync(string query)
+    {
+        CancelCts(ref _suggestionCts);
+        var cts = new CancellationTokenSource();
+        _suggestionCts = cts;
+        var token = cts.Token;
+
+        try
+        {
+            var hasExplicitPath = query.StartsWith('/') || query.StartsWith('~');
+            if (!hasExplicitPath && !string.IsNullOrWhiteSpace(query))
+                await Task.Delay(70, token).ConfigureAwait(false);
+
+            var items = await OmniboxService.GetSuggestionsAsync(_fileList, query, token).ConfigureAwait(false);
+            if (token.IsCancellationRequested) return;
+
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!IsMounted || token.IsCancellationRequested || !string.Equals(_query, query, StringComparison.Ordinal))
+                    return;
+                _suggestions = items.Take(MaxSuggestions).ToList();
+                _selectedSuggestionIndex = _suggestions.Count > 0 ? 0 : -1;
+                _showSuggestions = _suggestions.Count > 0;
+                Invalidate();
+            });
         }
         catch (OperationCanceledException) { }
+        catch
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!IsMounted || token.IsCancellationRequested) return;
+                _suggestions = [];
+                _selectedSuggestionIndex = -1;
+                _showSuggestions = false;
+                Invalidate();
+            });
+        }
+    }
+
+    private void CloseSuggestions()
+    {
+        CancelCts(ref _suggestionCts);
+        if (_showSuggestions || _selectedSuggestionIndex != -1)
+        {
+            _showSuggestions = false;
+            _selectedSuggestionIndex = -1;
+            Invalidate();
+        }
+    }
+
+    private void HandleSearchKeyDown(KeyEvent ke)
+    {
+        if (FileDragService.IsSpaceKey(ke))
+        {
+            ke.StopPropagation();
+            return;
+        }
+
+        if (ke.Key == "Escape")
+        {
+            ke.PreventDefault();
+            ke.StopPropagation();
+            if (_showSuggestions)
+                CloseSuggestions();
+            else if (!string.IsNullOrEmpty(_query))
+            {
+                _query = "";
+                _suggestions = [];
+                Invalidate();
+            }
+            return;
+        }
+
+        if (ke.Key == "ArrowDown")
+        {
+            ke.StopPropagation();
+            if (_showSuggestions && _suggestions.Count > 0)
+            {
+                ke.PreventDefault();
+                _selectedSuggestionIndex = (_selectedSuggestionIndex + 1) % _suggestions.Count;
+                Invalidate();
+            }
+            return;
+        }
+
+        if (ke.Key == "ArrowUp")
+        {
+            ke.StopPropagation();
+            if (_showSuggestions && _suggestions.Count > 0)
+            {
+                ke.PreventDefault();
+                _selectedSuggestionIndex = (_selectedSuggestionIndex - 1 + _suggestions.Count) % _suggestions.Count;
+                Invalidate();
+            }
+            return;
+        }
+
+        if (ke.Key == "Enter")
+        {
+            ke.PreventDefault();
+            ke.StopPropagation();
+            SubmitSearch();
+        }
+    }
+
+    private void SubmitSearch()
+    {
+        if (_showSuggestions && _suggestions.Count > 0 && _selectedSuggestionIndex >= 0)
+        {
+            var idx = Math.Clamp(_selectedSuggestionIndex, 0, _suggestions.Count - 1);
+            ExecuteSuggestion(_suggestions[idx]);
+            return;
+        }
+
+        var trimmed = _query.Trim();
+        if (string.IsNullOrEmpty(trimmed)) return;
+        CloseSuggestions();
+        if (Directory.Exists(trimmed))
+        {
+            _navigate(trimmed);
+            return;
+        }
+        var normalized = OmniboxService.NormalizePath(trimmed);
+        if (Directory.Exists(normalized))
+        {
+            _navigate(normalized);
+            return;
+        }
+        FireAndForget(OmniboxService.ExecuteInputAsync(_fileList, trimmed));
+    }
+
+    private void ExecuteSuggestion(OmniboxSuggestion item)
+    {
+        CloseSuggestions();
+        if (item.ExecuteAction != null || item.Kind == OmniboxSuggestionKind.Command)
+        {
+            FireAndForget(OmniboxService.ExecuteAsync(_fileList, item));
+            return;
+        }
+        var target = item.Entry?.FullPath ?? item.Value;
+        if (!string.IsNullOrEmpty(target) && Directory.Exists(target))
+        {
+            _navigate(target);
+            return;
+        }
+        FireAndForget(OmniboxService.ExecuteAsync(_fileList, item));
+    }
+
+    private string ResolveHomeDir()
+        => !string.IsNullOrWhiteSpace(_fileList.HomeDirectory) ? _fileList.HomeDirectory : RuntimePaths.HomeDirectory;
+
+    protected override Node Build()
+    {
+        var dark = ThemeStylesheet.IsDark;
+        var root = new Div
+        {
+            Style = "position:relative;flex:1;min-height:0;min-width:0;display:flex;flex-direction:column;overflow:hidden;background:var(--home-canvas);"
+        };
+
+        // Exact HomeView.axaml single-row header (ALWAYS index 0 so opening popovers/suggestions never drops input focus!)
+        root.Children.Add(BuildHeader(dark));
+
+        // Exact HomeDashboard.axaml scroll body: Margin="24,8,24,28" Spacing="18"
+        var scroll = new Div
+        {
+            Style = "flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;"
+        };
+        var body = new Div
+        {
+            Ref = _bodyRef,
+            Style = "display:flex;flex-direction:column;padding:8px 24px 28px 24px;gap:18px;min-width:0;"
+        };
+        var width = _measuredBodyWidth > 0 ? _measuredBodyWidth : 900f;
+
+        // Module 1: Storage & Mounted Volumes
+        var disks = ResolveDiskCards();
+        if (_prefs.ShowStorage && disks.Count > 0)
+            body.Children.Add(BuildStorageSection(disks, width, dark));
+
+        // Dedicated Horizontal Workgroup Presets Strip (auto-hidden when empty)
+        var showPresetsStrip = _prefs.ShowWorkspaces && _presets.Length > 0;
+        if (showPresetsStrip)
+            body.Children.Add(BuildWorkgroupsStrip(width, dark));
+
+        // Module 2 & 3: Equal-Height 50/50 Bento Row (常用目录 + 刚刚处理)
+        if (_prefs.ShowWorkspaces || _prefs.ShowInbox)
+        {
+            var twoCol = _prefs.ShowWorkspaces && _prefs.ShowInbox && width >= 660f;
+            var bento = new Div
+            {
+                Style = twoCol
+                    ? "display:grid;grid-template-columns:repeat(2, minmax(0, 1fr));gap:14px;align-items:stretch;min-width:0;"
+                    : "display:grid;grid-template-columns:minmax(0, 1fr);gap:14px;align-items:stretch;min-width:0;"
+            };
+            if (_prefs.ShowWorkspaces)
+                bento.Children.Add(BuildFrequentFoldersSection(showPresetsStrip, dark));
+            if (_prefs.ShowInbox)
+                bento.Children.Add(BuildInboxSection(dark));
+            body.Children.Add(bento);
+        }
+
+        // Module 4: Unified Collections & Tags
+        if (_prefs.ShowCollections)
+            body.Children.Add(BuildCollectionsSection(dark));
+
+        // All-hidden hint
+        if (!_prefs.ShowStorage && !_prefs.ShowWorkspaces && !_prefs.ShowInbox && !_prefs.ShowCollections)
+        {
+            body.Children.Add(new Div
+            {
+                Style = "padding:22px 16px;text-align:center;color:var(--text-muted);font-size:12px;",
+                Children = { new Span(Loc("home.empty.all_hidden", "工作台模块已全部隐藏，点击右上角“自定义”可随时开启。")) }
+            });
+        }
+
+        scroll.Children.Add(body);
+        root.Children.Add(AppScrollArea.Wrap(scroll, key: "home-dashboard-scroll"));
+
+        // Non-blocking light-dismiss placed AFTER header & scroll so child indices stay stable mid-typing
+        if (_showCustomizePopover || _showWorkgroupsPopover || (_showSuggestions && _suggestions.Count > 0))
+        {
+            root.Children.Add(new LightDismissWatcher
+            {
+                Key = "home-popover-dismiss",
+                SurfaceGetter = () => _showCustomizePopover
+                    ? _customizePopRef.Current
+                    : (_showWorkgroupsPopover ? _workgroupsPopRef.Current : _suggestionsPopRef.Current),
+                ExcludedElementsGetter = () => [_customizeBtnRef.Current, _workgroupsBtnRef.Current, _searchInputRef.Current],
+                IgnoreRightClick = true,
+                OnOutsidePointerDown = e => OnExternalTriggerClick?.Invoke(e.Position) == true,
+                OnDismiss = DismissPopovers
+            });
+        }
+
+        // Launchpad-style expanded collection glass overlay
+        if (_expandedOverlay != null)
+        {
+            var activeState = _expandedOverlay;
+            root.Children.Add(new HomeFolderTransitionView
+            {
+                Title = activeState.Title,
+                AccentColor = activeState.AccentColor,
+                Items = activeState.Items,
+                OnOpenItem = item => OpenPath(item.FullPath, item.IsDirectory),
+                OnRevealItem = item => RevealPath(item.FullPath),
+                OnCopyPath = item => CopyPath(item.FullPath),
+                OnRenameTitleAsync = activeState.Tag is { IsCustom: true } customTag && _tags != null
+                    ? newName => RenameCollectionTagAsync(customTag, newName)
+                    : null,
+                OnDismiss = () =>
+                {
+                    _expandedOverlay = null;
+                    Invalidate();
+                }
+            });
+        }
+
+        return root;
+    }
+
+    /* ============================================================
+       HEADER (Views/HomeView.axaml: Margin="24,18,24,12", gap 10px)
+       ============================================================ */
+    private Node BuildHeader(bool dark)
+    {
+        var header = new Div
+        {
+            Style = "position:relative;z-index:75;display:flex;flex-direction:row;align-items:center;padding:18px 24px 12px 24px;gap:10px;flex-shrink:0;"
+        };
+
+        // Search box wrapper (flex:1, holds floating OmniboxSuggestion dropdown)
+        var searchWrap = new Div
+        {
+            Style = "position:relative;flex:1;min-width:0;"
+        };
+
+        var searchBox = new Div
+        {
+            Style = ThemeStylesheet.IsThemedBackdrop
+                ? "position:relative;z-index:1;height:38px;border-radius:10px;background:transparent;box-shadow:none;display:flex;flex-direction:row;align-items:center;padding:0;overflow:hidden;"
+                : "position:relative;z-index:1;height:38px;border-radius:10px;background:var(--home-card-bg);box-shadow:none;display:flex;flex-direction:row;align-items:center;padding:0;overflow:hidden;"
+        };
+        var searchIconWrap = new Div
+        {
+            Style = "display:flex;align-items:center;justify-content:center;margin:0 6px 0 12px;flex-shrink:0;"
+        };
+        searchIconWrap.Children.Add(FluentIcon.Create(AppIcons.Search, 16, dark ? "#A4AAB5" : "#59606B"));
+        searchBox.Children.Add(searchIconWrap);
+
+        searchBox.Children.Add(new global::AwAUI.UI.Input
+        {
+            Ref = _searchInputRef,
+            Class = "search-input",
+            Style = "flex:1;min-width:0;height:100%;font-size:13px;border:none;outline:none;background:transparent;color:var(--text-primary);padding:0 4px 0 0;",
+            Placeholder = Loc("home.search.placeholder", "搜索文件名、路径、标签，或输入 ~/ 快速跳转…"),
+            Value = _query,
+            OnInput = e =>
+            {
+                var next = e.Value ?? "";
+                _query = next;
+                if (string.IsNullOrWhiteSpace(next))
+                {
+                    CancelCts(ref _suggestionCts);
+                    _suggestions = [];
+                    _selectedSuggestionIndex = -1;
+                    _showSuggestions = false;
+                    Invalidate();
+                }
+                else
+                {
+                    FireAndForget(RefreshSuggestionsAsync(next));
+                    Invalidate();
+                }
+            },
+            OnSubmit = _ => SubmitSearch(),
+            OnKeyDown = HandleSearchKeyDown
+        });
+
+        if (!string.IsNullOrEmpty(_query))
+        {
+            var clearBtn = new Div
+            {
+                Class = "btn ghost icon-btn",
+                Style = "width:16px;height:16px;min-width:16px;min-height:16px;padding:0;margin-right:8px;border-radius:4px;flex-shrink:0;",
+                OnClick = _ =>
+                {
+                    _query = "";
+                    _suggestions = [];
+                    _selectedSuggestionIndex = -1;
+                    _showSuggestions = false;
+                    Invalidate();
+                }
+            };
+            clearBtn.Attributes["title"] = Loc("home.search.clear", "清除搜索");
+            clearBtn.Children.Add(FluentIcon.Create(AppIcons.Close, 10, dark ? "#A4AAB5" : "#59606B"));
+            searchBox.Children.Add(clearBtn);
+        }
+        else
+        {
+            var kbdShadow = ThemeStylesheet.IsThemedBackdrop ? "border:0.5px solid var(--home-card-divider);" : "box-shadow:var(--shadow-sm);";
+            searchBox.Children.Add(new Span("⌘K")
+            {
+                Class = "home-kbd-badge",
+                Style = $"margin-right:10px;padding:2px 6px;border-radius:5px;background:var(--home-kbd-bg);{kbdShadow}font-family:var(--font-shortcut);font-size:12px;color:var(--text-muted);flex-shrink:0;"
+            });
+        }
+
+        searchWrap.Children.Add(WrapHomeSurface(searchBox, radius: 10f));
+
+        // Live OmniboxSuggestion dropdown right under search box
+        if (_showSuggestions && _suggestions.Count > 0)
+            searchWrap.Children.Add(BuildSuggestionsDropdown(dark));
+
+        header.Children.Add(searchWrap);
+
+        // Customize button + 236px floating CustomizePopup
+        var customizeWrap = new Div
+        {
+            Style = "position:relative;flex-shrink:0;"
+        };
+        var activeBg = _showCustomizePopover
+            ? "var(--interaction-selected)"
+            : (ThemeStylesheet.IsThemedBackdrop ? "transparent" : "var(--home-card-bg)");
+        var activeFg = _showCustomizePopover ? "var(--accent)" : "var(--text-secondary)";
+        var customizeBtn = new Div
+        {
+            Ref = _customizeBtnRef,
+            Style = $"position:relative;z-index:1;height:38px;padding:0 12px;border-radius:10px;background:{activeBg};color:{activeFg};box-shadow:none;display:inline-flex;flex-direction:row;align-items:center;gap:6px;font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap;transition:background-color 120ms ease,color 120ms ease;",
+            OnClick = e =>
+            {
+                e.StopPropagation();
+                _showSuggestions = false;
+                _showWorkgroupsPopover = false;
+                if (!_showCustomizePopover) OnBeforeOpenPopup?.Invoke();
+                _showCustomizePopover = !_showCustomizePopover;
+                Invalidate();
+            }
+        };
+        customizeBtn.Attributes["title"] = Loc("home.customize.tooltip", "自定义工作台显示模块");
+        customizeBtn.Children.Add(FluentIcon.Create(
+            AppIcons.Settings,
+            14,
+            _showCustomizePopover ? (dark ? "#8AB4FF" : "#2463D4") : (dark ? "#B8BEC8" : "#4A505A")));
+        customizeBtn.Children.Add(new Span(Loc("home.customize", "自定义")));
+        customizeWrap.Children.Add(WrapHomeSurface(customizeBtn, radius: 10f));
+
+        if (_showCustomizePopover)
+            customizeWrap.Children.Add(BuildCustomizePopup());
+
+        header.Children.Add(customizeWrap);
+        return header;
+    }
+
+    private Node BuildSuggestionsDropdown(bool dark)
+    {
+        var listInner = new Div
+        {
+            Ref = _suggestionsPopRef,
+            Style = "max-height:340px;overflow-y:auto;padding:6px;display:flex;flex-direction:column;gap:2px;",
+            OnClick = e => e.StopPropagation()
+        };
+
+        var visibleCount = Math.Min(_suggestions.Count, MaxSuggestions);
+        for (var i = 0; i < visibleCount; i++)
+        {
+            var idx = i;
+            var item = _suggestions[i];
+            var selected = idx == _selectedSuggestionIndex;
+            var (fallbackIcon, fallbackColor, categoryLabel) = GetSuggestionVisual(item.Kind, dark);
+
+            var row = new Div
+            {
+                Style = $"display:flex;flex-direction:row;align-items:center;gap:8px;padding:6px 8px;border-radius:7px;background:{(selected ? "var(--interaction-selected)" : "transparent")};cursor:pointer;min-width:0;",
+                OnPointerEnter = _ =>
+                {
+                    if (_selectedSuggestionIndex != idx)
+                    {
+                        _selectedSuggestionIndex = idx;
+                        Invalidate();
+                    }
+                },
+                OnClick = _ => ExecuteSuggestion(item)
+            };
+            row.Attributes["title"] = item.Value;
+
+            var iconBox = new Div
+            {
+                Style = "width:28px;height:28px;border-radius:6px;background:var(--interaction-hover);display:flex;align-items:center;justify-content:center;flex-shrink:0;"
+            };
+            iconBox.Children.Add(FluentIcon.Create(
+                string.IsNullOrWhiteSpace(item.IconData) ? fallbackIcon : item.IconData,
+                16,
+                string.IsNullOrWhiteSpace(item.IconColor) ? fallbackColor : item.IconColor));
+            row.Children.Add(iconBox);
+
+            var textCol = new Div
+            {
+                Style = "flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;"
+            };
+            textCol.Children.Add(new Span(item.Title)
+            {
+                Style = "font-size:13px;color:var(--text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
+            });
+            var sub = !string.IsNullOrWhiteSpace(item.DisplayPath) ? item.DisplayPath : item.Subtitle;
+            if (!string.IsNullOrWhiteSpace(sub))
+            {
+                textCol.Children.Add(new Span(sub)
+                {
+                    Style = "font-size:11px;color:var(--text-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
+                });
+            }
+            row.Children.Add(textCol);
+
+            row.Children.Add(new Span(categoryLabel)
+            {
+                Style = "padding:1px 6px;border-radius:999px;background:var(--sidebar-badge-bg);color:var(--text-muted);font-size:10px;flex-shrink:0;"
+            });
+            listInner.Children.Add(row);
+        }
+
+        return WrapPopupGlass(listInner, "position:absolute;top:44px;left:0;right:0;z-index:85;", radius: 10f);
+    }
+
+    private static (string IconPath, string Color, string Label) GetSuggestionVisual(OmniboxSuggestionKind kind, bool dark) => kind switch
+    {
+        OmniboxSuggestionKind.Path => (AppIcons.Folder, dark ? "#60A5FA" : "#2463D4", "路径"),
+        OmniboxSuggestionKind.RecentDirectory => (AppIcons.History, dark ? "#94A3B8" : "#64748B", "最近"),
+        OmniboxSuggestionKind.Command => (AppIcons.Play, dark ? "#818CF8" : "#6366F1", "命令"),
+        OmniboxSuggestionKind.Application => (AppIcons.Apps, dark ? "#34D399" : "#15803D", "应用"),
+        _ => (AppIcons.File, dark ? "#9CA3AF" : "#6B7280", "文件")
+    };
+
+    private Node BuildCustomizePopup()
+    {
+        var inner = new Div
+        {
+            Ref = _customizePopRef,
+            Style = "display:flex;flex-direction:column;gap:6px;",
+            OnClick = e => e.StopPropagation()
+        };
+
+        inner.Children.Add(new Span(Loc("home.customize.title", "工作台显示模块"))
+        {
+            Style = "font-size:11px;font-weight:600;color:var(--text-subtle);margin:2px 4px 4px 4px;"
+        });
+
+        // Exact 4 toggles from Views/HomeView.axaml persisted to HomeWorkspaceService
+        inner.Children.Add(BuildCustomizeToggleRow(Loc("home.section.storage", "存储与设备"), _prefs.ShowStorage, v => SaveSectionPrefs(_prefs with { ShowStorage = v })));
+        inner.Children.Add(BuildCustomizeToggleRow(Loc("home.section.workspaces", "工作组与常用目录"), _prefs.ShowWorkspaces, v => SaveSectionPrefs(_prefs with { ShowWorkspaces = v })));
+        inner.Children.Add(BuildCustomizeToggleRow(Loc("home.section.inbox", "刚刚处理"), _prefs.ShowInbox, v => SaveSectionPrefs(_prefs with { ShowInbox = v })));
+        inner.Children.Add(BuildCustomizeToggleRow(Loc("home.section.collections", "收藏与标签"), _prefs.ShowCollections, v => SaveSectionPrefs(_prefs with { ShowCollections = v })));
+
+        return WrapPopupGlass(inner, "position:absolute;top:44px;right:0;width:236px;z-index:82;", radius: 10f, contentStyle: "padding:10px 12px;");
+    }
+
+    private static Node BuildCustomizeToggleRow(string label, bool isOn, Action<bool> onToggle)
+    {
+        var row = new Div
+        {
+            Style = "display:flex;flex-direction:row;align-items:center;justify-content:space-between;margin:2px 4px;font-size:12px;color:var(--text-primary);"
+        };
+        row.Children.Add(new Span(label));
+        row.Children.Add(GlobalControls.CompactToggleSwitch(isOn, onToggle));
+        return row;
     }
 
     /* ============================================================
        MODULE 1: Storage & Mounted Volumes
        ============================================================ */
-    private async Task RefreshStorageAsync()
+    private Node BuildStorageSection(List<DiskInfo> items, float width, bool dark)
     {
-        if (!_attached || _navigation?.IsHomePage != true || _diskInfo == null || !_prefs.ShowStorage)
-        {
-            StorageSection.IsVisible = false;
-            return;
-        }
-        Cancel(ref _disksCancellation);
-        var cts = new CancellationTokenSource();
-        _disksCancellation = cts;
-        var token = cts.Token;
-        try
-        {
-            // Render fast local disks first so sleeping network drives never hold back the storage strip.
-            var localDisks = await Task.Run(() => _diskInfo.GetLocalDisksAsync(token), token);
-            token.ThrowIfCancellationRequested();
-            if (!_attached || _navigation?.IsHomePage != true) return;
-            ApplyDisks(localDisks);
-            StartupProfiler.Mark("home_storage_ready", once: true);
+        var section = new Div { Style = "display:flex;flex-direction:column;gap:8px;min-width:0;" };
+        var hdr = new Div { Style = "display:flex;flex-direction:row;align-items:center;justify-content:space-between;height:24px;min-height:24px;" };
+        hdr.Children.Add(new Span(Loc("home.section.storage", "存储与设备")) { Style = "font-size:13px;line-height:18px;font-weight:600;color:var(--text-primary);" });
+        hdr.Children.Add(BuildSectionLink(Loc("home.action.disk_management", "磁盘管理"), () => _openPage("Disks")));
+        section.Children.Add(hdr);
 
-            if (OperatingSystem.IsWindows())
+        if (items.Count == 1 && width >= 540f)
+        {
+            section.Children.Add(BuildSingleRowDiskCard(items[0], dark));
+            return section;
+        }
+
+        // Exact Views/HomeDashboard.axaml.cs responsive columns: >=640 -> 3, >=430 -> 2, else 1
+        var targetCols = width >= 640f ? 3 : width >= 430f ? 2 : 1;
+        var cols = Math.Max(1, Math.Min(targetCols, items.Count));
+
+        var grid = new Div
+        {
+            Style = $"display:grid;grid-template-columns:repeat({cols}, minmax(0, 1fr));gap:10px;min-width:0;"
+        };
+        foreach (var d in items)
+            grid.Children.Add(BuildDiskCard(d, dark));
+        section.Children.Add(grid);
+        return section;
+    }
+
+    private List<DiskInfo> ResolveDiskCards()
+    {
+        if (_disks.Count > 0) return [.. _disks];
+        if (_diskInfo != null) return [];
+
+        var fallback = new List<DiskInfo>();
+        foreach (var d in _fileList.VisibleLocalDiskTreeItems)
+        {
+            try
             {
-                var allDisks = await Task.Run(() => _diskInfo.GetMountedDisksAsync(token), token);
-                token.ThrowIfCancellationRequested();
-                if (!_attached || _navigation?.IsHomePage != true) return;
-                ApplyDisks(allDisks);
+                var di = new DriveInfo(d.Path);
+                if (di.IsReady)
+                {
+                    fallback.Add(new DiskInfo
+                    {
+                        Path = d.Path,
+                        Name = d.DisplayName,
+                        TotalBytes = di.TotalSize,
+                        FreeBytes = di.AvailableFreeSpace,
+                        AvailableBytes = di.AvailableFreeSpace
+                    });
+                    continue;
+                }
+            }
+            catch { }
+            fallback.Add(new DiskInfo { Path = d.Path, Name = d.DisplayName });
+        }
+
+        if (fallback.Count == 0)
+        {
+            try
+            {
+                var di = new DriveInfo("/");
+                fallback.Add(new DiskInfo
+                {
+                    Path = "/",
+                    Name = "Macintosh HD",
+                    TotalBytes = di.IsReady ? di.TotalSize : null,
+                    FreeBytes = di.IsReady ? di.AvailableFreeSpace : null,
+                    AvailableBytes = di.IsReady ? di.AvailableFreeSpace : null
+                });
+            }
+            catch
+            {
+                fallback.Add(new DiskInfo { Path = "/", Name = "Macintosh HD" });
             }
         }
-        catch (OperationCanceledException) { }
-        catch { StorageSection.IsVisible = false; }
-        finally { ClearIfCurrent(ref _disksCancellation, cts); }
+        return fallback;
     }
 
-    private void ApplyDisks(IReadOnlyList<DiskInfo> disks)
+    private Node BuildSingleRowDiskCard(DiskInfo disk, bool dark)
     {
-        var bounded = disks.Where(d => !string.IsNullOrWhiteSpace(d.Path)).Take(6).ToArray();
-        _currentDisks = bounded;
-        _storageDirty = false;
-        _lastStorageLoadedUtc = DateTime.UtcNow;
-        StorageSection.IsVisible = _prefs.ShowStorage && _currentDisks.Count > 0;
-        if (StorageSection.IsVisible)
+        var free = disk.AvailableBytes ?? disk.FreeBytes;
+        var used = disk.TotalBytes.HasValue && disk.FreeBytes.HasValue ? Math.Max(0, disk.TotalBytes.Value - disk.FreeBytes.Value) : (long?)null;
+        var pct = disk.UsedPercent;
+        var themed = ThemeStylesheet.IsThemedBackdrop;
+        var card = new Div
         {
-            var width = DashboardRoot.Bounds.Width > 0 ? DashboardRoot.Bounds.Width : 900;
-            _lastStorageCompact = _currentDisks.Count == 1 && width >= 540;
-            _lastStorageColumns = width >= 640 ? 3 : width >= 430 ? 2 : 1;
-            RenderStorageCardsIfChanged(_currentDisks, _lastStorageColumns, _lastStorageCompact);
-        }
-        else
+            Class = "home-card-surface home-disk-card",
+            Style = themed
+                ? "position:relative;z-index:1;flex-direction:row;align-items:center;gap:14px;padding:11px 13px;background:transparent;box-shadow:none;cursor:pointer;min-width:0;"
+                : "position:relative;z-index:1;flex-direction:row;align-items:center;gap:14px;padding:11px 13px;box-shadow:none;cursor:pointer;min-width:0;",
+            OnClick = _ => _navigate(disk.Path)
+        };
+        card.Attributes["title"] = disk.Path;
+
+        card.Children.Add(BuildDiskIconBox(disk, dark));
+
+        var titleStack = new Div { Style = "display:flex;flex-direction:column;gap:1px;min-width:110px;flex-shrink:0;" };
+        titleStack.Children.Add(new Span(string.IsNullOrWhiteSpace(disk.Name) ? disk.Path : disk.Name)
         {
-            _renderedStorageSignature = null;
-        }
-        _snapshot?.Update(current => current with { Disks = bounded });
-    }
-
-    private void RenderStorageCardsIfChanged(IReadOnlyList<DiskInfo> disks, int columns, bool compactSingle)
-    {
-        var sig = string.Concat(
-            columns, "|", compactSingle ? "1" : "0", "|",
-            string.Join(";", disks.Select(d => $"{d.Path}|{d.Name}|{d.Format}|{d.TotalBytes}|{d.FreeBytes}|{d.AvailableBytes}|{(d.CanEject ? 1 : 0)}|{(d.IsExternal ? 1 : 0)}")));
-        if (string.Equals(_renderedStorageSignature, sig, StringComparison.Ordinal))
-            return;
-        _renderedStorageSignature = sig;
-        RenderStorageCards(disks, columns, compactSingle);
-    }
-
-    private void RenderStorageCards(IReadOnlyList<DiskInfo> disks, int columns, bool compactSingle)
-    {
-        StorageGrid.Children.Clear();
-        StorageGrid.ColumnDefinitions.Clear();
-        StorageGrid.RowDefinitions.Clear();
-
-        if (compactSingle && disks.Count == 1)
-        {
-            StorageGrid.ColumnDefinitions.Add(new ColumnDefinition(1, GridUnitType.Star));
-            StorageGrid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
-            StorageGrid.Children.Add(CreateSingleRowDiskCard(disks[0]));
-            return;
-        }
-
-        var actualCols = Math.Max(1, Math.Min(columns, disks.Count));
-        for (var c = 0; c < actualCols; c++)
-            StorageGrid.ColumnDefinitions.Add(new ColumnDefinition(1, GridUnitType.Star));
-        var rows = (int)Math.Ceiling(disks.Count / (double)actualCols);
-        for (var r = 0; r < rows; r++)
-            StorageGrid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
-
-        for (var i = 0; i < disks.Count; i++)
-        {
-            var card = CreateDiskCard(disks[i]);
-            Grid.SetRow(card, i / actualCols);
-            Grid.SetColumn(card, i % actualCols);
-            StorageGrid.Children.Add(card);
-        }
-    }
-
-    private Control CreateSingleRowDiskCard(DiskInfo disk)
-    {
-        var button = new AppButton { Classes = { "ghost", "home-disk-card" } };
-        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,Auto"), ColumnSpacing = 14 };
-
-        row.Children.Add(CreateDiskIconBox(disk));
-
-        var titleStack = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center, MinWidth = 110 };
-        titleStack.Children.Add(AppTypography.BindFontSize(new TextBlock
-        {
-            Text = string.IsNullOrWhiteSpace(disk.Name) ? disk.Path : disk.Name,
-            FontWeight = FontWeight.SemiBold,
-            TextTrimming = TextTrimming.CharacterEllipsis
-        }, AppTypography.Body));
-        titleStack.Children.Add(new TextBlock
-        {
-            Text = FormatDiskSubtitle(disk),
-            Classes = { "home-muted" },
-            TextTrimming = TextTrimming.CharacterEllipsis
+            Style = "font-size:13px;line-height:17px;font-weight:600;color:var(--text-primary);white-space:nowrap;"
         });
-        Grid.SetColumn(titleStack, 1);
-        row.Children.Add(titleStack);
+        titleStack.Children.Add(new Span(FormatDiskSubtitle(disk))
+        {
+            Style = "font-size:11px;line-height:14px;color:var(--text-muted);white-space:nowrap;"
+        });
+        card.Children.Add(titleStack);
 
         if (disk.TotalBytes is > 0)
         {
-            var meterStack = new StackPanel { Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
-            meterStack.Children.Add(CreateDiskMeter(disk.UsedPercent));
-            var freeBytes = disk.AvailableBytes ?? disk.FreeBytes;
-            var usedBytes = disk.FreeBytes.HasValue ? Math.Max(0, disk.TotalBytes.Value - disk.FreeBytes.Value) : (long?)null;
-            var metaRow = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*") };
-            metaRow.Children.Add(new TextBlock
+            var meter = new Div { Style = "flex:1;min-width:100px;display:flex;flex-direction:column;gap:5px;" };
+            meter.Children.Add(BuildDiskMeter(pct, dark));
+            var meta = new Div { Style = "display:flex;flex-direction:row;justify-content:space-between;font-size:11px;line-height:14px;color:var(--text-muted);gap:8px;" };
+            meta.Children.Add(new Span(LocFmt("home.disk.free", "剩 {0}", DiskManagementViewModel.FormatBytes(free))) { Style = "line-height:14px;white-space:nowrap;" });
+            meta.Children.Add(new Span(used.HasValue
+                ? LocFmt("home.disk.used_of", "已用 {0} / {1}", DiskManagementViewModel.FormatBytes(used), DiskManagementViewModel.FormatBytes(disk.TotalBytes))
+                : DiskManagementViewModel.FormatBytes(disk.TotalBytes))
             {
-                Text = LocalizationText.Get("home.disk.free", DiskManagementViewModel.FormatBytes(freeBytes)),
-                Classes = { "home-muted" }
+                Style = "line-height:14px;white-space:nowrap;"
             });
-            var usedSummary = new TextBlock
-            {
-                Text = usedBytes.HasValue
-                    ? LocalizationText.Get("home.disk.used_of", DiskManagementViewModel.FormatBytes(usedBytes), DiskManagementViewModel.FormatBytes(disk.TotalBytes))
-                    : DiskManagementViewModel.FormatBytes(disk.TotalBytes),
-                Classes = { "home-muted" },
-                HorizontalAlignment = HorizontalAlignment.Right
-            };
-            Grid.SetColumn(usedSummary, 1);
-            metaRow.Children.Add(usedSummary);
-            meterStack.Children.Add(metaRow);
-            Grid.SetColumn(meterStack, 2);
-            row.Children.Add(meterStack);
+            meter.Children.Add(meta);
+            card.Children.Add(meter);
         }
 
         if (disk.CanEject && _volumes != null)
-        {
-            var ejectBtn = CreateEjectButton(disk);
-            Grid.SetColumn(ejectBtn, 3);
-            row.Children.Add(ejectBtn);
-        }
+            card.Children.Add(BuildDiskEjectButton(disk));
 
-        button.Content = row;
-        ToolTip.SetTip(button, disk.Path);
-        AutomationProperties.SetName(button, disk.Name);
-        button.Click += async (_, _) =>
-        {
-            if (_navigation != null && _actions != null)
-                await _actions.GuardAsync(() => _navigation.NavigateToAsync(disk.Path));
-        };
-        return button;
+        return WrapHomeSurface(card, radius: 10f);
     }
 
-    private Control CreateDiskCard(DiskInfo disk)
+    private Node BuildDiskCard(DiskInfo disk, bool dark)
     {
-        var button = new AppButton { Classes = { "ghost", "home-disk-card" } };
-        var body = new StackPanel { Spacing = 8 };
-
-        var top = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 9 };
-        top.Children.Add(CreateDiskIconBox(disk));
-
-        var titleStack = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
-        titleStack.Children.Add(AppTypography.BindFontSize(new TextBlock
+        var free = disk.AvailableBytes ?? disk.FreeBytes;
+        var used = disk.TotalBytes.HasValue && disk.FreeBytes.HasValue ? Math.Max(0, disk.TotalBytes.Value - disk.FreeBytes.Value) : (long?)null;
+        var pct = disk.UsedPercent;
+        var themed = ThemeStylesheet.IsThemedBackdrop;
+        var card = new Div
         {
-            Text = string.IsNullOrWhiteSpace(disk.Name) ? disk.Path : disk.Name,
-            FontWeight = FontWeight.SemiBold,
-            TextTrimming = TextTrimming.CharacterEllipsis
-        }, AppTypography.Body));
-        titleStack.Children.Add(new TextBlock
+            Class = "home-card-surface home-disk-card",
+            Style = themed
+                ? "position:relative;z-index:1;padding:11px 13px;gap:8px;background:transparent;box-shadow:none;cursor:pointer;min-width:0;"
+                : "position:relative;z-index:1;padding:11px 13px;gap:8px;box-shadow:none;cursor:pointer;min-width:0;",
+            OnClick = _ => _navigate(disk.Path)
+        };
+        card.Attributes["title"] = disk.Path;
+
+        var top = new Div { Style = "display:flex;flex-direction:row;align-items:center;gap:9px;min-width:0;" };
+        top.Children.Add(BuildDiskIconBox(disk, dark));
+
+        var titleCol = new Div { Style = "flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;" };
+        titleCol.Children.Add(new Span(string.IsNullOrWhiteSpace(disk.Name) ? disk.Path : disk.Name)
         {
-            Text = FormatDiskSubtitle(disk),
-            Classes = { "home-muted" },
-            TextTrimming = TextTrimming.CharacterEllipsis
+            Style = "font-size:13px;line-height:17px;font-weight:600;color:var(--text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
         });
-        Grid.SetColumn(titleStack, 1);
-        top.Children.Add(titleStack);
+        titleCol.Children.Add(new Span(FormatDiskSubtitle(disk))
+        {
+            Style = "font-size:11px;line-height:14px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
+        });
+        top.Children.Add(titleCol);
 
         if (disk.CanEject && _volumes != null)
-        {
-            var ejectBtn = CreateEjectButton(disk);
-            Grid.SetColumn(ejectBtn, 2);
-            top.Children.Add(ejectBtn);
-        }
-        body.Children.Add(top);
+            top.Children.Add(BuildDiskEjectButton(disk));
+
+        card.Children.Add(top);
 
         if (disk.TotalBytes is > 0)
         {
-            body.Children.Add(CreateDiskMeter(disk.UsedPercent));
-            var freeBytes = disk.AvailableBytes ?? disk.FreeBytes;
-            var usedBytes = disk.FreeBytes.HasValue ? Math.Max(0, disk.TotalBytes.Value - disk.FreeBytes.Value) : (long?)null;
-            var metaRow = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*") };
-            metaRow.Children.Add(new TextBlock
+            card.Children.Add(BuildDiskMeter(pct, dark));
+            var meta = new Div { Style = "display:flex;flex-direction:row;justify-content:space-between;font-size:11px;line-height:14px;color:var(--text-muted);gap:6px;min-width:0;" };
+            meta.Children.Add(new Span(LocFmt("home.disk.free", "剩 {0}", DiskManagementViewModel.FormatBytes(free))) { Style = "line-height:14px;white-space:nowrap;flex-shrink:0;" });
+            meta.Children.Add(new Span(used.HasValue
+                ? LocFmt("home.disk.used_of", "已用 {0} / {1}", DiskManagementViewModel.FormatBytes(used), DiskManagementViewModel.FormatBytes(disk.TotalBytes))
+                : DiskManagementViewModel.FormatBytes(disk.TotalBytes))
             {
-                Text = LocalizationText.Get("home.disk.free", DiskManagementViewModel.FormatBytes(freeBytes)),
-                Classes = { "home-muted" }
+                Style = "line-height:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;"
             });
-            var usedSummary = new TextBlock
-            {
-                Text = usedBytes.HasValue
-                    ? LocalizationText.Get("home.disk.used_of", DiskManagementViewModel.FormatBytes(usedBytes), DiskManagementViewModel.FormatBytes(disk.TotalBytes))
-                    : DiskManagementViewModel.FormatBytes(disk.TotalBytes),
-                Classes = { "home-muted" },
-                HorizontalAlignment = HorizontalAlignment.Right,
-                TextTrimming = TextTrimming.CharacterEllipsis
-            };
-            Grid.SetColumn(usedSummary, 1);
-            metaRow.Children.Add(usedSummary);
-            body.Children.Add(metaRow);
+            card.Children.Add(meta);
         }
 
-        button.Content = body;
-        ToolTip.SetTip(button, disk.Path);
-        AutomationProperties.SetName(button, disk.Name);
-        button.Click += async (_, _) =>
-        {
-            if (_navigation != null && _actions != null)
-                await _actions.GuardAsync(() => _navigation.NavigateToAsync(disk.Path));
-        };
-        return button;
+        return WrapHomeSurface(card, hostStyle: "min-width:0;", radius: 10f);
     }
 
-    private static Border CreateDiskIconBox(DiskInfo disk) => new()
+    private static Node BuildDiskIconBox(DiskInfo disk, bool dark)
     {
-        Classes = { "home-disk-icon-box" },
-        Child = new PathIcon
+        var shadow = ThemeStylesheet.IsThemedBackdrop ? "border:0.5px solid var(--home-card-divider);" : "box-shadow:var(--shadow-sm);";
+        var box = new Div
         {
-            Data = GetIconGeometry(IsNetworkDisk(disk) ? Icons.Network : Icons.ExternalDrive),
-            Width = 16,
-            Height = 16,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center
-        }
-    };
-
-    private static Border CreateDiskMeter(double usedPercent)
-    {
-        var track = new Border { Classes = { "home-disk-meter-track" } };
-        var barGrid = new Grid
-        {
-            ColumnDefinitions = new ColumnDefinitions($"{Math.Max(0.5, usedPercent):F1}*,{Math.Max(0.1, 100 - usedPercent):F1}*")
+            Style = $"width:30px;height:30px;border-radius:8px;background:var(--home-card-subtle);{shadow}display:flex;align-items:center;justify-content:center;flex-shrink:0;"
         };
-        var fill = new Border { Classes = { "home-disk-meter-fill" }, HorizontalAlignment = HorizontalAlignment.Stretch };
-        if (usedPercent >= 75) fill.Classes.Add("warn");
-        barGrid.Children.Add(fill);
-        track.Child = barGrid;
+        box.Children.Add(FluentIcon.Create(
+            IsNetworkDisk(disk) ? AppIcons.Network : AppIcons.ExternalDrive,
+            16,
+            dark ? "#ECEEF2" : "#1D1D1F"));
+        return box;
+    }
+
+    private static Node BuildDiskMeter(double usedPercent, bool dark)
+    {
+        // Exact Views/HomeDashboard.axaml.cs threshold: >= 75% uses WarningBrush
+        var warn = usedPercent >= 75;
+        var fillColor = warn
+            ? (dark ? "var(--warning)" : "#946200")
+            : (dark ? "var(--accent)" : "#2463D4");
+        var clamped = Math.Clamp(Math.Max(0.5, usedPercent), 0.5, 100);
+        var track = new Div
+        {
+            Class = "home-disk-meter-track",
+            Style = "height:5px;border-radius:999px;background:var(--home-meter-track);overflow:hidden;"
+        };
+        track.Children.Add(new Div
+        {
+            Style = $"height:5px;width:{clamped:0.#}%;background:{fillColor};border-radius:999px;"
+        });
         return track;
     }
 
-    private AppButton CreateEjectButton(DiskInfo disk)
+    private Node BuildDiskEjectButton(DiskInfo disk)
     {
-        var ejectBtn = new AppButton
+        var eject = GlobalControls.Button(
+            null,
+            () => FireAndForget(EjectDiskAsync(disk)),
+            "ghost",
+            iconPath: AppIcons.Eject,
+            iconSize: 12,
+            title: LocFmt("home.disk.eject_tooltip", "安全推出 {0}", disk.Name),
+            isIconOnly: true);
+        eject.Style = "width:24px;height:24px;border-radius:6px;";
+        return new Div
         {
-            Classes = { "ghost", "home-disk-eject" },
-            Content = new PathIcon { Data = GetIconGeometry(Icons.Eject), Width = 12, Height = 12 }
+            Class = "home-disk-eject",
+            Style = "flex-shrink:0;",
+            OnPointerDown = e => e.StopPropagation(),
+            OnClick = e => e.StopPropagation(),
+            Children = { eject }
         };
-        ToolTip.SetTip(ejectBtn, LocalizationText.Get("home.disk.eject_tooltip", disk.Name));
-        AutomationProperties.SetName(ejectBtn, LocalizationText.Get("home.disk.eject_tooltip", disk.Name));
-        ejectBtn.Click += async (_, e) =>
-        {
-            e.Handled = true;
-            await EjectDiskAsync(disk);
-        };
-        return ejectBtn;
     }
+
+    /* ============================================================
+       WORKGROUPS PRESETS STRIP (auto-hidden when empty)
+       ============================================================ */
+    private Node BuildWorkgroupsStrip(float width, bool dark)
+    {
+        var section = new Div { Style = "display:flex;flex-direction:column;gap:8px;min-width:0;" };
+        var hdr = new Div { Style = "display:flex;flex-direction:row;align-items:center;justify-content:space-between;height:24px;min-height:24px;" };
+        hdr.Children.Add(new Span(Loc("home.section.workgroups", "工作组")) { Style = "font-size:13px;line-height:18px;font-weight:600;color:var(--text-primary);" });
+        hdr.Children.Add(BuildWorkgroupsLink(Loc("home.action.manage_workgroups", "管理"), dark));
+        section.Children.Add(hdr);
+
+        var maxCols = width >= 680f ? 3 : width >= 420f ? 2 : 1;
+        var cols = Math.Max(1, Math.Min(maxCols, _presets.Length));
+        var strip = new Div
+        {
+            Style = $"display:grid;grid-template-columns:repeat({cols}, minmax(0, 1fr));gap:10px;min-width:0;"
+        };
+        var smallShadow = ThemeStylesheet.IsThemedBackdrop ? "border:0.5px solid var(--home-card-divider);" : "box-shadow:var(--shadow-sm);";
+        foreach (var preset in _presets)
+        {
+            var card = new Div
+            {
+                Class = "home-card-surface home-preset-card",
+                Style = ThemeStylesheet.IsThemedBackdrop
+                    ? "position:relative;z-index:1;flex-direction:row;align-items:center;gap:10px;padding:10px 12px;background:transparent;box-shadow:none;cursor:pointer;min-width:0;"
+                    : "position:relative;z-index:1;flex-direction:row;align-items:center;gap:10px;padding:10px 12px;box-shadow:none;cursor:pointer;min-width:0;",
+                OnClick = _ => ApplyPreset(preset)
+            };
+            card.Attributes["data-home-preset-id"] = preset.Id.ToString("N");
+            card.Attributes["title"] = string.Join("\n", preset.Session.Paths.Where(p => !string.IsNullOrEmpty(p)).Take(6));
+
+            var iconBox = new Div
+            {
+                Style = $"width:28px;height:28px;border-radius:7px;background:var(--home-card-subtle);{smallShadow}display:flex;align-items:center;justify-content:center;flex-shrink:0;"
+            };
+            iconBox.Children.Add(FluentIcon.Create(AppIcons.SquareMultiple, 14, dark ? "#ECEEF2" : "#1D1D1F"));
+            card.Children.Add(iconBox);
+
+            var col = new Div { Style = "flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;" };
+            col.Children.Add(new Span(preset.Name)
+            {
+                Style = "font-size:12px;line-height:16px;font-weight:600;color:var(--text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
+            });
+            col.Children.Add(new Span(LocFmt("home.preset.tab_count", "一键打开 {0} 个页签", preset.Session.Paths.Length))
+            {
+                Style = "font-size:11px;line-height:14px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
+            });
+            card.Children.Add(col);
+            strip.Children.Add(WrapHomeSurface(card, hostStyle: "min-width:0;", radius: 10f));
+        }
+        section.Children.Add(strip);
+        return section;
+    }
+
+    private Node BuildWorkgroupsLink(string label, bool dark)
+    {
+        var wrap = new Div { Style = "position:relative;flex-shrink:0;" };
+        var link = (Div)BuildSectionLink(label, () =>
+        {
+            _showCustomizePopover = false;
+            _showSuggestions = false;
+            if (!_showWorkgroupsPopover) OnBeforeOpenPopup?.Invoke();
+            _showWorkgroupsPopover = !_showWorkgroupsPopover;
+            Invalidate();
+        }, stopPropagation: true);
+        link.Ref = _workgroupsBtnRef;
+        wrap.Children.Add(link);
+
+        if (_showWorkgroupsPopover)
+        {
+            var popover = new Div
+            {
+                Ref = _workgroupsPopRef,
+                Style = "display:flex;flex-direction:column;gap:2px;",
+                OnClick = e => e.StopPropagation()
+            };
+            if (_presets.Length == 0)
+            {
+                popover.Children.Add(new Span("暂无已保存的工作组")
+                {
+                    Style = "padding:8px;font-size:12px;color:var(--text-muted);text-align:center;"
+                });
+            }
+            else
+            {
+                foreach (var preset in _presets)
+                {
+                    var row = new Div
+                    {
+                        Class = "sidebar-item",
+                        Style = "height:32px;padding:0 8px;gap:8px;",
+                        OnClick = _ =>
+                        {
+                            _showWorkgroupsPopover = false;
+                            Invalidate();
+                            ApplyPreset(preset);
+                        }
+                    };
+                    row.Attributes["data-home-popover-preset-id"] = preset.Id.ToString("N");
+                    row.Children.Add(FluentIcon.Create(AppIcons.SquareMultiple, 14, dark ? "#93C5FD" : "#2463D4"));
+                    row.Children.Add(new Span(preset.Name)
+                    {
+                        Style = "flex:1;min-width:0;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
+                    });
+                    row.Children.Add(new Span($"{preset.Session.Paths.Length}")
+                    {
+                        Style = "font-size:10.5px;color:var(--text-muted);flex-shrink:0;"
+                    });
+                    popover.Children.Add(row);
+                }
+            }
+            popover.Children.Add(new Div { Style = "height:1px;background:var(--sidebar-divider);margin:4px 2px;" });
+            var settingsRow = new Div
+            {
+                Class = "sidebar-item",
+                Style = "height:28px;padding:0 8px;gap:8px;font-size:12px;color:var(--text-secondary);",
+                OnClick = _ =>
+                {
+                    _showWorkgroupsPopover = false;
+                    _openPage("Settings");
+                }
+            };
+            settingsRow.Children.Add(FluentIcon.Create(AppIcons.Settings, 13, dark ? "#A4AAB5" : "#59606B"));
+            settingsRow.Children.Add(new Span("打开设置…"));
+            popover.Children.Add(settingsRow);
+            wrap.Children.Add(WrapPopupGlass(popover, "position:absolute;top:28px;right:0;width:236px;z-index:82;", radius: 10f, contentStyle: "padding:8px;"));
+        }
+
+        return wrap;
+    }
+
+    private void ApplyPreset(TabGroupPreset preset)
+    {
+        if (OnApplyPreset != null)
+        {
+            OnApplyPreset(preset);
+            return;
+        }
+        FireAndForget(ApplyPresetFallbackAsync(preset), "HomeDashboard.ApplyPreset");
+    }
+
+    private async Task ApplyPresetFallbackAsync(TabGroupPreset preset)
+    {
+        string? firstValidPath;
+        try
+        {
+            var validator = CanRestorePresetFolderOverrideForTests ?? TabGroupCoordinator.CanRestoreFolder;
+            firstValidPath = await Task.Run(() =>
+                preset.Session.Paths.FirstOrDefault(p => !string.IsNullOrEmpty(p) && validator(p)))
+                .ConfigureAwait(false);
+        }
+        catch
+        {
+            firstValidPath = null;
+        }
+
+        void Finish()
+        {
+            if (!string.IsNullOrEmpty(firstValidPath))
+                _navigate(firstValidPath);
+            else
+                ToastManager.Show(Loc("tabs.preset.unavailable", $"工作组「{preset.Name}」暂无可访问目录"), "error", 2200);
+        }
+
+        if (Dispatcher.UIThread.CheckAccess())
+            Finish();
+        else
+            Dispatcher.UIThread.Post(Finish);
+    }
+
+    /* ============================================================
+       MODULE 2 & 3: Equal-Height Bento Row (常用目录 + 刚刚处理)
+       ============================================================ */
+    private Node BuildFrequentFoldersSection(bool hideWorkgroupsLink, bool dark)
+    {
+        var section = new Div { Style = "display:flex;flex-direction:column;gap:8px;min-width:0;" };
+        var hdr = new Div { Style = "display:flex;flex-direction:row;align-items:center;justify-content:space-between;height:26px;min-height:26px;" };
+        hdr.Children.Add(new Span(Loc("home.section.frequent_folders", "常用目录")) { Style = "font-size:13px;line-height:18px;font-weight:600;color:var(--text-primary);" });
+        if (!hideWorkgroupsLink)
+            hdr.Children.Add(BuildWorkgroupsLink(Loc("home.action.workgroups", "工作组"), dark));
+        section.Children.Add(hdr);
+
+        var card = new Div
+        {
+            Class = "home-card-surface",
+            Style = ThemeStylesheet.IsThemedBackdrop
+                ? "position:relative;z-index:1;flex:1;min-height:180px;padding:6px;gap:1px;min-width:0;background:transparent;box-shadow:none;"
+                : "position:relative;z-index:1;flex:1;min-height:180px;padding:6px;gap:1px;min-width:0;box-shadow:none;"
+        };
+        var rows = _frequentFolders;
+
+        if (rows.Count == 0)
+        {
+            if (_hasFrequentFolders || (_workspace == null && _pinned == null))
+                card.Children.Add(BuildEmptyHint(Loc("home.empty.workspaces", "访问常用目录或保存工作组后，会显示在这里。")));
+        }
+        else
+        {
+            foreach (var item in rows)
+            {
+                var row = new Div
+                {
+                    Class = "home-row-container",
+                    Style = "justify-content:space-between;gap:12px;padding:6px 8px;border-radius:7px;cursor:pointer;min-width:0;",
+                    OnClick = _ =>
+                    {
+                        if (ConsumeSuppressedClick()) return;
+                        OpenPath(item.FullPath, isDirectory: true);
+                    }
+                };
+                WireDragOut(row, item.FullPath, isDir: true);
+                row.Attributes["title"] = item.FullPath;
+
+                var left = new Div { Style = "display:flex;flex-direction:row;align-items:center;gap:10px;flex:1;min-width:0;" };
+                left.Children.Add(BuildEntryIcon(item.FullPath, isDir: true, size: 24, dark: dark));
+
+                var labels = new Div { Style = "flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;" };
+                var titleRow = new Div { Style = "display:flex;flex-direction:row;align-items:center;gap:6px;min-width:0;" };
+                // Use flex-shrink:1 (not flex:1) so Git branch pill sits right beside the name like Avalonia StackPanel
+                titleRow.Children.Add(new Span(item.Name)
+                {
+                    Style = "flex-shrink:1;min-width:0;font-size:13px;line-height:16px;font-weight:500;color:var(--text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
+                });
+                if (!string.IsNullOrEmpty(item.GitBranch))
+                {
+                    var gitShadow = ThemeStylesheet.IsThemedBackdrop ? "border:0.5px solid var(--home-card-divider);" : "box-shadow:var(--shadow-sm);";
+                    titleRow.Children.Add(new Span(item.GitBranch)
+                    {
+                        Class = "home-git-pill",
+                        Style = $"display:inline-flex;align-items:center;flex-shrink:0;max-width:96px;padding:1px 5px;border-radius:4px;background:var(--home-card-subtle);{gitShadow}font-family:var(--font-mono);font-size:10px;line-height:14px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
+                    });
+                }
+                labels.Children.Add(titleRow);
+                labels.Children.Add(new Span(item.ParentPath)
+                {
+                    Style = "min-width:0;font-size:11px;line-height:14px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
+                });
+                left.Children.Add(labels);
+                row.Children.Add(left);
+
+                // Hover swap matching Avalonia HomeDashboard.axaml.cs: timestamp → Open in New Tab / Locate
+                row.Children.Add(BuildRightHoverSlot(
+                    item.LastUsedUtc != default ? FormatRelativeTime(item.LastUsedUtc) : "",
+                    [
+                        (AppIcons.Plus, Loc("home.action.open_in_new_tab", "在新页签中打开"), () => OpenInNewTab(item.FullPath)),
+                        (AppIcons.Location, Loc("home.action.locate", "在文件夹中定位"), () => RevealPath(item.FullPath))
+                    ]));
+
+                card.Children.Add(row);
+            }
+        }
+
+        section.Children.Add(WrapHomeSurface(card, hostStyle: "flex:1;min-width:0;", radius: 10f));
+        return section;
+    }
+
+    private Node BuildInboxSection(bool dark)
+    {
+        var section = new Div { Style = "display:flex;flex-direction:column;gap:8px;min-width:0;" };
+        var hdr = new Div { Style = "display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:8px;height:26px;min-height:26px;" };
+        hdr.Children.Add(new Span(Loc("home.section.inbox", "刚刚处理")) { Style = "font-size:13px;line-height:18px;font-weight:600;color:var(--text-primary);" });
+
+        hdr.Children.Add(BuildMiniSegmented(
+            [
+                (HomeInboxFilter.All, Loc("home.inbox.all", "全部")),
+                (HomeInboxFilter.Downloads, Loc("home.inbox.downloads", "下载")),
+                (HomeInboxFilter.Edited, Loc("home.inbox.edited", "最近使用"))
+            ],
+            _inboxFilter,
+            next =>
+            {
+                _inboxFilter = next;
+                if (_snapshotCache.TryGetRecent(next, out var cached))
+                {
+                    _recentItems = cached;
+                    _hasRecent = true;
+                }
+                FireAndForget(LoadRecentFilesAsync(CancellationToken.None));
+                Invalidate();
+            }));
+        section.Children.Add(hdr);
+
+        var card = new Div
+        {
+            Class = "home-card-surface",
+            Style = ThemeStylesheet.IsThemedBackdrop
+                ? "position:relative;z-index:1;flex:1;min-height:180px;padding:6px;gap:1px;min-width:0;background:transparent;box-shadow:none;"
+                : "position:relative;z-index:1;flex:1;min-height:180px;padding:6px;gap:1px;min-width:0;box-shadow:none;"
+        };
+        var homeDir = ResolveHomeDir();
+
+        if (_recentItems.Count == 0)
+        {
+            if (_hasRecent || _workspace == null)
+                card.Children.Add(BuildEmptyHint(Loc("home.empty.inbox", "暂时没有近期文件。")));
+        }
+        else
+        {
+            foreach (var item in _recentItems)
+            {
+                var name = Path.GetFileName(item.Path);
+                if (string.IsNullOrEmpty(name)) name = item.Path;
+                var parent = HomePathFormatting.FormatParentPath(item.Path, homeDir);
+
+                var row = new Div
+                {
+                    Class = "home-row-container",
+                    Style = "justify-content:space-between;gap:12px;padding:6px 8px;border-radius:7px;cursor:pointer;min-width:0;",
+                    OnClick = _ =>
+                    {
+                        if (ConsumeSuppressedClick()) return;
+                        OpenPath(item.Path, item.IsDirectory);
+                    }
+                };
+                WireDragOut(row, item.Path, item.IsDirectory);
+                row.Attributes["title"] = item.Path;
+
+                var left = new Div { Style = "display:flex;flex-direction:row;align-items:center;gap:10px;flex:1;min-width:0;" };
+                left.Children.Add(BuildEntryIcon(item.Path, item.IsDirectory, size: 24, dark: dark));
+
+                var labels = new Div { Style = "flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;" };
+                labels.Children.Add(new Span(name)
+                {
+                    Style = "min-width:0;font-size:13px;line-height:16px;font-weight:500;color:var(--text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
+                });
+                labels.Children.Add(new Span(parent)
+                {
+                    Style = "min-width:0;font-size:11px;line-height:14px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
+                });
+                left.Children.Add(labels);
+                row.Children.Add(left);
+
+                // Hover swap matching Avalonia HomeDashboard.axaml.cs: timestamp → Quick Preview / Locate
+                row.Children.Add(BuildRightHoverSlot(
+                    item.TimestampUtc != default ? FormatRelativeTime(item.TimestampUtc) : "",
+                    [
+                        (AppIcons.Eye, Loc("home.action.preview", "快速预览"), () => PreviewPath(item.Path, item.IsDirectory)),
+                        (AppIcons.Location, Loc("home.action.locate", "在文件夹中定位"), () => RevealPath(item.Path))
+                    ]));
+
+                card.Children.Add(row);
+            }
+        }
+
+        section.Children.Add(WrapHomeSurface(card, hostStyle: "flex:1;min-width:0;", radius: 10f));
+        return section;
+    }
+
+    /* ============================================================
+       MODULE 4: Unified Collections & Tags
+       ============================================================ */
+    private Node BuildCollectionsSection(bool dark)
+    {
+        var isGrid = string.Equals(_prefs.CollectionViewMode, HomeCollectionViewModes.Grid, StringComparison.OrdinalIgnoreCase);
+
+        var section = new Div { Style = "display:flex;flex-direction:column;gap:8px;min-width:0;" };
+        var hdr = new Div { Style = "display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:8px;height:26px;min-height:26px;" };
+        hdr.Children.Add(new Span(Loc("home.section.collections", "收藏与标签")) { Style = "font-size:13px;line-height:18px;font-weight:600;color:var(--text-primary);" });
+
+        hdr.Children.Add(BuildMiniSegmented(
+            [
+                (HomeCollectionViewModes.List, Loc("home.collections.view_list", "列表")),
+                (HomeCollectionViewModes.Grid, Loc("home.collections.view_grid", "网格"))
+            ],
+            isGrid ? HomeCollectionViewModes.Grid : HomeCollectionViewModes.List,
+            mode => SaveSectionPrefs(_prefs with { CollectionViewMode = mode })));
+
+        section.Children.Add(hdr);
+
+        var activePaths = GetActiveCollectionPaths();
+        var activeTag = GetActiveTag();
+        var dropStyle = _collectionsDropActive
+            ? "box-shadow:0 0 0 1.5px var(--accent);background:var(--accent-medium);"
+            : (ThemeStylesheet.IsThemedBackdrop ? "background:transparent;box-shadow:none;" : "box-shadow:none;");
+        var card = new Div
+        {
+            Class = _collectionsDropActive ? "home-card-surface drop-target" : "home-card-surface",
+            Style = $"position:relative;z-index:1;padding:0;gap:0;overflow:hidden;min-width:0;{dropStyle}",
+            OnDragEnter = HandleCollectionsDragOver,
+            OnDragOver = HandleCollectionsDragOver,
+            OnDragLeave = _ =>
+            {
+                if (_collectionsDropActive)
+                {
+                    _collectionsDropActive = false;
+                    Invalidate();
+                }
+            },
+            OnDrop = HandleCollectionsDrop
+        };
+
+        // Top toolbar: colored tag pills + "+ 新建标签" + subtle hairline bottom divider
+        var toolbar = new Div
+        {
+            Style = "display:flex;flex-direction:row;flex-wrap:wrap;padding:10px 12px 4px 12px;border-bottom:1px solid var(--home-card-divider);"
+        };
+        toolbar.Children.Add(BuildTagPill(AllTagKey, Loc("home.collections.all", "全部"), _pathTags.Count, null));
+        foreach (var tag in _loadedTags)
+        {
+            var key = TagKey(tag);
+            var count = _tagPaths.TryGetValue(key, out var list) ? list.Count : 0;
+            if (count == 0 && !tag.IsCustom) continue;
+            toolbar.Children.Add(BuildTagPill(key, tag.DisplayName, count, tag.ColorHex));
+        }
+        toolbar.Children.Add(BuildAddTagPill());
+        card.Children.Add(toolbar);
+
+        var visiblePaths = activePaths.Take(_collectionVisibleLimit).ToArray();
+        var remaining = Math.Max(0, activePaths.Length - visiblePaths.Length);
+        List<string>? missingMeta = null;
+
+        if (visiblePaths.Length == 0)
+        {
+            if (_hasCollections || _tags == null)
+            {
+                var emptyText = activeTag != null
+                    ? LocFmt("home.empty.tag_folder", "“{0}”下还没有文件，可将文件直接拖到这里收藏。", activeTag.DisplayName)
+                    : Loc("home.empty.collections", "还没有收藏项目。新建标签，或将文件拖到上方标签胶囊中即可收藏。");
+                card.Children.Add(BuildEmptyHint(emptyText));
+            }
+        }
+        else if (isGrid)
+        {
+            // Exact Views/HomeDashboard.axaml.cs CreateCollectionGridTile: 206px horizontal tiles in WrapPanel
+            var grid = new Div
+            {
+                Style = "display:flex;flex-direction:row;flex-wrap:wrap;padding:10px 4px 4px 12px;"
+            };
+            var homeDir = ResolveHomeDir();
+            var tileShadow = ThemeStylesheet.IsThemedBackdrop ? "border:0.5px solid var(--home-card-divider);" : "box-shadow:var(--shadow-settings);";
+            foreach (var p in visiblePaths)
+            {
+                var hasMeta = _collectionMeta.TryGetValue(p, out var meta);
+                if (!hasMeta) (missingMeta ??= []).Add(p);
+                var isDir = meta?.IsDirectory ?? false;
+                var name = Path.GetFileName(p);
+                if (string.IsNullOrEmpty(name)) name = p;
+                var parent = HomePathFormatting.FormatParentPath(p, homeDir);
+                var tile = new Div
+                {
+                    Class = "home-grid-tile",
+                    Style = $"width:206px;min-height:54px;margin:0 8px 8px 0;padding:8px 10px;border-radius:10px;background:var(--home-card-subtle);{tileShadow}display:flex;flex-direction:row;align-items:center;gap:10px;cursor:pointer;box-sizing:border-box;",
+                    OnClick = _ =>
+                    {
+                        if (ConsumeSuppressedClick()) return;
+                        OpenPath(p, isDir);
+                    }
+                };
+                WireDragOut(tile, p, isDir);
+                tile.Attributes["title"] = p;
+                tile.Children.Add(BuildEntryIcon(p, isDir, size: 26, dark: dark));
+                var labels = new Div { Style = "flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;" };
+                labels.Children.Add(new Span(name)
+                {
+                    Style = "min-width:0;font-size:12px;line-height:16px;font-weight:500;color:var(--text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
+                });
+                labels.Children.Add(new Span(parent)
+                {
+                    Style = "min-width:0;font-size:11px;line-height:14px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
+                });
+                tile.Children.Add(labels);
+                grid.Children.Add(tile);
+            }
+            card.Children.Add(grid);
+        }
+        else
+        {
+            var listWrap = new Div { Style = "display:flex;flex-direction:column;gap:1px;padding:6px;min-width:0;" };
+            var homeDir = ResolveHomeDir();
+            foreach (var p in visiblePaths)
+            {
+                var hasMeta = _collectionMeta.TryGetValue(p, out var meta);
+                if (!hasMeta) (missingMeta ??= []).Add(p);
+                var isDir = meta?.IsDirectory ?? false;
+                var name = Path.GetFileName(p);
+                if (string.IsNullOrEmpty(name)) name = p;
+                var parent = HomePathFormatting.FormatParentPath(p, homeDir);
+
+                var row = new Div
+                {
+                    Class = "home-row-container",
+                    Style = "justify-content:space-between;gap:10px;padding:6px 8px;border-radius:7px;cursor:pointer;min-width:0;",
+                    OnClick = _ =>
+                    {
+                        if (ConsumeSuppressedClick()) return;
+                        OpenPath(p, isDir);
+                    },
+                    OnPointerEnter = _ => _hoveredCollectionPath = p,
+                    OnPointerLeave = _ => { if (string.Equals(_hoveredCollectionPath, p, StringComparison.Ordinal)) _hoveredCollectionPath = null; }
+                };
+                WireDragOut(row, p, isDir);
+                row.Attributes["title"] = p;
+
+                var left = new Div { Style = "display:flex;flex-direction:row;align-items:center;gap:10px;flex:1;min-width:0;" };
+                left.Children.Add(BuildEntryIcon(p, isDir, size: 24, dark: dark));
+
+                var labels = new Div { Style = "flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;" };
+                var titleLine = new Div { Style = "display:flex;flex-direction:row;align-items:center;gap:6px;min-width:0;" };
+                titleLine.Children.Add(new Span(name)
+                {
+                    Style = "flex-shrink:1;min-width:0;font-size:13px;line-height:16px;font-weight:500;color:var(--text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
+                });
+                labels.Children.Add(titleLine);
+                labels.Children.Add(new Span(parent)
+                {
+                    Style = "min-width:0;font-size:11px;line-height:14px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
+                });
+                left.Children.Add(labels);
+                row.Children.Add(left);
+
+                // Inline tag chips when viewing "全部"
+                if (_activeTagKey == AllTagKey && _pathTags.TryGetValue(p, out var itemTags) && itemTags.Count > 0)
+                {
+                    var chipRow = new Div { Style = "display:flex;flex-direction:row;align-items:center;gap:4px;flex-shrink:0;" };
+                    var chipShadow = ThemeStylesheet.IsThemedBackdrop ? "border:0.5px solid var(--home-card-divider);" : "box-shadow:var(--shadow-sm);";
+                    foreach (var t in itemTags.Take(2))
+                    {
+                        var chip = new Div
+                        {
+                            Style = $"display:inline-flex;flex-direction:row;align-items:center;gap:4px;padding:1px 6px;border-radius:999px;background:var(--home-card-subtle);{chipShadow}"
+                        };
+                        if (!string.IsNullOrEmpty(t.ColorHex))
+                        {
+                            chip.Children.Add(new Div
+                            {
+                                Style = $"width:6px;height:6px;border-radius:999px;background:{t.ColorHex};flex-shrink:0;"
+                            });
+                        }
+                        chip.Children.Add(new Span(t.DisplayName)
+                        {
+                            Style = "font-size:10px;line-height:14px;color:var(--text-muted);white-space:nowrap;"
+                        });
+                        chipRow.Children.Add(chip);
+                    }
+                    row.Children.Add(chipRow);
+                }
+
+                // Inline script run pill (or setup pill for unconfigured scripts) matching Avalonia HomeDashboard
+                if (!isDir && DistributionChannel.SupportsSystemIntegration && _workspace != null && _scriptRunner != null && Path.IsPathFullyQualified(p))
+                {
+                    var cmds = meta?.ScriptCommands ?? [];
+                    if (cmds.Count > 0)
+                    {
+                        var primary = cmds[0];
+                        var isStop = primary.MenuIcon == HomeScriptMenuIcon.Stop;
+                        var runPill = new Div
+                        {
+                            Class = "home-script-run",
+                            Style = "flex-shrink:0;",
+                            OnPointerDown = e => e.StopPropagation(),
+                            OnClick = e =>
+                            {
+                                e.StopPropagation();
+                                FireAndForget(RunScriptAsync(p, primary));
+                            }
+                        };
+                        runPill.Attributes["title"] = primary.Command;
+                        runPill.Children.Add(FluentIcon.Create(
+                            isStop ? AppIcons.Stop : AppIcons.Play,
+                            10,
+                            isStop ? (dark ? "#F87171" : "#E52636") : (dark ? "#6FD196" : "#23784D")));
+                        runPill.Children.Add(new Span(primary.Name));
+                        row.Children.Add(runPill);
+                    }
+                    else if (meta?.IsScript ?? HomeScriptCommand.IsScript(p))
+                    {
+                        var setupPill = new Div
+                        {
+                            Class = "home-script-run",
+                            Style = "flex-shrink:0;background:var(--home-script-setup-bg);color:var(--home-script-setup-fg);",
+                            OnPointerDown = e => e.StopPropagation(),
+                            OnClick = e =>
+                            {
+                                e.StopPropagation();
+                                OpenScriptCommandsDialog(p);
+                            }
+                        };
+                        setupPill.Attributes["title"] = Loc("编辑脚本命令…", "编辑脚本命令…");
+                        setupPill.Children.Add(new Span(Loc("home.script.configure", "配置命令")));
+                        row.Children.Add(setupPill);
+                    }
+                }
+
+                row.Children.Add(BuildRightHoverSlot(
+                    meta?.MetaText ?? "",
+                    [
+                        (AppIcons.Eye, Loc("home.action.preview", "快速预览"), () => PreviewPath(p, isDir)),
+                        (AppIcons.Location, Loc("home.action.locate", "在文件夹中定位"), () => RevealPath(p))
+                    ]));
+
+                listWrap.Children.Add(row);
+            }
+
+            card.Children.Add(listWrap);
+        }
+
+        if (missingMeta != null)
+            QueueEnsureCollectionMeta(missingMeta);
+
+        if (remaining > 0)
+        {
+            var moreWrap = new Div { Style = "display:flex;justify-content:center;padding:2px 0 10px 0;" };
+            moreWrap.Children.Add(BuildSectionLink(
+                LocFmt("home.collections.show_more", "显示更多（还有 {0} 项）", remaining),
+                () =>
+                {
+                    _collectionVisibleLimit += CollectionPageSize;
+                    Invalidate();
+                }));
+            card.Children.Add(moreWrap);
+        }
+
+        section.Children.Add(WrapHomeSurface(card, hostStyle: "min-width:0;", radius: 10f));
+        return section;
+    }
+
+    private Node BuildAddTagPill()
+    {
+        var pill = new Div
+        {
+            Style = "height:26px;padding:0 10px;margin:0 6px 6px 0;border-radius:999px;background:transparent;border:1px solid var(--home-card-border);display:inline-flex;flex-direction:row;align-items:center;cursor:pointer;transition:background-color 110ms ease,border-color 110ms ease,color 110ms ease;",
+            OnClick = _ => OpenCreateTagDialog()
+        };
+        pill.Children.Add(new Span("+ " + Loc("home.tag.new", "新建标签"))
+        {
+            Style = "font-size:12px;font-weight:500;color:var(--text-muted);white-space:nowrap;"
+        });
+        return pill;
+    }
+
+    private void OpenCreateTagDialog()
+    {
+        if (_tags == null)
+        {
+            OnManageCollections?.Invoke();
+            return;
+        }
+        var draft = "";
+        long modalId = 0;
+        void Submit()
+        {
+            var trimmed = draft.Trim();
+            if (string.IsNullOrEmpty(trimmed)) return;
+            AwModalHost.Close(modalId);
+            FireAndForget(CreateTagAsync(trimmed), "HomeCreateTag");
+        }
+        modalId = AwModalHost.Show(
+            Loc("home.tag.create_title", "新建标签"),
+            _ =>
+            {
+                var root = new Div { Style = "display:flex;flex-direction:column;padding:16px;gap:12px;" };
+                root.Children.Add(new global::AwAUI.UI.Input
+                {
+                    Style = "height:32px;padding:0 10px;border-radius:7px;background:var(--dialog-group-bg);box-shadow:var(--shadow-control);border:none;outline:none;font-size:13px;color:var(--text-primary);",
+                    Placeholder = Loc("home.tag.create_title", "新建标签"),
+                    Value = draft,
+                    OnInput = e => draft = e.Value ?? "",
+                    OnSubmit = _ => Submit()
+                });
+                var footer = new Div { Style = "display:flex;flex-direction:row;justify-content:flex-end;gap:8px;padding-top:4px;" };
+                footer.Children.Add(GlobalControls.Button(Loc("取消", "取消"), () => AwModalHost.Close(modalId), "secondary", compact: true));
+                footer.Children.Add(GlobalControls.Button(Loc("确定", "确定"), Submit, "primary", compact: true));
+                root.Children.Add(footer);
+                return root;
+            },
+            width: 340,
+            onEnterConfirm: Submit);
+    }
+
+    private async Task CreateTagAsync(string name)
+    {
+        if (_tags == null) return;
+        try
+        {
+            await _tags.CreateTagAsync(name).ConfigureAwait(false);
+            Dispatcher.UIThread.Post(() => FireAndForget(LoadCollectionsAsync(CancellationToken.None), "ReloadTags"));
+        }
+        catch (Exception ex)
+        {
+            Dispatcher.UIThread.Post(() => ToastManager.Show(ex.Message, "error"));
+        }
+    }
+
+    private Node BuildTagPill(string key, string label, int count, string? colorHex)
+    {
+        var active = string.Equals(_activeTagKey, key, StringComparison.Ordinal);
+        var bg = active ? "var(--interaction-selected)" : "var(--home-card-subtle)";
+        var fg = active ? "var(--accent)" : "var(--text-secondary)";
+        var pillShadow = ThemeStylesheet.IsThemedBackdrop ? "border:0.5px solid var(--home-card-divider);" : "box-shadow:var(--shadow-sm);";
+
+        var pill = new Div
+        {
+            Style = $"height:26px;padding:0 10px;margin:0 6px 6px 0;border-radius:999px;background:{bg};{pillShadow}display:inline-flex;flex-direction:row;align-items:center;gap:6px;cursor:pointer;transition:background-color 110ms ease;",
+            OnClick = _ =>
+            {
+                _activeTagKey = key;
+                _collectionVisibleLimit = CollectionPageSize;
+                Invalidate();
+            }
+        };
+        if (!string.IsNullOrEmpty(colorHex))
+        {
+            pill.Children.Add(new Div
+            {
+                Style = $"width:7px;height:7px;border-radius:999px;background:{colorHex};flex-shrink:0;"
+            });
+        }
+        pill.Children.Add(new Span(label)
+        {
+            Style = $"font-size:12px;font-weight:500;color:{fg};white-space:nowrap;"
+        });
+        pill.Children.Add(new Span(count.ToString())
+        {
+            Style = $"font-size:11px;color:{(active ? "var(--accent)" : "var(--text-muted)")};"
+        });
+        return pill;
+    }
+
+    /* ============================================================
+       Shared compact HomeDashboard controls
+       ============================================================ */
+    private Node BuildEntryIcon(string path, bool isDir, int size, bool dark)
+    {
+        var slotW = size + 2;
+        var slot = new Div
+        {
+            Style = $"width:{slotW}px;height:{size}px;display:flex;align-items:center;justify-content:center;flex-shrink:0;"
+        };
+
+        if (isDir)
+        {
+            try
+            {
+                var bmp = SvgIconCache.GetFolderIcon(size * 2);
+                if (bmp.NativeBitmap is { } awBmp)
+                {
+                    slot.Children.Add(new Image
+                    {
+                        Source = ImageSource.FromBitmap(awBmp),
+                        Width = size,
+                        Height = size,
+                        Style = $"width:{size}px;height:{size}px;object-fit:contain;flex-shrink:0;"
+                    });
+                    return slot;
+                }
+            }
+            catch { }
+
+            slot.Children.Add(FluentIcon.Create(AppIcons.FolderSolid, size, dark ? "#59DBFE" : "#29C5F6"));
+            return slot;
+        }
+
+        // Photo / previewable file thumbnail (matches Controls/HomeFileImage.cs)
+        if (_thumbCache.TryGetValue(path, out var thumbBmp) && thumbBmp?.NativeBitmap is { } awThumb)
+        {
+            slot.Children.Add(new Image
+            {
+                Source = ImageSource.FromBitmap(awThumb),
+                Width = size,
+                Height = size,
+                Style = $"width:{size}px;height:{size}px;object-fit:contain;border-radius:3px;box-shadow:var(--shadow-thumbnail);flex-shrink:0;"
+            });
+            return slot;
+        }
+
+        if (_thumbnails != null && CanRequestHomeThumbnail(_thumbnails, path) && _thumbInflight.TryAdd(path, 1))
+            FireAndForget(LoadThumbnailIntoCacheAsync(_snapshotCache, _thumbnails, path, QueueThumbInvalidate), "HomeThumb");
+
+        // File type badge icon via SvgIconCache + FileIconResolver (matches FileEntryToIconConverter)
+        try
+        {
+            var name = Path.GetFileName(path);
+            var ext = Path.GetExtension(name);
+            var iconKey = FileIconResolver.ResolveIconKey(ext, name);
+            var fileBmp = SvgIconCache.GetFileIcon(iconKey, ext, size * 2);
+            if (fileBmp.NativeBitmap is { } awFile)
+            {
+                slot.Children.Add(new Image
+                {
+                    Source = ImageSource.FromBitmap(awFile),
+                    Width = size,
+                    Height = size,
+                    Style = $"width:{size}px;height:{size}px;object-fit:contain;flex-shrink:0;"
+                });
+                return slot;
+            }
+        }
+        catch { }
+
+        slot.Children.Add(FluentIcon.Create(
+            HomeFolderTransitionView.ResolveIconPath(path, false),
+            size - 2,
+            HomeFolderTransitionView.ResolveIconColor(path, dark)));
+        return slot;
+    }
+
+    private static bool CanRequestHomeThumbnail(IThumbnailService thumbnails, string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !Path.IsPathRooted(path))
+            return false;
+        var ext = Path.GetExtension(path);
+        if (string.IsNullOrEmpty(ext)) return false;
+        return MacThumbnailService.SupportsThumbnailExtension(ext) || thumbnails.IsImageFile(ext);
+    }
+
+    private void QueueThumbInvalidate()
+    {
+        if (Interlocked.Exchange(ref _thumbInvalidateQueued, 1) != 0)
+            return;
+        Dispatcher.UIThread.Post(() =>
+        {
+            Volatile.Write(ref _thumbInvalidateQueued, 0);
+            if (IsMounted) Invalidate();
+        });
+    }
+
+    private static async Task LoadThumbnailIntoCacheAsync(
+        HomeSnapshotCache cache,
+        IThumbnailService thumbnails,
+        string path,
+        Action? onLoaded)
+    {
+        try
+        {
+            var bmp = await thumbnails.GetThumbnailBitmapAsync(path, 64, CancellationToken.None).ConfigureAwait(false);
+            if (cache.ThumbCache.Count >= MaxThumbCacheEntries && !cache.ThumbCache.ContainsKey(path))
+                cache.ThumbCache.Clear();
+            cache.ThumbCache[path] = bmp;
+            if (bmp != null)
+                onLoaded?.Invoke();
+        }
+        catch
+        {
+            if (cache.ThumbCache.Count < MaxThumbCacheEntries)
+                cache.ThumbCache[path] = null;
+        }
+        finally
+        {
+            cache.ThumbInflight.TryRemove(path, out _);
+        }
+    }
+
+    private static Node BuildSectionLink(string label, Action onClick, bool stopPropagation = false)
+    {
+        var link = new Div
+        {
+            Class = "btn ghost",
+            Style = "height:24px;min-height:24px;padding:0 8px;border-radius:7px;font-size:12px;color:var(--text-muted);font-weight:400;",
+            OnClick = e =>
+            {
+                if (stopPropagation) e.StopPropagation();
+                onClick();
+            }
+        };
+        link.Children.Add(new Span(label));
+        return link;
+    }
+
+    private static Node BuildMiniSegmented<T>(IReadOnlyList<(T Value, string Label)> items, T activeValue, Action<T> onSelect)
+    {
+        var trackShadow = ThemeStylesheet.IsThemedBackdrop ? "border:0.5px solid var(--home-card-divider);" : "box-shadow:var(--shadow-sm);";
+        var track = new Div
+        {
+            Style = $"background:var(--home-mini-seg-bg);border-radius:7px;padding:2px;{trackShadow}display:inline-flex;flex-direction:row;align-items:center;gap:2px;flex-shrink:0;"
+        };
+        foreach (var (value, label) in items)
+        {
+            var active = EqualityComparer<T>.Default.Equals(value, activeValue);
+            var seg = new Div
+            {
+                Style = $"height:22px;padding:0 8px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:500;white-space:nowrap;cursor:pointer;background:{(active ? "var(--home-card-subtle)" : "transparent")};color:{(active ? "var(--text-primary)" : "var(--text-secondary)")};transition:background-color 110ms ease,color 110ms ease;",
+                OnClick = _ => onSelect(value)
+            };
+            seg.Children.Add(new Span(label));
+            track.Children.Add(seg);
+        }
+        return track;
+    }
+
+    private static Node WrapHomeSurface(Div body, string? hostStyle = null, float radius = 10f)
+    {
+        if (ThemeStylesheet.IsThemedBackdrop)
+        {
+            return new Div
+            {
+                Style = $"position:relative;overflow:visible;border-radius:{radius:0.#}px;display:flex;flex-direction:column;{hostStyle}",
+                Children =
+                {
+                    new AwBackdropGlassSurface
+                    {
+                        CornerRadius = radius,
+                        OuterShadow = ShadowPreset.SettingsSurface,
+                        RimThickness = 0.5f,
+                        InlineStyle = "flex:1;min-height:0;width:100%;",
+                        Child = body
+                    }
+                }
+            };
+        }
+
+        return GlobalControls.OuterShadowCard(ShadowPreset.SettingsSurface, radius, body, hostStyle);
+    }
+
+    private static Node WrapPopupGlass(Node inner, string hostStyle, float radius = 10f, string? contentStyle = null) => new Div
+    {
+        Style = $"{hostStyle}overflow:visible;",
+        OnClick = e => e.StopPropagation(),
+        Children =
+        {
+            new AwBackdropGlassSurface
+            {
+                CornerRadius = radius,
+                IsPopupGlass = true,
+                ForceLiveBlur = true,
+                OuterShadow = ShadowPreset.PopupGlass,
+                RimThickness = 0.5f,
+                ContentStyle = contentStyle,
+                Child = inner
+            }
+        }
+    };
+
+    private static Node BuildRightHoverSlot(
+        string timestampText,
+        IReadOnlyList<(string IconPath, string Tooltip, Action OnClick)> actions)
+    {
+        var slot = new Div
+        {
+            Style = "position:relative;min-width:60px;height:26px;display:flex;align-items:center;justify-content:flex-end;flex-shrink:0;"
+        };
+
+        slot.Children.Add(new Span(timestampText)
+        {
+            Class = "home-row-meta",
+            Style = "font-size:11px;line-height:14px;color:var(--text-muted);white-space:nowrap;pointer-events:none;"
+        });
+
+        var actionBar = new Div
+        {
+            Class = "home-row-actions",
+            Style = "position:absolute;right:0;top:0;bottom:0;display:flex;flex-direction:row;align-items:center;gap:2px;",
+            OnPointerDown = e => e.StopPropagation(),
+            OnClick = e => e.StopPropagation()
+        };
+        foreach (var (iconPath, tooltip, handler) in actions)
+        {
+            actionBar.Children.Add(GlobalControls.Button(null, handler, "ghost", iconPath: iconPath, iconSize: 13, title: tooltip, isIconOnly: true));
+        }
+        slot.Children.Add(actionBar);
+        return slot;
+    }
+
+    private static Node BuildEmptyHint(string text) => new Div
+    {
+        Style = "flex:1;display:flex;align-items:center;justify-content:center;padding:22px 16px;text-align:center;color:var(--text-muted);font-size:12px;",
+        Children = { new Span(text) }
+    };
+
+    /* ============================================================
+       Actions & Helpers
+       ============================================================ */
+    private string[] GetActiveCollectionPaths()
+    {
+        if (_activeTagKey == AllTagKey)
+            return _allUniqueCollectionPaths;
+        return _tagPaths.TryGetValue(_activeTagKey, out var list) ? [.. list] : [];
+    }
+
+    private void OpenCollectionOverlay(string[] paths)
+    {
+        FileTag? activeTag = _activeTagKey == AllTagKey
+            ? null
+            : _loadedTags.FirstOrDefault(t => string.Equals(TagKey(t), _activeTagKey, StringComparison.Ordinal));
+        var title = activeTag?.DisplayName ?? "全部收藏";
+        var accent = activeTag?.ColorHex;
+        var homeDir = ResolveHomeDir();
+
+        var items = paths.Select(p =>
+        {
+            var isDir = Directory.Exists(p);
+            var name = Path.GetFileName(p);
+            if (string.IsNullOrEmpty(name)) name = p;
+            return new HomeFolderOverlayItem(
+                p,
+                name,
+                isDir,
+                KindText: isDir ? "文件夹" : Path.GetExtension(p).TrimStart('.').ToUpperInvariant(),
+                Subtitle: HomePathFormatting.FormatParentPath(p, homeDir));
+        }).ToArray();
+
+        _expandedOverlay = new ExpandedCollectionState(activeTag, title, accent, items);
+        Invalidate();
+    }
+
+    private async Task TogglePinAsync(string path, string displayName, bool currentlyPinned)
+    {
+        if (_pinned == null)
+        {
+            ToastManager.Show("固定服务未初始化", "error");
+            return;
+        }
+        try
+        {
+            if (currentlyPinned)
+            {
+                await _pinned.UnpinAsync(path).ConfigureAwait(false);
+                Dispatcher.UIThread.Post(() => ToastManager.Show($"已取消固定「{displayName}」", "info", 1600));
+            }
+            else
+            {
+                await _pinned.PinAsync(path, displayName).ConfigureAwait(false);
+                Dispatcher.UIThread.Post(() => ToastManager.Show($"已固定「{displayName}」到侧栏", "success", 1600));
+            }
+        }
+        catch (Exception ex)
+        {
+            Dispatcher.UIThread.Post(() => ToastManager.Show(ex.Message, "error"));
+        }
+    }
+
+    private async Task<bool> RenameCollectionTagAsync(FileTag tag, string newName)
+    {
+        if (_tags == null) return false;
+        try
+        {
+            await _tags.RenameTagAsync(tag, newName).ConfigureAwait(false);
+            Dispatcher.UIThread.Post(() => ToastManager.Show($"已重命名为「{newName}」", "success"));
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Dispatcher.UIThread.Post(() => ToastManager.Show($"重命名失败：{ex.Message}", "error"));
+            return false;
+        }
+    }
+
+    private async Task EjectDiskAsync(DiskInfo disk)
+    {
+        if (_volumes == null) return;
+        try
+        {
+            var result = await _volumes.EjectVolumeWithResultAsync(disk.Path).ConfigureAwait(false);
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (result.Success)
+                {
+                    ToastManager.Show($"已推出 {disk.Name}", "success");
+                    FireAndForget(LoadDisksAsync(CancellationToken.None));
+                }
+                else
+                {
+                    ToastManager.Show(result.ErrorMessage ?? $"无法推出 {disk.Name}", "error");
+                }
+            });
+        }
+        catch (Exception ex)
+        {
+            Dispatcher.UIThread.Post(() => ToastManager.Show(ex.Message, "error"));
+        }
+    }
+
+    private string? ResolvePreferredScriptPath(string[] activePaths)
+    {
+        if (!string.IsNullOrEmpty(_hoveredCollectionPath) &&
+            !Directory.Exists(_hoveredCollectionPath) &&
+            HomeScriptCommand.IsScript(_hoveredCollectionPath))
+            return _hoveredCollectionPath;
+
+        return activePaths.FirstOrDefault(p => !Directory.Exists(p) && HomeScriptCommand.IsScript(p))
+            ?? _allUniqueCollectionPaths.FirstOrDefault(p => !Directory.Exists(p) && HomeScriptCommand.IsScript(p))
+            ?? _recentItems.Select(r => r.Path).FirstOrDefault(p => !Directory.Exists(p) && HomeScriptCommand.IsScript(p));
+    }
+
+    private void OpenScriptCommandsDialog(string scriptPath)
+    {
+        if (_workspace == null)
+        {
+            _onOpenScriptEditor?.Invoke();
+            return;
+        }
+        var current = _workspace.GetCommands(scriptPath)
+            .Select(c => (
+                c.Name,
+                c.Command,
+                c.MenuIcon switch
+                {
+                    HomeScriptMenuIcon.Start => "play",
+                    HomeScriptMenuIcon.Stop => "stop",
+                    _ => "none"
+                }))
+            .ToList();
+
+        if (current.Count == 0 && HomeScriptCommand.IsScript(scriptPath))
+        {
+            var def = HomeScriptCommand.Create(scriptPath);
+            current.Add((def.Name, def.Command, "play"));
+        }
+
+        AwCoreDialogs.ShowHomeScriptCommandsDialog(current, saved =>
+        {
+            var commands = saved
+                .Where(s => !string.IsNullOrWhiteSpace(s.Name) && !string.IsNullOrWhiteSpace(s.Command))
+                .Select(s =>
+                {
+                    var menuIcon = s.Icon.Trim().ToLowerInvariant() switch
+                    {
+                        "play" or "start" => HomeScriptMenuIcon.Start,
+                        "stop" or "interrupt" => HomeScriptMenuIcon.Stop,
+                        _ => HomeScriptMenuIcon.None
+                    };
+                    return new HomeScriptCommand(
+                        Guid.NewGuid().ToString("N"),
+                        s.Name.Trim(),
+                        s.Command,
+                        HomeScriptCommand.DefaultShell)
+                    {
+                        MenuIcon = menuIcon
+                    };
+                })
+                .ToList();
+            try
+            {
+                _workspace.SaveCommands(scriptPath, commands);
+                ToastManager.Show($"已保存 {commands.Count} 条脚本命令", "success", 1600);
+                Invalidate();
+            }
+            catch (Exception ex)
+            {
+                ToastManager.Show($"保存脚本命令失败：{ex.Message}", "error");
+            }
+        });
+    }
+
+    private async Task RunScriptAsync(string scriptPath, HomeScriptCommand command)
+    {
+        if (_scriptRunner == null)
+        {
+            ToastManager.Show("脚本运行器未初始化", "error");
+            return;
+        }
+        try
+        {
+            await _scriptRunner.RunAsync(scriptPath, command).ConfigureAwait(false);
+            Dispatcher.UIThread.Post(() => ToastManager.Show($"已启动「{command.Name}」", "success"));
+        }
+        catch (Exception ex)
+        {
+            Dispatcher.UIThread.Post(() => ToastManager.Show($"运行失败：{ex.Message}", "error"));
+        }
+    }
+
+    private void WireDragOut(Div element, string path, bool isDir)
+    {
+        element.OnPointerDown = e =>
+        {
+            if (e.Button != global::AwAUI.Platform.PointerButtons.Left) return;
+            _dragPendingPath = path;
+            _dragPendingStart = e.Position;
+            _suppressNextClick = false;
+        };
+        element.OnPointerMove = e =>
+        {
+            if (!string.Equals(_dragPendingPath, path, StringComparison.Ordinal)) return;
+            if ((e.Buttons & global::AwAUI.Platform.PointerButtons.Left) == 0)
+            {
+                _dragPendingPath = null;
+                return;
+            }
+            var dx = Math.Abs(e.Position.X - _dragPendingStart.X);
+            var dy = Math.Abs(e.Position.Y - _dragPendingStart.Y);
+            if (dx < FileDragService.DragStartThresholdPx && dy < FileDragService.DragStartThresholdPx)
+                return;
+            _dragPendingPath = null;
+            if (e.CurrentTarget is { } sourceEl)
+            {
+                _suppressNextClick = true;
+                var copyOnly = e.Modifiers.HasFlag(global::AwAUI.Platform.KeyModifiers.Alt);
+                FileDragService.BeginFileDrag(sourceEl, [path], copyOnly: copyOnly, primaryIsDirectory: isDir);
+            }
+        };
+        element.OnPointerUp = _ => _dragPendingPath = null;
+        element.OnPointerCancel = _ => _dragPendingPath = null;
+    }
+
+    private bool ConsumeSuppressedClick()
+    {
+        if (!_suppressNextClick) return false;
+        _suppressNextClick = false;
+        return true;
+    }
+
+    private FileTag? GetActiveTag()
+        => _activeTagKey == AllTagKey
+            ? null
+            : _loadedTags.FirstOrDefault(t => string.Equals(TagKey(t), _activeTagKey, StringComparison.Ordinal));
+
+    private void HandleCollectionsDragOver(DragEvent e)
+    {
+        var activeTag = GetActiveTag();
+        var paths = FileDragService.ExtractPaths(e.Data);
+        var canDrop = _tags != null && activeTag != null && paths.Count > 0;
+        e.Effect = canDrop
+            ? global::AwAUI.Platform.DragDropEffects.Copy
+            : global::AwAUI.Platform.DragDropEffects.None;
+        if (_collectionsDropActive != canDrop)
+        {
+            _collectionsDropActive = canDrop;
+            Invalidate();
+        }
+    }
+
+    private void HandleCollectionsDrop(DragEvent e)
+    {
+        var wasActive = _collectionsDropActive;
+        _collectionsDropActive = false;
+        var activeTag = GetActiveTag();
+        var paths = FileDragService.ExtractPaths(e.Data)
+            .Where(p => !string.IsNullOrWhiteSpace(p) && (File.Exists(p) || Directory.Exists(p)))
+            .ToArray();
+
+        if (_tags != null && activeTag != null && paths.Length > 0)
+        {
+            e.Effect = global::AwAUI.Platform.DragDropEffects.Copy;
+            FireAndForget(ApplyTagDropAsync(paths, activeTag), "HomeCollectionsDrop");
+        }
+        else if (_activeTagKey == AllTagKey && paths.Length > 0)
+        {
+            ToastManager.Show("请先选择一个标签分类，再拖入文件添加标签", "warning", 2200);
+        }
+
+        if (wasActive) Invalidate();
+    }
+
+    private async Task ApplyTagDropAsync(IReadOnlyList<string> paths, FileTag tag)
+    {
+        if (_tags == null) return;
+        try
+        {
+            await _tags.SetTagAsync(paths, tag, applied: true).ConfigureAwait(false);
+            Dispatcher.UIThread.Post(() =>
+            {
+                ToastManager.Show($"已将 {paths.Count} 项添加到「{tag.DisplayName}」", "success", 1800);
+                FireAndForget(LoadCollectionsAsync(CancellationToken.None), "ReloadCollections");
+            });
+        }
+        catch (Exception ex)
+        {
+            Dispatcher.UIThread.Post(() => ToastManager.Show($"添加标签失败：{ex.Message}", "error"));
+        }
+    }
+
+    private void OpenPath(string path, bool isDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        if (!_openTracker.TryClaimOpen(path)) return;
+
+        var dir = isDirectory || Directory.Exists(path);
+        var isArchive = !dir && ArchiveFormats.IsArchive(path);
+        if (OnOpenEntry != null)
+        {
+            OnOpenEntry(isArchive ? ArchivePathHelper.Build(path, string.Empty) : path, dir || isArchive);
+            if (!dir && !isArchive)
+                FireAndForget(_workspace?.RecordUseAsync(path), "RecordUse");
+            return;
+        }
+        if (dir)
+        {
+            _navigate(path);
+            return;
+        }
+        if (isArchive)
+        {
+            _navigate(ArchivePathHelper.Build(path, string.Empty));
+            return;
+        }
+        FireAndForget(_launcher?.OpenFileAsync(path), "OpenFile");
+        FireAndForget(_workspace?.RecordUseAsync(path), "RecordUse");
+    }
+
+    private void OpenInNewTab(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        if (OnOpenInNewTab != null)
+            OnOpenInNewTab(path);
+        else
+            _navigate(path);
+    }
+
+    private void PreviewPath(string path, bool isDir)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        if (OnPreviewEntry != null)
+            OnPreviewEntry(path);
+        else
+            OpenPath(path, isDir);
+    }
+
+    private void RevealPath(string path)
+        => FireAndForget(_launcher?.RevealInFinderAsync(path));
+
+    private void CopyPath(string path)
+    {
+        if (_clipboard is not { } clipboard) return;
+        FireAndForget(CopyPathCoreAsync(clipboard, path), "HomeCopyPath");
+    }
+
+    private static async Task CopyPathCoreAsync(IClipboardService clipboard, string path)
+    {
+        try
+        {
+            await clipboard.CopyTextAsync(path).ConfigureAwait(false);
+            ToastManager.Show("已复制路径", "success", 1800);
+        }
+        catch (Exception ex)
+        {
+            ToastManager.Show($"复制失败：{ex.Message}", "error");
+        }
+    }
+
+    private static string FormatEntryMeta(bool isDir, long size, DateTime lastWriteUtc)
+    {
+        if (lastWriteUtc == default) return "";
+        if (isDir) return FormatRelativeTime(lastWriteUtc);
+        var parts = new List<string>(2);
+        if (size > 0) parts.Add(DiskManagementViewModel.FormatBytes(size));
+        parts.Add(FormatRelativeTime(lastWriteUtc));
+        return string.Join(" · ", parts);
+    }
+
+    private static string FormatFileMeta(string path, bool isDir)
+    {
+        try
+        {
+            if (isDir)
+            {
+                var di = new DirectoryInfo(path);
+                return di.Exists ? FormatRelativeTime(di.LastWriteTimeUtc) : "";
+            }
+            var fi = new FileInfo(path);
+            if (!fi.Exists) return "";
+            return FormatEntryMeta(false, fi.Length, fi.LastWriteTimeUtc);
+        }
+        catch
+        {
+            return "";
+        }
+    }
+
+    private static string TagKey(FileTag tag)
+        => $"{tag.Kind}:{FileTagCatalog.NormalizeName(tag.Name).ToUpperInvariant()}";
 
     private static bool IsNetworkDisk(DiskInfo disk)
     {
@@ -936,273 +3796,21 @@ public partial class HomeDashboard : UserControl
     private static string FormatDiskSubtitle(DiskInfo disk)
     {
         var parts = new List<string>(2);
-        if (disk.IsDiskImage) parts.Add(LocalizationText.Get("home.disk.kind_image"));
-        else if (disk.IsExternal) parts.Add(LocalizationText.Get("home.disk.kind_external"));
-        else parts.Add(LocalizationText.Get("home.disk.kind_internal"));
+        if (disk.IsDiskImage) parts.Add(Loc("home.disk.kind_image", "磁盘映像"));
+        else if (disk.IsExternal) parts.Add(Loc("home.disk.kind_external", "外接磁盘"));
+        else parts.Add(Loc("home.disk.kind_internal", "内置卷"));
         if (!string.IsNullOrWhiteSpace(disk.Format)) parts.Add(disk.Format.ToUpperInvariant());
         return string.Join(" · ", parts);
     }
 
-    private async Task EjectDiskAsync(DiskInfo disk)
+    private static string FormatRelativeTime(DateTime utc)
     {
-        if (_volumes == null) return;
-        try
-        {
-            var result = await _volumes.EjectVolumeWithResultAsync(disk.Path);
-            if (!result.Success)
-                SetStatus(result.ErrorMessage ?? LocalizationText.Get("home.disk.eject_failed", disk.Name));
-            else
-            {
-                _storageDirty = true;
-                _ = RefreshStorageAsync();
-            }
-        }
-        catch (Exception ex)
-        {
-            SetStatus(ex.Message);
-        }
-    }
-
-    /* ============================================================
-       MODULE 2: Workgroup Strip & Frequent Project Folders
-       ============================================================ */
-    private async Task RefreshWorkspacesAsync()
-    {
-        if (!_attached || _navigation?.IsHomePage != true || _workspace == null || _actions == null || !_prefs.ShowWorkspaces)
-            return;
-        Cancel(ref _workspacesCancellation);
-        var cts = new CancellationTokenSource();
-        _workspacesCancellation = cts;
-        var token = cts.Token;
-        var actions = _actions;
-        var homeDir = _navigation.HomeDirectory;
-        try
-        {
-            var presets = _settings != null ? TabGroupPresets.Read(_settings) : [];
-            HashSet<string>? pinnedPaths = null;
-            if (_pinned != null)
-            {
-                var pins = await _pinned.GetAllAsync();
-                pinnedPaths = new HashSet<string>(pins.Select(p => p.FolderPath), StringComparer.Ordinal);
-            }
-            var frequent = await _workspace.GetFrequentFoldersAsync(homeDir, pinnedPaths, count: 5, token);
-            var paths = frequent.Select(f => f.Path).ToArray();
-            var entriesTask = paths.Length > 0 ? actions.LoadEntriesAsync(paths, token) : Task.FromResult<IReadOnlyList<FileSystemEntry>>([]);
-            var branchesTask = paths.Length > 0
-                ? Task.Run(() => ResolveGitBranches(paths, token), token)
-                : Task.FromResult(new Dictionary<string, string>(StringComparer.Ordinal));
-            await Task.WhenAll(entriesTask, branchesTask);
-            var entries = await entriesTask;
-            var branches = await branchesTask;
-            token.ThrowIfCancellationRequested();
-            if (!_attached || _navigation?.IsHomePage != true) return;
-
-            _workspacesDirty = false;
-            _currentPresets = presets.Take(6).ToArray();
-            var showStrip = _prefs.ShowWorkspaces && _currentPresets.Length > 0;
-            WorkgroupsStripSection.IsVisible = showStrip;
-            WorkgroupsActionButton.IsVisible = !showStrip;
-            if (showStrip)
-            {
-                var width = DashboardRoot.Bounds.Width > 0 ? DashboardRoot.Bounds.Width : 900;
-                var maxCols = width >= 680 ? 3 : width >= 420 ? 2 : 1;
-                _lastPresetColumns = Math.Min(maxCols, _currentPresets.Length);
-                RenderPresetsIfChanged(_currentPresets, _lastPresetColumns);
-            }
-            else
-            {
-                _renderedPresetsSignature = null;
-                PresetStrip.Children.Clear();
-            }
-
-            var timestampByPath = frequent.ToDictionary(x => x.Path, x => x.LastUsedUtc, StringComparer.Ordinal);
-            RenderFrequentFoldersIfChanged(entries, homeDir, timestampByPath, branches, actions);
-            var folderSnapshot = entries.Select(entry =>
-            {
-                timestampByPath.TryGetValue(entry.FullPath, out var lastUsed);
-                branches.TryGetValue(entry.FullPath, out var branch);
-                return new SnapshotFolderRow(SnapshotEntry.FromEntry(entry), lastUsed, branch);
-            }).ToArray();
-            var presetsSnapshot = _currentPresets;
-            _snapshot?.Update(current => current with
-            {
-                Presets = presetsSnapshot,
-                FrequentFolders = folderSnapshot
-            });
-            StartupProfiler.Mark("home_workspaces_ready", once: true);
-        }
-        catch (OperationCanceledException) { }
-        finally { ClearIfCurrent(ref _workspacesCancellation, cts); }
-    }
-
-    private void RenderPresetsIfChanged(TabGroupPreset[] presets, int columns)
-    {
-        var sig = columns + "|" + string.Join(";", presets.Select(p => $"{p.Id}|{p.Name}|{p.Session.Paths.Length}"));
-        if (string.Equals(_renderedPresetsSignature, sig, StringComparison.Ordinal))
-            return;
-        _renderedPresetsSignature = sig;
-        RenderPresets(presets, columns);
-    }
-
-    private void RenderFrequentFoldersIfChanged(
-        IReadOnlyList<FileSystemEntry> entries,
-        string homeDir,
-        Dictionary<string, DateTime> timestampByPath,
-        Dictionary<string, string> branches,
-        HomeItemActions actions)
-    {
-        var sig = string.Join(";", entries.Select(entry =>
-        {
-            timestampByPath.TryGetValue(entry.FullPath, out var lastUsed);
-            branches.TryGetValue(entry.FullPath, out var branch);
-            return $"{entry.FullPath}|{entry.DisplayName}|{lastUsed.Ticks}|{branch}|{(entry.IsReadable ? 1 : 0)}";
-        }));
-        if (string.Equals(_renderedFoldersSignature, sig, StringComparison.Ordinal))
-            return;
-        _renderedFoldersSignature = sig;
-        FrequentFoldersList.Children.Clear();
-        foreach (var entry in entries)
-        {
-            timestampByPath.TryGetValue(entry.FullPath, out var lastUsed);
-            branches.TryGetValue(entry.FullPath, out var branch);
-            FrequentFoldersList.Children.Add(CreateFolderRow(entry, homeDir, lastUsed, branch, actions));
-        }
-        FrequentFoldersList.IsVisible = entries.Count > 0;
-        WorkspacesEmpty.IsVisible = entries.Count == 0;
-    }
-
-    private void RenderPresets(TabGroupPreset[] presets, int columns)
-    {
-        PresetStrip.Children.Clear();
-        PresetStrip.ColumnDefinitions.Clear();
-        PresetStrip.RowDefinitions.Clear();
-        if (presets.Length == 0) return;
-
-        var cols = Math.Max(1, Math.Min(columns, presets.Length));
-        for (var c = 0; c < cols; c++)
-            PresetStrip.ColumnDefinitions.Add(new ColumnDefinition(1, GridUnitType.Star));
-        var rows = (int)Math.Ceiling(presets.Length / (double)cols);
-        for (var r = 0; r < rows; r++)
-            PresetStrip.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
-
-        for (var i = 0; i < presets.Length; i++)
-        {
-            var preset = presets[i];
-            var btn = new AppButton { Classes = { "ghost", "home-preset-card" } };
-            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 10 };
-            grid.Children.Add(new Border
-            {
-                Classes = { "home-preset-icon-box" },
-                Child = new PathIcon
-                {
-                    Data = GetIconGeometry(Icons.SquareMultiple),
-                    Width = 14,
-                    Height = 14,
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center
-                }
-            });
-            var textStack = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
-            textStack.Children.Add(AppTypography.BindFontSize(new TextBlock
-            {
-                Text = preset.Name,
-                FontWeight = FontWeight.SemiBold,
-                TextTrimming = TextTrimming.CharacterEllipsis
-            }, AppTypography.Label));
-            textStack.Children.Add(new TextBlock
-            {
-                Text = LocalizationText.Get("home.preset.tab_count", preset.Session.Paths.Length),
-                Classes = { "home-muted" },
-                TextTrimming = TextTrimming.CharacterEllipsis
-            });
-            Grid.SetColumn(textStack, 1);
-            grid.Children.Add(textStack);
-            btn.Content = grid;
-            ToolTip.SetTip(btn, string.Join("\n", preset.Session.Paths.Take(6)));
-            btn.Click += async (_, _) =>
-            {
-                if (TopLevel.GetTopLevel(this) is MainWindow window)
-                    await window.OpenGroupPresetAsync(preset);
-            };
-            Grid.SetRow(btn, i / cols);
-            Grid.SetColumn(btn, i % cols);
-            PresetStrip.Children.Add(btn);
-        }
-    }
-
-    private Control CreateFolderRow(
-        FileSystemEntry entry, string homeDir, DateTime lastUsedUtc, string? gitBranch, HomeItemActions actions)
-    {
-        var row = new Border { Classes = { "home-row-container" } };
-        HomeItemActions.AttachLazyContextMenu(row, () => actions.CreateItemContextMenu(entry));
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 12 };
-
-        var hit = new AppButton { Classes = { "ghost", "home-row-hit" } };
-        var main = new Grid { ColumnDefinitions = new ColumnDefinitions("26,*"), ColumnSpacing = 10 };
-        main.Children.Add(actions.CreateFileIcon(entry, 24));
-
-        var labels = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
-        var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        var name = AppTypography.BindFontSize(new FileNameText
-        {
-            Text = InterfaceLocationNames.Get(entry.FullPath, homeDir) ?? entry.DisplayName,
-            FontWeight = FontWeight.Medium,
-            VerticalAlignment = VerticalAlignment.Center
-        }, AppTypography.Body);
-        titleRow.Children.Add(name);
-
-        if (!string.IsNullOrWhiteSpace(gitBranch))
-        {
-            var gitLabel = AppTypography.BindFontSize(new TextBlock
-            {
-                Text = gitBranch,
-                FontFamily = Application.Current?.TryFindResource("FontFamilyMono", out var mono) == true && mono is FontFamily ff ? ff : FontFamily.Default,
-                Classes = { "home-muted" }
-            }, AppTypography.Meta);
-            titleRow.Children.Add(new Border { Classes = { "home-git-pill" }, Child = gitLabel });
-        }
-        labels.Children.Add(titleRow);
-
-        labels.Children.Add(new TextBlock
-        {
-            Text = HomePathFormatting.FormatParentPath(entry.FullPath, homeDir),
-            Classes = { "home-row-path" }
-        });
-        Grid.SetColumn(labels, 1);
-        main.Children.Add(labels);
-        hit.Content = main;
-        ToolTip.SetTip(hit, entry.FullPath);
-        AutomationProperties.SetName(hit, entry.DisplayName);
-        hit.Click += async (_, _) => await actions.GuardAsync(() => actions.OpenEntryAsync(entry));
-        grid.Children.Add(hit);
-
-        var rightOverlay = CreateMetaHoverSlot(
-            row,
-            lastUsedUtc != default ? HomeItemActions.FormatAddedTime(lastUsedUtc, DateTime.UtcNow) : null,
-            () =>
-            [
-                CreateRowIconAction(Icons.Plus, LocalizationText.Get("home.action.open_in_new_tab"),
-                    () => actions.GuardAsync(() => actions.OpenInNewTabAsync(entry.FullPath))),
-                CreateRowIconAction(Icons.Location, LocalizationText.Get("home.action.locate"),
-                    () => actions.GuardAsync(() => actions.RevealEntryAsync(entry)))
-            ]);
-        Grid.SetColumn(rightOverlay, 1);
-        grid.Children.Add(rightOverlay);
-        row.Child = grid;
-        return row;
-    }
-
-    /// <summary>Zero-subprocess Git branch detection via bounded upward .git/HEAD lookup.</summary>
-    private static Dictionary<string, string> ResolveGitBranches(string[] directories, CancellationToken token)
-    {
-        var result = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var dir in directories)
-        {
-            token.ThrowIfCancellationRequested();
-            if (FindGitBranchName(dir) is { Length: > 0 } branch)
-                result[dir] = branch;
-        }
-        return result;
+        var elapsed = DateTime.UtcNow - utc;
+        if (elapsed.TotalMinutes < 1) return Loc("最近添加", "最近添加");
+        if (elapsed.TotalHours < 1) return LocFmt("{0} 分钟前", "{0} 分钟前", (int)elapsed.TotalMinutes);
+        if (elapsed.TotalDays < 1) return LocFmt("{0} 小时前", "{0} 小时前", (int)elapsed.TotalHours);
+        if (elapsed.TotalDays < 7) return LocFmt("{0} 天前", "{0} 天前", (int)elapsed.TotalDays);
+        return utc.ToLocalTime().ToString("yyyy-MM-dd");
     }
 
     private static string? FindGitBranchName(string directoryPath)
@@ -1212,7 +3820,7 @@ public partial class HomeDashboard : UserControl
             var current = directoryPath;
             for (var depth = 0; depth < 6 && !string.IsNullOrEmpty(current); depth++)
             {
-                var dotGit = System.IO.Path.Combine(current, ".git");
+                var dotGit = Path.Combine(current, ".git");
                 string? gitDir = null;
                 if (Directory.Exists(dotGit))
                     gitDir = dotGit;
@@ -1223,12 +3831,12 @@ public partial class HomeDashboard : UserControl
                     if (pointer.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
                     {
                         var raw = pointer[prefix.Length..].Trim();
-                        gitDir = System.IO.Path.IsPathRooted(raw) ? raw : System.IO.Path.GetFullPath(System.IO.Path.Combine(current, raw));
+                        gitDir = Path.IsPathRooted(raw) ? raw : Path.GetFullPath(Path.Combine(current, raw));
                     }
                 }
                 if (!string.IsNullOrEmpty(gitDir))
                 {
-                    var headPath = System.IO.Path.Combine(gitDir, "HEAD");
+                    var headPath = Path.Combine(gitDir, "HEAD");
                     if (!File.Exists(headPath)) return null;
                     var head = File.ReadAllText(headPath).Trim();
                     const string refPrefix = "ref: refs/heads/";
@@ -1236,7 +3844,7 @@ public partial class HomeDashboard : UserControl
                         return head[refPrefix.Length..];
                     return head.Length >= 7 ? head[..7] : null;
                 }
-                var parent = System.IO.Path.GetDirectoryName(current);
+                var parent = Path.GetDirectoryName(current);
                 if (string.IsNullOrEmpty(parent) || string.Equals(parent, current, StringComparison.Ordinal)) break;
                 current = parent;
             }
@@ -1247,809 +3855,4 @@ public partial class HomeDashboard : UserControl
             return null;
         }
     }
-
-    /* ============================================================
-       MODULE 3: Recent / Inbox Files
-       ============================================================ */
-    private async Task RefreshInboxAsync(bool debounce = false)
-    {
-        if (!_attached || _navigation?.IsHomePage != true || _workspace == null || _actions == null || !_prefs.ShowInbox)
-            return;
-        Cancel(ref _inboxCancellation);
-        var cts = new CancellationTokenSource();
-        _inboxCancellation = cts;
-        var token = cts.Token;
-        var actions = _actions;
-        var homeDir = _navigation.HomeDirectory;
-        try
-        {
-            if (debounce)
-                await Task.Delay(60, token);
-            var items = await _workspace.GetInboxFilesAsync(homeDir, _inboxFilter, count: 5, token);
-            var entries = items.Count > 0
-                ? await actions.LoadEntriesAsync(items.Select(i => i.Path).ToArray(), token)
-                : [];
-            token.ThrowIfCancellationRequested();
-            if (!_attached || _navigation?.IsHomePage != true) return;
-
-            _inboxDirty = false;
-            _lastInboxLoadedUtc = DateTime.UtcNow;
-            var timeByPath = items.ToDictionary(i => i.Path, i => i.TimestampUtc, StringComparer.Ordinal);
-            RenderInboxIfChanged(entries, homeDir, timeByPath, actions);
-            if (_inboxFilter == HomeInboxFilter.All)
-            {
-                var metaByPath = items.ToDictionary(i => i.Path, StringComparer.Ordinal);
-                var inboxSnapshot = entries.Select(entry =>
-                {
-                    metaByPath.TryGetValue(entry.FullPath, out var meta);
-                    return new SnapshotInboxRow(
-                        SnapshotEntry.FromEntry(entry),
-                        meta?.TimestampUtc ?? default,
-                        meta?.IsFromDownloads ?? false,
-                        meta?.IsRecorded ?? false);
-                }).ToArray();
-                _snapshot?.Update(current => current with { InboxItems = inboxSnapshot });
-            }
-            StartupProfiler.Mark("home_inbox_ready", once: true);
-        }
-        catch (OperationCanceledException) { }
-        finally { ClearIfCurrent(ref _inboxCancellation, cts); }
-    }
-
-    private void RenderInboxIfChanged(
-        IReadOnlyList<FileSystemEntry> entries,
-        string homeDir,
-        Dictionary<string, DateTime> timeByPath,
-        HomeItemActions actions)
-    {
-        var sig = string.Join(";", entries.Select(entry =>
-        {
-            timeByPath.TryGetValue(entry.FullPath, out var ts);
-            return $"{entry.FullPath}|{entry.DisplayName}|{ts.Ticks}|{(entry.IsReadable ? 1 : 0)}";
-        }));
-        if (string.Equals(_renderedInboxSignature, sig, StringComparison.Ordinal))
-            return;
-        _renderedInboxSignature = sig;
-        InboxList.Children.Clear();
-        foreach (var entry in entries)
-        {
-            timeByPath.TryGetValue(entry.FullPath, out var ts);
-            InboxList.Children.Add(CreateInboxRow(entry, homeDir, ts, actions));
-        }
-        InboxList.IsVisible = entries.Count > 0;
-        InboxEmpty.IsVisible = entries.Count == 0;
-    }
-
-    private Control CreateInboxRow(FileSystemEntry entry, string homeDir, DateTime timestampUtc, HomeItemActions actions)
-    {
-        var row = new Border { Classes = { "home-row-container" } };
-        HomeItemActions.AttachLazyContextMenu(row, () => actions.CreateItemContextMenu(entry));
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 12 };
-
-        var hit = new AppButton { Classes = { "ghost", "home-row-hit" } };
-        var main = new Grid { ColumnDefinitions = new ColumnDefinitions("26,*"), ColumnSpacing = 10 };
-        main.Children.Add(actions.CreateFileIcon(entry, 24));
-
-        var labels = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
-        labels.Children.Add(AppTypography.BindFontSize(new FileNameText
-        {
-            Text = entry.DisplayName,
-            FontWeight = FontWeight.Medium
-        }, AppTypography.Body));
-        labels.Children.Add(new TextBlock
-        {
-            Text = HomePathFormatting.FormatParentPath(entry.FullPath, homeDir),
-            Classes = { "home-row-path" }
-        });
-        Grid.SetColumn(labels, 1);
-        main.Children.Add(labels);
-        hit.Content = main;
-        ToolTip.SetTip(hit, entry.FullPath);
-        AutomationProperties.SetName(hit, entry.DisplayName);
-        hit.Click += async (_, _) => await actions.GuardAsync(() => actions.OpenEntryAsync(entry));
-        grid.Children.Add(hit);
-
-        var rightOverlay = CreateMetaHoverSlot(
-            row,
-            timestampUtc != default ? HomeItemActions.FormatAddedTime(timestampUtc, DateTime.UtcNow) : null,
-            () =>
-            [
-                CreateRowIconAction(Icons.Eye, LocalizationText.Get("home.action.preview"),
-                    () => actions.GuardAsync(() => actions.PreviewEntryAsync(entry))),
-                CreateRowIconAction(Icons.Location, LocalizationText.Get("home.action.locate"),
-                    () => actions.GuardAsync(() => actions.RevealEntryAsync(entry)))
-            ]);
-        Grid.SetColumn(rightOverlay, 1);
-        grid.Children.Add(rightOverlay);
-        row.Child = grid;
-        return row;
-    }
-
-    /* ============================================================
-       MODULE 4: Unified Collections & Tags (Paginated & Lazy-Loaded)
-       ============================================================ */
-    private async Task RefreshCollectionsAsync()
-    {
-        if (!_attached || _navigation?.IsHomePage != true || _tags == null || _actions == null || !_prefs.ShowCollections)
-            return;
-        Cancel(ref _collectionsCancellation);
-        var cts = new CancellationTokenSource();
-        _collectionsCancellation = cts;
-        var token = cts.Token;
-        var tagsService = _tags;
-        try
-        {
-            // Render immediately from the local SQLite cache; do not run full mdfind + xattr on startup.
-            var (cached, snapshot) = await Task.Run(async () =>
-            {
-                var c = await tagsService.GetCachedCollectionsSnapshotAsync(token).ConfigureAwait(false);
-                return (c, BuildCollectionSnapshot(c));
-            }, token);
-
-            token.ThrowIfCancellationRequested();
-            if (!_attached || _navigation?.IsHomePage != true) return;
-
-            ApplyCollectionSnapshot(snapshot, preserveCachedEntries: true);
-            RenderTagPillsIfChanged();
-            await RenderCollectionsBodyAsync();
-            SaveCollectionsSnapshot(cached);
-            StartupProfiler.Mark("home_collections_ready", once: true);
-
-            var visiblePaths = GetVisibleCollectionPaths();
-            if (visiblePaths.Length > 0)
-            {
-                bool visibleChanged;
-                Interlocked.Increment(ref _selfCollectionVerifyDepth);
-                try
-                {
-                    visibleChanged = await Task.Run(() => tagsService.VerifyCachedPathsAsync(visiblePaths, token), token);
-                }
-                finally
-                {
-                    Interlocked.Decrement(ref _selfCollectionVerifyDepth);
-                }
-                token.ThrowIfCancellationRequested();
-                if (visibleChanged && _attached && _navigation?.IsHomePage == true)
-                {
-                    var (refreshedCached, refreshed) = await Task.Run(async () =>
-                    {
-                        var c = await tagsService.GetCachedCollectionsSnapshotAsync(token).ConfigureAwait(false);
-                        return (c, BuildCollectionSnapshot(c));
-                    }, token);
-                    token.ThrowIfCancellationRequested();
-                    if (!_attached || _navigation?.IsHomePage != true) return;
-
-                    ApplyCollectionSnapshot(refreshed, preserveCachedEntries: true);
-                    RenderTagPillsIfChanged();
-                    var rebuilt = await RenderCollectionsBodyAsync();
-                    SaveCollectionsSnapshot(refreshedCached);
-                    if (rebuilt)
-                        StartupProfiler.Mark("home_collections_rebuilt", once: true);
-                }
-            }
-
-            ScheduleFinderReconciliation(tagsService);
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception ex)
-        {
-            if (!token.IsCancellationRequested)
-                SetStatus(LocalizationText.Get("读取收藏夹失败：") + ex.Message);
-        }
-        finally { ClearIfCurrent(ref _collectionsCancellation, cts); }
-    }
-
-    private (IReadOnlyList<FileTag> tags, Dictionary<string, IReadOnlyList<string>> tagPaths, Dictionary<string, List<FileTag>> pathTags, string[] allUnique)
-        BuildCollectionSnapshot(CachedTagCollectionsSnapshot cached)
-    {
-        var grouped = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (tagName, filePath) in cached.Memberships)
-        {
-            if (!grouped.TryGetValue(tagName, out var set))
-                grouped[tagName] = set = new HashSet<string>(StringComparer.Ordinal);
-            set.Add(filePath);
-        }
-
-        var tagPaths = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
-        var pathTags = new Dictionary<string, List<FileTag>>(StringComparer.Ordinal);
-        foreach (var tag in cached.Tags)
-        {
-            var paths = grouped.TryGetValue(tag.Name, out var set)
-                ? set.OrderBy(System.IO.Path.GetFileName, StringComparer.CurrentCultureIgnoreCase)
-                    .ThenBy(p => p, StringComparer.Ordinal)
-                    .ToArray()
-                : [];
-            tagPaths[TagKey(tag)] = paths;
-            foreach (var path in paths)
-            {
-                if (!pathTags.TryGetValue(path, out var list))
-                    pathTags[path] = list = [];
-                list.Add(tag);
-            }
-        }
-
-        var allUnique = pathTags.Keys
-            .OrderBy(System.IO.Path.GetFileName, StringComparer.CurrentCultureIgnoreCase)
-            .ThenBy(p => p, StringComparer.Ordinal)
-            .ToArray();
-        return (cached.Tags, tagPaths, pathTags, allUnique);
-    }
-
-    private void ApplyCollectionSnapshot(
-        (IReadOnlyList<FileTag> tags, Dictionary<string, IReadOnlyList<string>> tagPaths, Dictionary<string, List<FileTag>> pathTags, string[] allUnique) snapshot,
-        bool preserveCachedEntries = false)
-    {
-        _collectionsDirty = false;
-        _loadedTags = snapshot.tags;
-        _tagPaths = snapshot.tagPaths;
-        _pathTags = snapshot.pathTags;
-        _allUniqueCollectionPaths = snapshot.allUnique;
-        if (!preserveCachedEntries)
-            _entryCache.Clear();
-
-        if (_activeTagKey != AllTagKey && !_tagPaths.ContainsKey(_activeTagKey))
-        {
-            _activeTagKey = AllTagKey;
-            _collectionVisibleLimit = CollectionPageSize;
-        }
-    }
-
-    private void SaveCollectionsSnapshot(CachedTagCollectionsSnapshot cached)
-    {
-        if (_snapshot == null) return;
-        var tags = cached.Tags as FileTag[] ?? cached.Tags.ToArray();
-        var memberships = cached.Memberships.Take(500).Select(m => new SnapshotTagMembership(m.TagName, m.FilePath)).ToArray();
-        var entries = _allUniqueCollectionPaths
-            .Take(CollectionPageSize)
-            .Select(p => _entryCache.TryGetValue(p, out var e) ? SnapshotEntry.FromEntry(e) : null)
-            .Where(e => e != null)
-            .Cast<SnapshotEntry>()
-            .ToArray();
-        _snapshot.Update(current => current with
-        {
-            CollectionTags = tags,
-            CollectionMemberships = memberships,
-            CollectionEntries = entries
-        });
-    }
-
-    private string[] GetVisibleCollectionPaths()
-    {
-        IReadOnlyList<string> fullPaths = _activeTagKey == AllTagKey
-            ? _allUniqueCollectionPaths
-            : (_tagPaths.TryGetValue(_activeTagKey, out var list) ? list : []);
-        return fullPaths.Take(_collectionVisibleLimit).ToArray();
-    }
-
-    private void ScheduleFinderReconciliation(IFileTagService tagsService)
-    {
-        var now = DateTime.UtcNow;
-        var lastTicks = Interlocked.Read(ref _lastFinderReconcileUtcTicks);
-        if (lastTicks != 0 && now - new DateTime(lastTicks, DateTimeKind.Utc) < FinderReconcileCooldown)
-            return;
-
-        Cancel(ref _finderReconcileCancellation);
-        _finderReconcileCancellation = new CancellationTokenSource();
-        var reconcileToken = _finderReconcileCancellation.Token;
-        var delay = RuntimePaths.TestRoot != null ? TimeSpan.FromMilliseconds(350) : TimeSpan.FromSeconds(4);
-
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                await Task.Delay(delay, reconcileToken).ConfigureAwait(false);
-                reconcileToken.ThrowIfCancellationRequested();
-                await tagsService.ReconcileFinderTagsAsync(reconcileToken).ConfigureAwait(false);
-                Interlocked.Exchange(ref _lastFinderReconcileUtcTicks, DateTime.UtcNow.Ticks);
-            }
-            catch (OperationCanceledException) { }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"[HomeDashboard] Background tag reconcile skipped: {ex.Message}");
-            }
-        }, reconcileToken);
-    }
-
-    private void RenderTagPillsIfChanged()
-    {
-        var sig = _activeTagKey + "|" + _pathTags.Count + "|" + string.Join(";", _loadedTags.Select(t =>
-        {
-            var key = TagKey(t);
-            var count = _tagPaths.TryGetValue(key, out var list) ? list.Count : 0;
-            return $"{key}|{t.DisplayName}|{t.ColorHex}|{count}|{(t.IsCustom ? 1 : 0)}";
-        }));
-        if (string.Equals(_renderedTagPillsSignature, sig, StringComparison.Ordinal))
-            return;
-        _renderedTagPillsSignature = sig;
-        RenderTagPills();
-    }
-
-    private void RenderTagPills()
-    {
-        TagPillsPanel.Children.Clear();
-        if (_actions == null) return;
-
-        TagPillsPanel.Children.Add(CreateTagPill(
-            key: AllTagKey,
-            label: LocalizationText.Get("home.collections.all"),
-            count: _pathTags.Count,
-            colorHex: null,
-            tag: null));
-
-        foreach (var tag in _loadedTags)
-        {
-            var key = TagKey(tag);
-            var count = _tagPaths.TryGetValue(key, out var list) ? list.Count : 0;
-            if (count == 0 && !tag.IsCustom) continue;
-            TagPillsPanel.Children.Add(CreateTagPill(key, tag.DisplayName, count, tag.ColorHex, tag));
-        }
-
-        var addBtn = new AppButton
-        {
-            Classes = { "ghost", "home-tag-pill", "add-pill" },
-            Margin = new Thickness(0, 0, 6, 6),
-            Content = "+ " + LocalizationText.Get("home.tag.new")
-        };
-        addBtn.Click += async (_, _) =>
-        {
-            if (_actions != null) await _actions.GuardAsync(_actions.CreateTagAsync);
-        };
-        TagPillsPanel.Children.Add(addBtn);
-    }
-
-    private Control CreateTagPill(string key, string label, int count, string? colorHex, FileTag? tag)
-    {
-        var btn = new AppButton
-        {
-            Classes = { "ghost", "home-tag-pill" },
-            Margin = new Thickness(0, 0, 6, 6)
-        };
-        if (key == _activeTagKey) btn.Classes.Add("active");
-
-        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-        if (!string.IsNullOrWhiteSpace(colorHex) && Color.TryParse(colorHex, out var color))
-        {
-            content.Children.Add(new Ellipse
-            {
-                Width = 7,
-                Height = 7,
-                Fill = new SolidColorBrush(color),
-                VerticalAlignment = VerticalAlignment.Center
-            });
-        }
-        content.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
-        content.Children.Add(new TextBlock
-        {
-            Text = count.ToString(),
-            Classes = { "home-muted" },
-            VerticalAlignment = VerticalAlignment.Center
-        });
-        btn.Content = content;
-        btn.Click += (_, _) =>
-        {
-            _activeTagKey = key;
-            _collectionVisibleLimit = CollectionPageSize;
-            RenderTagPillsIfChanged();
-            _ = RenderCollectionsBodyAsync();
-        };
-
-        if (tag != null && _actions != null)
-        {
-            var capturedActions = _actions;
-            HomeItemActions.AttachLazyContextMenu(btn, () => capturedActions.CreateFolderMenu(tag));
-            EnableTagDrop(btn, tag);
-        }
-        return btn;
-    }
-
-    private async Task<bool> RenderCollectionsBodyAsync()
-    {
-        if (!_attached || _actions == null || _navigation == null || _workspace == null) return false;
-        Cancel(ref _collectionEntriesCancellation);
-        _collectionEntriesCancellation = new CancellationTokenSource();
-        var token = _collectionEntriesCancellation.Token;
-
-        var activeTag = _loadedTags.FirstOrDefault(t => TagKey(t) == _activeTagKey);
-        IReadOnlyList<string> fullPaths = _activeTagKey == AllTagKey
-            ? _allUniqueCollectionPaths
-            : (_tagPaths.TryGetValue(_activeTagKey, out var list) ? list : []);
-
-        var visiblePaths = fullPaths.Take(_collectionVisibleLimit).ToArray();
-        var missing = visiblePaths.Where(p => !_entryCache.ContainsKey(p)).ToArray();
-        if (missing.Length > 0)
-        {
-            try
-            {
-                var loaded = await _actions.LoadEntriesAsync(missing, token);
-                token.ThrowIfCancellationRequested();
-                if (!_attached || _navigation?.IsHomePage != true) return false;
-                foreach (var entry in loaded)
-                    _entryCache[entry.FullPath] = entry;
-            }
-            catch (OperationCanceledException) { return false; }
-        }
-
-        return RenderCollectionsBodyFromCache();
-    }
-
-    private bool RenderCollectionsBodyFromCache()
-    {
-        if (!_attached || _actions == null || _navigation == null || _workspace == null) return false;
-        var activeTag = _loadedTags.FirstOrDefault(t => TagKey(t) == _activeTagKey);
-        IReadOnlyList<string> fullPaths = _activeTagKey == AllTagKey
-            ? _allUniqueCollectionPaths
-            : (_tagPaths.TryGetValue(_activeTagKey, out var list) ? list : []);
-        var visiblePaths = fullPaths.Take(_collectionVisibleLimit).ToArray();
-        var entries = visiblePaths
-            .Select(p => _entryCache.TryGetValue(p, out var entry) ? entry : null)
-            .Where(e => e != null)
-            .Cast<FileSystemEntry>()
-            .ToArray();
-
-        var isGrid = string.Equals(_prefs.CollectionViewMode, HomeCollectionViewModes.Grid, StringComparison.OrdinalIgnoreCase);
-        var remaining = Math.Max(0, fullPaths.Count - entries.Length);
-        var sig = string.Concat(
-            _activeTagKey, "|", isGrid ? "g" : "l", "|", remaining, "|",
-            string.Join(";", entries.Select(entry =>
-            {
-                var tagsKey = _activeTagKey == AllTagKey && _pathTags.TryGetValue(entry.FullPath, out var itemTags)
-                    ? string.Join(",", itemTags.Take(2).Select(t => $"{t.DisplayName}:{t.ColorHex}"))
-                    : "";
-                return $"{entry.FullPath}|{entry.DisplayName}|{entry.Size}|{entry.LastModified.Ticks}|{(entry.IsReadable ? 1 : 0)}|{tagsKey}";
-            })));
-        if (string.Equals(_renderedCollectionsSignature, sig, StringComparison.Ordinal))
-            return false;
-        _renderedCollectionsSignature = sig;
-
-        CollectionsListPanel.Children.Clear();
-        CollectionsGridPanel.Children.Clear();
-
-        CollectionsListPanel.IsVisible = !isGrid && entries.Length > 0;
-        CollectionsGridPanel.IsVisible = isGrid && entries.Length > 0;
-        CollectionsEmpty.IsVisible = entries.Length == 0;
-
-        CollectionsShowMoreButton.IsVisible = remaining > 0;
-        if (remaining > 0)
-            CollectionsShowMoreButton.Content = LocalizationText.Get("home.collections.show_more", remaining);
-
-        if (entries.Length == 0)
-        {
-            CollectionsEmpty.Text = activeTag != null
-                ? LocalizationText.Get("home.empty.tag_folder", activeTag.DisplayName)
-                : LocalizationText.Get("home.empty.collections");
-            return true;
-        }
-
-        var homeDir = _navigation.HomeDirectory;
-        if (isGrid)
-        {
-            foreach (var entry in entries)
-                CollectionsGridPanel.Children.Add(CreateCollectionGridTile(entry, activeTag, homeDir, _actions));
-        }
-        else
-        {
-            foreach (var entry in entries)
-                CollectionsListPanel.Children.Add(CreateCollectionListRow(entry, activeTag, homeDir, _actions, _workspace));
-        }
-        return true;
-    }
-
-    private void OnCollectionsShowMore(object? sender, RoutedEventArgs e)
-    {
-        _collectionVisibleLimit += CollectionPageSize;
-        _ = RenderCollectionsBodyAsync();
-    }
-
-    private Control CreateCollectionListRow(
-        FileSystemEntry entry, FileTag? activeTag, string homeDir, HomeItemActions actions, HomeWorkspaceService workspace)
-    {
-        var row = new Border
-        {
-            Classes = { "home-row-container" },
-            Opacity = entry.IsReadable ? 1 : 0.55
-        };
-        HomeItemActions.AttachLazyContextMenu(row, () => actions.CreateItemContextMenu(entry, activeTag));
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto,Auto"), ColumnSpacing = 10 };
-
-        var hit = new AppButton { Classes = { "ghost", "home-row-hit" } };
-        var main = new Grid { ColumnDefinitions = new ColumnDefinitions("26,*"), ColumnSpacing = 10 };
-        main.Children.Add(actions.CreateFileIcon(entry, 24));
-        var labels = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
-        labels.Children.Add(AppTypography.BindFontSize(new FileNameText
-        {
-            Text = entry.DisplayName,
-            FontWeight = FontWeight.Medium
-        }, AppTypography.Body));
-        labels.Children.Add(new TextBlock
-        {
-            Text = HomePathFormatting.FormatParentPath(entry.FullPath, homeDir),
-            Classes = { "home-row-path" }
-        });
-        Grid.SetColumn(labels, 1);
-        main.Children.Add(labels);
-        hit.Content = main;
-        ToolTip.SetTip(hit, entry.FullPath);
-        AutomationProperties.SetName(hit, entry.DisplayName);
-        hit.Click += async (_, _) => await actions.GuardAsync(() => actions.OpenEntryAsync(entry));
-        grid.Children.Add(hit);
-
-        if (_activeTagKey == AllTagKey && _pathTags.TryGetValue(entry.FullPath, out var itemTags) && itemTags.Count > 0)
-        {
-            var tagChips = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
-            foreach (var t in itemTags.Take(2))
-            {
-                var chipContent = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
-                if (Color.TryParse(t.ColorHex, out var c))
-                    chipContent.Children.Add(new Ellipse { Width = 6, Height = 6, Fill = new SolidColorBrush(c), VerticalAlignment = VerticalAlignment.Center });
-                chipContent.Children.Add(AppTypography.BindFontSize(new TextBlock { Text = t.DisplayName, Classes = { "home-muted" } }, AppTypography.Meta));
-                tagChips.Children.Add(new Border { Classes = { "home-item-tag-chip" }, Child = chipContent });
-            }
-            Grid.SetColumn(tagChips, 1);
-            grid.Children.Add(tagChips);
-        }
-
-        if (!entry.IsDirectory && DistributionChannel.SupportsSystemIntegration && System.IO.Path.IsPathFullyQualified(entry.FullPath))
-        {
-            var commands = workspace.GetCommands(entry.FullPath);
-            if (commands.Count > 0)
-            {
-                var primary = commands[0];
-                var runBtn = new AppButton
-                {
-                    Classes = { "ghost", "home-script-run" },
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Content = new StackPanel
-                    {
-                        Orientation = Orientation.Horizontal,
-                        Spacing = 4,
-                        VerticalAlignment = VerticalAlignment.Center,
-                        Children =
-                        {
-                            new PathIcon { Data = GetIconGeometry(Icons.Play), Width = 10, Height = 10 },
-                            new TextBlock { Text = primary.Name, VerticalAlignment = VerticalAlignment.Center }
-                        }
-                    }
-                };
-                ToolTip.SetTip(runBtn, primary.Command);
-                runBtn.Click += async (_, e) =>
-                {
-                    e.Handled = true;
-                    await actions.GuardAsync(() => actions.RunScriptCommandAsync(entry.FullPath, primary));
-                };
-                Grid.SetColumn(runBtn, 2);
-                grid.Children.Add(runBtn);
-            }
-            else if (HomeScriptCommand.IsScript(entry.FullPath))
-            {
-                var setupBtn = new AppButton
-                {
-                    Classes = { "ghost", "home-script-run", "setup" },
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Content = LocalizationText.Get("home.script.configure")
-                };
-                ToolTip.SetTip(setupBtn, LocalizationText.Get("编辑脚本命令…"));
-                setupBtn.Click += async (_, e) =>
-                {
-                    e.Handled = true;
-                    await actions.GuardAsync(() => actions.EditCommandsAsync(entry.FullPath));
-                };
-                Grid.SetColumn(setupBtn, 2);
-                grid.Children.Add(setupBtn);
-            }
-        }
-
-        var metaParts = new List<string>(2);
-        if (!entry.IsDirectory && entry.Size > 0) metaParts.Add(entry.FormattedSize);
-        if (entry.LastModified != default) metaParts.Add(HomeItemActions.FormatAddedTime(entry.LastModified.ToUniversalTime(), DateTime.UtcNow));
-        var rightOverlay = CreateMetaHoverSlot(
-            row,
-            metaParts.Count > 0 ? string.Join(" · ", metaParts) : null,
-            () =>
-            [
-                CreateRowIconAction(Icons.Eye, LocalizationText.Get("home.action.preview"),
-                    () => actions.GuardAsync(() => actions.PreviewEntryAsync(entry))),
-                CreateRowIconAction(Icons.Location, LocalizationText.Get("home.action.locate"),
-                    () => actions.GuardAsync(() => actions.RevealEntryAsync(entry)))
-            ]);
-        Grid.SetColumn(rightOverlay, 3);
-        grid.Children.Add(rightOverlay);
-
-        row.Child = grid;
-        return row;
-    }
-
-    private Control CreateCollectionGridTile(FileSystemEntry entry, FileTag? activeTag, string homeDir, HomeItemActions actions)
-    {
-        var btn = new AppButton
-        {
-            Classes = { "ghost", "home-grid-tile" },
-            Width = 206,
-            Margin = new Thickness(0, 0, 8, 8),
-            Opacity = entry.IsReadable ? 1 : 0.55
-        };
-        HomeItemActions.AttachLazyContextMenu(btn, () => actions.CreateItemContextMenu(entry, activeTag));
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("28,*"), ColumnSpacing = 10 };
-        grid.Children.Add(actions.CreateFileIcon(entry, 26));
-        var labels = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
-        labels.Children.Add(AppTypography.BindFontSize(new FileNameText
-        {
-            Text = entry.DisplayName,
-            FontWeight = FontWeight.Medium
-        }, AppTypography.Label));
-        labels.Children.Add(new TextBlock
-        {
-            Text = HomePathFormatting.FormatParentPath(entry.FullPath, homeDir),
-            Classes = { "home-row-path" }
-        });
-        Grid.SetColumn(labels, 1);
-        grid.Children.Add(labels);
-        btn.Content = grid;
-        ToolTip.SetTip(btn, entry.FullPath);
-        AutomationProperties.SetName(btn, entry.DisplayName);
-        btn.Click += async (_, _) => await actions.GuardAsync(() => actions.OpenEntryAsync(entry));
-        return btn;
-    }
-
-    internal static Panel CreateMetaHoverSlot(Control row, string? metaText, Func<Control[]> hoverButtonsFactory)
-    {
-        var slot = new Panel { VerticalAlignment = VerticalAlignment.Center };
-        if (!string.IsNullOrEmpty(metaText))
-        {
-            slot.Children.Add(new TextBlock
-            {
-                Text = metaText,
-                Classes = { "home-muted", "home-row-meta" },
-                HorizontalAlignment = HorizontalAlignment.Right,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 2, 0)
-            });
-        }
-
-        // Materialize row hover buttons only on first hover/focus to keep initial Home render lightweight.
-        var materialized = false;
-        void EnsureActions(object? sender, EventArgs e)
-        {
-            if (materialized) return;
-            materialized = true;
-            row.PointerEntered -= EnsureActions;
-            row.GotFocus -= EnsureActions;
-            var actions = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 2,
-                Classes = { "home-row-actions" },
-                HorizontalAlignment = HorizontalAlignment.Right,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            foreach (var button in hoverButtonsFactory())
-                actions.Children.Add(button);
-            slot.Children.Add(actions);
-        }
-
-        row.PointerEntered += EnsureActions;
-        row.GotFocus += EnsureActions;
-        return slot;
-    }
-
-    private static AppButton CreateRowIconAction(string iconData, string tooltip, Func<Task> action)
-    {
-        var btn = new AppButton
-        {
-            Classes = { "ghost", "icon-action", "small" },
-            Content = new PathIcon { Data = GetIconGeometry(iconData), Width = 14, Height = 14 }
-        };
-        ToolTip.SetTip(btn, tooltip);
-        AutomationProperties.SetName(btn, tooltip);
-        btn.Click += async (_, e) =>
-        {
-            e.Handled = true;
-            await action();
-        };
-        return btn;
-    }
-
-    /* ============================================================
-       Drag & Drop into Collections Card / Tag Pills
-       ============================================================ */
-    private void SetupCollectionsDrop()
-    {
-        DragDrop.SetAllowDrop(CollectionsCard, true);
-        CollectionsCard.AddHandler(DragDrop.DragOverEvent, (_, e) =>
-        {
-            var targetTag = _loadedTags.FirstOrDefault(t => TagKey(t) == _activeTagKey);
-            var canDrop = targetTag != null && LocalDropPaths(e).Length > 0;
-            e.DragEffects = canDrop ? DragDropEffects.Link : DragDropEffects.None;
-            CollectionsCard.Classes.Set("drop-target", canDrop);
-            e.Handled = true;
-        });
-        CollectionsCard.AddHandler(DragDrop.DragLeaveEvent, (_, _) => CollectionsCard.Classes.Remove("drop-target"));
-        CollectionsCard.AddHandler(DragDrop.DropEvent, async (_, e) =>
-        {
-            CollectionsCard.Classes.Remove("drop-target");
-            var targetTag = _loadedTags.FirstOrDefault(t => TagKey(t) == _activeTagKey);
-            var paths = LocalDropPaths(e);
-            if (targetTag != null && paths.Length > 0 && _actions != null)
-                await _actions.GuardAsync(() => _actions.AddPathsAsync(targetTag, paths));
-            e.Handled = true;
-        });
-    }
-
-    private void EnableTagDrop(AppButton pill, FileTag tag)
-    {
-        DragDrop.SetAllowDrop(pill, true);
-        pill.AddHandler(DragDrop.DragOverEvent, (_, e) =>
-        {
-            var canDrop = LocalDropPaths(e).Length > 0;
-            e.DragEffects = canDrop ? DragDropEffects.Link : DragDropEffects.None;
-            pill.Classes.Set("drop-target", canDrop);
-            e.Handled = true;
-        });
-        pill.AddHandler(DragDrop.DragLeaveEvent, (_, _) => pill.Classes.Remove("drop-target"));
-        pill.AddHandler(DragDrop.DropEvent, async (_, e) =>
-        {
-            pill.Classes.Remove("drop-target");
-            var paths = LocalDropPaths(e);
-            if (paths.Length > 0 && _actions != null)
-                await _actions.GuardAsync(() => _actions.AddPathsAsync(tag, paths));
-            e.Handled = true;
-        });
-    }
-
-    private static string[] LocalDropPaths(DragEventArgs e)
-    {
-        var items = e.DataTransfer.TryGetFiles();
-        if (items == null) return [];
-        return items.Where(i => i.Path.IsFile).Select(i => i.Path.LocalPath)
-            .Where(System.IO.Path.IsPathFullyQualified).Distinct(StringComparer.Ordinal).ToArray();
-    }
-
-    /* ============================================================
-       Header & Segmented Event Handlers
-       ============================================================ */
-    private async void OnOpenDiskManagement(object? sender, RoutedEventArgs e)
-    {
-        if (TopLevel.GetTopLevel(this) is MainWindow window)
-            await window.OpenDiskManagementAsync();
-    }
-
-    private void OnOpenWorkgroupsMenu(object? sender, RoutedEventArgs e)
-    {
-        if (TopLevel.GetTopLevel(this) is MainWindow window && sender is Control anchor)
-            window.OpenGroupPresetsMenu(anchor);
-    }
-
-    private void OnInboxFilterAll(object? sender, RoutedEventArgs e) => SetInboxFilter(HomeInboxFilter.All);
-    private void OnInboxFilterDownloads(object? sender, RoutedEventArgs e) => SetInboxFilter(HomeInboxFilter.Downloads);
-    private void OnInboxFilterEdited(object? sender, RoutedEventArgs e) => SetInboxFilter(HomeInboxFilter.Edited);
-
-    private void SetInboxFilter(HomeInboxFilter filter)
-    {
-        _inboxFilter = filter;
-        SetActiveClass(InboxAllButton, filter == HomeInboxFilter.All);
-        SetActiveClass(InboxDownloadsButton, filter == HomeInboxFilter.Downloads);
-        SetActiveClass(InboxEditedButton, filter == HomeInboxFilter.Edited);
-        _inboxDirty = true;
-        _ = RefreshInboxAsync();
-    }
-
-    private void OnCollectionsListView(object? sender, RoutedEventArgs e) => SetCollectionViewMode(HomeCollectionViewModes.List);
-    private void OnCollectionsGridView(object? sender, RoutedEventArgs e) => SetCollectionViewMode(HomeCollectionViewModes.Grid);
-
-    private void SetCollectionViewMode(string mode)
-    {
-        if (_workspace != null)
-            _workspace.SaveSectionPreferences(_prefs with { CollectionViewMode = mode });
-        else
-        {
-            _prefs = _prefs with { CollectionViewMode = mode };
-            ApplySectionPreferences();
-            _ = RenderCollectionsBodyAsync();
-        }
-    }
-
-    private static void SetActiveClass(Control control, bool active)
-        => control.Classes.Set("active", active);
-
-    private static string TagKey(FileTag tag)
-        => $"{tag.Kind}:{FileTagCatalog.NormalizeName(tag.Name).ToUpperInvariant()}";
 }

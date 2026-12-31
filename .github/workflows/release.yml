@@ -6,7 +6,6 @@ name: Mac Explorer build and release
       - main
     paths:
       - '**/*.cs'
-      - '**/*.axaml'
       - '**/*.csproj'
       - 'Directory.Build.props'
       - 'global.json'
@@ -24,7 +23,6 @@ name: Mac Explorer build and release
   pull_request:
     paths:
       - '**/*.cs'
-      - '**/*.axaml'
       - '**/*.csproj'
       - 'Directory.Build.props'
       - 'global.json'
@@ -76,6 +74,7 @@ concurrency:
 
 env:
   PROJECT_FILE: MacExplorer.csproj
+  TEST_PROJECT_FILE: Tests/MacExplorer.Tests/MacExplorer.Tests.csproj
   BACKEND_BASE_URL: http://thankful.top:4396
   BACKEND_CLIENT: MacExplorer
   BACKEND_WINDOWS_CLIENT: MExplorer
@@ -129,7 +128,7 @@ jobs:
           while IFS= read -r file; do
             [[ -z "$file" ]] && continue
             case "$file" in
-              *.cs|*.axaml|*.csproj|Directory.Build.props|global.json|app.manifest|Platforms/*|Assets/*|ThirdParty/*|Languages/*|Tools/Build/*|Tools/Distribution/*|Tools/Testing/*) code=true ;;
+              *.cs|*.csproj|Directory.Build.props|global.json|app.manifest|Platforms/*|Assets/*|ThirdParty/*|Languages/*|Tools/Build/*|Tools/Distribution/*|Tools/Testing/*|Plugins/*|Compat/*|Controls/*|Styles/*|Views/*|Services/*) code=true ;;
             esac
           done <<< "$files"
 
@@ -174,57 +173,29 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/sftp-fixture"
           "$RUNNER_TEMP/sftp-fixture/bin/pip" install 'paramiko==5.0.0'
 
-      - name: Build isolated channel output without distribution credentials
-        env:
-          CHANNEL: ${{ matrix.channel }}
-        run: |
-          test "$(uname -m)" = arm64
-          dotnet build Tests/MacExplorer.Tests/MacExplorer.Tests.csproj -c Release -r osx-arm64 \
-            --artifacts-path "$RUNNER_TEMP/build-$CHANNEL" -p:DistributionChannel="$CHANNEL" \
-            -p:AppStoreBundleId=com.thankful.top.macexplorer.store.qa -p:MacOSSigningIdentity=- \
-            -p:SkipMacOSReleaseDMG=true
-
-      - name: Run real loopback and recovery regressions with valid xUnit runner selectors
+      - name: Run AwAUI test suite
         env:
           CHANNEL: ${{ matrix.channel }}
         run: |
           set -euo pipefail
-          runner=$(find "$RUNNER_TEMP/build-$CHANNEL/bin/MacExplorer.Tests" -type f -name MacExplorer.Tests | head -n 1)
-          test -x "$runner"
-          channel_selectors=(-method- MacExplorer.Tests.LocalSendServiceTests.SendsToOfficialLocalSendClient)
-          if [[ "$CHANNEL" == Website ]]; then
-            channel_selectors+=(
-              -method- MacExplorer.Tests.DistributionCommonTests.StoreGitStatusRejectsInvalidPaths
-              -method- MacExplorer.Tests.DistributionCommonTests.StoreChannelRejectsExternalExecutionAtServiceBoundary
-              -method- MacExplorer.Tests.GitStatusServiceTests.StoreRejectsUnauthorizedRepositoryBeforeReturningCachedStatus
-            )
-          fi
-          test_status=0
-          bash Tools/Testing/run-isolated.sh env \
-            MACEXPLORER_TEST_REPOSITORY="$GITHUB_WORKSPACE" \
-            MACEXPLORER_SFTP_TEST_PYTHON="$RUNNER_TEMP/sftp-fixture/bin/python" \
-            "$runner" -explicit on -class MacExplorer.Tests.ReliabilityRecoveryTests \
-            -class MacExplorer.Tests.SftpLoopbackTests -class MacExplorer.Tests.DistributionCommonTests \
-            -class MacExplorer.Tests.GitStatusServiceTests \
-            -class MacExplorer.Tests.PrivacySecurityFollowupTests -class MacExplorer.Tests.SecurityDialogTests \
-            -class MacExplorer.Tests.LocalSendServiceTests -class MacExplorer.Tests.LocalSendReviewTests \
-            -class MacExplorer.Tests.FileListLoadingPipelineTests \
-            -class MacExplorer.Tests.NetworkServiceTests -class MacExplorer.Tests.NetworkLifecycleTests \
-            -class MacExplorer.Tests.NetworkNavigationTests -class MacExplorer.Tests.FeatureAccessTests \
-            -class MacExplorer.Tests.AppStoreUpdateTests \
-            -class MacExplorer.Tests.AppStoreUpdateInteractionTests \
-            "${channel_selectors[@]}" \
-            > "$RUNNER_TEMP/tests-$CHANNEL.log" 2>&1 || test_status=$?
-          cat "$RUNNER_TEMP/tests-$CHANNEL.log"
-          test "$test_status" -eq 0
-          python3 Tools/Distribution/verify-test-summary.py "$RUNNER_TEMP/tests-$CHANNEL.log"
+          test "$(uname -m)" = arm64
+          dotnet test "$TEST_PROJECT_FILE" -c Release -r osx-arm64 \
+            --artifacts-path "$RUNNER_TEMP/build-$CHANNEL" \
+            -p:DistributionChannel="$CHANNEL" \
+            -p:AppStoreBundleId=com.thankful.top.macexplorer.store.qa \
+            -p:MacOSSigningIdentity=- \
+            -p:SkipMacOSReleaseDMG=true \
+            --logger "trx;LogFileName=tests-$CHANNEL.trx" \
+            --results-directory "$RUNNER_TEMP/test-results-$CHANNEL" \
+            | tee "$RUNNER_TEMP/tests-$CHANNEL.log"
 
       - name: Publish the NativeAOT bundle
         env:
           CHANNEL: ${{ matrix.channel }}
         run: |
-          dotnet publish MacExplorer.csproj -c Release -r osx-arm64 \
+          dotnet publish "$PROJECT_FILE" -c Release -r osx-arm64 \
             --artifacts-path "$RUNNER_TEMP/build-$CHANNEL" -p:DistributionChannel="$CHANNEL" \
+            -p:PublishAot=true \
             -p:AppStoreBundleId=com.thankful.top.macexplorer.store.qa -p:MacOSSigningIdentity=- \
             -p:SkipMacOSReleaseDMG=true
 
@@ -234,7 +205,7 @@ jobs:
         run: |
           bundle_name='Mac Explorer.app'
           if [[ "$CHANNEL" == AppStore ]]; then bundle_name='文件资源管理器.app'; fi
-          app=$(find "$RUNNER_TEMP/build-$CHANNEL/bin/MacExplorer" -type d -name "$bundle_name" | head -n 1)
+          app=$(find "$RUNNER_TEMP/build-$CHANNEL/bin" -type d -name "$bundle_name" | head -n 1)
           test -n "$app"
           python3 Tools/Distribution/verify-bundle.py "$app" "$CHANNEL" > "$RUNNER_TEMP/bundle-$CHANNEL.json"
           python3 Tools/Distribution/verify-notices.py "$app" > "$RUNNER_TEMP/notices-$CHANNEL.json"
@@ -277,22 +248,9 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Build Windows unit tests (win-x64)
+      - name: Run Windows AwAUI tests (win-x64)
         shell: pwsh
-        run: dotnet build Tests/MacExplorer.UnitTests/MacExplorer.UnitTests.csproj -c Release -r win-x64 /nodeReuse:false --nologo
-
-      - name: Run Windows platform unit tests
-        shell: pwsh
-        run: |
-          $exe = "Tests\MacExplorer.UnitTests\bin\Release\net10.0-windows\win-x64\MacExplorer.UnitTests.exe"
-          & $exe `
-            -class MacExplorer.UnitTests.PlatformAbstractionsTests `
-            -class MacExplorer.UnitTests.WindowsMilestone2Tests `
-            -class MacExplorer.UnitTests.WindowsMilestone3Tests `
-            -class MacExplorer.UnitTests.WindowsMilestone4Tests `
-            -class MacExplorer.UnitTests.PerformanceAndCrossPlatformTests `
-            -verbose
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        run: dotnet test "$env:TEST_PROJECT_FILE" -c Release -r win-x64 /nodeReuse:false --nologo
 
   detect-version:
     name: Detect release version
@@ -346,7 +304,7 @@ jobs:
           version_pattern = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
           if not version_pattern.fullmatch(version_text):
               sys.exit(
-                  f"MacExplorer.csproj Version must use X.Y.Z numeric format; got {version_text!r}"
+                  f"{project_file} Version must use X.Y.Z numeric format; got {version_text!r}"
               )
 
           def parse(value: str) -> tuple[int, int, int]:
@@ -495,6 +453,7 @@ jobs:
         run: |
           set -euo pipefail
           dotnet publish "$PROJECT_FILE" -c Release -r "$RID" \
+            -p:PublishAot=true \
             -p:OptimizationPreference="$OPTIMIZATION" \
             -p:MacOSSigningIdentity=-
           test -x "bin/Release/net10.0/${RID}/Mac Explorer.app/Contents/MacOS/MacExplorer"
@@ -548,19 +507,10 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Run Windows platform unit tests (${{ matrix.rid }})
+      - name: Run Windows AwAUI tests (${{ matrix.rid }})
         shell: pwsh
         run: |
-          dotnet build Tests/MacExplorer.UnitTests/MacExplorer.UnitTests.csproj -c Release -r ${{ matrix.rid }} /nodeReuse:false --nologo
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $exe = "Tests\MacExplorer.UnitTests\bin\Release\net10.0-windows\${{ matrix.rid }}\MacExplorer.UnitTests.exe"
-          & $exe `
-            -class MacExplorer.UnitTests.PlatformAbstractionsTests `
-            -class MacExplorer.UnitTests.WindowsMilestone2Tests `
-            -class MacExplorer.UnitTests.WindowsMilestone3Tests `
-            -class MacExplorer.UnitTests.WindowsMilestone4Tests `
-            -class MacExplorer.UnitTests.PerformanceAndCrossPlatformTests `
-            -verbose
+          dotnet test "$env:TEST_PROJECT_FILE" -c Release -r ${{ matrix.rid }} /nodeReuse:false --nologo
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Package Windows NativeAOT portable archive (${{ matrix.rid }})

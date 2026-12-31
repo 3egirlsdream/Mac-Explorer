@@ -10,12 +10,40 @@ typedef void (*DocumentKeyCallback)(unsigned short key);
 @property(nonatomic, strong) id keyMonitor;
 @property(nonatomic) DocumentKeyCallback callback;
 @property(nonatomic) BOOL navigationKeys;
+@property(nonatomic) BOOL occluded;
+@property(nonatomic) BOOL hostHidden;
 @property(nonatomic) CGFloat documentWidth;
 @property(nonatomic, strong) MEDocumentScrollStyle *scrollStyle;
 - (void)clearDocument;
 - (void)fitWidth;
+- (void)applyOcclusion;
 @end
 @implementation MEDocumentPreview
+- (void)setHidden:(BOOL)hidden {
+    self.hostHidden = hidden;
+    [super setHidden:(hidden || self.occluded)];
+}
+- (NSView *)hitTest:(NSPoint)point {
+    if (self.occluded || self.hidden) return nil;
+    return [super hitTest:point];
+}
+- (void)applyOcclusion {
+    BOOL occluded = self.occluded;
+    if (occluded) {
+        NSWindow *window = self.window;
+        NSResponder *responder = window.firstResponder;
+        if (window && [responder isKindOfClass:NSView.class] && [(NSView *)responder isDescendantOf:self]) {
+            NSView *target = (self.superview && self.superview.window == window)
+                ? self.superview
+                : window.contentView;
+            if (target && target != self && ![target isDescendantOf:self])
+                [window makeFirstResponder:target];
+        }
+    }
+    self.pdf.hidden = occluded;
+    self.quickLook.hidden = occluded;
+    [super setHidden:(self.hostHidden || occluded)];
+}
 - (void)fitWidth {
     if (!self.pdf.document || self.bounds.size.width <= 16) return;
     if (self.documentWidth > 0)
@@ -63,7 +91,7 @@ void *me_document_preview_create(DocumentKeyCallback callback, bool navigationKe
     __weak MEDocumentPreview *weakView = view;
     view.keyMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *event) {
         MEDocumentPreview *current = weakView;
-        if (!current || current.hiddenOrHasHiddenAncestor || !current.callback || event.window != current.window) return event;
+        if (!current || current.occluded || current.hiddenOrHasHiddenAncestor || !current.callback || event.window != current.window) return event;
         NSResponder *responder = current.window.firstResponder;
         if (![responder isKindOfClass:NSView.class] || ![(NSView *)responder isDescendantOf:current]) return event;
         NSEventModifierFlags modifiers = event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagShift);
@@ -122,6 +150,7 @@ int me_document_preview_load(void *handle, const char *path, bool pdf) {
                 view.documentWidth = MAX(view.documentWidth, width);
             }
             view.pdf.document = document;
+            view.pdf.hidden = view.occluded;
             [view addSubview:view.pdf];
             [view fitWidth];
             PDFPage *firstPage = [document pageAtIndex:0];
@@ -133,20 +162,42 @@ int me_document_preview_load(void *handle, const char *path, bool pdf) {
             if (!view.quickLook) return 0;
             view.quickLook.shouldCloseWithWindow = NO;
             view.quickLook.autostarts = NO;
+            view.quickLook.hidden = view.occluded;
             [view addSubview:view.quickLook];
             view.quickLook.previewItem = url;
         }
         [view.scrollStyle prepareContent:view.pdf ?: view.quickLook];
+        [view applyOcclusion];
         return 1;
     }
 }
-void me_document_preview_restore_focus(void *handle, void *rootHandle) {
+void me_document_preview_set_occluded(void *handle, bool occluded) {
+    if (!handle) return;
     MEDocumentPreview *view = (__bridge MEDocumentPreview *)handle;
-    NSView *root = (__bridge NSView *)rootHandle;
-    NSResponder *responder = view.window.firstResponder;
-    if (view.window && view.window == root.window && [responder isKindOfClass:NSView.class]
-        && [(NSView *)responder isDescendantOf:view])
-        [view.window makeFirstResponder:root];
+    view.occluded = occluded ? YES : NO;
+    [view applyOcclusion];
+}
+void me_document_preview_restore_focus(void *handle, void *rootHandle) {
+    if (!handle) return;
+    MEDocumentPreview *view = (__bridge MEDocumentPreview *)handle;
+    NSWindow *window = view.window;
+    if (!window) return;
+    NSResponder *responder = window.firstResponder;
+    if (![responder isKindOfClass:NSView.class] || ![(NSView *)responder isDescendantOf:view])
+        return;
+    if (rootHandle) {
+        id candidate = (__bridge id)rootHandle;
+        if (![candidate isKindOfClass:NSView.class]) return;
+        NSView *root = (NSView *)candidate;
+        if (root.window != window) return;
+        [window makeFirstResponder:root];
+        return;
+    }
+    NSView *target = (view.superview && view.superview.window == window)
+        ? view.superview
+        : window.contentView;
+    if (target && target != view && ![target isDescendantOf:view])
+        [window makeFirstResponder:target];
 }
 void me_document_preview_appearance(void *handle, bool dark, double radius) {
     MEDocumentPreview *view = (__bridge MEDocumentPreview *)handle;
@@ -178,4 +229,91 @@ void me_document_preview_destroy(void *handle) {
     [view clearDocument];
     [view removeFromSuperview];
 }
+}
+
+// Non-activating menu windows leave keyboard dispatch on the owner's AwAUI view.
+// Keep the preview rendered, but intercept input before dispatch to PDF/QL/AV.
+static BOOL MEIsMenuPreview(NSResponder *target, NSView *root) {
+    if (!root || ![target isKindOfClass:NSView.class]) return NO;
+    BOOL preview = NO;
+    for (NSView *v = (NSView *)target; v; v = v.superview) {
+        if (v == root) return preview;
+        if ([v isKindOfClass:MEDocumentPreview.class] || [v isKindOfClass:NSClassFromString(@"MEVideoPreview")])
+            preview = YES;
+    }
+    return NO;
+}
+
+typedef void (*MEMenuDismiss)(void);
+@interface MEMenuInput : NSObject
+@property(nonatomic, weak) NSWindow *owner;
+@property(nonatomic, weak) NSView *root;
+@property(nonatomic, weak) NSView *previous;
+@property(nonatomic, strong) id monitor;
+@property(nonatomic) MEMenuDismiss dismiss;
+@end
+
+@implementation MEMenuInput
+- (BOOL)takeFocus {
+    NSWindow *owner = self.owner;
+    NSView *root = self.root;
+    if (!owner || root.window != owner) return NO;
+    NSResponder *target = owner.firstResponder;
+    if (!MEIsMenuPreview(target, root)) return YES;
+    self.previous = (NSView *)target;
+    return [owner makeFirstResponder:root] && owner.firstResponder == root;
+}
+- (BOOL)hitsPreview:(NSPoint)point {
+    NSView *root = self.root;
+    if (!root || root.window != self.owner) return NO;
+    return MEIsMenuPreview([root hitTest:[root.superview convertPoint:point fromView:nil]], root);
+}
+- (NSEvent *)filter:(NSEvent *)event {
+    if (!self.dismiss || !self.owner || event.window != self.owner ||
+        ![self hitsPreview:event.locationInWindow]) return event;
+    if (event.type != NSEventTypeScrollWheel) self.dismiss();
+    return nil;
+}
+- (void)ownerEnded:(NSNotification *)note {
+    if (note.object != self.owner || !self.dismiss) return;
+    if ([note.name isEqual:NSWindowWillCloseNotification]) self.previous = nil;
+    self.dismiss();
+}
+- (void)finish {
+    self.dismiss = nullptr;
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+    if (self.monitor) [NSEvent removeMonitor:self.monitor];
+    self.monitor = nil;
+    NSWindow *owner = self.owner;
+    NSView *previous = self.previous;
+    self.previous = nil;
+    if (owner && owner.firstResponder == self.root && self.root.window == owner &&
+        previous.window == owner && MEIsMenuPreview(previous, self.root) && !previous.hiddenOrHasHiddenAncestor)
+        [owner makeFirstResponder:previous];
+}
+@end
+
+extern "C" void *me_menu_input_begin(void *handle, MEMenuDismiss dismiss) {
+    MEMenuInput *scope = [MEMenuInput new];
+    scope.root = (__bridge NSView *)handle;
+    scope.owner = scope.root.window;
+    if (![scope takeFocus]) { [scope finish]; return nullptr; }
+    scope.dismiss = dismiss;
+    __weak MEMenuInput *weakScope = scope;
+    scope.monitor = [NSEvent addLocalMonitorForEventsMatchingMask:
+        NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown | NSEventMaskOtherMouseDown | NSEventMaskScrollWheel
+        handler:^NSEvent *(NSEvent *event) {
+            MEMenuInput *live = weakScope;
+            return live ? [live filter:event] : event;
+        }];
+    if (!scope.monitor) { [scope finish]; return nullptr; }
+    for (NSString *name in @[NSWindowWillCloseNotification, NSWindowDidResignKeyNotification,
+                             NSWindowWillMiniaturizeNotification])
+        [NSNotificationCenter.defaultCenter addObserver:scope selector:@selector(ownerEnded:) name:name object:scope.owner];
+    return (__bridge_retained void *)scope;
+}
+
+extern "C" void me_menu_input_end(void *token) {
+    MEMenuInput *scope = (__bridge_transfer MEMenuInput *)token;
+    [scope finish];
 }

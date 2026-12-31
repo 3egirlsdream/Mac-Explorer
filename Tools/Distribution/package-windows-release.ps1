@@ -149,7 +149,7 @@ if ($PublishMode -eq "NativeAot") {
     Move-Item -Path $builtExe -Destination $brandedExe -Force
 
     # Verify essential native runtime libraries exist alongside the NativeAOT binary.
-    foreach ($req in @("MExplorer.exe", "MExplorer.IndexService.exe", "libSkiaSharp.dll", "av_libglesv2.dll", "e_sqlite3.dll", "libHarfBuzzSharp.dll")) {
+    foreach ($req in @("MExplorer.exe", "MExplorer.IndexService.exe", "libSkiaSharp.dll", "e_sqlite3.dll", "libHarfBuzzSharp.dll")) {
         $reqPath = Join-Path $stageDir $req
         if (-not (Test-Path $reqPath)) {
             throw "Required NativeAOT runtime file missing from stage directory: $req"

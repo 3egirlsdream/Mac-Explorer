@@ -1,296 +1,361 @@
 using System;
-using System.Collections.Generic;
-using Avalonia;
-using Avalonia.Controls;
-using Avalonia.Media;
-using Avalonia.Styling;
+using System.ComponentModel;
+using System.Numerics;
+using System.Threading;
 using Avalonia.Threading;
+using AwAUI;
+using AwAUI.Graphics;
+using AwAUI.UI;
 using MacExplorer.Assets;
 using MacExplorer.Models;
+using MacExplorer.Styles;
 
-namespace MacExplorer.Controls;
+namespace MacExplorer.AwAUI.Controls;
 
 /// <summary>
-/// Shared renderer for iCloud Drive cloud-only badges and downloading water-wave overlays.
+/// 1:1 AwAUI port of <c>Controls/CloudIconOverlay.cs</c>:
+/// shared renderer for iCloud Drive cloud-only badges and downloading water-wave overlays.
 /// Strictly renders icon visuals only — never displays "downloading" text, spinners, or percentages.
 /// </summary>
-internal static class CloudIconOverlay
+public static class CloudIconOverlay
 {
-    private static readonly IBrush LightBadgeFill = new SolidColorBrush(Color.FromArgb(242, 255, 255, 255));
-    private static readonly IBrush DarkBadgeFill = new SolidColorBrush(Color.FromArgb(230, 36, 39, 45));
-    private static readonly IPen LightBadgeBorder = new Pen(new SolidColorBrush(Color.FromArgb(42, 0, 0, 0)), 0.75);
-    private static readonly IPen DarkBadgeBorder = new Pen(new SolidColorBrush(Color.FromArgb(56, 255, 255, 255)), 0.75);
-    private static readonly IBrush LightCloudGlyph = new SolidColorBrush(Color.Parse("#0284C7"));
-    private static readonly IBrush DarkCloudGlyph = new SolidColorBrush(Color.Parse("#38BDF8"));
-    private static readonly IBrush WaveDimOverlay = new SolidColorBrush(Color.FromArgb(32, 0, 0, 0));
-    private static readonly IPen WaveCrestPen = new Pen(new SolidColorBrush(Color.FromArgb(145, 255, 255, 255)), 1.0);
-    private static readonly IPen WaveCrestPenCompact = new Pen(new SolidColorBrush(Color.FromArgb(130, 255, 255, 255)), 0.75);
-    private static readonly Color DefaultWaveColor = Color.Parse("#0A84FF");
-    private static readonly Dictionary<(Color, byte), IBrush> WaveBrushCache = new();
+    private static readonly Color LightBadgeFill = Color.FromRgba(255, 255, 255, 242);
+    private static readonly Color DarkBadgeFill = Color.FromRgba(36, 39, 45, 230);
+    private static readonly Color LightBadgeBorderColor = Color.FromRgba(0, 0, 0, 42);
+    private static readonly Color DarkBadgeBorderColor = Color.FromRgba(255, 255, 255, 56);
+    private static readonly Stroke BadgeBorderStroke = new(0.75f);
+    private static readonly Color LightCloudGlyph = Color.FromRgb(0x02, 0x84, 0xC7);
+    private static readonly Color DarkCloudGlyph = Color.FromRgb(0x38, 0xBD, 0xF8);
+    private static readonly Color WaveDimOverlay = Color.FromRgba(0, 0, 0, 32);
+    private static readonly Color WaveCrestColor = Color.FromRgba(255, 255, 255, 145);
+    private static readonly Color WaveCrestColorCompact = Color.FromRgba(255, 255, 255, 130);
+    private static readonly Stroke WaveCrestStroke = new(1.0f);
+    private static readonly Stroke WaveCrestStrokeCompact = new(0.75f);
+    private static readonly Color DefaultAccentLight = Color.FromRgb(0x0A, 0x84, 0xFF);
+    private static readonly Color DefaultAccentDark = Color.FromRgb(0x65, 0xAD, 0xFF);
 
-    internal static Color ResolveAccentColor(StyledElement? element)
-    {
-        if (element != null && element.TryFindResource("AccentBrush", element.ActualThemeVariant, out var resource))
-        {
-            if (resource is ISolidColorBrush solid) return solid.Color;
-            if (resource is Color color) return color;
-        }
-        return DefaultWaveColor;
-    }
+    public static Color ResolveAccentColor(bool isDark)
+        => isDark ? DefaultAccentDark : DefaultAccentLight;
 
-    internal static void DrawCloudBadge(
-        DrawingContext context,
+    public static void DrawCloudBadge(
+        DrawingContext dc,
         Rect iconBounds,
         bool isLarge,
         bool isDark,
         bool avoidBottomRight = false,
         bool avoidTopRight = false)
     {
-        if (iconBounds.Width < 10 || iconBounds.Height < 10) return;
+        if (iconBounds.Width < 10f || iconBounds.Height < 10f) return;
 
-        var badgeSize = isLarge ? 16.0 : 10.5;
-        var outset = isLarge ? 3.5 : 2.0;
+        var badgeSize = isLarge ? 16f : 10.5f;
+        var outset = isLarge ? 3.5f : 2f;
 
         Rect badge;
         if (avoidTopRight)
-            badge = new Rect(iconBounds.Left - outset * 0.5, iconBounds.Bottom - badgeSize + outset, badgeSize, badgeSize);
+            badge = new Rect(iconBounds.X - outset * 0.5f, iconBounds.Bottom - badgeSize + outset, badgeSize, badgeSize);
         else if (avoidBottomRight)
-            badge = new Rect(iconBounds.Right - badgeSize + outset, iconBounds.Top - outset * 0.5, badgeSize, badgeSize);
+            badge = new Rect(iconBounds.Right - badgeSize + outset, iconBounds.Y - outset * 0.5f, badgeSize, badgeSize);
         else
             badge = new Rect(iconBounds.Right - badgeSize + outset, iconBounds.Bottom - badgeSize + outset, badgeSize, badgeSize);
 
-        var radius = badgeSize / 2;
-        var fill = isDark ? DarkBadgeFill : LightBadgeFill;
-        var border = isDark ? DarkBadgeBorder : LightBadgeBorder;
-        context.DrawRectangle(fill, border, badge.Deflate(0.375), radius - 0.375, radius - 0.375);
+        var deflated = new Rect(
+            badge.X + 0.375f,
+            badge.Y + 0.375f,
+            MathF.Max(0f, badge.Width - 0.75f),
+            MathF.Max(0f, badge.Height - 0.75f));
+        var radius = MathF.Max(0f, badgeSize * 0.5f - 0.375f);
+        var rr = new RoundRect(deflated, radius);
 
-        var glyphSize = isLarge ? 11.0 : 7.5;
-        var scale = glyphSize / 24.0;
-        var glyphX = badge.Center.X - glyphSize / 2;
-        var glyphY = badge.Center.Y - glyphSize / 2;
-        using var transform = context.PushTransform(
-            Matrix.CreateScale(scale, scale) * Matrix.CreateTranslation(glyphX, glyphY));
-        context.DrawGeometry(isDark ? DarkCloudGlyph : LightCloudGlyph, null, MacExplorer.Assets.Icons.CloudFilledGeometry);
+        dc.FillRoundRect(in rr, isDark ? DarkBadgeFill : LightBadgeFill);
+        dc.StrokeRoundRect(in rr, isDark ? DarkBadgeBorderColor : LightBadgeBorderColor, BadgeBorderStroke);
+
+        var glyphSize = isLarge ? 11f : 7.5f;
+        var scale = glyphSize / 24f;
+        var cx = badge.X + badge.Width * 0.5f;
+        var cy = badge.Y + badge.Height * 0.5f;
+        var cloudPath = FluentIcon.GetVectorPath(MacExplorer.Assets.Icons.CloudFilled);
+
+        dc.Save();
+        dc.Translate(cx, cy);
+        var mat = Matrix3x2.CreateScale(scale);
+        dc.Transform(in mat);
+        dc.Translate(-12f, -12f);
+        dc.FillPath(cloudPath, new Paint(isDark ? DarkCloudGlyph : LightCloudGlyph));
+        dc.Restore();
     }
 
-    internal static void DrawWaveOverlay(
-        DrawingContext context,
+    public static void DrawWaveOverlay(
+        DrawingContext dc,
         Rect iconBounds,
-        double phaseSeconds,
+        float phaseSeconds,
         Color accentColor,
         bool isCompact)
     {
-        if (iconBounds.Width < 8 || iconBounds.Height < 8) return;
+        if (iconBounds.Width < 8f || iconBounds.Height < 8f) return;
 
         var cornerRadius = isCompact
-            ? 3.0
-            : Math.Clamp(Math.Min(iconBounds.Width, iconBounds.Height) * 0.14, 4.0, 10.0);
+            ? 3f
+            : Math.Clamp(MathF.Min(iconBounds.Width, iconBounds.Height) * 0.14f, 4f, 10f);
+        var clipRr = new RoundRect(iconBounds, cornerRadius);
 
-        using var clip = context.PushClip(new RoundedRect(iconBounds, cornerRadius));
-
-        // Gentle vertical dimming wash behind the liquid surface keeps icons legible.
-        context.DrawRectangle(WaveDimOverlay, null, iconBounds);
-
-        // Breathing water level oscillates smoothly (~35% to ~61%) without claiming fake progress %.
-        var levelRatio = 0.48 + 0.13 * Math.Sin(phaseSeconds * 1.15);
-        var waterY = iconBounds.Top + iconBounds.Height * (1.0 - levelRatio);
-
-        if (!isCompact)
+        dc.Save();
+        dc.ClipRoundRect(in clipRr, true);
+        try
         {
-            var backAmplitude = Math.Clamp(iconBounds.Height * 0.055, 1.8, 4.5);
-            var backWave = BuildWaveGeometry(iconBounds, waterY + backAmplitude * 0.35, backAmplitude,
-                frequency: Math.PI * 2.0 / Math.Max(14.0, iconBounds.Width * 0.92),
-                phase: -phaseSeconds * 0.95 + 1.4,
-                segments: 18);
-            context.DrawGeometry(GetWaveBrush(accentColor, 72), null, backWave);
+            // Gentle vertical dimming wash behind the liquid surface keeps icons legible.
+            dc.FillRect(iconBounds, WaveDimOverlay);
+
+            // Breathing water level oscillates smoothly (~35% to ~61%) without claiming fake progress %.
+            var levelRatio = 0.48f + 0.13f * MathF.Sin(phaseSeconds * 1.15f);
+            var waterY = iconBounds.Y + iconBounds.Height * (1f - levelRatio);
+
+            if (!isCompact)
+            {
+                var backAmplitude = Math.Clamp(iconBounds.Height * 0.055f, 1.8f, 4.5f);
+                var backWave = BuildWavePath(
+                    iconBounds,
+                    waterY + backAmplitude * 0.35f,
+                    backAmplitude,
+                    frequency: MathF.PI * 2f / MathF.Max(14f, iconBounds.Width * 0.92f),
+                    phase: -phaseSeconds * 0.95f + 1.4f,
+                    segments: 18);
+                dc.FillPath(backWave, new Paint(WithAlphaByte(accentColor, 72)));
+            }
+
+            var frontAmplitude = isCompact
+                ? Math.Clamp(iconBounds.Height * 0.09f, 1.0f, 2.0f)
+                : Math.Clamp(iconBounds.Height * 0.065f, 2.2f, 5.2f);
+            var frequency = isCompact
+                ? MathF.PI * 2f / MathF.Max(10f, iconBounds.Width * 1.1f)
+                : MathF.PI * 2f / MathF.Max(14f, iconBounds.Width * 0.85f);
+            var segments = isCompact ? 10 : 20;
+
+            var frontWave = BuildWavePath(iconBounds, waterY, frontAmplitude, frequency, phaseSeconds * 1.65f, segments);
+            dc.FillPath(frontWave, new Paint(WithAlphaByte(accentColor, isCompact ? (byte)128 : (byte)112)));
+
+            var crest = BuildCrestPath(iconBounds, waterY, frontAmplitude, frequency, phaseSeconds * 1.65f, segments);
+            dc.StrokePath(crest, isCompact ? WaveCrestColorCompact : WaveCrestColor, isCompact ? WaveCrestStrokeCompact : WaveCrestStroke);
         }
-
-        var frontAmplitude = isCompact
-            ? Math.Clamp(iconBounds.Height * 0.09, 1.0, 2.0)
-            : Math.Clamp(iconBounds.Height * 0.065, 2.2, 5.2);
-        var frequency = isCompact
-            ? Math.PI * 2.0 / Math.Max(10.0, iconBounds.Width * 1.1)
-            : Math.PI * 2.0 / Math.Max(14.0, iconBounds.Width * 0.85);
-        var segments = isCompact ? 10 : 20;
-
-        var frontWave = BuildWaveGeometry(iconBounds, waterY, frontAmplitude, frequency, phaseSeconds * 1.65, segments);
-        context.DrawGeometry(GetWaveBrush(accentColor, (byte)(isCompact ? 128 : 112)), null, frontWave);
-
-        var crest = BuildCrestGeometry(iconBounds, waterY, frontAmplitude, frequency, phaseSeconds * 1.65, segments);
-        context.DrawGeometry(null, isCompact ? WaveCrestPenCompact : WaveCrestPen, crest);
+        finally
+        {
+            dc.Restore();
+        }
     }
 
-    private static StreamGeometry BuildWaveGeometry(
-        Rect bounds, double baseY, double amplitude, double frequency, double phase, int segments)
+    private static VectorPath BuildWavePath(
+        Rect bounds, float baseY, float amplitude, float frequency, float phase, int segments)
     {
-        var geometry = new StreamGeometry();
-        using var ctx = geometry.Open();
-        ctx.BeginFigure(new Point(bounds.Left, bounds.Bottom), isFilled: true);
+        var pb = new PathBuilder();
+        pb.MoveTo(new Point(bounds.X, bounds.Bottom));
         for (var i = 0; i <= segments; i++)
         {
-            var t = i / (double)segments;
-            var x = bounds.Left + bounds.Width * t;
-            var y = baseY + Math.Sin(x * frequency + phase) * amplitude;
-            ctx.LineTo(new Point(x, y));
+            var t = i / (float)segments;
+            var x = bounds.X + bounds.Width * t;
+            var y = baseY + MathF.Sin(x * frequency + phase) * amplitude;
+            pb.LineTo(new Point(x, y));
         }
-        ctx.LineTo(new Point(bounds.Right, bounds.Bottom));
-        ctx.EndFigure(isClosed: true);
-        return geometry;
+        pb.LineTo(new Point(bounds.Right, bounds.Bottom));
+        pb.Close();
+        return pb.ToPath();
     }
 
-    private static StreamGeometry BuildCrestGeometry(
-        Rect bounds, double baseY, double amplitude, double frequency, double phase, int segments)
+    private static VectorPath BuildCrestPath(
+        Rect bounds, float baseY, float amplitude, float frequency, float phase, int segments)
     {
-        var geometry = new StreamGeometry();
-        using var ctx = geometry.Open();
+        var pb = new PathBuilder();
         for (var i = 0; i <= segments; i++)
         {
-            var t = i / (double)segments;
-            var x = bounds.Left + bounds.Width * t;
-            var y = baseY + Math.Sin(x * frequency + phase) * amplitude;
-            if (i == 0) ctx.BeginFigure(new Point(x, y), isFilled: false);
-            else ctx.LineTo(new Point(x, y));
+            var t = i / (float)segments;
+            var x = bounds.X + bounds.Width * t;
+            var y = baseY + MathF.Sin(x * frequency + phase) * amplitude;
+            if (i == 0) pb.MoveTo(new Point(x, y));
+            else pb.LineTo(new Point(x, y));
         }
-        ctx.EndFigure(isClosed: false);
-        return geometry;
+        return pb.ToPath();
     }
 
-    private static IBrush GetWaveBrush(Color color, byte alpha)
-    {
-        var key = (color, alpha);
-        if (WaveBrushCache.TryGetValue(key, out var brush)) return brush;
-        if (WaveBrushCache.Count >= 32) WaveBrushCache.Clear();
-        brush = new SolidColorBrush(Color.FromArgb(alpha, color.R, color.G, color.B));
-        WaveBrushCache[key] = brush;
-        return brush;
-    }
+    private static Color WithAlphaByte(Color color, byte alpha)
+        => new(color.R, color.G, color.B, alpha / 255f);
 }
 
 /// <summary>
-/// Lightweight overlay control for XAML-templated icon containers (e.g. Gallery filmstrip).
-/// Shares the exact rendering logic with <see cref="FastFileList"/> and <see cref="FastColumnList"/>.
+/// Lightweight overlay component for icon containers (e.g. Gallery filmstrip &amp; placeholder stage).
+/// Mirrors legacy <c>CloudOverlayControl</c>: observes <see cref="FileSystemEntry.IsCloudOnly"/>
+/// and <see cref="FileSystemEntry.IsCloudDownloading"/>, runs a 30fps wave timer only while downloading,
+/// and delegates directly to <see cref="CloudIconOverlay"/>.
 /// </summary>
-internal sealed class CloudOverlayControl : Control
+public sealed class CloudOverlaySurface : global::AwAUI.UI.Component
 {
-    private FileSystemEntry? _entry;
-    private DispatcherTimer? _timer;
-    private double _phase;
-    private bool _attached;
+    public FileSystemEntry? Entry { get; set; }
+    public float Width { get; set; }
+    public float Height { get; set; }
+    public string? InlineStyle { get; set; }
 
-    public CloudOverlayControl(FileSystemEntry entry)
+    private FileSystemEntry? _observedEntry;
+    private Timer? _waveTimer;
+    private readonly object _timerLock = new();
+    private float _phase;
+    private int _paintVersion;
+    private bool _disposed;
+
+    internal float CurrentPhaseForTest => _phase;
+    internal bool IsWaveTimerActiveForTest
     {
-        IsHitTestVisible = false;
-        _entry = entry;
+        get { lock (_timerLock) return _waveTimer != null; }
     }
 
-    public FileSystemEntry? Entry
+    protected override bool CanAdoptProps(global::AwAUI.UI.Component other) => other is CloudOverlaySurface;
+
+    protected override void AdoptProps(global::AwAUI.UI.Component other)
     {
-        get => _entry;
-        set
+        if (other is not CloudOverlaySurface next) return;
+        var entryChanged = !ReferenceEquals(Entry, next.Entry);
+        Entry = next.Entry;
+        Width = next.Width;
+        Height = next.Height;
+        InlineStyle = next.InlineStyle;
+        if (IsMounted && entryChanged)
         {
-            if (ReferenceEquals(_entry, value)) return;
-            DetachEntry();
-            _entry = value;
-            AttachEntry();
-            UpdateTimer();
-            InvalidateVisual();
+            SyncObservedEntry();
+            SyncWaveTimer();
+            _paintVersion++;
+            Invalidate();
         }
     }
 
-    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    protected override void OnMount()
     {
-        base.OnAttachedToVisualTree(e);
-        _attached = true;
-        AttachEntry();
-        UpdateTimer();
+        base.OnMount();
+        _disposed = false;
+        SyncObservedEntry();
+        SyncWaveTimer();
     }
 
-    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    protected override void OnUnmount()
     {
-        _attached = false;
-        _timer?.Stop();
+        _disposed = true;
+        StopWaveTimer();
         DetachEntry();
-        base.OnDetachedFromVisualTree(e);
+        base.OnUnmount();
     }
 
-    private void AttachEntry()
+    private void SyncObservedEntry()
     {
-        if (_attached && _entry != null)
-            _entry.PropertyChanged += OnEntryPropertyChanged;
+        if (ReferenceEquals(_observedEntry, Entry)) return;
+        DetachEntry();
+        _observedEntry = Entry;
+        if (_observedEntry != null)
+            _observedEntry.PropertyChanged += OnEntryPropertyChanged;
     }
 
     private void DetachEntry()
     {
-        if (_entry != null)
-            _entry.PropertyChanged -= OnEntryPropertyChanged;
+        if (_observedEntry != null)
+        {
+            _observedEntry.PropertyChanged -= OnEntryPropertyChanged;
+            _observedEntry = null;
+        }
     }
 
-    private void OnEntryPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    private void OnEntryPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is not (nameof(FileSystemEntry.IsCloudOnly) or nameof(FileSystemEntry.IsCloudDownloading)))
             return;
         Dispatcher.UIThread.Post(() =>
         {
-            UpdateTimer();
-            InvalidateVisual();
+            if (_disposed || !IsMounted) return;
+            SyncWaveTimer();
+            _paintVersion++;
+            Invalidate();
         });
     }
 
-    private void UpdateTimer()
+    private void SyncWaveTimer()
     {
-        var shouldRun = _attached && _entry is { IsCloudDownloading: true };
+        var shouldRun = !_disposed && IsMounted && Entry is { IsCloudDownloading: true };
         if (shouldRun)
         {
-            _timer ??= CreateTimer();
-            if (!_timer.IsEnabled) _timer.Start();
+            lock (_timerLock)
+            {
+                if (_waveTimer != null) return;
+                _waveTimer = new Timer(_ =>
+                {
+                    if (_disposed) return;
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        if (_disposed || !IsMounted || Entry is not { IsCloudDownloading: true })
+                        {
+                            StopWaveTimer();
+                            return;
+                        }
+                        _phase += 0.033f;
+                        _paintVersion++;
+                        Invalidate();
+                    });
+                }, null, 33, 33);
+            }
         }
         else
         {
-            _timer?.Stop();
+            StopWaveTimer();
         }
     }
 
-    private DispatcherTimer CreateTimer()
+    private void StopWaveTimer()
     {
-        var timer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(33) };
-        timer.Tick += (_, _) =>
+        Timer? t;
+        lock (_timerLock)
         {
-            if (!_attached || _entry is not { IsCloudDownloading: true })
+            t = _waveTimer;
+            _waveTimer = null;
+        }
+        t?.Dispose();
+    }
+
+    protected override Node Build()
+    {
+        var entry = Entry;
+        if (entry == null || (!entry.IsCloudOnly && !entry.IsCloudDownloading))
+            return new Div { Style = "display:none;pointer-events:none;" };
+
+        var sizeStyle = Width > 0 && Height > 0
+            ? $"width:{Width:0.#}px;height:{Height:0.#}px;"
+            : "inset:0;";
+        var extra = string.IsNullOrEmpty(InlineStyle) ? "" : InlineStyle;
+
+        return new DrawingSurface
+        {
+            Style = $"position:absolute;{sizeStyle}pointer-events:none;z-index:5;{extra}",
+            ClipToBounds = false,
+            AlwaysRepaint = false,
+            PaintVersion = _paintVersion,
+            Draw = ctx =>
             {
-                timer.Stop();
-                return;
+                var current = Entry;
+                if (current == null || (!current.IsCloudOnly && !current.IsCloudDownloading)) return;
+                var box = ctx.ContentBox;
+                var bounds = new Rect(0f, 0f, box.Width, box.Height);
+                if (bounds.Width < 10f || bounds.Height < 10f) return;
+
+                var dark = ThemeStylesheet.IsDark;
+                if (current.IsCloudDownloading)
+                {
+                    CloudIconOverlay.DrawWaveOverlay(
+                        ctx.DrawingContext,
+                        bounds,
+                        _phase,
+                        CloudIconOverlay.ResolveAccentColor(dark),
+                        isCompact: MathF.Min(bounds.Width, bounds.Height) < 28f);
+                }
+                else if (current.IsCloudOnly)
+                {
+                    CloudIconOverlay.DrawCloudBadge(
+                        ctx.DrawingContext,
+                        bounds,
+                        isLarge: MathF.Min(bounds.Width, bounds.Height) >= 36f,
+                        isDark: dark);
+                }
             }
-            _phase += 0.033;
-            InvalidateVisual();
         };
-        return timer;
-    }
-
-    public override void Render(DrawingContext context)
-    {
-        base.Render(context);
-        var entry = _entry;
-        if (entry == null || (!entry.IsCloudOnly && !entry.IsCloudDownloading)) return;
-
-        var bounds = new Rect(Bounds.Size);
-        if (bounds.Width < 10 || bounds.Height < 10) return;
-
-        if (entry.IsCloudDownloading)
-        {
-            CloudIconOverlay.DrawWaveOverlay(
-                context,
-                bounds,
-                _phase,
-                CloudIconOverlay.ResolveAccentColor(this),
-                isCompact: Math.Min(bounds.Width, bounds.Height) < 28);
-        }
-        else if (entry.IsCloudOnly)
-        {
-            CloudIconOverlay.DrawCloudBadge(
-                context,
-                bounds,
-                isLarge: Math.Min(bounds.Width, bounds.Height) >= 36,
-                isDark: ActualThemeVariant == ThemeVariant.Dark);
-        }
     }
 }

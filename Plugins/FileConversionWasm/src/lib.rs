@@ -588,22 +588,26 @@ fn execute(invocation: &PluginInvocation) -> Result<PluginResult, String> {
         );
 
     if is_multi_merge {
-        let mut ordered_paths: Vec<String> = options_val
+        let sources: Vec<_> = invocation.files.iter().map(|f| f.path.as_str()).collect();
+        let mut options = options_val;
+        // Forward the validated order once, never the original unchecked option.
+        let order = options
+            .as_mut()
+            .and_then(Value::as_object_mut)
+            .and_then(|o| o.remove("orderedSourcePaths"));
+        let ordered_paths = order
             .as_ref()
-            .and_then(|o| o.get("orderedSourcePaths"))
-            .and_then(|v| v.as_array())
-            .map(|arr| {
+            .and_then(Value::as_array)
+            .filter(|arr| arr.len() == sources.len())
+            .and_then(|arr| {
+                let mut remaining: HashSet<_> = sources.iter().copied().collect();
                 arr.iter()
-                    .filter_map(|x| x.as_str().map(|s| s.to_string()))
-                    .filter(|p| invocation.files.iter().any(|f| f.path == *p))
-                    .collect()
+                    .map(|v| v.as_str().filter(|p| remaining.remove(*p)))
+                    .collect::<Option<Vec<_>>>()
             })
-            .unwrap_or_default();
-        if ordered_paths.len() != invocation.files.len() {
-            ordered_paths = invocation.files.iter().map(|f| f.path.clone()).collect();
-        }
+            .unwrap_or(sources);
 
-        let anchor_path = ordered_paths[0].clone();
+        let anchor_path = ordered_paths[0];
         let anchor_file = invocation
             .files
             .iter()
@@ -627,7 +631,7 @@ fn execute(invocation: &PluginInvocation) -> Result<PluginResult, String> {
             "workSubdir": "merged",
             "culture": invocation.culture
         });
-        if let Some(opts) = options_val {
+        if let Some(opts) = options {
             req["options"] = opts;
         }
         let res = call_host(op, &req)?;
@@ -665,7 +669,7 @@ fn execute(invocation: &PluginInvocation) -> Result<PluginResult, String> {
             outputs: vec![PluginOutput {
                 path: out_path,
                 suggested_name: suggested,
-                source_path: Some(anchor_path),
+                source_path: Some(anchor_path.to_owned()),
                 subdirectory: sub_dir,
             }],
             warnings,

@@ -125,32 +125,16 @@ public class MacDisplayNameService : IDisplayNameService, IIdleMemoryCache
     {
         try
         {
-            // Special case: root volume ("/") — use diskutil for the volume name
+            if (OperatingSystem.IsMacOS())
+            {
+                var nativeName = MacOS.MacSandboxNative.DisplayName(path);
+                if (!string.IsNullOrEmpty(nativeName))
+                    return nativeName;
+            }
+
+            // Special case: root volume ("/") — fallback to diskutil if native lookup returned empty
             if (path == "/")
                 return ResolveVolumeName() ?? "Macintosh HD";
-
-            // mdls -name kMDItemDisplayName -raw "/path"
-            // Returns the localized display name from Spotlight metadata.
-            using var proc = new Process
-            {
-                StartInfo = new ProcessStartInfo
-                {
-                    FileName = "/usr/bin/mdls",
-                    Arguments = $"-name kMDItemDisplayName -raw \"{path}\"",
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                }
-            };
-            proc.Start();
-            var output = proc.StandardOutput.ReadToEnd().Trim();
-            proc.WaitForExit(2000);
-
-            // ExitCode != 0 means the file can't be accessed (SIP-protected, missing, etc.)
-            // Also filter out (null) sentinel from mdls
-            if (proc.ExitCode == 0 && !string.IsNullOrEmpty(output) && output != "(null)")
-                return output;
         }
         catch { }
 

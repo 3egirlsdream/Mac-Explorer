@@ -1,29 +1,30 @@
-using System.Runtime.InteropServices;
 using System.Text.Json;
-using Avalonia;
-using Avalonia.Controls;
-using Avalonia.Input;
-using Avalonia.Media;
-using Avalonia.Media.Imaging;
-using Avalonia.Platform;
 using Avalonia.Threading;
+using AwAUI;
+using AwAUI.Graphics;
+using AwAUI.Platform;
+using AwAUI.UI;
+using MacExplorer.Services;
 using MacExplorer.Services.Plugins.Capabilities;
 using SkiaSharp;
 
-namespace MacExplorer.Controls.PluginUi;
+namespace MacExplorer.AwAUI.Controls.PluginUi;
 
 /// <summary>
 /// Real-time declarative vector preview canvas backed by the exact same SkiaSharp
-/// <see cref="PluginCanvasRenderer.DrawLayer"/> grammar used by `canvas.render`.
-/// Enables 60fps WYSIWYG watermark/frame previews with zero Wasm round-trips.
+/// <see cref="PluginCanvasRenderer.DrawLayer"/> grammar used by <c>canvas.render</c>.
+/// Supports 60fps throttled layer previews, normalized pointer callbacks, checkerboard backdrop,
+/// fit modes (<c>contain</c>/<c>cover</c>/<c>fill</c>), and legacy <see cref="Source"/> image fallback.
 /// </summary>
-public sealed class PluginLiveCanvas : Control, IDisposable
+public sealed class PluginLiveCanvas : global::AwAUI.UI.Component, IDisposable
 {
     public const int MaxPreviewEdge = 2048;
 
     private readonly Func<string?, string?> _resolvePath;
     private readonly DispatcherTimer _throttleTimer;
-    private WriteableBitmap? _bitmap;
+    private global::AwAUI.Graphics.Bitmap? _bitmap;
+    private global::AwAUI.Graphics.Bitmap? _fallbackBitmap;
+    private string? _lastFallbackSource;
     private int _logicalWidth = 800;
     private int _logicalHeight = 600;
     private string _backgroundColor = "#FFFFFFFF";
@@ -34,13 +35,28 @@ public sealed class PluginLiveCanvas : Control, IDisposable
     private bool _dirty;
     private bool _dragging;
     private bool _disposed;
+    private bool _mounted;
+    private int _paintVersion;
+    private string? _lastLayersSignature;
+    private bool _configured;
+
+    public string? Source { get; set; }
+    public float RequestedWidth { get; set; }
+    public float RequestedHeight { get; set; }
+    public float FallbackMinHeight { get; set; }
 
     public event Action<double, double, bool>? PointerNormalized;
 
+    internal void ClearPointerListeners() => PointerNormalized = null;
+
+    public PluginLiveCanvas()
+        : this(static path => !string.IsNullOrWhiteSpace(path) && File.Exists(path) ? path : null)
+    {
+    }
+
     public PluginLiveCanvas(Func<string?, string?> resolvePath)
     {
-        _resolvePath = resolvePath;
-        ClipToBounds = true;
+        _resolvePath = resolvePath ?? throw new ArgumentNullException(nameof(resolvePath));
         _throttleTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
         _throttleTimer.Tick += (_, _) =>
         {
@@ -52,41 +68,129 @@ public sealed class PluginLiveCanvas : Control, IDisposable
 
     public void Configure(int width, int height, string? backgroundColor, string? fit, bool checkerboard)
     {
-        _logicalWidth = Math.Clamp(width <= 0 ? 800 : width, 1, 16384);
-        _logicalHeight = Math.Clamp(height <= 0 ? 600 : height, 1, 16384);
-        _backgroundColor = string.IsNullOrWhiteSpace(backgroundColor) ? "#FFFFFFFF" : backgroundColor;
-        _fit = string.IsNullOrWhiteSpace(fit) ? "contain" : fit.ToLowerInvariant();
+        var nextW = Math.Clamp(width <= 0 ? 800 : width, 1, 16384);
+        var nextH = Math.Clamp(height <= 0 ? 600 : height, 1, 16384);
+        var nextBg = string.IsNullOrWhiteSpace(backgroundColor) ? "#FFFFFFFF" : backgroundColor;
+        var nextFit = string.IsNullOrWhiteSpace(fit) ? "contain" : fit.ToLowerInvariant();
+        if (_configured &&
+            _logicalWidth == nextW &&
+            _logicalHeight == nextH &&
+            string.Equals(_backgroundColor, nextBg, StringComparison.Ordinal) &&
+            string.Equals(_fit, nextFit, StringComparison.Ordinal) &&
+            _showCheckerboard == checkerboard)
+        {
+            return;
+        }
+        _configured = true;
+        _logicalWidth = nextW;
+        _logicalHeight = nextH;
+        _backgroundColor = nextBg;
+        _fit = nextFit;
         _showCheckerboard = checkerboard;
         ScheduleRender();
     }
 
     public void SetLayers(JsonElement[] layers)
     {
-        _layers = layers;
+        var nextLayers = layers ?? [];
+        var sig = ComputeLayersSignature(nextLayers);
+        if (_lastLayersSignature != null && string.Equals(_lastLayersSignature, sig, StringComparison.Ordinal))
+            return;
+        _lastLayersSignature = sig;
+        _layers = nextLayers;
+        if (_layers.Length > 0)
+        {
+            _fallbackBitmap?.Dispose();
+            _fallbackBitmap = null;
+            _lastFallbackSource = null;
+        }
         ScheduleRender();
+    }
+
+    private static string ComputeLayersSignature(JsonElement[] layers)
+    {
+        if (layers.Length == 0) return string.Empty;
+        var sb = new System.Text.StringBuilder(layers.Length * 128);
+        for (var i = 0; i < layers.Length; i++)
+        {
+            if (i > 0) sb.Append('\n');
+            sb.Append(layers[i].GetRawText());
+        }
+        return sb.ToString();
     }
 
     public void ScheduleRender()
     {
         if (_disposed) return;
         _dirty = true;
-        if (!_throttleTimer.IsEnabled)
-            _throttleTimer.Start();
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            if (!_throttleTimer.IsEnabled)
+                _throttleTimer.Start();
+        }
+        else
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!_disposed && _dirty && !_throttleTimer.IsEnabled)
+                    _throttleTimer.Start();
+            });
+        }
     }
 
     public void RenderNow()
     {
         if (_disposed) return;
-        _throttleTimer.Stop();
-        RenderToBitmap();
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            _throttleTimer.Stop();
+            RenderToBitmap();
+        }
+        else
+        {
+            Dispatcher.UIThread.Invoke(() =>
+            {
+                if (_disposed) return;
+                _throttleTimer.Stop();
+                RenderToBitmap();
+            });
+        }
     }
 
-    private void RenderToBitmap()
+    protected override void OnMount()
     {
+        base.OnMount();
+        _mounted = true;
+        if (!_disposed && _layers.Length > 0 && (_dirty || _bitmap == null))
+        {
+            // Render the first frame synchronously so mounting or remounting never flashes blank.
+            _throttleTimer.Stop();
+            RenderToBitmap(notify: false);
+        }
+    }
+
+    protected override void OnUnmount()
+    {
+        _mounted = false;
+        _throttleTimer.Stop();
+        _bitmap?.Dispose();
+        _bitmap = null;
+        _fallbackBitmap?.Dispose();
+        _fallbackBitmap = null;
+        _lastFallbackSource = null;
+        if (_layers.Length > 0)
+            _dirty = true;
+        base.OnUnmount();
+    }
+
+    private void RenderToBitmap(bool notify = true)
+    {
+        if (_disposed) return;
         _dirty = false;
-        double scale = Math.Min(1.0, Math.Min((double)MaxPreviewEdge / _logicalWidth, (double)MaxPreviewEdge / _logicalHeight));
-        int pxW = Math.Max(1, (int)Math.Round(_logicalWidth * scale));
-        int pxH = Math.Max(1, (int)Math.Round(_logicalHeight * scale));
+
+        var scale = Math.Min(1.0, Math.Min((double)MaxPreviewEdge / _logicalWidth, (double)MaxPreviewEdge / _logicalHeight));
+        var pxW = Math.Max(1, (int)Math.Round(_logicalWidth * scale));
+        var pxH = Math.Max(1, (int)Math.Round(_logicalHeight * scale));
 
         var info = new SKImageInfo(pxW, pxH, SKColorType.Bgra8888, SKAlphaType.Premul);
         using var surface = SKSurface.Create(info);
@@ -110,108 +214,161 @@ public sealed class PluginLiveCanvas : Control, IDisposable
             {
                 PluginCanvasRenderer.DrawLayer(canvas, layer, _logicalWidth, _logicalHeight, Resolve);
             }
-            catch { /* isolate bad layer so remaining layers stay visible */ }
+            catch
+            {
+                // Isolate bad layer so remaining layers stay visible.
+            }
         }
         canvas.Restore();
+        canvas.Flush();
 
-        if (_bitmap == null || _bitmap.PixelSize.Width != pxW || _bitmap.PixelSize.Height != pxH)
+        if (_bitmap == null || _bitmap.Width != pxW || _bitmap.Height != pxH)
         {
             _bitmap?.Dispose();
-            _bitmap = new WriteableBitmap(new PixelSize(pxW, pxH), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
+            _bitmap = new global::AwAUI.Graphics.Bitmap(new PixelSize(pxW, pxH), PixelFormat.Bgra8888);
         }
 
-        using (var fb = _bitmap.Lock())
+        using var pix = surface.PeekPixels();
+        if (pix != null)
         {
-            surface.ReadPixels(info, fb.Address, fb.RowBytes, 0, 0);
+            PluginVisualImage.CopySkBgraRowsToAw(pix.GetPixels(), pix.RowBytes, _bitmap, pxW, pxH);
+        }
+        else
+        {
+            using var readback = new SKBitmap(info);
+            if (surface.ReadPixels(info, readback.GetPixels(), readback.RowBytes, 0, 0))
+                PluginVisualImage.CopySkBgraRowsToAw(readback.GetPixels(), readback.RowBytes, _bitmap, pxW, pxH);
         }
 
-        InvalidateVisual();
+        _paintVersion++;
+        if (notify && _mounted)
+            Invalidate();
     }
 
-    public override void Render(DrawingContext context)
+    private void EnsureFallbackBitmap()
     {
-        base.Render(context);
-        var bounds = new Rect(Bounds.Size);
-        if (bounds.Width <= 0 || bounds.Height <= 0) return;
+        if (_layers.Length > 0) return;
+        if (string.Equals(_lastFallbackSource, Source, StringComparison.Ordinal)) return;
+        _fallbackBitmap?.Dispose();
+        _fallbackBitmap = null;
+        _lastFallbackSource = Source;
+        if (string.IsNullOrWhiteSpace(Source)) return;
+        try
+        {
+            var resolved = Source.StartsWith("data:", StringComparison.OrdinalIgnoreCase)
+                ? Source
+                : (_resolvePath(Source) ?? (File.Exists(Source) ? Source : null));
+            if (string.IsNullOrWhiteSpace(resolved)) return;
+            using var sk = BoundedImageDecoder.DecodeSkiaSource(resolved, MaxPreviewEdge, CancellationToken.None);
+            _fallbackBitmap = PluginVisualImage.CopySkToAwBitmap(sk);
+            _paintVersion++;
+        }
+        catch
+        {
+            _fallbackBitmap = null;
+        }
+    }
 
-        var dest = ComputeDrawRect(bounds, _logicalWidth, _logicalHeight, _fit);
+    protected override Node Build()
+    {
+        EnsureFallbackBitmap();
+        var fixedW = RequestedWidth > 0f;
+        var fixedH = RequestedHeight > 0f;
+
+        var surface = new DrawingSurface
+        {
+            Style = fixedW && fixedH
+                ? $"width:{RequestedWidth:0.#}px;height:{RequestedHeight:0.#}px;flex-shrink:0;border-radius:8px;background:transparent;"
+                : "position:absolute;inset:0;width:100%;height:100%;background:transparent;",
+            ClipToBounds = true,
+            PaintVersion = _paintVersion,
+            Draw = Paint,
+            OnPointerDown = e =>
+            {
+                if (e.Button != PointerButtons.Left) return;
+                _dragging = true;
+                e.CurrentTarget?.SetPointerCapture(e.PointerId);
+                EmitPointer(e, isDrag: false);
+                e.StopPropagation();
+            },
+            OnPointerMove = e =>
+            {
+                if (!_dragging) return;
+                EmitPointer(e, isDrag: true);
+                e.StopPropagation();
+            },
+            OnPointerUp = e =>
+            {
+                if (!_dragging) return;
+                _dragging = false;
+                e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
+                e.StopPropagation();
+            },
+            OnPointerCancel = e =>
+            {
+                if (!_dragging) return;
+                _dragging = false;
+                e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
+            }
+        };
+
+        if (fixedW && fixedH)
+            return surface;
+
+        var wCss = fixedW ? $"width:{RequestedWidth:0.#}px;flex-shrink:0;" : "width:100%;min-width:0;";
+        var hCss = fixedH
+            ? $"height:{RequestedHeight:0.#}px;flex-shrink:0;"
+            : $"flex:1;height:100%;min-height:{(FallbackMinHeight > 0f ? $"{FallbackMinHeight:0.#}px" : "0")};";
+        return new Div
+        {
+            Style = $"position:relative;{wCss}{hCss}border-radius:8px;background:transparent;overflow:hidden;",
+            Children = { surface }
+        };
+    }
+
+    private void Paint(DrawingSurfacePaintContext ctx)
+    {
+        var dc = ctx.DrawingContext;
+        var box = ctx.ContentBox;
+        if (box.Width <= 0f || box.Height <= 0f) return;
+
+        if (_layers.Length > 0 && _bitmap == null && !_disposed)
+        {
+            _throttleTimer.Stop();
+            RenderToBitmap(notify: false);
+        }
+        var activeBmp = _layers.Length > 0 ? _bitmap : (_bitmap ?? _fallbackBitmap);
+        var srcW = _layers.Length > 0 ? _logicalWidth : (activeBmp?.Width ?? _logicalWidth);
+        var srcH = _layers.Length > 0 ? _logicalHeight : (activeBmp?.Height ?? _logicalHeight);
+        var dest = ComputeDrawRect(box, srcW, srcH, _fit);
         _lastDrawRect = dest;
 
         if (_showCheckerboard)
-            DrawCheckerboard(context, dest);
+            PluginVisualImage.DrawTiledCheckerboard(dc, dest, opaque: true);
 
-        if (_bitmap != null)
-            context.DrawImage(_bitmap, new Rect(0, 0, _bitmap.PixelSize.Width, _bitmap.PixelSize.Height), dest);
+        if (activeBmp != null && activeBmp.Width > 0 && activeBmp.Height > 0)
+            dc.DrawImage(activeBmp, dest, ImageSampling.Linear, 1f);
     }
 
-    protected override Size MeasureOverride(Size availableSize)
+    private void EmitPointer(PointerEvent e, bool isDrag)
     {
-        double w = double.IsFinite(availableSize.Width) ? availableSize.Width : _logicalWidth;
-        double h = double.IsFinite(availableSize.Height) ? availableSize.Height : _logicalHeight;
-        return new Size(Math.Max(0, w), Math.Max(0, h));
-    }
-
-    protected override void OnPointerPressed(PointerPressedEventArgs e)
-    {
-        base.OnPointerPressed(e);
-        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
-        _dragging = true;
-        e.Pointer.Capture(this);
-        EmitPointer(e.GetPosition(this), isDrag: false);
-    }
-
-    protected override void OnPointerMoved(PointerEventArgs e)
-    {
-        base.OnPointerMoved(e);
-        if (!_dragging) return;
-        EmitPointer(e.GetPosition(this), isDrag: true);
-    }
-
-    protected override void OnPointerReleased(PointerReleasedEventArgs e)
-    {
-        base.OnPointerReleased(e);
-        if (!_dragging) return;
-        _dragging = false;
-        e.Pointer.Capture(null);
-    }
-
-    private void EmitPointer(Point pos, bool isDrag)
-    {
-        if (_lastDrawRect.Width <= 0 || _lastDrawRect.Height <= 0) return;
-        double nx = Math.Clamp((pos.X - _lastDrawRect.X) / _lastDrawRect.Width, 0.0, 1.0);
-        double ny = Math.Clamp((pos.Y - _lastDrawRect.Y) / _lastDrawRect.Height, 0.0, 1.0);
+        if (_lastDrawRect.Width <= 0f || _lastDrawRect.Height <= 0f) return;
+        var pos = PluginCurtainHandle.ToLocalPoint(e.CurrentTarget, e.Position);
+        var nx = Math.Clamp((pos.X - _lastDrawRect.X) / _lastDrawRect.Width, 0.0, 1.0);
+        var ny = Math.Clamp((pos.Y - _lastDrawRect.Y) / _lastDrawRect.Height, 0.0, 1.0);
         PointerNormalized?.Invoke(nx, ny, isDrag);
     }
 
-    private static Rect ComputeDrawRect(Rect bounds, double srcW, double srcH, string fit)
+    private static Rect ComputeDrawRect(Rect bounds, float srcW, float srcH, string fit)
     {
-        if (srcW <= 0 || srcH <= 0) return bounds;
+        if (srcW <= 0f || srcH <= 0f) return bounds;
         if (fit == "fill") return bounds;
-        double sx = bounds.Width / srcW;
-        double sy = bounds.Height / srcH;
-        double s = fit == "cover" ? Math.Max(sx, sy) : Math.Min(sx, sy);
-        double w = srcW * s;
-        double h = srcH * s;
-        return new Rect(bounds.X + (bounds.Width - w) / 2, bounds.Y + (bounds.Height - h) / 2, w, h);
-    }
-
-    private static void DrawCheckerboard(DrawingContext context, Rect rect)
-    {
-        var light = new SolidColorBrush(Color.FromRgb(235, 235, 238));
-        var dark = new SolidColorBrush(Color.FromRgb(208, 208, 214));
-        const double cell = 10;
-        context.FillRectangle(light, rect);
-        using (context.PushClip(rect))
-        {
-            for (double y = rect.Y; y < rect.Bottom; y += cell)
-            {
-                int row = (int)((y - rect.Y) / cell);
-                for (double x = rect.X + (row % 2 == 0 ? cell : 0); x < rect.Right; x += cell * 2)
-                {
-                    context.FillRectangle(dark, new Rect(x, y, cell, cell));
-                }
-            }
-        }
+        var sx = bounds.Width / srcW;
+        var sy = bounds.Height / srcH;
+        var s = fit == "cover" ? MathF.Max(sx, sy) : MathF.Min(sx, sy);
+        var w = srcW * s;
+        var h = srcH * s;
+        return new Rect(bounds.X + (bounds.Width - w) * 0.5f, bounds.Y + (bounds.Height - h) * 0.5f, w, h);
     }
 
     public void Dispose()
@@ -219,7 +376,10 @@ public sealed class PluginLiveCanvas : Control, IDisposable
         if (_disposed) return;
         _disposed = true;
         _throttleTimer.Stop();
+        _throttleTimer.Dispose();
         _bitmap?.Dispose();
         _bitmap = null;
+        _fallbackBitmap?.Dispose();
+        _fallbackBitmap = null;
     }
 }

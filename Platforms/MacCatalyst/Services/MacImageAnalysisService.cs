@@ -8,10 +8,27 @@ using MacExplorer.Services.Impl;
 
 namespace MacExplorer.Platforms.MacCatalyst.Services;
 
-public class MacImageAnalysisService(PhotoLocationConsent? locationConsent = null) : IImageAnalysisService
+public class MacImageAnalysisService : IImageAnalysisService
 {
+    private static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(45);
     private static readonly Dictionary<string, (string TagType, string DisplayName)> ClassifierMap =
         BuildClassifierMap();
+    private readonly PhotoLocationConsent? _locationConsent;
+    private readonly string? _helperPathOverride;
+    private readonly TimeSpan _timeout;
+
+    public MacImageAnalysisService(PhotoLocationConsent? locationConsent = null)
+        : this(locationConsent, null, DefaultTimeout) { }
+
+    internal MacImageAnalysisService(string helperPath, TimeSpan timeout, PhotoLocationConsent? locationConsent = null)
+        : this(locationConsent, helperPath, timeout) { }
+
+    private MacImageAnalysisService(PhotoLocationConsent? locationConsent, string? helperPathOverride, TimeSpan timeout)
+    {
+        _locationConsent = locationConsent;
+        _helperPathOverride = helperPathOverride;
+        _timeout = timeout;
+    }
 
     public async Task<ImageAnalysisResult> AnalyzeImageAsync(
         string filePath,
@@ -20,7 +37,7 @@ public class MacImageAnalysisService(PhotoLocationConsent? locationConsent = nul
         FeatureAccess.Require(PremiumFeature.AiClassification);
         if (!File.Exists(filePath) || MacOS.MacSandboxNative.IsDataless(filePath)) return new ImageAnalysisResult();
 
-        var helperPath = Path.Combine(RuntimePaths.BundleExecutableDirectory, "MacExplorer.ImageAnalysis");
+        var helperPath = _helperPathOverride ?? Path.Combine(RuntimePaths.BundleExecutableDirectory, "MacExplorer.ImageAnalysis");
         if (!File.Exists(helperPath))
             return new ImageAnalysisResult();
 
@@ -32,27 +49,45 @@ public class MacImageAnalysisService(PhotoLocationConsent? locationConsent = nul
             UseShellExecute = false,
             CreateNoWindow = true
         };
+        MacHelperProcessGuard.ConfigureParentBoundHelper(startInfo);
         startInfo.ArgumentList.Add(filePath);
-        locationConsent?.ConfigureHelper(startInfo);
+        _locationConsent?.ConfigureHelper(startInfo);
 
         DirectoryAccess.Current.ConfigureHelper(startInfo, filePath);
         using var process = Process.Start(startInfo);
         if (process == null) return new ImageAnalysisResult();
+        using var tracked = MacHelperProcessGuard.Track(process);
 
-        var outputTask = process.StandardOutput.ReadToEndAsync(ct);
-        var errorTask = process.StandardError.ReadToEndAsync(ct);
+        using var timeout = new CancellationTokenSource(_timeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
+        var token = linked.Token;
+
+        var outputTask = process.StandardOutput.ReadToEndAsync(token);
+        var errorTask = process.StandardError.ReadToEndAsync(token);
+        string json;
         try
         {
-            await process.WaitForExitAsync(ct);
+            await process.WaitForExitAsync(token).ConfigureAwait(false);
+            json = await outputTask.ConfigureAwait(false);
+            _ = await errorTask.ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && timeout.IsCancellationRequested)
         {
-            TryKillProcess(process);
-            throw;
+            throw new TimeoutException($"图片分析超过 {(int)Math.Ceiling(_timeout.TotalSeconds)} 秒未响应，已停止。");
+        }
+        finally
+        {
+            linked.Cancel();
+            if (!process.HasExited)
+            {
+                MacHelperProcessGuard.TryKillProcess(process);
+                try { await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false); }
+                catch { }
+            }
+            try { await Task.WhenAll(outputTask, errorTask).ConfigureAwait(false); }
+            catch { }
         }
 
-        var json = await outputTask;
-        _ = await errorTask;
         if (process.ExitCode != 0 || string.IsNullOrWhiteSpace(json))
             return new ImageAnalysisResult();
 
@@ -205,18 +240,6 @@ public class MacImageAnalysisService(PhotoLocationConsent? locationConsent = nul
         string identifier,
         string displayName) =>
         map[identifier] = (tagType, displayName);
-
-    private static void TryKillProcess(Process process)
-    {
-        try
-        {
-            if (!process.HasExited)
-                process.Kill(entireProcessTree: true);
-        }
-        catch
-        {
-        }
-    }
 
     internal sealed class NativeAnalysisResult
     {

@@ -1,152 +1,318 @@
-using Avalonia;
-using Avalonia.Controls;
-using Avalonia.Platform;
+using System;
+using System.Threading;
 using MacExplorer.Services.Impl;
 
-namespace MacExplorer.Platforms.Windows.Services;
+namespace MacExplorer.AwAUI.Platform.Windows;
+
+internal readonly record struct AwWindowsTrayLabels(
+    string Tooltip,
+    string OpenText,
+    string NewWindowText,
+    string QuitText);
+
+internal enum AwWindowsTrayAction
+{
+    None = 0,
+    OpenMainWindow = 1,
+    OpenNewWindow = 2,
+    Quit = 3,
+    ShowContextMenu = 4
+}
+
+internal interface IAwWindowsTrayBackend : IDisposable
+{
+    bool Show(AwWindowsTrayLabels labels, Action<AwWindowsTrayAction> onAction);
+    void UpdateLabels(AwWindowsTrayLabels labels);
+    void Hide();
+}
+
+internal static class AwWindowsTrayMessageMap
+{
+    internal const uint WmApp = 0x8000;
+    internal const uint WmAppTrayCallback = WmApp + 1;
+    internal const uint WmAppUpdateLabels = WmApp + 2;
+
+    internal const uint WmContextMenu = 0x007B;
+    internal const uint WmLButtonUp = 0x0202;
+    internal const uint WmLButtonDblClk = 0x0203;
+    internal const uint WmRButtonUp = 0x0205;
+    internal const uint NinKeySelect = 0x0401;
+
+    internal const uint CmdOpen = 1001;
+    internal const uint CmdNewWindow = 1002;
+    internal const uint CmdQuit = 1003;
+
+    // NOTIFYICONDATAW.szTip is WCHAR[128] (127 chars + NUL).
+    internal const int MaxTooltipLength = 127;
+
+    internal static AwWindowsTrayAction ClassifyTrayCallbackMessage(IntPtr lParam)
+    {
+        var mouseMessage = unchecked((uint)(lParam.ToInt64() & 0xFFFF));
+        return mouseMessage switch
+        {
+            WmLButtonDblClk or NinKeySelect => AwWindowsTrayAction.OpenMainWindow,
+            WmRButtonUp or WmContextMenu => AwWindowsTrayAction.ShowContextMenu,
+            _ => AwWindowsTrayAction.None
+        };
+    }
+
+    internal static AwWindowsTrayAction ClassifyMenuCommand(uint commandId) => commandId switch
+    {
+        CmdOpen => AwWindowsTrayAction.OpenMainWindow,
+        CmdNewWindow => AwWindowsTrayAction.OpenNewWindow,
+        CmdQuit => AwWindowsTrayAction.Quit,
+        _ => AwWindowsTrayAction.None
+    };
+
+    internal static string FormatTooltip(string? tooltip)
+    {
+        var value = string.IsNullOrWhiteSpace(tooltip) ? "MExplorer" : tooltip.Trim();
+        return value.Length <= MaxTooltipLength ? value : value[..MaxTooltipLength];
+    }
+}
 
 /// <summary>
-/// Manages the optional Windows notification-area tray icon for background resident mode.
-/// The icon is created lazily only when the user enables keep_running_background.
+/// Manages the optional Windows notification-area tray icon for AwAUI background resident mode.
+/// Lazily creates a dedicated Win32 message window + Shell_NotifyIconW icon only when visible,
+/// without depending on Avalonia or interfering with the main window procedure.
 /// </summary>
-internal sealed class WindowsTrayController : IDisposable
+public sealed class AwWindowsTrayController : IDisposable
 {
-    private static readonly Uri IconUri = new("avares://MacExplorer/Assets/appicon.ico");
-
-    private readonly Application _application;
+    private readonly object _gate = new();
     private readonly Action _openMainWindow;
     private readonly Action _openNewWindow;
     private readonly Action _quit;
-    private TrayIcon? _trayIcon;
-    private WindowIcon? _icon;
-    private NativeMenuItem? _openItem;
-    private NativeMenuItem? _newWindowItem;
-    private NativeMenuItem? _quitItem;
-    private bool _subscribedLanguage;
-    private bool _disposed;
+    private readonly IAwWindowsTrayBackend _backend;
+    private readonly Func<string, string> _localizer;
+    private readonly Func<string> _tooltipProvider;
+    private readonly Action<Action>? _subscribeLanguageChanged;
+    private readonly Action<Action>? _unsubscribeLanguageChanged;
 
-    public WindowsTrayController(
-        Application application,
+    private LocalizationService? _subscribedLocalizationService;
+    private bool _subscribedCustomLanguage;
+    private volatile bool _visible;
+    private volatile bool _disposed;
+
+    internal AwWindowsTrayLabels CurrentLabels { get; private set; }
+
+    public AwWindowsTrayController(
         Action openMainWindow,
         Action openNewWindow,
         Action quit)
+        : this(
+            openMainWindow,
+            openNewWindow,
+            quit,
+#if WINDOWS
+            new AwWindowsTrayWin32Backend(),
+#else
+            NullTrayBackend.Instance,
+#endif
+            key => LocalizationText.Get(key),
+            static () => AppBranding.Name,
+            subscribeLanguageChanged: null,
+            unsubscribeLanguageChanged: null)
     {
-        _application = application;
-        _openMainWindow = openMainWindow;
-        _openNewWindow = openNewWindow;
-        _quit = quit;
     }
 
-    public bool IsVisible => _trayIcon?.IsVisible == true;
+    internal AwWindowsTrayController(
+        Action openMainWindow,
+        Action openNewWindow,
+        Action quit,
+        IAwWindowsTrayBackend backend,
+        Func<string, string>? localizer = null,
+        Func<string>? tooltipProvider = null,
+        Action<Action>? subscribeLanguageChanged = null,
+        Action<Action>? unsubscribeLanguageChanged = null)
+    {
+        _openMainWindow = openMainWindow ?? throw new ArgumentNullException(nameof(openMainWindow));
+        _openNewWindow = openNewWindow ?? throw new ArgumentNullException(nameof(openNewWindow));
+        _quit = quit ?? throw new ArgumentNullException(nameof(quit));
+        _backend = backend ?? throw new ArgumentNullException(nameof(backend));
+        _localizer = localizer ?? (key => LocalizationText.Get(key));
+        _tooltipProvider = tooltipProvider ?? (static () => AppBranding.Name);
+        _subscribeLanguageChanged = subscribeLanguageChanged;
+        _unsubscribeLanguageChanged = unsubscribeLanguageChanged;
+    }
+
+    public bool IsVisible => _visible && !_disposed;
 
     public void SetVisible(bool visible)
     {
-        if (_disposed)
-            return;
-
-        if (!visible)
+        lock (_gate)
         {
-            HideAndDisposeIcon();
-            return;
-        }
+            if (_disposed)
+                return;
 
-        EnsureIcon();
-        if (_trayIcon != null)
-            _trayIcon.IsVisible = true;
-    }
+            if (!visible)
+            {
+                HideLocked();
+                return;
+            }
 
-    private void EnsureIcon()
-    {
-        if (_trayIcon != null)
-            return;
+            if (_visible)
+                return;
 
-        var openItem = new NativeMenuItem();
-        openItem.Click += (_, _) => _openMainWindow();
+            var labels = ResolveLabels();
+            CurrentLabels = labels;
+            SubscribeLanguageLocked();
 
-        var newWindowItem = new NativeMenuItem();
-        newWindowItem.Click += (_, _) => _openNewWindow();
+            var shown = false;
+            try
+            {
+                shown = _backend.Show(labels, OnBackendAction);
+            }
+            catch
+            {
+                shown = false;
+            }
 
-        var quitItem = new NativeMenuItem();
-        quitItem.Click += (_, _) => _quit();
+            if (!shown)
+            {
+                UnsubscribeLanguageLocked();
+                _visible = false;
+                return;
+            }
 
-        _openItem = openItem;
-        _newWindowItem = newWindowItem;
-        _quitItem = quitItem;
-        RefreshLabels();
-
-        var menu = new NativeMenu();
-        menu.Add(openItem);
-        menu.Add(newWindowItem);
-        menu.Add(new NativeMenuItemSeparator());
-        menu.Add(quitItem);
-
-        _icon = LoadWindowIcon();
-        var trayIcon = new TrayIcon
-        {
-            Icon = _icon,
-            ToolTipText = AppBranding.Name,
-            Menu = menu,
-            IsVisible = true
-        };
-        trayIcon.Clicked += (_, _) => _openMainWindow();
-
-        _trayIcon = trayIcon;
-        TrayIcon.SetIcons(_application, [trayIcon]);
-
-        if (!_subscribedLanguage && LocalizationService.Current is { } language)
-        {
-            language.LanguageChanged += RefreshLabels;
-            _subscribedLanguage = true;
+            _visible = true;
         }
     }
 
-    private static WindowIcon? LoadWindowIcon()
+    public void RefreshLabels()
     {
-        try
+        lock (_gate)
         {
-            using var stream = AssetLoader.Open(IconUri);
-            return new WindowIcon(stream);
-        }
-        catch
-        {
-            return null;
-        }
-    }
+            if (_disposed || !_visible)
+                return;
 
-    private void RefreshLabels()
-    {
-        if (_openItem != null) _openItem.Header = LocalizationText.Get("tray.open");
-        if (_newWindowItem != null) _newWindowItem.Header = LocalizationText.Get("tray.new_window");
-        if (_quitItem != null) _quitItem.Header = LocalizationText.Get("tray.quit");
-    }
-
-    private void HideAndDisposeIcon()
-    {
-        if (_subscribedLanguage && LocalizationService.Current is { } language)
-        {
-            language.LanguageChanged -= RefreshLabels;
-            _subscribedLanguage = false;
+            var labels = ResolveLabels();
+            CurrentLabels = labels;
+            try
+            {
+                _backend.UpdateLabels(labels);
+            }
+            catch { }
         }
-
-        if (_trayIcon != null)
-        {
-            _trayIcon.IsVisible = false;
-            TrayIcon.SetIcons(_application, null);
-            _trayIcon.Dispose();
-            _trayIcon = null;
-        }
-
-        _icon = null;
-        _openItem = null;
-        _newWindowItem = null;
-        _quitItem = null;
     }
 
     public void Dispose()
     {
-        if (_disposed)
+        lock (_gate)
+        {
+            if (_disposed)
+                return;
+
+            _disposed = true;
+            HideLocked();
+            try
+            {
+                _backend.Dispose();
+            }
+            catch { }
+        }
+    }
+
+    private void OnBackendAction(AwWindowsTrayAction action)
+    {
+        if (_disposed || !_visible)
             return;
-        _disposed = true;
-        HideAndDisposeIcon();
+
+        switch (action)
+        {
+            case AwWindowsTrayAction.OpenMainWindow:
+                _openMainWindow();
+                break;
+            case AwWindowsTrayAction.OpenNewWindow:
+                _openNewWindow();
+                break;
+            case AwWindowsTrayAction.Quit:
+                _quit();
+                break;
+        }
+    }
+
+    private AwWindowsTrayLabels ResolveLabels()
+    {
+        string tooltip;
+        try { tooltip = _tooltipProvider(); }
+        catch { tooltip = "MExplorer"; }
+
+        return new AwWindowsTrayLabels(
+            AwWindowsTrayMessageMap.FormatTooltip(tooltip),
+            ResolveLabel("tray.open", "Open"),
+            ResolveLabel("tray.new_window", "New Window"),
+            ResolveLabel("tray.quit", "Quit"));
+    }
+
+    private string ResolveLabel(string key, string fallback)
+    {
+        try
+        {
+            var value = _localizer(key);
+            return string.IsNullOrWhiteSpace(value) ? fallback : value;
+        }
+        catch
+        {
+            return fallback;
+        }
+    }
+
+    private void SubscribeLanguageLocked()
+    {
+        if (_subscribeLanguageChanged != null)
+        {
+            if (!_subscribedCustomLanguage)
+            {
+                _subscribeLanguageChanged(RefreshLabels);
+                _subscribedCustomLanguage = true;
+            }
+            return;
+        }
+
+        if (_subscribedLocalizationService == null && LocalizationService.Current is { } service)
+        {
+            service.LanguageChanged += RefreshLabels;
+            _subscribedLocalizationService = service;
+        }
+    }
+
+    private void UnsubscribeLanguageLocked()
+    {
+        if (_subscribedCustomLanguage)
+        {
+            _subscribedCustomLanguage = false;
+            try { _unsubscribeLanguageChanged?.Invoke(RefreshLabels); }
+            catch { }
+        }
+
+        if (_subscribedLocalizationService != null)
+        {
+            try { _subscribedLocalizationService.LanguageChanged -= RefreshLabels; }
+            catch { }
+            _subscribedLocalizationService = null;
+        }
+    }
+
+    private void HideLocked()
+    {
+        UnsubscribeLanguageLocked();
+        if (!_visible)
+            return;
+
+        _visible = false;
+        try
+        {
+            _backend.Hide();
+        }
+        catch { }
+    }
+
+    private sealed class NullTrayBackend : IAwWindowsTrayBackend
+    {
+        internal static readonly NullTrayBackend Instance = new();
+        public bool Show(AwWindowsTrayLabels labels, Action<AwWindowsTrayAction> onAction) => false;
+        public void UpdateLabels(AwWindowsTrayLabels labels) { }
+        public void Hide() { }
+        public void Dispose() { }
     }
 }

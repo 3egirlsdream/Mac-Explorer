@@ -1,58 +1,32 @@
+using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using Avalonia;
-using Avalonia.Automation;
-using Avalonia.Controls;
-using Avalonia.Input;
-using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
-using Avalonia.Rendering.SceneGraph;
-using Avalonia.Skia;
-using Avalonia.VisualTree;
+using MacExplorer.Controls;
 using SkiaSharp;
 
-namespace MacExplorer.Controls;
+namespace MacExplorer.AwAUI.Controls;
 
 /// <summary>
-/// Interactive frosted PP portfolio folder control with true 3D perspective,
-/// staggered 3-card fan-out animation, and real-time Skia backdrop-blur flap.
+/// Exact SkiaSharp 3D frosted PP portfolio folder renderer ported verbatim from
+/// <c>Controls/FrostedFolderControl.cs</c>. Shares the same 4x4 perspective projection,
+/// dual shadows, staggered 3-card fan-out, real-time downsampled Gaussian backdrop blur,
+/// Perlin noise micro-grain, specular sheen, left spine crease, twin metallic rivets,
+/// and cubic-bezier hover animation timing.
 /// </summary>
-public sealed class FrostedFolderControl : Control
+public static class FrostedFolderRenderer
 {
-    public static readonly StyledProperty<FrostedFolderItem?> ItemProperty =
-        AvaloniaProperty.Register<FrostedFolderControl, FrostedFolderItem?>(nameof(Item));
-
-    public static readonly StyledProperty<double> FolderSizeProperty =
-        AvaloniaProperty.Register<FrostedFolderControl, double>(nameof(FolderSize), 200d);
-
-    public static readonly StyledProperty<double> BlurAmountProperty =
-        AvaloniaProperty.Register<FrostedFolderControl, double>(nameof(BlurAmount), 11d);
-
-    public static readonly StyledProperty<double> SpreadProperty =
-        AvaloniaProperty.Register<FrostedFolderControl, double>(nameof(Spread), 1.0d);
-
-    public static readonly StyledProperty<FrostedFolderViewMode> ViewModeProperty =
-        AvaloniaProperty.Register<FrostedFolderControl, FrostedFolderViewMode>(nameof(ViewMode), FrostedFolderViewMode.Flat);
-
-    public static readonly StyledProperty<FrostedFolderTheme> FolderThemeProperty =
-        AvaloniaProperty.Register<FrostedFolderControl, FrostedFolderTheme>(nameof(FolderTheme), FrostedFolderTheme.Warm);
-
-    public static readonly StyledProperty<bool> ForceHoverProperty =
-        AvaloniaProperty.Register<FrostedFolderControl, bool>(nameof(ForceHover));
-
-    public static readonly StyledProperty<bool> IsSelectedProperty =
-        AvaloniaProperty.Register<FrostedFolderControl, bool>(nameof(IsSelected));
-
-    public static readonly StyledProperty<bool> ShowLabelsProperty =
-        AvaloniaProperty.Register<FrostedFolderControl, bool>(nameof(ShowLabels), true);
-
     private const double StageAspect = 0.82;
-    private const double TilePadTop = 20;
-    private const double TilePadBottom = 16;
-    private const double TilePadHorizontal = 14;
-    private const double StageBottomGap = 14;
-    private const double LabelBlockHeight = 40;
     private const double PerspectiveDistance = 950.0;
+    private const float IconCanvasSize = 213f;
+    private const float IconFolderWidth = 200f;
+
+    /// <summary>Generous bleed ratios matching FrostedFolderControl so expanded cards, flap, and shadows never clip.</summary>
+    public const float LiveBleedLeft = 0.22f;
+    public const float LiveBleedTop = 0.28f;
+    public const float LiveBleedRight = 0.38f;
+    public const float LiveBleedBottom = 0.24f;
 
     private static readonly Lazy<SKImage?> CachedGrainImage = new(CreateGrainTexture);
     private static readonly Lazy<SKShader?> CachedGrainShader = new(() =>
@@ -60,316 +34,40 @@ public sealed class FrostedFolderControl : Control
     private static readonly SKColorFilter Saturation115Filter = SKColorFilter.CreateColorMatrix(CreateSaturationMatrix(1.15f));
     private static readonly SKPathEffect DashedBackStitch = SKPathEffect.CreateDash([3.5f, 3f], 0);
     private static readonly Lazy<SKTypeface> FlapLabelTypeface = new(CreateFlapLabelTypeface);
-    private static readonly Lazy<SKTypeface> TitleTypeface = new(CreateTitleTypeface);
-    private static readonly Lazy<SKTypeface> SubtitleTypeface = new(CreateSubtitleTypeface);
     private static readonly ConditionalWeakTable<Bitmap, SKImage> BitmapImageCache = new();
-
-    private readonly AnimatedChannel folderPose = new(0, 460);
-    private readonly AnimatedChannel viewTilt = new(0, 460);
-    private readonly AnimatedChannel card1 = new(0, 420);
-    private readonly AnimatedChannel card2 = new(0, 420);
-    private readonly AnimatedChannel card3 = new(0, 420);
-    private readonly AnimatedChannel flap = new(0, 420);
-    private readonly AnimatedChannel tileHover = new(0, 250, useSpringCurve: false);
-
-    private bool isPointerInside;
-    private bool framePending;
-    private int frameGeneration;
-    private TimeSpan? lastFrameTime;
-
-    public event EventHandler<FrostedFolderItem>? Activated;
-
-    /// <summary>Optional hook respecting OS reduced-motion preferences.</summary>
-    public Func<bool>? ReduceMotion { get; set; }
-
-    static FrostedFolderControl()
-    {
-        AffectsMeasure<FrostedFolderControl>(FolderSizeProperty, ShowLabelsProperty);
-        AffectsRender<FrostedFolderControl>(
-            ItemProperty, FolderSizeProperty, BlurAmountProperty, SpreadProperty,
-            ViewModeProperty, FolderThemeProperty, ForceHoverProperty, IsSelectedProperty, ShowLabelsProperty);
-    }
-
-    public FrostedFolderControl()
-    {
-        ClipToBounds = false;
-        Focusable = true;
-        Cursor = new Cursor(StandardCursorType.Hand);
-        AttachedToVisualTree += (_, _) =>
-        {
-            if (HasActiveAnimations()) EnsureAnimationLoop();
-        };
-        DetachedFromVisualTree += (_, _) => StopAnimationLoop();
-    }
-
-    public FrostedFolderItem? Item
-    {
-        get => GetValue(ItemProperty);
-        set => SetValue(ItemProperty, value);
-    }
-
-    public double FolderSize
-    {
-        get => GetValue(FolderSizeProperty);
-        set => SetValue(FolderSizeProperty, value);
-    }
-
-    public double BlurAmount
-    {
-        get => GetValue(BlurAmountProperty);
-        set => SetValue(BlurAmountProperty, value);
-    }
-
-    public double Spread
-    {
-        get => GetValue(SpreadProperty);
-        set => SetValue(SpreadProperty, value);
-    }
-
-    public FrostedFolderViewMode ViewMode
-    {
-        get => GetValue(ViewModeProperty);
-        set => SetValue(ViewModeProperty, value);
-    }
-
-    public FrostedFolderTheme FolderTheme
-    {
-        get => GetValue(FolderThemeProperty);
-        set => SetValue(FolderThemeProperty, value);
-    }
-
-    public bool ForceHover
-    {
-        get => GetValue(ForceHoverProperty);
-        set => SetValue(ForceHoverProperty, value);
-    }
-
-    public bool IsSelected
-    {
-        get => GetValue(IsSelectedProperty);
-        set => SetValue(IsSelectedProperty, value);
-    }
-
-    public bool ShowLabels
-    {
-        get => GetValue(ShowLabelsProperty);
-        set => SetValue(ShowLabelsProperty, value);
-    }
-
-    /// <summary>Current expanded animation progress [0..1] exposed for testing/inspection.</summary>
-    public double ExpandedProgress => flap.Value;
-
-    /// <summary>Immediately snaps all animations to their target state (useful for static snapshots/tests).</summary>
-    public void SnapAnimationsToTarget()
-    {
-        var expanded = (isPointerInside || ForceHover) ? 1.0 : 0.0;
-        var tilted = ViewMode == FrostedFolderViewMode.Tilted ? 1.0 : 0.0;
-        var hovered = isPointerInside ? 1.0 : 0.0;
-
-        folderPose.Snap(expanded);
-        card1.Snap(expanded);
-        card2.Snap(expanded);
-        card3.Snap(expanded);
-        flap.Snap(expanded);
-        viewTilt.Snap(tilted);
-        tileHover.Snap(hovered);
-        StopAnimationLoop();
-        InvalidateVisual();
-    }
-
-    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
-    {
-        base.OnPropertyChanged(change);
-        if (change.Property == ItemProperty && Item is { } item)
-        {
-            AutomationProperties.SetName(this, $"打开文件夹 {item.Name}");
-        }
-        else if (change.Property == ForceHoverProperty)
-        {
-            UpdateHoverTargets();
-        }
-        else if (change.Property == ViewModeProperty)
-        {
-            var tilted = ViewMode == FrostedFolderViewMode.Tilted ? 1.0 : 0.0;
-            if (!this.IsAttachedToVisualTree() || ReduceMotion?.Invoke() == true)
-            {
-                viewTilt.Snap(tilted);
-                InvalidateVisual();
-            }
-            else
-            {
-                viewTilt.SetTarget(tilted, 0);
-                EnsureAnimationLoop();
-            }
-        }
-    }
-
-    protected override void OnPointerEntered(PointerEventArgs e)
-    {
-        base.OnPointerEntered(e);
-        isPointerInside = true;
-        UpdateHoverTargets();
-    }
-
-    protected override void OnPointerExited(PointerEventArgs e)
-    {
-        base.OnPointerExited(e);
-        isPointerInside = false;
-        UpdateHoverTargets();
-    }
-
-    protected override void OnPointerPressed(PointerPressedEventArgs e)
-    {
-        base.OnPointerPressed(e);
-        if (Activated is { } handler && e.GetCurrentPoint(this).Properties.IsLeftButtonPressed && Item is { } item)
-        {
-            Focus();
-            handler.Invoke(this, item);
-            e.Handled = true;
-        }
-    }
-
-    protected override void OnKeyDown(KeyEventArgs e)
-    {
-        base.OnKeyDown(e);
-        if (Activated is { } handler && (e.Key == Key.Enter || e.Key == Key.Space) && Item is { } item)
-        {
-            handler.Invoke(this, item);
-            e.Handled = true;
-        }
-    }
-
-    private void UpdateHoverTargets()
-    {
-        var expanded = isPointerInside || ForceHover;
-        var target = expanded ? 1.0 : 0.0;
-        if (ReduceMotion?.Invoke() == true)
-        {
-            folderPose.Snap(target);
-            card1.Snap(target);
-            card2.Snap(target);
-            card3.Snap(target);
-            flap.Snap(target);
-            tileHover.Snap(isPointerInside ? 1.0 : 0.0);
-            InvalidateVisual();
-            return;
-        }
-        folderPose.SetTarget(target, 0);
-        card1.SetTarget(target, 0);
-        // Exact CSS stagger: 25ms and 45ms on expand, 0ms on collapse
-        card2.SetTarget(target, expanded ? 25 : 0);
-        card3.SetTarget(target, expanded ? 45 : 0);
-        flap.SetTarget(target, 0);
-        tileHover.SetTarget(isPointerInside ? 1.0 : 0.0, 0);
-        EnsureAnimationLoop();
-    }
-
-    private bool HasActiveAnimations() =>
-        !folderPose.IsSettled || !viewTilt.IsSettled ||
-        !card1.IsSettled || !card2.IsSettled || !card3.IsSettled ||
-        !flap.IsSettled || !tileHover.IsSettled;
-
-    private void EnsureAnimationLoop()
-    {
-        if (!HasActiveAnimations()) return;
-        if (TopLevel.GetTopLevel(this) is not { } top)
-        {
-            InvalidateVisual();
-            return;
-        }
-        if (framePending) return;
-        var gen = frameGeneration;
-        framePending = true;
-        top.RequestAnimationFrame(OnAnimationFrame);
-
-        void OnAnimationFrame(TimeSpan time)
-        {
-            if (gen != frameGeneration) return;
-            framePending = false;
-            var dtMs = lastFrameTime is { } prev && time > prev
-                ? Math.Clamp((time - prev).TotalMilliseconds, 0.5, 50.0)
-                : 16.666;
-            lastFrameTime = time;
-
-            folderPose.Advance(dtMs);
-            viewTilt.Advance(dtMs);
-            card1.Advance(dtMs);
-            card2.Advance(dtMs);
-            card3.Advance(dtMs);
-            flap.Advance(dtMs);
-            tileHover.Advance(dtMs);
-
-            InvalidateVisual();
-
-            if (HasActiveAnimations())
-                EnsureAnimationLoop();
-            else
-                lastFrameTime = null;
-        }
-    }
-
-    private void StopAnimationLoop()
-    {
-        frameGeneration++;
-        framePending = false;
-        lastFrameTime = null;
-    }
-
-    protected override Size MeasureOverride(Size availableSize)
-    {
-        var size = Math.Clamp(FolderSize, 100, 340);
-        var stageH = size * StageAspect;
-        var minW = size + TilePadHorizontal * 2 + 28;
-        var desiredW = double.IsFinite(availableSize.Width) && availableSize.Width > 0
-            ? Math.Max(minW, availableSize.Width)
-            : minW;
-        var desiredH = TilePadTop + stageH + (ShowLabels ? StageBottomGap + LabelBlockHeight : 0) + TilePadBottom;
-        return new Size(desiredW, desiredH);
-    }
-
-    public override void Render(DrawingContext context)
-    {
-        var bounds = new Rect(Bounds.Size);
-        if (bounds.Width <= 0 || bounds.Height <= 0) return;
-
-        var palette = FrostedFolderPalette.ForTheme(FolderTheme);
-        var folderW = (float)Math.Clamp(FolderSize, 100, 340);
-        var folderH = (float)(folderW * StageAspect);
-        var stageX = (float)((bounds.Width - folderW) * 0.5);
-        var stageY = (float)TilePadTop;
-
-        var state = new FolderRenderState(
-            TileBounds: bounds,
-            StageRect: new SKRect(stageX, stageY, stageX + folderW, stageY + folderH),
-            Palette: palette,
-            Item: Item,
-            BlurAmount: (float)Math.Clamp(BlurAmount, 0, 28),
-            Spread: (float)Math.Clamp(Spread, 0.25, 2.0),
-            FolderPose: (float)folderPose.Value,
-            ViewTilt: (float)viewTilt.Value,
-            Card1: (float)card1.Value,
-            Card2: (float)card2.Value,
-            Card3: (float)card3.Value,
-            Flap: (float)flap.Value,
-            TileHover: (float)tileHover.Value,
-            IsSelected: IsSelected,
-            ShowLabels: ShowLabels,
-            HideMissingCards: false);
-
-        // Generous visual bounds so expanded cards & soft shadows are never clipped by Avalonia culling
-        var visualBounds = bounds.Inflate(new Thickness(folderW * 0.45, folderH * 0.5, folderW * 0.45, folderH * 0.35));
-        context.Custom(new FrostedFolderDrawOperation(visualBounds, state));
-    }
-
-    private const float IconCanvasSize = 213f;
-    private const float IconFolderWidth = 200f;
+    private static readonly ConcurrentDictionary<(int Size, FrostedFolderTheme Theme), byte[]> PngCache = new();
 
     /// <summary>
-    /// Renders the resting folder with the same drawing path as the live control, so file icons,
-    /// covers and setting previews share one component. Cards are drawn front to back.
+    /// Backwards-compatible cached resting PNG renderer delegating to <see cref="RenderIconPng"/>.
     /// </summary>
-    internal static byte[] RenderIconPng(int pixels, IReadOnlyList<FrostedFolderCard>? cards = null,
-        CancellationToken token = default, FrostedFolderPose pose = default,
+    public static byte[] RenderPng(int size, FrostedFolderTheme theme = FrostedFolderTheme.Warm)
+    {
+        size = Math.Clamp(size, 16, 1024);
+        return PngCache.GetOrAdd((size, theme), static key => RenderIconPng(key.Size, theme: key.Theme));
+    }
+
+    /// <summary>
+    /// Backwards-compatible resting image renderer delegating to <see cref="RenderIconImage"/>.
+    /// </summary>
+    public static SKImage RenderImage(
+        int size,
+        IEnumerable<FrostedFolderCard>? cards = null,
+        SKImage? badgeImage = null,
+        FrostedFolderTheme theme = FrostedFolderTheme.Warm)
+    {
+        var cardList = cards as IReadOnlyList<FrostedFolderCard> ?? cards?.ToArray();
+        return RenderIconImage(size, cardList, default, default, theme);
+    }
+
+    /// <summary>
+    /// Renders the folder icon PNG using the exact same drawing path as the live Avalonia control.
+    /// Cards are ordered front to back.
+    /// </summary>
+    public static byte[] RenderIconPng(
+        int pixels,
+        IReadOnlyList<FrostedFolderCard>? cards = null,
+        CancellationToken token = default,
+        FrostedFolderPose pose = default,
         FrostedFolderTheme theme = FrostedFolderTheme.Warm)
     {
         using var image = RenderIconImage(pixels, cards, token, pose, theme);
@@ -378,8 +76,14 @@ public sealed class FrostedFolderControl : Control
         return data.ToArray();
     }
 
-    internal static SKImage RenderIconImage(int pixels, IReadOnlyList<FrostedFolderCard>? cards = null,
-        CancellationToken token = default, FrostedFolderPose pose = default,
+    /// <summary>
+    /// Renders the folder icon as an <see cref="SKImage"/> at the specified hover pose.
+    /// </summary>
+    public static SKImage RenderIconImage(
+        int pixels,
+        IReadOnlyList<FrostedFolderCard>? cards = null,
+        CancellationToken token = default,
+        FrostedFolderPose pose = default,
         FrostedFolderTheme theme = FrostedFolderTheme.Warm)
     {
         token.ThrowIfCancellationRequested();
@@ -389,62 +93,73 @@ public sealed class FrostedFolderControl : Control
         var canvas = surface.Canvas;
         canvas.Clear(SKColors.Transparent);
         canvas.Scale(pixels / IconCanvasSize);
-        new FrostedFolderDrawOperation(default, IconState(cards, pose, theme)).Draw(canvas, surface);
+        new FolderDrawer(IconState(cards, pose, theme)).Draw(canvas, surface);
         token.ThrowIfCancellationRequested();
         canvas.Flush();
         return surface.Snapshot();
     }
 
-    /// <summary>Draws the icon live at a hover pose; at rest it matches <see cref="RenderIconPng"/> pixel placement.</summary>
-    internal static ICustomDrawOperation CreateIconDrawOperation(Rect icon, IReadOnlyList<FrostedFolderCard>? cards,
-        FrostedFolderPose pose, FrostedFolderTheme theme = FrostedFolderTheme.Warm)
-        => new IconDrawOperation(icon, IconState(cards, pose, theme));
+    /// <summary>
+    /// Renders the folder icon into an oversized bleed surface so lifted top cards,
+    /// fanned right cards, hinged front flap, and soft drop shadows never clip at any pose.
+    /// </summary>
+    public static SKImage RenderLiveIconImage(
+        int iconPixels,
+        IReadOnlyList<FrostedFolderCard>? cards = null,
+        CancellationToken token = default,
+        FrostedFolderPose pose = default,
+        FrostedFolderTheme theme = FrostedFolderTheme.Warm)
+    {
+        token.ThrowIfCancellationRequested();
+        iconPixels = Math.Clamp(iconPixels, 16, 1024);
+        var width = (int)Math.Ceiling(iconPixels * (1f + LiveBleedLeft + LiveBleedRight));
+        var height = (int)Math.Ceiling(iconPixels * (1f + LiveBleedTop + LiveBleedBottom));
+        using var surface = SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul))
+            ?? throw new InvalidOperationException("Unable to allocate live folder icon surface.");
+        var canvas = surface.Canvas;
+        canvas.Clear(SKColors.Transparent);
+        canvas.Scale(iconPixels / IconCanvasSize);
+        canvas.Translate(IconCanvasSize * LiveBleedLeft, IconCanvasSize * LiveBleedTop);
+        new FolderDrawer(IconState(cards, pose, theme)).Draw(canvas, surface);
+        token.ThrowIfCancellationRequested();
+        canvas.Flush();
+        return surface.Snapshot();
+    }
 
-    private static FolderRenderState IconState(IReadOnlyList<FrostedFolderCard>? cards, FrostedFolderPose pose,
+    private static FolderRenderState IconState(
+        IReadOnlyList<FrostedFolderCard>? cards,
+        FrostedFolderPose pose,
         FrostedFolderTheme theme)
     {
         var folderHeight = IconFolderWidth * (float)StageAspect;
         // Align the resting folder's top and bottom edges with the 28/32 file-icon visual box (centred vertically).
         var left = (IconCanvasSize - IconFolderWidth) * 0.5f - 4.4f;
         var top = (IconCanvasSize - folderHeight) * 0.5f + 0.3f;
-        var item = new FrostedFolderItem { Id = string.Empty, Name = string.Empty, Subtitle = string.Empty, Code = string.Empty, Cards = cards ?? [] };
+        var item = new FrostedFolderItem
+        {
+            Id = string.Empty,
+            Name = string.Empty,
+            Subtitle = string.Empty,
+            Code = string.Empty,
+            Cards = cards ?? []
+        };
         return new FolderRenderState(
-            TileBounds: new Rect(0, 0, IconCanvasSize, IconCanvasSize),
             StageRect: new SKRect(left, top, left + IconFolderWidth, top + folderHeight),
             Palette: FrostedFolderPalette.ForTheme(theme),
             Item: item,
-            BlurAmount: 11f, Spread: 1f,
-            FolderPose: pose.Folder, ViewTilt: 1, Card1: pose.Card1, Card2: pose.Card2, Card3: pose.Card3, Flap: pose.Flap, TileHover: 0,
-            IsSelected: false, ShowLabels: false, HideMissingCards: true);
-    }
-
-    private sealed class IconDrawOperation(Rect icon, FolderRenderState state) : ICustomDrawOperation
-    {
-        // Fully open cards reach about 16% right and 6% above the icon square; keep margin for soft shadows.
-        public Rect Bounds => icon.Inflate(new Thickness(icon.Width * 0.15, icon.Height * 0.22, icon.Width * 0.32, icon.Height * 0.18));
-        public bool HitTest(Point p) => false;
-        public bool Equals(ICustomDrawOperation? other) => ReferenceEquals(this, other);
-        public void Dispose() { }
-
-        public void Render(ImmediateDrawingContext context)
-        {
-            if (context.TryGetFeature<ISkiaSharpApiLeaseFeature>() is not { } feature) return;
-            using var lease = feature.Lease();
-            if (lease.CurrentOpacity <= 0) return;
-            var canvas = lease.SkCanvas;
-            var save = canvas.Save();
-            try
-            {
-                canvas.Translate((float)icon.X, (float)icon.Y);
-                canvas.Scale((float)(icon.Width / IconCanvasSize));
-                new FrostedFolderDrawOperation(default, state).Draw(canvas, lease.SkSurface);
-            }
-            finally { canvas.RestoreToCount(save); }
-        }
+            BlurAmount: 11f,
+            Spread: 1f,
+            FolderPose: pose.Folder,
+            ViewTilt: 1,
+            Card1: pose.Card1,
+            Card2: pose.Card2,
+            Card3: pose.Card3,
+            Flap: pose.Flap,
+            HideMissingCards: true);
     }
 
     /// <summary>Hover open/close timing shared with the live control: flap and cards with 25/45ms stagger.</summary>
-    internal sealed class HoverMotion
+    public class HoverMotion
     {
         private readonly AnimatedChannel folder = new(0, 460);
         private readonly AnimatedChannel card1 = new(0, 420);
@@ -463,7 +178,11 @@ public sealed class FrostedFolderControl : Control
             var target = expanded ? 1.0 : 0.0;
             if (snap)
             {
-                folder.Snap(target); card1.Snap(target); card2.Snap(target); card3.Snap(target); flap.Snap(target);
+                folder.Snap(target);
+                card1.Snap(target);
+                card2.Snap(target);
+                card3.Snap(target);
+                flap.Snap(target);
                 return;
             }
             folder.SetTarget(target, 0);
@@ -475,12 +194,15 @@ public sealed class FrostedFolderControl : Control
 
         public void Advance(double dtMs)
         {
-            folder.Advance(dtMs); card1.Advance(dtMs); card2.Advance(dtMs); card3.Advance(dtMs); flap.Advance(dtMs);
+            folder.Advance(dtMs);
+            card1.Advance(dtMs);
+            card2.Advance(dtMs);
+            card3.Advance(dtMs);
+            flap.Advance(dtMs);
         }
     }
 
     private readonly record struct FolderRenderState(
-        Rect TileBounds,
         SKRect StageRect,
         FrostedFolderPalette Palette,
         FrostedFolderItem? Item,
@@ -492,68 +214,20 @@ public sealed class FrostedFolderControl : Control
         float Card2,
         float Card3,
         float Flap,
-        float TileHover,
-        bool IsSelected,
-        bool ShowLabels,
         bool HideMissingCards);
 
-    private sealed class FrostedFolderDrawOperation(Rect bounds, FolderRenderState s) : ICustomDrawOperation
+    private readonly struct FolderDrawer(FolderRenderState s)
     {
-        public Rect Bounds => bounds;
-        public bool HitTest(Point p) => s.TileBounds.Contains(p);
-        public bool Equals(ICustomDrawOperation? other) => ReferenceEquals(this, other);
-        public void Dispose() { }
-
-        public void Render(ImmediateDrawingContext context)
-        {
-            var feature = context.TryGetFeature<ISkiaSharpApiLeaseFeature>();
-            if (feature is null) return;
-            using var lease = feature.Lease();
-            if (lease.CurrentOpacity <= 0) return;
-
-            Draw(lease.SkCanvas, lease.SkSurface);
-        }
-
-        internal void Draw(SKCanvas canvas, SKSurface? surface)
+        public void Draw(SKCanvas canvas, SKSurface? surface)
         {
             var saveRoot = canvas.Save();
             try
             {
-                DrawTileBackground(canvas);
                 DrawFolder3D(canvas, surface);
-                if (s.ShowLabels && s.Item is not null)
-                    DrawLabels(canvas, s.Item);
             }
             finally
             {
                 canvas.RestoreToCount(saveRoot);
-            }
-        }
-
-        private void DrawTileBackground(SKCanvas canvas)
-        {
-            var tileRect = new SKRect(0, 0, (float)s.TileBounds.Width, (float)s.TileBounds.Height);
-            var bgStrength = s.IsSelected ? 1f : s.TileHover;
-            if (bgStrength > 0.004f)
-            {
-                var chip = ToSkColor(s.Palette.ChipBackground);
-                var alpha = (byte)Math.Round(chip.Alpha * bgStrength);
-                using var fill = new SKPaint { Color = chip.WithAlpha(alpha), IsAntialias = true, Style = SKPaintStyle.Fill };
-                canvas.DrawRoundRect(tileRect, 20f, 20f, fill);
-            }
-
-            if (s.IsSelected)
-            {
-                var ringRect = tileRect;
-                ringRect.Inflate(-0.75f, -0.75f);
-                using var stroke = new SKPaint
-                {
-                    Color = ToSkColor(s.Palette.ActiveRing),
-                    IsAntialias = true,
-                    Style = SKPaintStyle.Stroke,
-                    StrokeWidth = 1.5f
-                };
-                canvas.DrawRoundRect(ringRect, 19.25f, 19.25f, stroke);
             }
         }
 
@@ -1005,74 +679,6 @@ public sealed class FrostedFolderControl : Control
             }
         }
 
-        private void DrawLabels(SKCanvas canvas, FrostedFolderItem item)
-        {
-            var centerX = (float)(s.TileBounds.Width * 0.5);
-            var maxTextWidth = Math.Max(60f, (float)s.TileBounds.Width - 24f);
-            var titleTop = s.StageRect.Bottom + (float)StageBottomGap + 4f;
-
-            using (var titleFont = new SKFont(TitleTypeface.Value, 14f) { Subpixel = true, Edging = SKFontEdging.SubpixelAntialias })
-            using (var titlePaint = new SKPaint { Color = ToSkColor(s.Palette.TextPrimary), IsAntialias = true })
-            {
-                var baseline = titleTop - titleFont.Metrics.Ascent;
-                if (!string.IsNullOrWhiteSpace(item.StatusText))
-                {
-                    using var badgeFont = new SKFont(TitleTypeface.Value, 10.5f) { Subpixel = true, Edging = SKFontEdging.SubpixelAntialias };
-                    var badgeTextW = badgeFont.MeasureText(item.StatusText);
-                    var badgeW = badgeTextW + 14f;
-                    var badgeH = 18f;
-                    const float gap = 6f;
-                    var titleText = TruncateText(item.Name, titleFont, Math.Max(48f, maxTextWidth - badgeW - gap));
-                    var titleW = titleFont.MeasureText(titleText);
-                    var totalW = titleW + gap + badgeW;
-                    var startX = centerX - totalW * 0.5f;
-
-                    canvas.DrawText(titleText, startX, baseline, SKTextAlign.Left, titleFont, titlePaint);
-
-                    var badgeRect = new SKRect(startX + titleW + gap, titleTop, startX + totalW, titleTop + badgeH);
-                    var bgColor = ToSkColor(item.StatusBackground ?? s.Palette.ChipBackground);
-                    var fgColor = ToSkColor(item.StatusForeground ?? s.Palette.TextSecondary);
-                    using var badgeBg = new SKPaint { Color = bgColor, IsAntialias = true, Style = SKPaintStyle.Fill };
-                    using var badgeFg = new SKPaint { Color = fgColor, IsAntialias = true };
-                    canvas.DrawRoundRect(badgeRect, 9f, 9f, badgeBg);
-                    var badgeBaseline = badgeRect.MidY - (badgeFont.Metrics.Ascent + badgeFont.Metrics.Descent) * 0.5f;
-                    canvas.DrawText(item.StatusText, badgeRect.MidX, badgeBaseline, SKTextAlign.Center, badgeFont, badgeFg);
-                }
-                else
-                {
-                    var titleText = TruncateText(item.Name, titleFont, maxTextWidth);
-                    canvas.DrawText(titleText, centerX, baseline, SKTextAlign.Center, titleFont, titlePaint);
-                }
-            }
-
-            using (var subFont = new SKFont(SubtitleTypeface.Value, 12f) { Subpixel = true, Edging = SKFontEdging.SubpixelAntialias })
-            using (var subPaint = new SKPaint { Color = ToSkColor(s.Palette.TextSecondary), IsAntialias = true })
-            {
-                var subText = TruncateText(item.Subtitle, subFont, maxTextWidth);
-                var baseline = titleTop + 20f - subFont.Metrics.Ascent;
-                canvas.DrawText(subText, centerX, baseline, SKTextAlign.Center, subFont, subPaint);
-            }
-        }
-
-        private static string TruncateText(string text, SKFont font, float maxWidth)
-        {
-            if (string.IsNullOrEmpty(text) || font.MeasureText(text) <= maxWidth) return text;
-            const string ellipsis = "…";
-            var ellipsisWidth = font.MeasureText(ellipsis);
-            if (ellipsisWidth >= maxWidth) return ellipsis;
-            var lo = 0;
-            var hi = text.Length;
-            while (lo < hi)
-            {
-                var mid = (lo + hi + 1) / 2;
-                if (font.MeasureText(text.AsSpan(0, mid)) + ellipsisWidth <= maxWidth)
-                    lo = mid;
-                else
-                    hi = mid - 1;
-            }
-            return lo <= 0 ? ellipsis : string.Concat(text.AsSpan(0, lo), ellipsis);
-        }
-
         private static void DrawRivet(SKCanvas canvas, float cx, float cy, float r)
         {
             // Fast single-pass soft shadow: 0 1px 2px rgba(0,0,0,0.28)
@@ -1192,7 +798,7 @@ public sealed class FrostedFolderControl : Control
                 (byte)Math.Round(Lerp(a.Color.Blue, b.Color.Blue, t)),
                 (byte)Math.Round(Lerp(a.Color.Alpha, b.Color.Alpha, t))));
 
-        private static SKColor ToSkColor(Color c) => new(c.R, c.G, c.B, c.A);
+        private static SKColor ToSkColor(Avalonia.Media.Color c) => new(c.R, c.G, c.B, c.A);
         private static double Lerp(double a, double b, double t) => a + (b - a) * t;
     }
 
@@ -1213,7 +819,8 @@ public sealed class FrostedFolderControl : Control
         ];
     }
 
-    internal static SKImage? ResolveCardImage(FrostedFolderCard? card)
+    /// <summary>Resolves a card's <see cref="SKImage"/> directly or by copying pixels from its Avalonia bitmap.</summary>
+    public static SKImage? ResolveCardImage(FrostedFolderCard? card)
     {
         if (card is null) return null;
         if (card.Image is not null) return card.Image;
@@ -1255,7 +862,8 @@ public sealed class FrostedFolderControl : Control
             new SKSamplingOptions(SKCubicResampler.CatmullRom), paint);
     }
 
-    internal static void DrawImageCover(SKCanvas canvas, SKImage image, SKRect dest)
+    /// <summary>Draws an image cropped to cover <paramref name="dest"/> using Catmull-Rom resampling.</summary>
+    public static void DrawImageCover(SKCanvas canvas, SKImage image, SKRect dest)
     {
         if (image.Width <= 0 || image.Height <= 0 || dest.Width <= 0 || dest.Height <= 0) return;
         var scale = Math.Max(dest.Width / image.Width, dest.Height / image.Height);
@@ -1288,12 +896,6 @@ public sealed class FrostedFolderControl : Control
 
     private static SKTypeface CreateFlapLabelTypeface() =>
         ResolveTypeface(SKFontStyleWeight.SemiBold);
-
-    private static SKTypeface CreateTitleTypeface() =>
-        ResolveTypeface(SKFontStyleWeight.SemiBold);
-
-    private static SKTypeface CreateSubtitleTypeface() =>
-        ResolveTypeface(SKFontStyleWeight.Normal);
 
     private static SKTypeface ResolveTypeface(SKFontStyleWeight weight)
     {
@@ -1495,69 +1097,5 @@ public sealed class FrostedFolderControl : Control
             (float)M00, (float)M01, (float)M03,
             (float)M10, (float)M11, (float)M13,
             (float)M30, (float)M31, (float)M33);
-    }
-}
-
-/// <summary>High-resolution preview canvas for displaying a single FrostedFolderCard (e.g. inside the lightbox modal).</summary>
-public sealed class FrostedFolderCardSurface : Control
-{
-    public static readonly StyledProperty<FrostedFolderCard?> CardProperty =
-        AvaloniaProperty.Register<FrostedFolderCardSurface, FrostedFolderCard?>(nameof(Card));
-
-    public static readonly StyledProperty<double> CornerRadiusProperty =
-        AvaloniaProperty.Register<FrostedFolderCardSurface, double>(nameof(CornerRadius), 12d);
-
-    static FrostedFolderCardSurface() =>
-        AffectsRender<FrostedFolderCardSurface>(CardProperty, CornerRadiusProperty);
-
-    public FrostedFolderCard? Card
-    {
-        get => GetValue(CardProperty);
-        set => SetValue(CardProperty, value);
-    }
-
-    public double CornerRadius
-    {
-        get => GetValue(CornerRadiusProperty);
-        set => SetValue(CornerRadiusProperty, value);
-    }
-
-    public override void Render(DrawingContext context)
-    {
-        if (Bounds.Width <= 0 || Bounds.Height <= 0) return;
-        context.Custom(new CardDrawOp(new Rect(Bounds.Size), Card, (float)CornerRadius));
-    }
-
-    private sealed class CardDrawOp(Rect bounds, FrostedFolderCard? card, float radius) : ICustomDrawOperation
-    {
-        public Rect Bounds => bounds;
-        public bool HitTest(Point p) => bounds.Contains(p);
-        public bool Equals(ICustomDrawOperation? other) => ReferenceEquals(this, other);
-        public void Dispose() { }
-
-        public void Render(ImmediateDrawingContext context)
-        {
-            var feature = context.TryGetFeature<ISkiaSharpApiLeaseFeature>();
-            if (feature is null) return;
-            using var lease = feature.Lease();
-            var canvas = lease.SkCanvas;
-            var rect = new SKRect(0, 0, (float)bounds.Width, (float)bounds.Height);
-            var save = canvas.Save();
-            try
-            {
-                using (var rrect = new SKRoundRect(rect, radius))
-                    canvas.ClipRoundRect(rrect, antialias: true);
-                using (var bg = new SKPaint { Color = new SKColor(241, 241, 238), IsAntialias = true })
-                    canvas.DrawRect(rect, bg);
-                if (FrostedFolderControl.ResolveCardImage(card) is { } img)
-                    FrostedFolderControl.DrawImageCover(canvas, img, rect);
-                else
-                    card?.VectorRenderer?.Invoke(canvas, rect);
-            }
-            finally
-            {
-                canvas.RestoreToCount(save);
-            }
-        }
     }
 }

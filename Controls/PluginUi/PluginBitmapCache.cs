@@ -1,9 +1,8 @@
-using Avalonia.Media.Imaging;
 using MacExplorer.Services;
 
-namespace MacExplorer.Controls.PluginUi;
+namespace MacExplorer.AwAUI.Controls.PluginUi;
 
-/// <summary>Owns decoded plugin-surface bitmaps with a bounded LRU and explicit native disposal.</summary>
+/// <summary>Owns decoded plugin-surface AwAUI bitmaps with a bounded LRU and explicit native disposal.</summary>
 internal sealed class PluginBitmapCache : IDisposable, IIdleMemoryCache, IMemoryDiagnosticSource
 {
     private const long SharedBudgetBytes = 96L * 1024 * 1024;
@@ -12,12 +11,12 @@ internal sealed class PluginBitmapCache : IDisposable, IIdleMemoryCache, IMemory
     private static readonly LinkedList<Entry> SharedLru = new();
     private static long _sharedBytes;
 
-    private sealed class Entry(PluginBitmapCache owner, string key, Bitmap bitmap)
+    private sealed class Entry(PluginBitmapCache owner, string key, global::AwAUI.Graphics.Bitmap bitmap)
     {
         internal PluginBitmapCache Owner { get; } = owner;
         internal string Key { get; } = key;
-        internal Bitmap Bitmap { get; } = bitmap;
-        internal long Bytes { get; } = (long)bitmap.PixelSize.Width * bitmap.PixelSize.Height * 4;
+        internal global::AwAUI.Graphics.Bitmap Bitmap { get; } = bitmap;
+        internal long Bytes { get; } = (long)bitmap.Width * bitmap.Height * 4;
         internal int Owners;
         internal DateTime LastUsedUtc = DateTime.UtcNow;
         internal LinkedListNode<Entry>? CacheNode;
@@ -71,7 +70,7 @@ internal sealed class PluginBitmapCache : IDisposable, IIdleMemoryCache, IMemory
         }
     }
 
-    internal bool BindOrAdd(PluginVisualImage visual, string key, Bitmap bitmap)
+    internal bool BindOrAdd(PluginVisualImage visual, string key, global::AwAUI.Graphics.Bitmap bitmap)
     {
         lock (_gate)
         {
@@ -140,7 +139,7 @@ internal sealed class PluginBitmapCache : IDisposable, IIdleMemoryCache, IMemory
         ReleaseEntryLocked(entry);
     }
 
-    private void ReleaseEntryLocked(Entry entry)
+    private static void ReleaseEntryLocked(Entry entry)
     {
         entry.Owners = Math.Max(0, entry.Owners - 1);
     }

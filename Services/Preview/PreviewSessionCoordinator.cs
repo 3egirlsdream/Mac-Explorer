@@ -10,7 +10,7 @@ namespace MacExplorer.Services.Preview;
 internal sealed class PreviewSessionCoordinator : IDisposable
 {
     private static int _activeHostCount;
-    private readonly List<string> _temporaryFiles = [];
+    private readonly List<(IArchiveService Owner, string Path)> _temporaryFiles = [];
     private readonly object _tempGate = new();
     private CancellationTokenSource? _activeCts;
     private int _generation;
@@ -74,10 +74,10 @@ internal sealed class PreviewSessionCoordinator : IDisposable
         try { cts.Dispose(); } catch { }
     }
 
-    public void RegisterTemporaryFile(string? path)
+    public void RegisterTemporaryFile(IArchiveService? owner, string? path)
     {
-        if (string.IsNullOrWhiteSpace(path)) return;
-        lock (_tempGate) _temporaryFiles.Add(path);
+        if (owner == null || string.IsNullOrWhiteSpace(path)) return;
+        lock (_tempGate) _temporaryFiles.Add((owner, path));
     }
 
     public void TrackBitmapBytes(long deltaBytes)
@@ -92,15 +92,15 @@ internal sealed class PreviewSessionCoordinator : IDisposable
     /// </summary>
     public void DeleteTrackedTemporaryFiles()
     {
-        string[] paths;
+        (IArchiveService Owner, string Path)[] files;
         lock (_tempGate)
         {
             if (_temporaryFiles.Count == 0) return;
-            paths = _temporaryFiles.ToArray();
+            files = _temporaryFiles.ToArray();
             _temporaryFiles.Clear();
         }
-        foreach (var path in paths)
-            DeleteTemporaryFileSafe(path);
+        foreach (var file in files)
+            file.Owner.TryReleaseTemporaryPreviewFile(file.Path);
     }
 
     internal long LastClosedReleasedBytes { get; private set; }
@@ -134,20 +134,6 @@ internal sealed class PreviewSessionCoordinator : IDisposable
         {
             return false;
         }
-    }
-
-    public static void DeleteTemporaryFileSafe(string path)
-    {
-        try
-        {
-            var directory = Path.GetDirectoryName(path);
-            if (directory != null && Path.GetFileName(Path.GetDirectoryName(directory)) == "MacExplorer-archive-temp")
-                Directory.Delete(directory, recursive: true);
-            else if (File.Exists(path))
-                File.Delete(path);
-        }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
     }
 
     public void Dispose()

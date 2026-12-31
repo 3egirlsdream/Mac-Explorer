@@ -157,10 +157,18 @@ internal static class PdfConversionEngine
 
     private static IReadOnlyList<string> ResolveOrderedSources(FileConversionRequest request)
     {
-        if (request.Options?.OrderedSourcePaths is { Length: > 0 } ordered)
-            return ordered;
-        if (request.SourcePaths is { Count: > 0 } paths)
-            return paths;
-        return [request.SourcePath];
+        IReadOnlyList<string> sources = request.SourcePaths is { Count: > 0 } paths
+            ? paths
+            : [request.SourcePath];
+        return ValidateOrder(sources, request.Options?.OrderedSourcePaths);
+    }
+
+    internal static IReadOnlyList<string> ValidateOrder(IReadOnlyList<string> sources, string[]? ordered)
+    {
+        if (ordered == null || ordered.Length != sources.Count)
+            return sources;
+
+        var remaining = new HashSet<string>(sources, StringComparer.Ordinal);
+        return ordered.All(remaining.Remove) ? ordered : sources;
     }
 }

@@ -1,32 +1,39 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using Avalonia.Media.Imaging;
-using MacExplorer.Services.Impl;
+using MacExplorer.Services;
+using MacExplorer.Services.Preview;
+using SkiaSharp;
 
-namespace MacExplorer.Services.Preview;
+namespace MacExplorer.AwAUI.Services.Preview;
 
-internal readonly record struct PreviewPageCacheKey(int PageIndex, int WidthPx, int HeightPx);
+public readonly record struct AwPreviewPageCacheKey(int PageIndex, int WidthPx, int HeightPx);
 
 /// <summary>
 /// Per-host LRU cache for decoded preview page bitmaps (&lt;= 6 pages and &lt;= 32 MiB estimated RGBA).
 /// Key deliberately excludes theme because host owns chrome and plugin output is theme-independent.
 /// </summary>
-internal sealed class PreviewHostPageCache : IDisposable
+public sealed class AwPreviewHostPageCache : IDisposable
 {
-    private readonly LinkedList<(PreviewPageCacheKey Key, Bitmap Bitmap, long Bytes)> _lru = new();
-    private readonly Dictionary<PreviewPageCacheKey, LinkedListNode<(PreviewPageCacheKey Key, Bitmap Bitmap, long Bytes)>> _map = new();
+    private readonly LinkedList<(AwPreviewPageCacheKey Key, Bitmap Bitmap, long Bytes)> _lru = new();
+    private readonly Dictionary<AwPreviewPageCacheKey, LinkedListNode<(AwPreviewPageCacheKey Key, Bitmap Bitmap, long Bytes)>> _map = new();
     private readonly Action<long>? _trackBytes;
     private long _totalBytes;
     private bool _disposed;
 
-    public PreviewHostPageCache(Action<long>? trackBytes = null)
+    public AwPreviewHostPageCache(Action<long>? trackBytes = null)
         => _trackBytes = trackBytes;
 
     public int Count => _map.Count;
     public long TotalBytes => _totalBytes;
 
-    public bool TryGet(PreviewPageCacheKey key, out Bitmap? bitmap)
+    public bool TryGet(AwPreviewPageCacheKey key, out Bitmap? bitmap)
     {
         if (!_disposed && _map.TryGetValue(key, out var node))
         {
@@ -39,7 +46,7 @@ internal sealed class PreviewHostPageCache : IDisposable
         return false;
     }
 
-    public void Put(PreviewPageCacheKey key, Bitmap bitmap)
+    public void Put(AwPreviewPageCacheKey key, Bitmap bitmap)
     {
         if (_disposed)
         {
@@ -98,20 +105,20 @@ internal sealed class PreviewHostPageCache : IDisposable
 }
 
 /// <summary>
-/// Persistent disk cache for stateless preview plugins (128 MiB / 7 days TTL).
-/// Cache keys exclude theme so toggling light/dark mode never invalidates cached pages.
+/// Persistent disk cache for stateless WASM preview plugins (128 MiB / 7 days TTL).
+/// Replaces the stub PreviewDiskCache in CoreBridges without colliding with it.
 /// Temporary files extracted from archives are never persisted to disk.
 /// </summary>
-internal sealed class PreviewDiskCache
+public sealed class AwPreviewDiskCache
 {
-    public static PreviewDiskCache Default { get; } = new(Path.Combine(RuntimePaths.CacheDirectory, "PreviewCache"));
+    public static AwPreviewDiskCache Default { get; } = new(Path.Combine(RuntimePaths.CacheDirectory, "PreviewCache"));
 
     private readonly string _root;
     private readonly long _maxBytes;
     private readonly TimeSpan _ttl;
     private readonly object _gate = new();
 
-    public PreviewDiskCache(string root, long maxBytes = PreviewLimits.MaxDiskCacheBytes, TimeSpan? ttl = null)
+    public AwPreviewDiskCache(string root, long maxBytes = PreviewLimits.MaxDiskCacheBytes, TimeSpan? ttl = null)
     {
         _root = Path.GetFullPath(root);
         _maxBytes = Math.Max(1024L * 1024L, maxBytes);
@@ -158,7 +165,7 @@ internal sealed class PreviewDiskCache
         return Path.Combine(_root, safe[..16]);
     }
 
-    internal string? GetPagePath(string pluginId, string pageKey, string sourcePath)
+    public string? GetPagePath(string pluginId, string pageKey, string sourcePath)
     {
         if (IsTemporaryArchivePath(sourcePath)) return null;
         var filePath = Path.Combine(PluginDirectory(pluginId), $"page-{pageKey}.bin");
@@ -168,8 +175,9 @@ internal sealed class PreviewDiskCache
             {
                 var info = new FileInfo(filePath);
                 if (!info.Exists) return null;
-                if (DateTime.UtcNow - info.LastWriteTimeUtc > _ttl ||
-                    info.Length <= 0 || info.Length > PreviewLimits.MaxEncodedImageBytes)
+                if (DateTime.UtcNow - info.LastWriteTimeUtc > _ttl
+                    || info.Length <= 0
+                    || info.Length > PreviewLimits.MaxEncodedImageBytes)
                 {
                     TryDelete(filePath);
                     return null;
@@ -181,7 +189,7 @@ internal sealed class PreviewDiskCache
         }
     }
 
-    internal void PutPage(string pluginId, string pageKey, string sourcePath, SkiaSharp.SKData data)
+    public void PutPage(string pluginId, string pageKey, string sourcePath, SKData data)
     {
         if (IsTemporaryArchivePath(sourcePath) || data.Size <= 0 || data.Size > PreviewLimits.MaxEncodedImageBytes)
             return;
@@ -202,7 +210,7 @@ internal sealed class PreviewDiskCache
         }
     }
 
-    public bool TryGetMetadata<T>(string pluginId, string docKey, string sourcePath, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> typeInfo, out T? value)
+    public bool TryGetMetadata<T>(string pluginId, string docKey, string sourcePath, JsonTypeInfo<T> typeInfo, out T? value)
     {
         value = default;
         if (IsTemporaryArchivePath(sourcePath)) return false;
@@ -232,7 +240,7 @@ internal sealed class PreviewDiskCache
         }
     }
 
-    public void PutMetadata<T>(string pluginId, string docKey, string sourcePath, T value, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> typeInfo)
+    public void PutMetadata<T>(string pluginId, string docKey, string sourcePath, T value, JsonTypeInfo<T> typeInfo)
     {
         if (IsTemporaryArchivePath(sourcePath) || value == null) return;
         var dir = PluginDirectory(pluginId);

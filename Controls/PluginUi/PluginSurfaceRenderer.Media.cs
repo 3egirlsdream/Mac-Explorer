@@ -1,70 +1,106 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
 using System.Text.Json;
-using Avalonia;
-using Avalonia.Controls;
-using Avalonia.Controls.Primitives;
-using Avalonia.Layout;
-using Avalonia.Media;
-using Avalonia.Media.Imaging;
+using System.Threading;
+using System.Threading.Tasks;
 using Avalonia.Threading;
-using MacExplorer.Controls;
+using AwAUI;
+using AwAUI.UI;
+using MacExplorer.AwAUI.Controls;
 using MacExplorer.PluginSdk;
 using MacExplorer.Services;
+using MacExplorer.Services.Plugins.Capabilities;
 using MacExplorer.Services.Preview;
-using MacExplorer.Views;
+using MacExplorer.Styles;
 
-namespace MacExplorer.Controls.PluginUi;
+namespace MacExplorer.AwAUI.Controls.PluginUi;
 
 public sealed partial class PluginSurfaceRenderer
 {
-    private Control BuildImage(PluginUiV2Node node, PluginRenderScope scope, PluginBindingScope? bindingScope)
+    private const int MaxDiffRenderLines = 5000;
+
+    private Node BuildImage(
+        PluginUiV2Node node,
+        PluginRenderScope scope,
+        MacExplorer.Controls.PluginUi.PluginBindingScope? bindingScope)
     {
-        var visual = new PluginVisualImage
+        var stretchMode = GetString(node, "fit", "contain").ToLowerInvariant() switch
         {
-            Stretch = GetString(node, "fit", "contain") switch
-            {
-                "cover" => Stretch.UniformToFill,
-                "fill" => Stretch.Fill,
-                "none" => Stretch.None,
-                _ => Stretch.Uniform
-            },
-            ShowCheckerboard = GetBool(node, "checkerboard", false),
-            CornerRadiusValue = node.Style?.CornerRadius ?? GetDouble(node, "cornerRadius", 0),
-            Opacity = Math.Clamp(node.Style?.Opacity ?? GetDouble(node, "opacity", 1.0), 0.0, 1.0),
-            ClipLeft = GetDouble(node, "clipLeft", 0.0),
-            ClipRight = GetDouble(node, "clipRight", 1.0)
+            "cover" or "uniformtofill" => "cover",
+            "fill" => "fill",
+            "none" => "none",
+            _ => "contain"
         };
 
-        bool adaptiveThumb = GetBool(node, "adaptiveThumbnail", false);
-        string? currentPath = GetString(node, "path");
-        string? currentUrl = GetString(node, "imageUrl");
-        string? fallbackPath = GetString(node, "fallbackPath");
-        string? diffPath = GetString(node, "blendDifferencePath");
-        int generation = 0;
+        var visual = new PluginVisualImage
+        {
+            Stretch = stretchMode,
+            ShowCheckerboard = ResolveBool(node, "checkerboard", bindingScope, false),
+            CornerRadiusValue = node.Style?.CornerRadius ?? GetDouble(node, "cornerRadius", 0),
+            OpacityValue = Math.Clamp(node.Style?.Opacity ?? GetDouble(node, "opacity", 1.0), 0.0, 1.0),
+            ClipLeft = GetDouble(node, "clipLeft", 0.0),
+            ClipRight = GetDouble(node, "clipRight", 1.0),
+            WidthPx = node.Style?.Width ?? (TryGetDouble(node, "width", out var pw) ? pw : null),
+            HeightPx = node.Style?.Height ?? (TryGetDouble(node, "height", out var ph) ? ph : null)
+        };
+
+        var adaptiveThumb = GetBool(node, "adaptiveThumbnail", false);
+        var currentPath = ResolveString(node, "path", bindingScope);
+        if (string.IsNullOrEmpty(currentPath)) currentPath = ResolveString(node, "src", bindingScope);
+        var currentUrl = ResolveString(node, "imageUrl", bindingScope);
+        var fallbackPath = GetString(node, "fallbackPath", "");
+        var diffPath = ResolveString(node, "blendDifferencePath", bindingScope);
+
+        var generation = 0;
         CancellationTokenSource? activeLoad = null;
 
         void UpdateAdaptiveShape()
         {
-            if (!adaptiveThumb || visual.Source is not Bitmap bmp || bmp.PixelSize.Height <= 0) return;
-            var ratio = (double)bmp.PixelSize.Width / bmp.PixelSize.Height;
-            bool isSquare = ratio >= 0.85 && ratio <= 1.15;
-            visual.Width = isSquare ? 44 : 64;
-            visual.Height = isSquare ? 44 : 48;
-            visual.Stretch = isSquare ? Stretch.Uniform : Stretch.UniformToFill;
+            if (!adaptiveThumb || visual.Source is not { Height: > 0 } bmp) return;
+            var ratio = (double)bmp.Width / bmp.Height;
+            var isSquare = ratio >= 0.85 && ratio <= 1.15;
+            visual.WidthPx = isSquare ? 44 : 64;
+            visual.HeightPx = isSquare ? 44 : 48;
+            visual.Stretch = isSquare ? "contain" : "cover";
         }
 
         void CancelActiveLoad()
         {
-            var cts = activeLoad;
-            activeLoad = null;
-            if (cts != null) { try { cts.Cancel(); } catch { } }
+            var cts = Interlocked.Exchange(ref activeLoad, null);
+            if (cts != null)
+            {
+                try { cts.Cancel(); } catch { }
+            }
         }
 
-        void ClearSource() => _bitmapCache.ClearVisual(visual);
+        void ClearSource()
+        {
+            visual.ImageSourceOverride = null;
+            _bitmapCache.ClearVisual(visual);
+        }
 
         void LoadLocal(int expectedGen, string vpath)
         {
+            if (vpath.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+            {
+                var dataKey = "data::" + vpath.GetHashCode(StringComparison.Ordinal);
+                if (_bitmapCache.TryBind(visual, dataKey)) { UpdateAdaptiveShape(); return; }
+                var dataCts = CancellationTokenSource.CreateLinkedTokenSource(_disposeCts.Token);
+                activeLoad = dataCts;
+                _ = LoadLocalImageAsync(expectedGen, dataKey, vpath, dataCts);
+                return;
+            }
+
             var resolved = _resolveImagePath(vpath);
-            if (resolved == null) { ClearSource(); return; }
+            if (string.IsNullOrEmpty(resolved))
+            {
+                ClearSource();
+                return;
+            }
             var key = "image::" + FileCacheIdentity(resolved);
             if (_bitmapCache.TryBind(visual, key)) { UpdateAdaptiveShape(); return; }
             ClearSource();
@@ -76,7 +112,12 @@ public sealed partial class PluginSurfaceRenderer
         void ReloadSource()
         {
             if (_disposed) return;
-            if (!_active) { CancelActiveLoad(); ClearSource(); return; }
+            if (!_active)
+            {
+                CancelActiveLoad();
+                ClearSource();
+                return;
+            }
             var nextGen = Interlocked.Increment(ref generation);
             CancelActiveLoad();
 
@@ -84,7 +125,7 @@ public sealed partial class PluginSurfaceRenderer
             {
                 var realA = _resolveImagePath(currentPath);
                 var realB = _resolveImagePath(diffPath);
-                if (realA != null && realB != null)
+                if (!string.IsNullOrEmpty(realA) && !string.IsNullOrEmpty(realB))
                 {
                     var diffKey = $"diff::{FileCacheIdentity(realA)}::{FileCacheIdentity(realB)}";
                     if (_bitmapCache.TryBind(visual, diffKey)) return;
@@ -111,12 +152,13 @@ public sealed partial class PluginSurfaceRenderer
                     else ClearSource();
                     return;
                 }
-                var urlKey = "url::" + currentUrl.Trim();
+                var trimmed = currentUrl.Trim();
+                var urlKey = "url::" + trimmed;
                 if (_bitmapCache.TryBind(visual, urlKey)) { UpdateAdaptiveShape(); return; }
                 ClearSource();
                 var urlCts = CancellationTokenSource.CreateLinkedTokenSource(_disposeCts.Token);
                 activeLoad = urlCts;
-                _ = LoadRemoteImageAsync(nextGen, urlKey, currentUrl.Trim(), urlCts);
+                _ = LoadRemoteImageAsync(nextGen, urlKey, trimmed, urlCts);
                 return;
             }
 
@@ -125,17 +167,50 @@ public sealed partial class PluginSurfaceRenderer
 
         async Task LoadLocalImageAsync(int expectedGen, string key, string resolved, CancellationTokenSource cts)
         {
-            bool entered = false;
+            var entered = false;
             try
             {
-                await _imageLoadGate.WaitAsync(cts.Token);
+                await _imageLoadGate.WaitAsync(cts.Token).ConfigureAwait(false);
                 entered = true;
-                int maxEdge = adaptiveThumb ? 128 : MaxSurfaceImageEdge;
-                var bmp = await BoundedImageDecoder.DecodeSourceAsync(resolved, maxEdge, cts.Token);
-                if (bmp == null) return;
+                var maxEdge = adaptiveThumb ? 128 : MaxSurfaceImageEdge;
+                using var sk = await Task.Run(() => BoundedImageDecoder.DecodeSkiaSource(resolved, maxEdge, cts.Token), cts.Token).ConfigureAwait(false);
+                var bmp = PluginVisualImage.CopySkToAwBitmap(sk);
+                if (bmp == null)
+                {
+                    if (resolved.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var comma = resolved.IndexOf(',');
+                        if (comma > 0)
+                        {
+                            try
+                            {
+                                var bytes = Convert.FromBase64String(resolved[(comma + 1)..]);
+                                RunOnUi(() =>
+                                {
+                                    if (!_disposed && _active && !cts.IsCancellationRequested && expectedGen == Volatile.Read(ref generation))
+                                        visual.ImageSourceOverride = ImageSource.FromBytes(bytes, key);
+                                });
+                            }
+                            catch { }
+                        }
+                    }
+                    return;
+                }
                 if (_disposed || !_active || cts.IsCancellationRequested || expectedGen != Volatile.Read(ref generation))
-                { bmp.Dispose(); return; }
-                if (_bitmapCache.BindOrAdd(visual, key, bmp)) UpdateAdaptiveShape();
+                {
+                    bmp.Dispose();
+                    return;
+                }
+                RunOnUi(() =>
+                {
+                    if (_disposed || !_active || expectedGen != Volatile.Read(ref generation))
+                    {
+                        bmp.Dispose();
+                        return;
+                    }
+                    if (_bitmapCache.BindOrAdd(visual, key, bmp))
+                        UpdateAdaptiveShape();
+                });
             }
             catch (OperationCanceledException) { }
             catch { }
@@ -151,8 +226,8 @@ public sealed partial class PluginSurfaceRenderer
         {
             try
             {
-                int maxEdge = adaptiveThumb ? 256 : MaxSurfaceImageEdge;
-                var bmp = await PluginRemoteImageLoader.LoadAsync(url, maxEdge, cts.Token);
+                var maxEdge = adaptiveThumb ? 256 : MaxSurfaceImageEdge;
+                var bmp = await PluginRemoteImageLoader.LoadAsync(url, maxEdge, cts.Token).ConfigureAwait(false);
                 if (bmp == null)
                 {
                     if (!_disposed && _active && !cts.IsCancellationRequested && expectedGen == Volatile.Read(ref generation) && !string.IsNullOrWhiteSpace(fallbackPath))
@@ -160,8 +235,20 @@ public sealed partial class PluginSurfaceRenderer
                     return;
                 }
                 if (_disposed || !_active || cts.IsCancellationRequested || expectedGen != Volatile.Read(ref generation))
-                { bmp.Dispose(); return; }
-                RunOnUi(() => { if (_bitmapCache.BindOrAdd(visual, key, bmp)) UpdateAdaptiveShape(); });
+                {
+                    bmp.Dispose();
+                    return;
+                }
+                RunOnUi(() =>
+                {
+                    if (_disposed || !_active || expectedGen != Volatile.Read(ref generation))
+                    {
+                        bmp.Dispose();
+                        return;
+                    }
+                    if (_bitmapCache.BindOrAdd(visual, key, bmp))
+                        UpdateAdaptiveShape();
+                });
             }
             catch (OperationCanceledException) { }
             catch { }
@@ -174,16 +261,27 @@ public sealed partial class PluginSurfaceRenderer
 
         async Task LoadDifferenceAsync(int expectedGen, string key, string realA, string realB, CancellationTokenSource cts)
         {
-            bool entered = false;
+            var entered = false;
             try
             {
-                await _imageLoadGate.WaitAsync(cts.Token);
+                await _imageLoadGate.WaitAsync(cts.Token).ConfigureAwait(false);
                 entered = true;
-                var diffBmp = await PluginVisualImage.CreateDifferenceBitmapAsync(realA, realB, token: cts.Token);
+                var diffBmp = await PluginVisualImage.CreateDifferenceBitmapAsync(realA, realB, token: cts.Token).ConfigureAwait(false);
                 if (diffBmp == null) return;
                 if (_disposed || !_active || cts.IsCancellationRequested || expectedGen != Volatile.Read(ref generation))
-                { diffBmp.Dispose(); return; }
-                _bitmapCache.BindOrAdd(visual, key, diffBmp);
+                {
+                    diffBmp.Dispose();
+                    return;
+                }
+                RunOnUi(() =>
+                {
+                    if (_disposed || !_active || expectedGen != Volatile.Read(ref generation))
+                    {
+                        diffBmp.Dispose();
+                        return;
+                    }
+                    _bitmapCache.BindOrAdd(visual, key, diffBmp);
+                });
             }
             catch (OperationCanceledException) { }
             catch { }
@@ -195,24 +293,20 @@ public sealed partial class PluginSurfaceRenderer
             }
         }
 
-        void SuspendSource() { generation++; CancelActiveLoad(); ClearSource(); }
+        void SuspendSource()
+        {
+            Interlocked.Increment(ref generation);
+            CancelActiveLoad();
+            ClearSource();
+        }
         scope.AddLifecycle(SuspendSource, ReloadSource);
         scope.Add(new DisposableAction(SuspendSource));
 
-        // Initial bound values before first load
-        if (TryGetBinding(node, "path", out var initPathBind) && initPathBind != null)
-            currentPath = _model.EvaluateV2String(initPathBind, currentPath ?? "", bindingScope);
-        if (TryGetBinding(node, "imageUrl", out var initUrlBind) && initUrlBind != null)
-            currentUrl = _model.EvaluateV2String(initUrlBind, currentUrl ?? "", bindingScope);
-        if (TryGetBinding(node, "blendDifferencePath", out var initDiffBind) && initDiffBind != null)
-            diffPath = _model.EvaluateV2String(initDiffBind, diffPath ?? "", bindingScope);
-
-        ReloadSource();
-
-        bool? explicitPercent = TryGetBool(node, "percent");
-        bool opacityPercent = explicitPercent ?? false;
-        bool clipLeftPercent = explicitPercent ?? false;
-        bool clipRightPercent = explicitPercent ?? false;
+        // Apply percent-or-fraction normalized opacity / clipLeft / clipRight
+        var explicitPercent = TryGetBool(node, "percent");
+        var opacityPercent = explicitPercent ?? false;
+        var clipLeftPercent = explicitPercent ?? false;
+        var clipRightPercent = explicitPercent ?? false;
         double ToFraction(double v, ref bool isPercent)
         {
             if (explicitPercent.HasValue) return Math.Clamp(explicitPercent.Value ? v / 100.0 : v, 0.0, 1.0);
@@ -220,55 +314,108 @@ public sealed partial class PluginSurfaceRenderer
             return Math.Clamp(isPercent ? v / 100.0 : v, 0.0, 1.0);
         }
 
-        BindString(node, "path", scope, bindingScope, p => { currentPath = p; ReloadSource(); });
-        BindString(node, "imageUrl", scope, bindingScope, u => { currentUrl = u; ReloadSource(); });
-        BindString(node, "blendDifferencePath", scope, bindingScope, p => { diffPath = p; ReloadSource(); });
-        BindDouble(node, "opacity", scope, bindingScope, v => visual.Opacity = ToFraction(v, ref opacityPercent));
-        BindDouble(node, "clipLeft", scope, bindingScope, v => visual.ClipLeft = ToFraction(v, ref clipLeftPercent));
-        BindDouble(node, "clipRight", scope, bindingScope, v => visual.ClipRight = ToFraction(v, ref clipRightPercent));
-        BindBool(node, "checkerboard", scope, bindingScope, v => visual.ShowCheckerboard = v);
+        if (HasBinding(node, "opacity"))
+            visual.OpacityValue = ToFraction(ResolveDouble(node, "opacity", bindingScope, 1.0), ref opacityPercent);
+        if (HasBinding(node, "clipLeft"))
+            visual.ClipLeft = ToFraction(ResolveDouble(node, "clipLeft", bindingScope, 0.0), ref clipLeftPercent);
+        if (HasBinding(node, "clipRight"))
+            visual.ClipRight = ToFraction(ResolveDouble(node, "clipRight", bindingScope, 1.0), ref clipRightPercent);
+
+        ReloadSource();
+
+        // Reactive subscriptions
+        if (TryGetBinding(node, "path", out var pathBind) && pathBind != null)
+            SubscribeBinding(pathBind, scope, () => RunOnUi(() => { currentPath = _model.EvaluateV2String(pathBind, "", bindingScope); ReloadSource(); }));
+        if (TryGetBinding(node, "src", out var srcBind) && srcBind != null)
+            SubscribeBinding(srcBind, scope, () => RunOnUi(() => { currentPath = _model.EvaluateV2String(srcBind, "", bindingScope); ReloadSource(); }));
+        if (TryGetBinding(node, "imageUrl", out var urlBind) && urlBind != null)
+            SubscribeBinding(urlBind, scope, () => RunOnUi(() => { currentUrl = _model.EvaluateV2String(urlBind, "", bindingScope); ReloadSource(); }));
+        if (TryGetBinding(node, "blendDifferencePath", out var diffBind) && diffBind != null)
+            SubscribeBinding(diffBind, scope, () => RunOnUi(() => { diffPath = _model.EvaluateV2String(diffBind, "", bindingScope); ReloadSource(); }));
+        if (TryGetBinding(node, "opacity", out var opBind) && opBind != null)
+            SubscribeBinding(opBind, scope, () => RunOnUi(() => visual.OpacityValue = ToFraction(_model.EvaluateV2Double(opBind, opacityPercent ? 100.0 : 1.0, bindingScope), ref opacityPercent)));
+        if (TryGetBinding(node, "clipLeft", out var clBind) && clBind != null)
+            SubscribeBinding(clBind, scope, () => RunOnUi(() => visual.ClipLeft = ToFraction(_model.EvaluateV2Double(clBind, 0.0, bindingScope), ref clipLeftPercent)));
+        if (TryGetBinding(node, "clipRight", out var crBind) && crBind != null)
+            SubscribeBinding(crBind, scope, () => RunOnUi(() => visual.ClipRight = ToFraction(_model.EvaluateV2Double(crBind, 1.0, bindingScope), ref clipRightPercent)));
+        if (TryGetBinding(node, "checkerboard", out var chkBind) && chkBind != null)
+            SubscribeBinding(chkBind, scope, () => RunOnUi(() => visual.ShowCheckerboard = _model.EvaluateV2Bool(chkBind, bindingScope)));
 
         if (HasBinding(node, "flicker") || GetBool(node, "flicker", false))
         {
-            int intervalMs = Math.Clamp((int)GetDouble(node, "flickerMs", 450), 150, 2000);
+            var intervalMs = Math.Clamp((int)GetDouble(node, "flickerMs", 450), 150, 2000);
             var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(intervalMs) };
-            bool phase = true;
-            bool requested = false;
-            timer.Tick += (_, _) => { phase = !phase; visual.Opacity = phase ? 1.0 : 0.0; };
+            var phase = true;
+            var requested = false;
+            timer.Tick += (_, _) => { phase = !phase; visual.OpacityValue = phase ? 1.0 : 0.0; };
             scope.Add(new DisposableAction(() => timer.Stop()));
 
             void SetFlicker(bool active)
             {
                 requested = active;
-                if (active) { phase = true; visual.Opacity = 1.0; if (_active) timer.Start(); else timer.Stop(); }
+                if (active)
+                {
+                    phase = true;
+                    visual.OpacityValue = 1.0;
+                    if (_active) timer.Start(); else timer.Stop();
+                }
                 else
                 {
                     timer.Stop();
-                    if (TryGetBinding(node, "opacity", out var opBind) && opBind != null)
-                        visual.Opacity = ToFraction(_model.EvaluateV2Double(opBind, opacityPercent ? 100.0 : 1.0, bindingScope), ref opacityPercent);
+                    if (TryGetBinding(node, "opacity", out var fopBind) && fopBind != null)
+                        visual.OpacityValue = ToFraction(_model.EvaluateV2Double(fopBind, opacityPercent ? 100.0 : 1.0, bindingScope), ref opacityPercent);
                     else
-                        visual.Opacity = Math.Clamp(GetDouble(node, "opacity", 1.0), 0.0, 1.0);
+                        visual.OpacityValue = Math.Clamp(GetDouble(node, "opacity", 1.0), 0.0, 1.0);
                 }
             }
 
-            SetFlicker(TryGetBinding(node, "flicker", out var flBind) && flBind != null
-                ? _model.EvaluateV2Bool(flBind, bindingScope)
-                : GetBool(node, "flicker", false));
-            BindBool(node, "flicker", scope, bindingScope, SetFlicker);
-            scope.AddLifecycle(() => timer.Stop(), () => { if (requested) { phase = true; visual.Opacity = 1.0; timer.Start(); } });
+            SetFlicker(ResolveBool(node, "flicker", bindingScope, false));
+            if (TryGetBinding(node, "flicker", out var flBind) && flBind != null)
+                SubscribeBinding(flBind, scope, () => RunOnUi(() => SetFlicker(_model.EvaluateV2Bool(flBind, bindingScope))));
+            scope.AddLifecycle(() => timer.Stop(), () => { if (requested) { phase = true; visual.OpacityValue = 1.0; timer.Start(); } });
         }
 
         return visual;
     }
 
-    private Control BuildCanvas(PluginUiV2Node node, PluginRenderScope scope, PluginBindingScope? bindingScope)
+    private void PruneUnusedLiveCanvases()
     {
-        var canvas = new PluginLiveCanvas(_resolveImagePath);
-        int width = TryGetInt(node, "width", out var cw) ? cw : (TryGetInt(node, "canvasWidth", out var caw) ? caw : 800);
-        int height = TryGetInt(node, "height", out var ch) ? ch : (TryGetInt(node, "canvasHeight", out var cah) ? cah : 600);
-        string bg = GetString(node, "backgroundColor", "#FFFFFFFF");
-        string fit = GetString(node, "fit", "contain");
-        bool checker = GetBool(node, "checkerboard", false);
+        if (_liveCanvases.Count == _usedCanvasKeys.Count) return;
+        List<string>? stale = null;
+        foreach (var key in _liveCanvases.Keys)
+        {
+            if (!_usedCanvasKeys.Contains(key))
+                (stale ??= []).Add(key);
+        }
+        if (stale == null) return;
+        foreach (var key in stale)
+        {
+            if (_liveCanvases.Remove(key, out var canvas))
+                canvas.Dispose();
+        }
+    }
+
+    private Node BuildCanvas(
+        PluginUiV2Node node,
+        PluginRenderScope scope,
+        MacExplorer.Controls.PluginUi.PluginBindingScope? bindingScope)
+    {
+        var canvasKey = StableNodeKey(node, "canvas", bindingScope);
+        _usedCanvasKeys.Add(canvasKey);
+        if (!_liveCanvases.TryGetValue(canvasKey, out var canvas))
+        {
+            canvas = new PluginLiveCanvas(_resolveImagePath) { Key = canvasKey };
+            _liveCanvases[canvasKey] = canvas;
+        }
+        else
+        {
+            canvas.ClearPointerListeners();
+        }
+        var width = TryGetInt(node, "width", out var cw) ? cw : (TryGetInt(node, "canvasWidth", out var caw) ? caw : 800);
+        var height = TryGetInt(node, "height", out var ch) ? ch : (TryGetInt(node, "canvasHeight", out var cah) ? cah : 600);
+        var bg = ResolveString(node, "backgroundColor", bindingScope) ?? "#FFFFFFFF";
+        var fit = GetString(node, "fit", "contain");
+        var checker = ResolveBool(node, "checkerboard", bindingScope, false);
         canvas.Configure(width, height, bg, fit, checker);
 
         JsonElement[] ResolveLayers()
@@ -280,10 +427,21 @@ public sealed partial class PluginSurfaceRenderer
             return [];
         }
 
-        canvas.SetLayers(ResolveLayers());
-        scope.Add(canvas);
+        var initialLayers = ResolveLayers();
+        var hasGrow = node.Style?.FlexGrow is > 0 || (TryGetDouble(node, "flexGrow", out var cfg) && cfg > 0);
+        canvas.RequestedWidth = node.Style?.Width is > 0 ? (float)node.Style.Width.Value : 0f;
+        canvas.RequestedHeight = node.Style?.Height is > 0 ? (float)node.Style.Height.Value : 0f;
+        canvas.FallbackMinHeight = canvas.RequestedHeight <= 0f && !hasGrow ? 220f : 0f;
+        if (initialLayers.Length > 0)
+        {
+            canvas.SetLayers(initialLayers);
+        }
+        else
+        {
+            var src = ResolveString(node, "src", bindingScope) ?? ResolveString(node, "image", bindingScope) ?? ResolveString(node, "path", bindingScope);
+            canvas.Source = !string.IsNullOrEmpty(src) ? (_resolveImagePath(src) ?? src) : null;
+        }
 
-        // Subscribe to any dynamic binding or expr referenced inside `layers` JSON (`{ "$bind": ... }` or `{ "$expr": ... }`).
         if (node.Props != null && node.Props.TryGetValue("layers", out var layersEl))
         {
             var deps = new HashSet<string>(StringComparer.Ordinal);
@@ -291,46 +449,53 @@ public sealed partial class PluginSurfaceRenderer
             foreach (var dep in deps)
                 scope.Add(_model.Subscribe(dep, _ => RunOnUi(() => canvas.SetLayers(ResolveLayers()))));
         }
-        BindString(node, "backgroundColor", scope, bindingScope, nextBg => { bg = nextBg; canvas.Configure(width, height, bg, fit, checker); });
-        BindBool(node, "checkerboard", scope, bindingScope, c => { checker = c; canvas.Configure(width, height, bg, fit, checker); });
-        if (TryGetBinding(node, "layers", out var layersBind) && layersBind != null)
-            SubscribeBinding(layersBind, scope, () => canvas.SetLayers(ResolveLayers()));
 
-        // Support direct pointer drag watermark positioning (zero Wasm round-trip).
-        var bindX = GetBindingPath(node, "pointerX") ?? GetString(node, "bindX");
-        var bindY = GetBindingPath(node, "pointerY") ?? GetString(node, "bindY");
+        if (TryGetBinding(node, "backgroundColor", out var bgBind) && bgBind != null)
+            SubscribeBinding(bgBind, scope, () => RunOnUi(() => { bg = _model.EvaluateV2String(bgBind, bg, bindingScope); canvas.Configure(width, height, bg, fit, checker); }));
+        if (TryGetBinding(node, "checkerboard", out var chkBind) && chkBind != null)
+            SubscribeBinding(chkBind, scope, () => RunOnUi(() => { checker = _model.EvaluateV2Bool(chkBind, bindingScope); canvas.Configure(width, height, bg, fit, checker); }));
+        if (TryGetBinding(node, "layers", out var layersBind) && layersBind != null)
+            SubscribeBinding(layersBind, scope, () => RunOnUi(() => canvas.SetLayers(ResolveLayers())));
+
+        var bindX = GetBindingPath(node, "pointerX") ?? GetString(node, "bindX", "");
+        var bindY = GetBindingPath(node, "pointerY") ?? GetString(node, "bindY", "");
         canvas.PointerNormalized += (nx, ny, isDrag) =>
         {
-            if (!string.IsNullOrEmpty(bindX)) _model.TrySetDouble(bindX, Math.Round(nx, 4));
-            if (!string.IsNullOrEmpty(bindY)) _model.TrySetDouble(bindY, Math.Round(ny, 4));
-            var eventName = isDrag ? "pointerDrag" : "pointerDown";
+            var rx = Math.Round(nx, 4);
+            var ry = Math.Round(ny, 4);
+            if (!string.IsNullOrEmpty(bindX)) _model.TrySetDouble(bindX, rx);
+            if (!string.IsNullOrEmpty(bindY)) _model.TrySetDouble(bindY, ry);
             var extra = new Dictionary<string, JsonElement>(StringComparer.Ordinal)
             {
-                ["x"] = JsonSerializer.SerializeToElement(Math.Round(nx, 4), PluginJsonContext.Default.Double),
-                ["y"] = JsonSerializer.SerializeToElement(Math.Round(ny, 4), PluginJsonContext.Default.Double)
+                ["x"] = ToJsonElement(rx),
+                ["y"] = ToJsonElement(ry)
             };
-            FireEvent(node, eventName, extraPayload: extra, bindingScope: bindingScope);
+            FireEvent(node, isDrag ? "pointerDrag" : "pointerDown", null, extra, bindingScope);
         };
 
-        return WrapOptionalContainer(canvas, node, scope, bindingScope);
+        return canvas;
     }
 
-    private JsonElement[] ResolveLayerTemplates(JsonElement[] rawLayers, PluginBindingScope? bindingScope)
+    private JsonElement[] ResolveLayerTemplates(
+        JsonElement[] rawLayers,
+        MacExplorer.Controls.PluginUi.PluginBindingScope? bindingScope)
     {
         var result = new JsonElement[rawLayers.Length];
-        for (int i = 0; i < rawLayers.Length; i++)
+        for (var i = 0; i < rawLayers.Length; i++)
             result[i] = ResolveJsonTemplate(rawLayers[i], bindingScope);
         return result;
     }
 
-    private JsonElement ResolveJsonTemplate(JsonElement el, PluginBindingScope? bindingScope)
+    private JsonElement ResolveJsonTemplate(
+        JsonElement el,
+        MacExplorer.Controls.PluginUi.PluginBindingScope? bindingScope)
     {
         if (el.ValueKind == JsonValueKind.Object)
         {
             if (el.TryGetProperty("$bind", out var bindEl) && bindEl.ValueKind == JsonValueKind.String)
                 return _model.Get(bindEl.GetString()!, bindingScope) ?? el;
             if (el.TryGetProperty("$expr", out var exprEl) && exprEl.ValueKind == JsonValueKind.String &&
-                PluginSafeExpression.TryCompile(exprEl.GetString(), out var compiled) && compiled != null)
+                MacExplorer.Controls.PluginUi.PluginSafeExpression.TryCompile(exprEl.GetString(), out var compiled) && compiled != null)
                 return compiled.Evaluate(p => _model.Get(p, bindingScope)) ?? el;
 
             using var ms = new MemoryStream();
@@ -374,7 +539,7 @@ public sealed partial class PluginSurfaceRenderer
                 return;
             }
             if (el.TryGetProperty("$expr", out var ex) && ex.ValueKind == JsonValueKind.String &&
-                PluginSafeExpression.TryCompile(ex.GetString(), out var compiled) && compiled != null)
+                MacExplorer.Controls.PluginUi.PluginSafeExpression.TryCompile(ex.GetString(), out var compiled) && compiled != null)
             {
                 foreach (var d in compiled.Dependencies)
                     if (!d.StartsWith('$')) deps.Add(d.Split(['.', '['])[0]);
@@ -388,20 +553,30 @@ public sealed partial class PluginSurfaceRenderer
         }
     }
 
-    private Control BuildZoomViewport(PluginUiV2Node node, PluginRenderScope scope, PluginBindingScope? bindingScope)
+    private Node BuildZoomViewport(
+        PluginUiV2Node node,
+        PluginRenderScope scope,
+        MacExplorer.Controls.PluginUi.PluginBindingScope? bindingScope)
     {
         var vp = new PluginZoomViewport(GetDouble(node, "minZoom", 0.2), GetDouble(node, "maxZoom", 16.0));
         if (node.Children is { Length: 1 })
-            vp.ViewportChild = RenderNode(node.Children[0], scope, bindingScope, vp);
+        {
+            vp.ViewportChild = StretchFillChild(RenderNode(node.Children[0], scope, bindingScope, vp), node.Children[0]);
+        }
         else if (node.Children is { Length: > 1 })
         {
-            var overlay = new Panel();
-            foreach (var c in node.Children) overlay.Children.Add(RenderNode(c, scope, bindingScope, overlay));
+            var overlay = new Div { Style = "position:relative;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);width:100%;height:100%;" };
+            foreach (var c in node.Children)
+            {
+                var slot = new Div { Style = "grid-row:1;grid-column:1;display:flex;flex-direction:column;min-width:0;min-height:0;" };
+                slot.Children.Add(StretchFillChild(RenderNode(c, scope, bindingScope, vp), c));
+                overlay.Children.Add(slot);
+            }
             vp.ViewportChild = overlay;
         }
 
         var zoomKey = GetBindingPath(node, "zoom");
-        bool syncing = false;
+        var syncing = false;
         vp.ZoomChanged += z =>
         {
             if (syncing || zoomKey == null) return;
@@ -410,27 +585,54 @@ public sealed partial class PluginSurfaceRenderer
             finally { syncing = false; }
         };
 
-        if (zoomKey != null)
+        if (zoomKey != null && TryGetBinding(node, "zoom", out var zb) && zb != null)
         {
-            BindDouble(node, "zoom", scope, bindingScope, v =>
+            var init = _model.EvaluateV2Double(zb, 100.0, bindingScope);
+            vp.SetZoom(init > 16.0 ? init / 100.0 : init, resetOffsetIfOne: true);
+            SubscribeBinding(zb, scope, () => RunOnUi(() =>
             {
                 if (syncing) return;
-                double factor = v > 16.0 ? v / 100.0 : v;
-                vp.SetZoom(factor, resetOffsetIfOne: true);
-            });
+                var v = _model.EvaluateV2Double(zb, 100.0, bindingScope);
+                vp.SetZoom(v > 16.0 ? v / 100.0 : v, resetOffsetIfOne: true);
+            }));
         }
+
         if (GetBindingPath(node, "resetSeq") is { } resetKey)
             scope.Add(_model.Subscribe(resetKey, _ => RunOnUi(vp.ResetView)));
 
         return vp;
     }
 
-    private Control BuildCompareSlider(PluginUiV2Node node, PluginRenderScope scope, PluginBindingScope? bindingScope)
+    private Node BuildCompareSlider(
+        PluginUiV2Node node,
+        PluginRenderScope scope,
+        MacExplorer.Controls.PluginUi.PluginBindingScope? bindingScope)
     {
-        bool asPercent = GetBool(node, "percent", true);
+        var left = ResolveString(node, "beforeSrc", bindingScope)
+                   ?? ResolveString(node, "left", bindingScope)
+                   ?? ResolveString(node, "leftPath", bindingScope);
+        var right = ResolveString(node, "afterSrc", bindingScope)
+                    ?? ResolveString(node, "right", bindingScope)
+                    ?? ResolveString(node, "rightPath", bindingScope);
+
+        // Backwards-compat: full standalone compare canvas ONLY when before/after paths are supplied without a curtain `value` binding.
+        if ((!string.IsNullOrEmpty(left) || !string.IsNullOrEmpty(right)) && !HasBinding(node, "value"))
+        {
+            return new PluginCompareCanvas
+            {
+                BeforePath = left,
+                AfterPath = right,
+                ResolveImagePath = _resolveImagePath,
+                VerticalSplit = !string.Equals(GetString(node, "orientation", "vertical"), "horizontal", StringComparison.OrdinalIgnoreCase),
+                SplitRatio = (float)NormalizeFraction(GetDouble(node, "value", 50.0), GetBool(node, "percent", true)),
+                OverlayOpacity = (float)Math.Clamp(GetDouble(node, "opacity", 0.5), 0.0, 1.0)
+            };
+        }
+
+        var asPercent = GetBool(node, "percent", true);
         var handle = new PluginCurtainHandle
         {
-            Vertical = !string.Equals(GetString(node, "orientation"), "horizontal", StringComparison.OrdinalIgnoreCase),
+            Vertical = !string.Equals(GetString(node, "orientation", "vertical"), "horizontal", StringComparison.OrdinalIgnoreCase),
             Split = NormalizeFraction(GetDouble(node, "value", asPercent ? 50.0 : 0.5), asPercent)
         };
 
@@ -438,7 +640,7 @@ public sealed partial class PluginSurfaceRenderer
         if (TryGetBinding(node, "value", out var vb) && vb != null)
             handle.Split = NormalizeFraction(_model.EvaluateV2Double(vb, asPercent ? 50.0 : 0.5, bindingScope), asPercent);
 
-        bool syncing = false;
+        var syncing = false;
         handle.SplitChanged += frac =>
         {
             if (syncing || boundKey == null) return;
@@ -447,142 +649,332 @@ public sealed partial class PluginSurfaceRenderer
             finally { syncing = false; }
         };
 
-        if (boundKey != null)
-            BindDouble(node, "value", scope, bindingScope, v => { if (!syncing) handle.Split = NormalizeFraction(v, asPercent); });
+        if (boundKey != null && TryGetBinding(node, "value", out var valueBind) && valueBind != null)
+        {
+            SubscribeBinding(valueBind, scope, () => RunOnUi(() =>
+            {
+                if (!syncing)
+                    handle.Split = NormalizeFraction(_model.EvaluateV2Double(valueBind, asPercent ? 50.0 : 0.5, bindingScope), asPercent);
+            }));
+        }
 
         return handle;
     }
 
-    private Control BuildDiffViewer(PluginUiV2Node node, PluginRenderScope scope, PluginBindingScope? bindingScope)
+    private Node BuildDiffViewer(
+        PluginUiV2Node node,
+        PluginRenderScope scope,
+        MacExplorer.Controls.PluginUi.PluginBindingScope? bindingScope)
     {
-        var diffView = new DiffPreviewView();
-        var emptyBlock = new TextBlock
+        SubscribeIfBound(node, "text", scope);
+        SubscribeIfBound(node, "diff", scope);
+        SubscribeIfBound(node, "unified", scope);
+
+        var diff = ResolveString(node, "text", bindingScope);
+        if (string.IsNullOrEmpty(diff)) diff = ResolveString(node, "diff", bindingScope) ?? "";
+        var unified = ResolveBool(node, "unified", bindingScope, true);
+        var wrap = GetBool(node, "wrap", false);
+        var scrollKey = StableNodeKey(node, "diff", bindingScope);
+
+        if (string.IsNullOrWhiteSpace(diff))
         {
-            Text = GetString(node, "emptyText", "选择一个变更文件以查看差异"),
-            Classes = { "settings-description" },
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        var host = new Panel { Children = { diffView, emptyBlock } };
-
-        string currentText = GetString(node, "text", "");
-        bool unified = GetBool(node, "unified", false);
-        if (TryGetBinding(node, "text", out var tb) && tb != null) currentText = _model.EvaluateV2String(tb, currentText, bindingScope);
-        if (TryGetBinding(node, "unified", out var ub) && ub != null) unified = _model.EvaluateV2Bool(ub, bindingScope);
-
-        void UpdateDiff()
-        {
-            if (string.IsNullOrWhiteSpace(currentText)) { diffView.IsVisible = false; emptyBlock.IsVisible = true; return; }
-            diffView.IsVisible = true;
-            emptyBlock.IsVisible = false;
-            diffView.SetGitDocument(DiffPreviewDocument.Parse(currentText), unified);
-        }
-
-        UpdateDiff();
-        BindString(node, "text", scope, bindingScope, t => { currentText = t; UpdateDiff(); });
-        BindBool(node, "unified", scope, bindingScope, u => { unified = u; UpdateDiff(); });
-        return host;
-    }
-
-    private Control BuildMarkdown(PluginUiV2Node node, PluginRenderScope scope, PluginBindingScope? bindingScope)
-    {
-        var viewer = new MarkdownPreviewView();
-        string basePath = GetString(node, "basePath", "");
-        string text = GetString(node, "text", "");
-        if (TryGetBinding(node, "text", out var tb) && tb != null)
-            text = _model.EvaluateV2String(tb, text, bindingScope);
-        viewer.SetDocument(text, basePath);
-        BindString(node, "text", scope, bindingScope, t => viewer.SetDocument(t, basePath));
-        scope.Add(new DisposableAction(viewer.Clear));
-        return WrapOptionalContainer(viewer, node, scope, bindingScope);
-    }
-
-    private Control BuildCodeBlock(PluginUiV2Node node, PluginRenderScope scope, PluginBindingScope? bindingScope)
-    {
-        string text = GetString(node, "text", "");
-        if (TryGetBinding(node, "text", out var tb) && tb != null)
-            text = _model.EvaluateV2String(tb, text, bindingScope);
-        string language = GetString(node, "language", "");
-        bool showCopy = GetBool(node, "copyable", true);
-
-        var codeText = new SelectableTextBlock
-        {
-            Text = text,
-            FontFamily = new FontFamily("Menlo, SF Mono, Consolas, monospace"),
-            FontSize = Math.Clamp(node.Style?.FontSize ?? GetDouble(node, "fontSize", 11.5), 9, 24),
-            TextWrapping = GetBool(node, "wrap", true) ? TextWrapping.Wrap : TextWrapping.NoWrap
-        };
-        scope.Add(codeText.Bind(TextBlock.ForegroundProperty, codeText.GetResourceObservable("TextPrimaryBrush")));
-        BindString(node, "text", scope, bindingScope, t => codeText.Text = t);
-
-        var scroller = new ScrollViewer
-        {
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = GetBool(node, "wrap", true) ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto,
-            Padding = new Thickness(12, 8),
-            Content = codeText
-        };
-
-        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(10, 4, 6, 4) };
-        if (!string.IsNullOrEmpty(language))
-        {
-            var langTb = new TextBlock { Text = language, FontSize = 11, FontFamily = new FontFamily("Menlo, SF Mono, Consolas, monospace"), VerticalAlignment = VerticalAlignment.Center };
-            scope.Add(langTb.Bind(TextBlock.ForegroundProperty, langTb.GetResourceObservable("TextMutedBrush")));
-            Grid.SetColumn(langTb, 0);
-            header.Children.Add(langTb);
-        }
-        if (showCopy)
-        {
-            var copyIcon = new PathIcon { Data = Geometry.Parse(PluginIconCatalog.Resolve("copy")), Width = 12, Height = 12 };
-            var copyBtn = new AppButton
+            return new Div
             {
-                Classes = { "ghost", "compact", "icon-action", "small" },
-                Content = copyIcon
+                Style = "flex:1;width:100%;height:100%;min-height:0;min-width:0;background:var(--workspace-content-bg);display:flex;align-items:center;justify-content:center;padding:16px;",
+                Children = { new Span(GetString(node, "emptyText", "选择一个变更文件以查看差异")) { Style = "font-size:12px;color:var(--text-muted);" } }
             };
-            ToolTip.SetTip(copyBtn, "复制代码");
-            DispatcherTimer? resetTimer = null;
-            copyBtn.Click += (_, _) =>
+        }
+
+        var rawLines = diff.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        var doc = DiffPreviewDocument.Parse(diff);
+        var lineCount = Math.Min(rawLines.Length, MaxDiffRenderLines);
+        var whiteSpace = wrap ? "white-space:pre-wrap;word-break:break-word;" : "white-space:pre;";
+
+        var body = new Div
+        {
+            Style = "flex:1;width:100%;min-height:0;min-width:0;overflow:auto;padding-bottom:8px;background:var(--workspace-content-bg);font-family:var(--font-mono);font-size:11.5px;line-height:1.55;display:flex;flex-direction:column;"
+        };
+
+        static bool IsPreambleHeaderLine(string line, long oldLn, long newLn)
+            => (oldLn == 0 && newLn == 0)
+               || line.StartsWith("Index:", StringComparison.Ordinal)
+               || line.StartsWith("====", StringComparison.Ordinal)
+               || line.StartsWith("diff --git", StringComparison.Ordinal);
+
+        if (!unified)
+        {
+            // Side-by-side layout pairing Removed lines with subsequent Added lines in each hunk.
+            long oldLn = 0, newLn = 0;
+            var removedBuf = new List<(long Num, string Text)>();
+            var addedBuf = new List<(long Num, string Text)>();
+
+            void FlushBuf()
             {
-                _onCopyText?.Invoke(codeText.Text ?? "");
-                copyIcon.Data = Geometry.Parse(PluginIconCatalog.Resolve("check"));
-                ToolTip.SetTip(copyBtn, "已复制");
-                resetTimer?.Stop();
-                resetTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1200) };
-                resetTimer.Tick += (_, _) =>
+                var pairs = Math.Max(removedBuf.Count, addedBuf.Count);
+                for (var p = 0; p < pairs; p++)
                 {
-                    resetTimer?.Stop();
-                    copyIcon.Data = Geometry.Parse(PluginIconCatalog.Resolve("copy"));
-                    ToolTip.SetTip(copyBtn, "复制代码");
-                };
-                resetTimer.Start();
-            };
-            scope.Add(new DisposableAction(() => resetTimer?.Stop()));
-            Grid.SetColumn(copyBtn, 1);
-            header.Children.Add(copyBtn);
-        }
+                    var hasL = p < removedBuf.Count;
+                    var hasR = p < addedBuf.Count;
+                    var row = new Div { Style = "display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);flex-shrink:0;min-width:0;" };
+                    row.Children.Add(BuildDiffSideCell(hasL ? removedBuf[p].Num : null, hasL ? removedBuf[p].Text : "", hasL ? DiffLineKind.Removed : DiffLineKind.Context, whiteSpace, left: true));
+                    row.Children.Add(BuildDiffSideCell(hasR ? addedBuf[p].Num : null, hasR ? addedBuf[p].Text : "", hasR ? DiffLineKind.Added : DiffLineKind.Context, whiteSpace, left: false));
+                    body.Children.Add(row);
+                }
+                removedBuf.Clear();
+                addedBuf.Clear();
+            }
 
-        var container = new Grid { RowDefinitions = new RowDefinitions(showCopy || !string.IsNullOrEmpty(language) ? "Auto,*" : "*") };
-        if (showCopy || !string.IsNullOrEmpty(language))
-        {
-            var headerBorder = new Border { BorderThickness = new Thickness(0, 0, 0, 1), Child = header };
-            scope.Add(headerBorder.Bind(Border.BorderBrushProperty, headerBorder.GetResourceObservable("WorkspaceDividerBrush")));
-            Grid.SetRow(headerBorder, 0);
-            Grid.SetRow(scroller, 1);
-            container.Children.Add(headerBorder);
-            container.Children.Add(scroller);
+            for (var i = 0; i < lineCount; i++)
+            {
+                var line = rawLines[i];
+                var kind = i < doc.Lines.Length ? doc.Lines[i] : DiffLineKind.Context;
+                if (kind == DiffLineKind.Hunk)
+                {
+                    FlushBuf();
+                    if (DiffPreviewDocument.TryHunkStart(line, out var o, out var n)) { oldLn = o; newLn = n; }
+                    body.Children.Add(new Div
+                    {
+                        Style = "padding:1px 10px;background:var(--diff-hunk-bg);color:var(--accent);flex-shrink:0;border-top:1px solid var(--workspace-divider);border-bottom:1px solid var(--workspace-divider);",
+                        Children = { new Span(line) { Style = whiteSpace } }
+                    });
+                }
+                else if (kind == DiffLineKind.Header || IsPreambleHeaderLine(line, oldLn, newLn))
+                {
+                    FlushBuf();
+                    body.Children.Add(new Div
+                    {
+                        Style = "padding:1px 10px;background:var(--surface-muted);color:var(--text-muted);flex-shrink:0;overflow:hidden;",
+                        Children = { new Span(line) { Style = whiteSpace } }
+                    });
+                }
+                else if (kind == DiffLineKind.Removed)
+                {
+                    removedBuf.Add((oldLn++, line.Length > 0 ? line[1..] : ""));
+                }
+                else if (kind == DiffLineKind.Added)
+                {
+                    addedBuf.Add((newLn++, line.Length > 0 ? line[1..] : ""));
+                }
+                else
+                {
+                    FlushBuf();
+                    var text = kind == DiffLineKind.Unchanged && line.Length > 0 ? line[1..] : line;
+                    var row = new Div { Style = "display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);flex-shrink:0;min-width:0;" };
+                    row.Children.Add(BuildDiffSideCell(oldLn++, text, DiffLineKind.Unchanged, whiteSpace, left: true));
+                    row.Children.Add(BuildDiffSideCell(newLn++, text, DiffLineKind.Unchanged, whiteSpace, left: false));
+                    body.Children.Add(row);
+                }
+            }
+            FlushBuf();
         }
         else
         {
-            container.Children.Add(scroller);
+            long oldLn = 0, newLn = 0;
+            for (var i = 0; i < lineCount; i++)
+            {
+                var line = rawLines[i];
+                var kind = i < doc.Lines.Length ? doc.Lines[i] : DiffLineKind.Context;
+                string bg;
+                string gutterBg;
+                string fg;
+                string oNum = "";
+                string nNum = "";
+
+                if (kind == DiffLineKind.Hunk)
+                {
+                    if (DiffPreviewDocument.TryHunkStart(line, out var o, out var n)) { oldLn = o; newLn = n; }
+                    bg = "var(--diff-hunk-bg)";
+                    gutterBg = "var(--diff-hunk-bg)";
+                    fg = "var(--accent)";
+                }
+                else if (kind == DiffLineKind.Header)
+                {
+                    bg = "var(--surface-muted)";
+                    gutterBg = "var(--surface-muted)";
+                    fg = "var(--text-muted)";
+                }
+                else if (kind == DiffLineKind.Added)
+                {
+                    bg = "var(--diff-added-bg)";
+                    gutterBg = "var(--diff-added-gutter)";
+                    fg = "var(--success)";
+                    nNum = (newLn++).ToString(CultureInfo.InvariantCulture);
+                }
+                else if (kind == DiffLineKind.Removed)
+                {
+                    bg = "var(--diff-removed-bg)";
+                    gutterBg = "var(--diff-removed-gutter)";
+                    fg = "var(--danger)";
+                    oNum = (oldLn++).ToString(CultureInfo.InvariantCulture);
+                }
+                else
+                {
+                    bg = "transparent";
+                    gutterBg = "var(--diff-empty-bg)";
+                    fg = "var(--text-primary)";
+                    if (kind == DiffLineKind.Unchanged)
+                    {
+                        oNum = (oldLn++).ToString(CultureInfo.InvariantCulture);
+                        nNum = (newLn++).ToString(CultureInfo.InvariantCulture);
+                    }
+                }
+
+                var row = new Div
+                {
+                    Style = $"display:flex;flex-direction:row;align-items:stretch;background:{bg};flex-shrink:0;min-width:max-content;"
+                };
+                if (kind is not (DiffLineKind.Hunk or DiffLineKind.Header))
+                {
+                    row.Children.Add(new Span(oNum) { Style = $"width:40px;padding:0 6px;text-align:right;color:var(--text-subtle);background:{gutterBg};user-select:none;flex-shrink:0;" });
+                    row.Children.Add(new Span(nNum) { Style = $"width:40px;padding:0 6px;text-align:right;color:var(--text-subtle);background:{gutterBg};border-right:1px solid var(--workspace-divider);user-select:none;flex-shrink:0;" });
+                }
+                row.Children.Add(new Span(line.Length == 0 ? " " : line)
+                {
+                    Style = $"padding:0 8px;color:{fg};user-select:text;{whiteSpace}"
+                });
+                body.Children.Add(row);
+            }
         }
 
-        var card = new Border
+        if (rawLines.Length > MaxDiffRenderLines)
         {
-            Classes = { "settings-group" },
-            Padding = new Thickness(0),
-            ClipToBounds = true,
-            Child = container
+            body.Children.Add(new Span($"… 已截断显示前 {MaxDiffRenderLines} 行（共 {rawLines.Length} 行）")
+            {
+                Style = "padding:6px 10px;font-family:var(--font-ui);font-size:11px;color:var(--text-muted);background:var(--surface-muted);"
+            });
+        }
+
+        return AppScrollArea.Wrap(body, vertical: true, horizontal: !wrap, key: scrollKey);
+    }
+
+    private static Div BuildDiffSideCell(long? lineNo, string text, DiffLineKind kind, string whiteSpace, bool left)
+    {
+        var (bg, gutterBg, fg) = kind switch
+        {
+            DiffLineKind.Added => ("var(--diff-added-bg)", "var(--diff-added-gutter)", "var(--success)"),
+            DiffLineKind.Removed => ("var(--diff-removed-bg)", "var(--diff-removed-gutter)", "var(--danger)"),
+            DiffLineKind.Unchanged => ("transparent", "var(--diff-empty-bg)", "var(--text-primary)"),
+            _ => ("var(--diff-empty-bg)", "var(--diff-empty-bg)", "var(--text-muted)")
         };
+        var border = left ? "border-right:1px solid var(--workspace-divider);" : "";
+        var cell = new Div { Style = $"display:flex;flex-direction:row;align-items:stretch;min-width:0;overflow:hidden;background:{bg};{border}" };
+        cell.Children.Add(new Span(lineNo?.ToString(CultureInfo.InvariantCulture) ?? "")
+        {
+            Style = $"width:38px;padding:0 6px;text-align:right;color:var(--text-subtle);background:{gutterBg};border-right:1px solid var(--workspace-divider);user-select:none;flex-shrink:0;"
+        });
+        cell.Children.Add(new Span(text.Length == 0 ? " " : text)
+        {
+            Style = $"flex:1;min-width:0;padding:0 8px;color:{fg};user-select:text;{whiteSpace}"
+        });
+        return cell;
+    }
+
+    private Node BuildMarkdown(
+        PluginUiV2Node node,
+        PluginRenderScope scope,
+        MacExplorer.Controls.PluginUi.PluginBindingScope? bindingScope)
+    {
+        SubscribeIfBound(node, "text", scope);
+        SubscribeIfBound(node, "markdown", scope);
+
+        var text = ResolveString(node, "text", bindingScope);
+        if (string.IsNullOrEmpty(text)) text = ResolveString(node, "markdown", bindingScope) ?? "";
+        var fontSize = node.Style?.FontSize is > 0 ? node.Style.FontSize.Value : GetDouble(node, "fontSize", 13.0);
+
+        var md = new global::AwA.Arc.Markdown
+        {
+            Text = text,
+            FontSize = Math.Clamp(fontSize, 10.0, 28.0),
+            StyleOverride = StreamMark.AwAUI.Rendering.MarkdownStyle.Default(ThemeStylesheet.IsDark),
+            UseMonarchHighlighting = true,
+            InlineStyle = "width:100%;"
+        };
+
+        var wrap = new Div { Style = AppendStyle("display:flex;flex-direction:column;width:100%;min-width:0;", ResolvePaddingCss(node, null)) };
+        wrap.Children.Add(md);
+        return WrapOptionalContainer(wrap, node, scope, bindingScope);
+    }
+
+    private Node BuildCodeBlock(
+        PluginUiV2Node node,
+        PluginRenderScope scope,
+        MacExplorer.Controls.PluginUi.PluginBindingScope? bindingScope)
+    {
+        SubscribeIfBound(node, "text", scope);
+        SubscribeIfBound(node, "code", scope);
+
+        var code = ResolveString(node, "text", bindingScope);
+        if (string.IsNullOrEmpty(code)) code = ResolveString(node, "code", bindingScope) ?? "";
+        var language = GetString(node, "language", "");
+        var showCopy = GetBool(node, "copyable", true);
+        var wrapLines = GetBool(node, "wrap", true);
+        var fontSize = Math.Clamp(node.Style?.FontSize ?? GetDouble(node, "fontSize", 11.5), 9, 24);
+        var whiteSpace = wrapLines ? "white-space:pre-wrap;word-break:break-word;" : "white-space:pre;";
+        var codeKey = StableNodeKey(node, "code", bindingScope);
+        var isCopied = _copiedCodeKeys.Contains(codeKey);
+
+        var hasFlexOrHeight = node.Style?.FlexGrow is > 0
+            || node.Style?.Height is > 0
+            || (TryGetDouble(node, "flexGrow", out var cfg) && cfg > 0)
+            || TryGetDouble(node, "height", out _);
+        var card = new Div
+        {
+            Class = "settings-group",
+            Style = hasFlexOrHeight
+                ? "display:flex;flex-direction:column;flex:1;min-height:0;padding:0;overflow:hidden;min-width:0;width:100%;"
+                : "display:flex;flex-direction:column;min-height:48px;padding:0;overflow:hidden;min-width:0;width:100%;"
+        };
+
+        if (showCopy || !string.IsNullOrEmpty(language))
+        {
+            var hdr = new Div
+            {
+                Style = "display:flex;flex-direction:row;align-items:center;justify-content:space-between;padding:4px 6px 4px 10px;border-bottom:1px solid var(--workspace-divider);flex-shrink:0;"
+            };
+            hdr.Children.Add(new Span(language)
+            {
+                Style = "font-family:var(--font-mono);font-size:11px;color:var(--text-muted);white-space:nowrap;"
+            });
+            if (showCopy)
+            {
+                var copyBtn = GlobalControls.Button(
+                    null,
+                    () =>
+                    {
+                        _onCopyText?.Invoke(code);
+                        _copiedCodeKeys.Add(codeKey);
+                        if (_copyResetTimers.TryGetValue(codeKey, out var old)) old.Stop();
+                        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1200) };
+                        timer.Tick += (_, _) =>
+                        {
+                            timer.Stop();
+                            _copiedCodeKeys.Remove(codeKey);
+                            if (!_disposed) ScheduleRebuild();
+                        };
+                        _copyResetTimers[codeKey] = timer;
+                        timer.Start();
+                        TriggerRebuildImmediate();
+                    },
+                    "ghost",
+                    compact: true,
+                    iconPath: MacExplorer.Controls.PluginUi.PluginIconCatalog.Resolve(isCopied ? "check" : "copy"),
+                    iconSize: 12,
+                    title: isCopied ? "已复制" : "复制代码",
+                    isIconOnly: true);
+                hdr.Children.Add(copyBtn);
+            }
+            card.Children.Add(hdr);
+        }
+
+        var body = new Div
+        {
+            Style = $"padding:8px 12px;overflow:auto;min-width:0;min-height:0;{whiteSpace}"
+        };
+        body.Children.Add(new Span(code)
+        {
+            Style = $"font-family:var(--font-mono);font-size:{FmtPx(fontSize)};line-height:1.45;color:var(--text-primary);user-select:text;{whiteSpace}"
+        });
+        card.Children.Add(AppScrollArea.Wrap(body, vertical: true, horizontal: !wrapLines, key: $"{codeKey}:scroll"));
         return card;
     }
 }

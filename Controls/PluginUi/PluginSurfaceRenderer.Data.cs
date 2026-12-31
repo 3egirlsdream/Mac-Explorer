@@ -1,171 +1,577 @@
-using System.Collections;
+using System;
+using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
+using System.Text;
 using System.Text.Json;
-using Avalonia;
-using Avalonia.Controls;
-using Avalonia.Controls.Presenters;
-using Avalonia.Controls.Primitives;
-using Avalonia.Controls.Shapes;
-using Avalonia.Controls.Templates;
-using Avalonia.Input;
-using Avalonia.Layout;
-using Avalonia.Media;
-using Avalonia.Styling;
-using Avalonia.Threading;
-using Avalonia.VisualTree;
-using MacExplorer.Controls;
+using AwAUI;
+using AwAUI.Platform;
+using AwAUI.UI;
+using MacExplorer.AwAUI.Controls;
 using MacExplorer.PluginSdk;
 using MacExplorer.Services.Impl;
+using MacExplorer.Styles;
 
-namespace MacExplorer.Controls.PluginUi;
+namespace MacExplorer.AwAUI.Controls.PluginUi;
 
 public sealed partial class PluginSurfaceRenderer
 {
     // ── Scoped Data Template Loop (`repeat`) ─────────────────────────────────
 
-    private Control BuildRepeat(PluginUiV2Node node, PluginRenderScope scope, PluginBindingScope? bindingScope)
+    private Node BuildRepeat(
+        PluginUiV2Node node,
+        PluginRenderScope scope,
+        MacExplorer.Controls.PluginUi.PluginBindingScope? bindingScope)
     {
+        SubscribeIfBound(node, "items", scope);
+
         var template = node.Template ?? (node.Children is { Length: > 0 } ? node.Children[0] : null);
         var layoutMode = GetString(node, "layout", "column").ToLowerInvariant();
-        double gap = node.Style?.Gap ?? GetDouble(node, "gap", GetDouble(node, "spacing", 6));
+        var gap = node.Style?.Gap ?? GetDouble(node, "gap", GetDouble(node, "spacing", 6));
+        var colGap = node.Style?.ColumnGap ?? GetDouble(node, "columnGap", gap);
+        var rowGap = node.Style?.RowGap ?? GetDouble(node, "rowGap", gap);
+        var keyField = GetString(node, "keyField", "id");
+        var scrollable = GetBool(node, "scrollable", false);
+        var emptyText = GetString(node, "emptyText", "");
+        var padCss = ResolvePaddingCss(node, null);
+        var justifyCss = MapJustifyCss(GetString(node, "justify", "start"));
+        var alignCss = MapAlignItemsCss(GetString(node, "alignItems", layoutMode == "row" ? "center" : "stretch"));
+        var gapCss = Math.Abs(colGap - rowGap) < 0.01
+            ? $"gap:{FmtPx(gap)};"
+            : $"column-gap:{FmtPx(colGap)};row-gap:{FmtPx(rowGap)};";
 
-        Panel hostPanel = layoutMode switch
+        string listCss;
+        if (layoutMode == "row")
         {
-            "row" => new StackPanel { Orientation = Orientation.Horizontal, Spacing = gap },
-            "flex" => new PluginFlexPanel
-            {
-                Orientation = string.Equals(GetString(node, "direction", "row"), "column", StringComparison.OrdinalIgnoreCase)
-                    ? Orientation.Vertical : Orientation.Horizontal,
-                Wrap = GetBool(node, "wrap", false),
-                Justify = GetString(node, "justify", "start"),
-                AlignItems = GetString(node, "alignItems", "stretch"),
-                ColumnGap = node.Style?.ColumnGap ?? GetDouble(node, "columnGap", gap),
-                RowGap = node.Style?.RowGap ?? GetDouble(node, "rowGap", gap)
-            },
-            "wrap" => new PluginFlexPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Wrap = true,
-                ColumnGap = node.Style?.ColumnGap ?? GetDouble(node, "columnGap", gap),
-                RowGap = node.Style?.RowGap ?? GetDouble(node, "rowGap", gap)
-            },
-            "responsive_grid" => new PluginResponsiveGrid
-            {
-                MinItemWidth = GetDouble(node, "minItemWidth", 180),
-                MinColumns = TryGetInt(node, "minColumns", out var mc) ? mc : 1,
-                MaxColumns = TryGetInt(node, "maxColumns", out var xc) ? xc : 8,
-                FixedColumns = TryGetInt(node, "columns", out var fc) ? fc : 0,
-                ColumnGap = node.Style?.ColumnGap ?? GetDouble(node, "columnGap", gap),
-                RowGap = node.Style?.RowGap ?? GetDouble(node, "rowGap", gap),
-                ItemAspectRatio = GetDouble(node, "itemAspectRatio", 0)
-            },
-            _ => new StackPanel { Orientation = Orientation.Vertical, Spacing = gap }
-        };
-
-        string emptyText = GetString(node, "emptyText", "");
-        var emptyBlock = new TextBlock
+            listCss = $"display:flex;flex-direction:row;{alignCss}{justifyCss}{gapCss}min-width:0;";
+        }
+        else if (layoutMode == "wrap")
         {
-            Text = emptyText,
-            Classes = { "settings-description" },
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(12, 16),
-            IsVisible = false
-        };
-
-        var root = new Panel { Children = { hostPanel, emptyBlock } };
-        string keyField = GetString(node, "keyField", "id");
-        bool scrollable = GetBool(node, "scrollable", false);
-
-        var itemsCache = new Dictionary<string, (JsonElement Item, int Index, int Count, Control Control, PluginRenderScope ItemScope)>(StringComparer.Ordinal);
-
-        JsonElement? GetItemsElement()
+            listCss = $"display:flex;flex-direction:row;flex-wrap:wrap;{alignCss}{justifyCss}{gapCss}width:100%;min-width:0;";
+        }
+        else if (layoutMode == "flex")
         {
-            if (TryGetBinding(node, "items", out var b) && b != null)
-                return _model.EvaluateV2Element(b, bindingScope);
-            if (node.Props != null && node.Props.TryGetValue("items", out var staticItems))
-                return staticItems;
-            return null;
+            var isCol = GetString(node, "direction", "row").StartsWith("col", StringComparison.OrdinalIgnoreCase);
+            var wrapCss = GetBool(node, "wrap", false) ? "flex-wrap:wrap;" : "";
+            listCss = $"display:flex;flex-direction:{(isCol ? "column" : "row")};{wrapCss}{alignCss}{justifyCss}{gapCss}width:100%;min-width:0;";
+        }
+        else if (layoutMode == "responsive_grid")
+        {
+            var minW = Math.Max(60, GetDouble(node, "minItemWidth", 180));
+            var minCols = Math.Max(1, TryGetInt(node, "minColumns", out var mc) ? mc : 1);
+            var maxCols = Math.Max(minCols, TryGetInt(node, "maxColumns", out var xc) ? xc : 8);
+            var fixedCols = TryGetInt(node, "columns", out var fc) ? fc : 0;
+            listCss = $"display:grid;grid-template-columns:{BuildResponsiveColumnsCss(fixedCols, minCols, maxCols, minW)};column-gap:{FmtPx(colGap)};row-gap:{FmtPx(rowGap)};align-content:start;width:100%;min-width:0;";
+        }
+        else
+        {
+            listCss = $"display:flex;flex-direction:column;{alignCss}{justifyCss}{gapCss}width:100%;min-width:0;";
         }
 
-        void Rebuild()
+        var aspectRatio = layoutMode == "responsive_grid" ? GetDouble(node, "itemAspectRatio", 0) : 0;
+        var host = new Div { Style = AppendStyle(listCss, padCss) };
+        var items = ResolveArray(node, "items", bindingScope);
+
+        if (template == null || items.Count == 0)
         {
-            var el = GetItemsElement();
-            if (template == null || el is not { ValueKind: JsonValueKind.Array } arr || arr.GetArrayLength() == 0)
+            if (!string.IsNullOrEmpty(emptyText))
             {
-                foreach (var cached in itemsCache.Values) cached.ItemScope.Dispose();
-                itemsCache.Clear();
-                hostPanel.Children.Clear();
-                emptyBlock.IsVisible = !string.IsNullOrEmpty(emptyText);
-                return;
-            }
-
-            emptyBlock.IsVisible = false;
-            var nextCache = new Dictionary<string, (JsonElement, int, int, Control, PluginRenderScope)>(StringComparer.Ordinal);
-            var seenKeys = new Dictionary<string, int>(StringComparer.Ordinal);
-            var ordered = new List<Control>(arr.GetArrayLength());
-            int count = arr.GetArrayLength();
-            int index = 0;
-
-            foreach (var item in arr.EnumerateArray())
-            {
-                string? rawId = item.ValueKind == JsonValueKind.Object ? GetJsonString(item, keyField) : null;
-                seenKeys.TryGetValue(rawId ?? "", out var occ);
-                seenKeys[rawId ?? ""] = occ + 1;
-                var cacheKey = string.IsNullOrEmpty(rawId) ? $"__idx:{index}" : $"k:{rawId}:{occ}";
-
-                if (itemsCache.TryGetValue(cacheKey, out var cached)
-                    && cached.Index == index
-                    && cached.Count == count
-                    && PluginDataModel.JsonEquals(cached.Item, item))
+                host.Children.Add(new Span(emptyText)
                 {
-                    nextCache[cacheKey] = cached;
-                    itemsCache.Remove(cacheKey);
-                    ordered.Add(cached.Control);
+                    Style = "font-size:12px;color:var(--text-muted);text-align:center;padding:16px 12px;line-height:1.5;white-space:pre-wrap;width:100%;"
+                });
+            }
+        }
+        else
+        {
+            for (var i = 0; i < items.Count; i++)
+            {
+                var item = items[i];
+                var itemId = item.ValueKind == JsonValueKind.Object ? GetJsonString(item, keyField) : null;
+                var itemScope = new MacExplorer.Controls.PluginUi.PluginBindingScope(item, i, items.Count, bindingScope, itemId);
+                var rendered = RenderNode(template, scope, itemScope, null);
+                if (aspectRatio > 0.05 && double.IsFinite(aspectRatio))
+                {
+                    var cell = new Div { Style = $"aspect-ratio:{FmtNum(aspectRatio)};min-width:0;min-height:0;overflow:hidden;display:flex;flex-direction:column;" };
+                    cell.Children.Add(rendered);
+                    host.Children.Add(cell);
                 }
                 else
                 {
-                    var itemScope = scope.CreateChild();
-                    var dataScope = new PluginBindingScope(item.Clone(), index, count, bindingScope, rawId);
-                    var itemCtrl = RenderNode(template, itemScope, dataScope, hostPanel);
-                    nextCache[cacheKey] = (item.Clone(), index, count, itemCtrl, itemScope);
-                    ordered.Add(itemCtrl);
+                    host.Children.Add(rendered);
                 }
-                index++;
             }
-
-            foreach (var stale in itemsCache.Values)
-                stale.ItemScope.Dispose();
-            itemsCache = nextCache;
-
-            hostPanel.Children.Clear();
-            foreach (var c in ordered)
-                hostPanel.Children.Add(c);
         }
 
-        scope.Add(new DisposableAction(() =>
+        if (!scrollable)
         {
-            foreach (var c in itemsCache.Values) c.ItemScope.Dispose();
-            itemsCache.Clear();
-        }));
+            host.Style = AppendStyle(host.Style, "flex-shrink:0;");
+            return WrapOptionalContainer(host, node, scope, bindingScope);
+        }
 
-        Rebuild();
-        if (TryGetBinding(node, "items", out var itemsBinding) && itemsBinding != null)
-            SubscribeBinding(itemsBinding, scope, Rebuild);
-
-        Control result = scrollable
-            ? new ScrollViewer
-            {
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                HorizontalScrollBarVisibility = layoutMode is "row" ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled,
-                Content = root
-            }
-            : root;
-        return WrapOptionalContainer(result, node, scope, bindingScope);
+        host.Style = AppendStyle(host.Style, $"flex:1;min-height:0;overflow-y:auto;{(layoutMode == "row" ? "overflow-x:auto;" : "overflow-x:hidden;")}");
+        var scrollKey = StableNodeKey(node, "repeat-scroll", bindingScope);
+        if (!_scrollControllers.TryGetValue(scrollKey, out var controller))
+        {
+            controller = new ScrollController();
+            _scrollControllers[scrollKey] = controller;
+        }
+        return AppScrollArea.Wrap(host, vertical: true, horizontal: layoutMode == "row", controller: controller, key: scrollKey);
     }
 
-    // ── Data Table (`table`) ─────────────────────────────────────────────────
+    // ── Rich Interactive List (`list` — legacy variants + virtualized template) ──
+
+    private Node BuildList(
+        PluginUiV2Node node,
+        PluginRenderScope scope,
+        MacExplorer.Controls.PluginUi.PluginBindingScope? bindingScope)
+    {
+        SubscribeIfBound(node, "items", scope);
+        SubscribeIfBound(node, "selectedId", scope);
+
+        if (node.Template != null)
+            return GetBool(node, "virtualized", false)
+                ? BuildVirtualizedTemplateList(node, scope, bindingScope)
+                : BuildRepeat(node, scope, bindingScope);
+
+        var variant = GetString(node, "variant", "default").ToLowerInvariant();
+        var isFiles = variant == "files";
+        var checkable = GetBool(node, "checkable", false);
+        var collapsibleGroups = GetBool(node, "collapsibleGroups", false);
+        var emptyText = GetString(node, "emptyText", "");
+        var keyField = GetString(node, "keyField", "id");
+        var listKey = StableNodeKey(node, "list", bindingScope);
+        var listState = GetOrCreateListState(listKey);
+
+        var selectedBound = GetBindingPath(node, "selectedId");
+        var selectedId = selectedBound != null
+            ? (_model.Get(selectedBound, bindingScope) is { ValueKind: JsonValueKind.String } s ? (s.GetString() ?? "") : "")
+            : (listState.SelectedId ?? GetString(node, "selectedId", ""));
+        listState.SelectedId = selectedId;
+
+        var defaultSpacing = variant switch { "repos" => 2, "files" => 1, "history" => 2, _ => 4 };
+        var gap = GetDouble(node, "spacing", defaultSpacing);
+        var defaultPad = variant switch { "repos" => "6px", "files" => "0 6px", "history" => "2px 6px", _ => "" };
+        var padCss = ResolvePaddingCss(node, defaultPad.Length > 0 ? defaultPad : null);
+
+        listState.ScrollController ??= new ScrollController();
+        var scrollerCtrl = listState.ScrollController;
+        if (TryGetAction(node, "load_more", out _))
+        {
+            Action<ScrollEvent> onScrolled = _ =>
+            {
+                if (scrollerCtrl.MaxOffset.Y <= 1) return;
+                var remaining = scrollerCtrl.MaxOffset.Y - scrollerCtrl.OffsetY;
+                if (remaining > 140) { listState.LoadMoreTriggered = false; return; }
+                if (remaining <= 80 && !listState.LoadMoreTriggered)
+                {
+                    listState.LoadMoreTriggered = true;
+                    FireEvent(node, "load_more", null, null, bindingScope);
+                }
+            };
+            scrollerCtrl.Scrolled += onScrolled;
+            scope.Add(new DisposableAction(() => scrollerCtrl.Scrolled -= onScrolled));
+        }
+
+        var scroller = new Div
+        {
+            Style = $"flex:1;width:100%;min-height:0;min-width:0;overflow-y:auto;overflow-x:hidden;display:flex;flex-direction:column;gap:{FmtPx(gap)};{padCss}"
+        };
+
+        var items = ResolveArray(node, "items", bindingScope);
+        if (items.Count == 0)
+        {
+            if (!string.IsNullOrEmpty(emptyText))
+            {
+                scroller.Children.Add(new Span(emptyText)
+                {
+                    Style = "font-size:12px;color:var(--text-muted);text-align:center;padding:20px 12px;line-height:1.5;white-space:pre-wrap;width:100%;"
+                });
+            }
+            return AppScrollArea.Wrap(scroller, vertical: true, horizontal: false, controller: scrollerCtrl, key: listKey);
+        }
+
+        Dictionary<string, int>? groupCounts = null;
+        if (collapsibleGroups)
+        {
+            groupCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var it in items)
+            {
+                if (it.ValueKind != JsonValueKind.Object) continue;
+                var g = GetJsonString(it, "group");
+                if (!string.IsNullOrEmpty(g))
+                    groupCounts[g] = groupCounts.GetValueOrDefault(g) + 1;
+            }
+        }
+
+        string? lastGroup = null;
+        for (var i = 0; i < items.Count; i++)
+        {
+            var item = items[i];
+            if (item.ValueKind != JsonValueKind.Object) continue;
+
+            var groupName = collapsibleGroups ? GetJsonString(item, "group") : null;
+            var groupStateKey = !string.IsNullOrEmpty(groupName) ? $"{listKey}::grp::{groupName}" : "";
+            var groupCollapsed = !string.IsNullOrEmpty(groupStateKey) && _localCollapsedGroups.Contains(groupStateKey);
+
+            if (!string.IsNullOrEmpty(groupName) && !string.Equals(groupName, lastGroup, StringComparison.Ordinal))
+            {
+                lastGroup = groupName;
+                var capturedGroupKey = groupStateKey;
+                var count = groupCounts!.GetValueOrDefault(groupName);
+                var grpHdr = new Div
+                {
+                    Style = "display:flex;flex-direction:row;align-items:center;gap:4px;padding:4px 4px 2px 4px;cursor:pointer;flex-shrink:0;",
+                    OnClick = _ =>
+                    {
+                        if (!_localCollapsedGroups.Add(capturedGroupKey))
+                            _localCollapsedGroups.Remove(capturedGroupKey);
+                        TriggerRebuildImmediate();
+                    }
+                };
+                grpHdr.Children.Add(CreateTreeChevron(!groupCollapsed));
+                grpHdr.Children.Add(new Span($"{groupName} ({count})") { Style = "font-size:11px;font-weight:600;color:var(--text-muted);" });
+                scroller.Children.Add(grpHdr);
+            }
+            if (groupCollapsed) continue;
+
+            var itemId = GetJsonString(item, keyField) ?? "";
+            var title = GetJsonString(item, "title") ?? "";
+            var subtitle = GetJsonString(item, "subtitle");
+            var detail = GetJsonString(item, "detail");
+            var badge = GetJsonString(item, "badge");
+            var badgeTone = GetJsonString(item, "badgeTone");
+            var badgeColor = GetJsonString(item, "badgeColor");
+            var rightText = GetJsonString(item, "rightText");
+            var countBadge = GetJsonString(item, "countBadge");
+            var countTone = GetJsonString(item, "countTone");
+            var iconKey = GetJsonString(item, "icon");
+            var tooltip = GetJsonString(item, "tooltip");
+            var isChecked = item.TryGetProperty("checked", out var chkEl) && chkEl.ValueKind == JsonValueKind.True;
+            var isPinned = item.TryGetProperty("pinned", out var pinEl) && pinEl.ValueKind == JsonValueKind.True;
+            var cleanDot = item.TryGetProperty("cleanDot", out var dotEl) && dotEl.ValueKind == JsonValueKind.True;
+            var isSelected = !string.IsNullOrEmpty(itemId) && string.Equals(itemId, selectedId, StringComparison.Ordinal);
+
+            var rowPad = variant switch { "repos" => "8px 10px", "files" => "2px 6px", "history" => "7px 9px", _ => "6px 8px" };
+            var rowRadius = isFiles ? 6 : 8;
+            var rowBg = isSelected ? "background:var(--interaction-selected);" : "background:transparent;";
+            var capturedId = itemId;
+            var itemScope = new MacExplorer.Controls.PluginUi.PluginBindingScope(item, i, items.Count, bindingScope, itemId);
+
+            var row = new Div
+            {
+                Style = $"display:flex;flex-direction:column;gap:2px;padding:{rowPad};border-radius:{rowRadius}px;cursor:pointer;flex-shrink:0;width:100%;min-width:0;min-height:{(isFiles ? "24px" : "0")};{rowBg}",
+                OnClick = _ =>
+                {
+                    if (_lastSelectedListIds.TryGetValue(listKey, out var lastSel) && string.Equals(lastSel, capturedId, StringComparison.Ordinal))
+                        return;
+                    _lastSelectedListIds[listKey] = capturedId;
+                    listState.SelectedId = capturedId;
+                    if (selectedBound != null) _model.TrySetString(selectedBound, capturedId);
+                    var extra = new Dictionary<string, JsonElement>(StringComparer.Ordinal) { ["itemId"] = ToJsonElement(capturedId) };
+                    FireEvent(node, "select", ToJsonElement(capturedId), extra, itemScope);
+                    TriggerRebuildImmediate();
+                }
+            };
+            if (!string.IsNullOrEmpty(tooltip)) row.Attributes["title"] = tooltip;
+
+            if (node.ContextMenu is { Length: > 0 } cmItems)
+            {
+                row.OnPointerDown = e =>
+                {
+                    if (e.Button != PointerButtons.Right) return;
+                    e.StopPropagation();
+                    var entries = BuildPluginContextEntries(node, cmItems, itemScope);
+                    OpenContextMenu(entries, e.Position);
+                };
+            }
+
+            if (variant == "repos")
+                row.Children.Add(BuildReposRow(title, subtitle, detail, countBadge, countTone, rightText, iconKey, isPinned, cleanDot));
+            else if (variant == "history")
+                row.Children.Add(BuildHistoryRow(title, subtitle, badge, rightText));
+            else
+                row.Children.Add(BuildDefaultOrFilesRow(node, item, itemId, title, subtitle, detail, badge, badgeTone, badgeColor, rightText, iconKey, checkable, isChecked, isSelected, isFiles, itemScope));
+
+            scroller.Children.Add(row);
+        }
+
+        return AppScrollArea.Wrap(scroller, vertical: true, horizontal: false, controller: scrollerCtrl, key: listKey);
+    }
+
+    private Node BuildVirtualizedTemplateList(
+        PluginUiV2Node node,
+        PluginRenderScope scope,
+        MacExplorer.Controls.PluginUi.PluginBindingScope? bindingScope)
+    {
+        var template = node.Template!;
+        var keyField = GetString(node, "keyField", "id");
+        var listKey = StableNodeKey(node, "vlist", bindingScope);
+        var state = GetOrCreateListState(listKey);
+        state.ScrollController ??= new ScrollController();
+        var controller = state.ScrollController;
+
+        var items = ResolveArray(node, "items", bindingScope);
+        const double estRowH = 44;
+        const int windowSize = 80;
+
+        if (TryGetBinding(node, "scrollSeq", out var seqBind) && seqBind != null)
+        {
+            SubscribeBinding(seqBind, scope, ScheduleRebuild);
+            var nextSeq = _model.EvaluateV2Double(seqBind, 0, bindingScope);
+            if (Math.Abs(nextSeq - state.LastScrollSeq) > 1e-6)
+            {
+                state.LastScrollSeq = nextSeq;
+                var targetId = TryGetBinding(node, "scrollToId", out var tidBind) && tidBind != null
+                    ? _model.EvaluateV2String(tidBind, "", bindingScope)
+                    : "";
+                if (!string.IsNullOrWhiteSpace(targetId))
+                    state.PendingScrollId = targetId;
+            }
+        }
+        else if (TryGetBinding(node, "scrollToId", out var tidBind) && tidBind != null)
+        {
+            SubscribeBinding(tidBind, scope, ScheduleRebuild);
+            var nextTarget = _model.EvaluateV2String(tidBind, "", bindingScope);
+            if (!string.IsNullOrWhiteSpace(nextTarget) && !string.Equals(nextTarget, state.LastScrollToId, StringComparison.Ordinal))
+            {
+                state.LastScrollToId = nextTarget;
+                state.PendingScrollId = nextTarget;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(state.PendingScrollId))
+        {
+            var idx = items.FindIndex(it => it.ValueKind == JsonValueKind.Object &&
+                string.Equals(GetJsonString(it, keyField), state.PendingScrollId, StringComparison.Ordinal));
+            if (idx >= 0)
+            {
+                state.WindowStart = Math.Max(0, Math.Min(idx - 10, Math.Max(0, items.Count - windowSize)));
+                state.PendingScrollId = null;
+                RunOnUi(() => controller.JumpTo(0, idx * estRowH));
+            }
+        }
+
+        if (items.Count > windowSize)
+        {
+            Action<ScrollEvent> onScrolled = _ =>
+            {
+                var nextStart = Math.Clamp((int)(controller.OffsetY / estRowH) - 16, 0, Math.Max(0, items.Count - windowSize));
+                if (Math.Abs(nextStart - state.WindowStart) >= 20)
+                {
+                    state.WindowStart = nextStart;
+                    ScheduleRebuild();
+                }
+            };
+            controller.Scrolled += onScrolled;
+            scope.Add(new DisposableAction(() => controller.Scrolled -= onScrolled));
+        }
+
+        var start = items.Count > windowSize ? Math.Clamp(state.WindowStart, 0, Math.Max(0, items.Count - windowSize)) : 0;
+        var end = Math.Min(items.Count, start + windowSize);
+        var padTop = start * estRowH;
+        var padBottom = Math.Max(0, (items.Count - end) * estRowH);
+
+        var padCss = ResolvePaddingCss(node, null);
+        var scroller = new Div
+        {
+            Style = $"flex:1;width:100%;min-height:0;min-width:0;overflow-y:auto;overflow-x:hidden;display:flex;flex-direction:column;{padCss}"
+        };
+        if (padTop > 0) scroller.Children.Add(new Div { Style = $"height:{FmtPx(padTop)};flex-shrink:0;" });
+        for (var i = start; i < end; i++)
+        {
+            var item = items[i];
+            var itemId = item.ValueKind == JsonValueKind.Object ? GetJsonString(item, keyField) : null;
+            var itemScope = new MacExplorer.Controls.PluginUi.PluginBindingScope(item, i, items.Count, bindingScope, itemId);
+            scroller.Children.Add(RenderNode(template, scope, itemScope, null));
+        }
+        if (padBottom > 0) scroller.Children.Add(new Div { Style = $"height:{FmtPx(padBottom)};flex-shrink:0;" });
+        return AppScrollArea.Wrap(scroller, vertical: true, horizontal: false, controller: controller, key: listKey);
+    }
+
+    private ListLocalState GetOrCreateListState(string key)
+    {
+        if (!_listLocalStates.TryGetValue(key, out var st))
+        {
+            st = new ListLocalState();
+            _listLocalStates[key] = st;
+        }
+        return st;
+    }
+
+    private static Div BuildReposRow(
+        string title, string? subtitle, string? detail, string? countBadge, string? countTone,
+        string? rightText, string? iconKey, bool isPinned, bool cleanDot)
+    {
+        var wrap = new Div { Style = "display:flex;flex-direction:column;gap:3px;width:100%;min-width:0;" };
+        var top = new Div { Style = "display:flex;flex-direction:row;align-items:center;gap:5px;width:100%;min-width:0;" };
+        if (isPinned)
+            top.Children.Add(FluentIcon.Create(MacExplorer.Controls.PluginUi.PluginIconCatalog.Resolve("pin"), 11, ThemeStylesheet.IsDark ? "#60A5FA" : "#2463D4"));
+        top.Children.Add(new Span(title) { Style = "flex:1 1 0;min-width:0;font-size:13px;font-weight:500;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" });
+        if (!string.IsNullOrEmpty(countBadge))
+            top.Children.Add(MakeSoftBadge(countBadge, countTone ?? "warning", isPill: true));
+        else if (cleanDot)
+            top.Children.Add(new Div { Style = "width:7px;height:7px;border-radius:999px;background:var(--success);flex-shrink:0;opacity:0.85;" });
+        else if (!string.IsNullOrEmpty(rightText))
+            top.Children.Add(new Span(rightText) { Style = "font-size:11px;color:var(--text-subtle);flex-shrink:0;white-space:nowrap;" });
+        wrap.Children.Add(top);
+
+        if (!string.IsNullOrEmpty(subtitle) || !string.IsNullOrEmpty(detail))
+        {
+            var sub = new Div { Style = "display:flex;flex-direction:row;align-items:center;gap:4px;width:100%;min-width:0;" };
+            sub.Children.Add(FluentIcon.Create(MacExplorer.Controls.PluginUi.PluginIconCatalog.Resolve(iconKey ?? "git"), 11, ThemeStylesheet.IsDark ? "#9CA3AF" : "#59606B"));
+            sub.Children.Add(new Span(subtitle ?? "") { Style = "flex:1 1 0;min-width:0;font-family:var(--font-mono);font-size:11.5px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" });
+            if (!string.IsNullOrEmpty(detail))
+                sub.Children.Add(new Span(detail) { Style = "font-family:var(--font-mono);font-size:11px;color:var(--text-subtle);flex-shrink:0;white-space:nowrap;" });
+            wrap.Children.Add(sub);
+        }
+        return wrap;
+    }
+
+    private static Div BuildHistoryRow(string title, string? subtitle, string? badge, string? rightText)
+    {
+        var wrap = new Div { Style = "display:flex;flex-direction:column;gap:3px;width:100%;min-width:0;" };
+        var top = new Div { Style = "display:flex;flex-direction:row;align-items:center;gap:8px;width:100%;min-width:0;" };
+        top.Children.Add(new Span(title) { Style = "flex:1 1 0;min-width:0;font-size:13px;font-weight:500;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" });
+        var revText = !string.IsNullOrEmpty(badge) ? badge : rightText;
+        if (!string.IsNullOrEmpty(revText))
+            top.Children.Add(new Span(revText) { Style = "font-family:var(--font-mono);font-size:11.5px;color:var(--text-subtle);flex-shrink:0;white-space:nowrap;" });
+        wrap.Children.Add(top);
+        if (!string.IsNullOrEmpty(subtitle))
+            wrap.Children.Add(new Span(subtitle) { Style = "font-size:11.5px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;width:100%;" });
+        return wrap;
+    }
+
+    private Div BuildDefaultOrFilesRow(
+        PluginUiV2Node node,
+        JsonElement item,
+        string itemId,
+        string title,
+        string? subtitle,
+        string? detail,
+        string? badge,
+        string? badgeTone,
+        string? badgeColor,
+        string? rightText,
+        string? iconKey,
+        bool checkable,
+        bool isChecked,
+        bool isSelected,
+        bool isFiles,
+        MacExplorer.Controls.PluginUi.PluginBindingScope? bindingScope)
+    {
+        var row = new Div { Style = $"display:flex;flex-direction:row;align-items:center;gap:{(isFiles ? "5px" : "7px")};width:100%;min-width:0;" };
+        if (checkable)
+        {
+            var capturedId = itemId;
+            var chk = new Div
+            {
+                Style = $"width:{(isFiles ? "14px" : "16px")};height:{(isFiles ? "14px" : "16px")};border-radius:4px;flex-shrink:0;display:flex;align-items:center;justify-content:center;cursor:pointer;{(isChecked ? "background:var(--accent);color:#FFFFFF;" : "background:var(--checkbox-surface);")}",
+                OnClick = e =>
+                {
+                    e.StopPropagation();
+                    var next = !isChecked;
+                    var p = new Dictionary<string, JsonElement>(StringComparer.Ordinal)
+                    {
+                        ["itemId"] = ToJsonElement(capturedId),
+                        ["checked"] = ToJsonElement(next)
+                    };
+                    FireEvent(node, "check", null, p, bindingScope);
+                    TriggerRebuildImmediate();
+                }
+            };
+            if (isChecked) chk.Children.Add(FluentIcon.Create(MacExplorer.Assets.Icons.Checkmark, isFiles ? 9 : 11, "#FFFFFF"));
+            row.Children.Add(chk);
+        }
+
+        if (!string.IsNullOrEmpty(badge))
+        {
+            if (!string.IsNullOrEmpty(badgeTone) || isFiles)
+            {
+                row.Children.Add(MakeSoftBadge(badge, badgeTone ?? "neutral", isPill: false));
+            }
+            else if (!string.IsNullOrEmpty(badgeColor))
+            {
+                var b = new Div { Style = $"display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;border-radius:4px;background:{ResolveColorCss(badgeColor)};flex-shrink:0;" };
+                b.Children.Add(new Span(badge) { Style = "font-family:var(--font-mono);font-size:10.5px;font-weight:600;color:#FFFFFF;line-height:1;" });
+                row.Children.Add(b);
+            }
+            else
+            {
+                row.Children.Add(MakeSoftBadge(badge, "neutral", isPill: false));
+            }
+        }
+        else if (!string.IsNullOrEmpty(iconKey))
+        {
+            row.Children.Add(FluentIcon.Create(MacExplorer.Controls.PluginUi.PluginIconCatalog.Resolve(iconKey), 13, ThemeStylesheet.IsDark ? "#9CA3AF" : "#59606B"));
+        }
+
+        var textCol = new Div { Style = $"flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:{(isFiles ? "1px" : "2px")};" };
+        var titleRow = new Div { Style = "display:flex;flex-direction:row;align-items:center;gap:5px;min-width:0;" };
+        titleRow.Children.Add(new Span(title) { Style = $"font-size:{(isFiles ? "12.5px" : "13px")};font-weight:{(!isFiles && isSelected ? "600" : "400")};color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;" });
+        if (!string.IsNullOrEmpty(detail))
+            titleRow.Children.Add(new Span(detail) { Style = $"font-size:{(isFiles ? "11px" : "11.5px")};color:var(--text-subtle);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1;" });
+        textCol.Children.Add(titleRow);
+        if (!string.IsNullOrEmpty(subtitle))
+            textCol.Children.Add(new Span(subtitle) { Style = "font-size:11.5px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;width:100%;" });
+        row.Children.Add(textCol);
+
+        var rightStack = new Div { Style = "display:flex;flex-direction:row;align-items:center;gap:2px;flex-shrink:0;" };
+        if (!string.IsNullOrEmpty(rightText))
+        {
+            var rt = new Div { Style = "padding:1px 6px;border-radius:5px;background:var(--surface-muted);flex-shrink:0;" };
+            rt.Children.Add(new Span(rightText) { Style = "font-size:10.5px;color:var(--text-muted);white-space:nowrap;" });
+            rightStack.Children.Add(rt);
+        }
+        if (item.TryGetProperty("actions", out var actsEl) && actsEl.ValueKind == JsonValueKind.Array)
+        {
+            var actWrap = new Div { Style = $"display:flex;flex-direction:row;align-items:center;gap:2px;flex-shrink:0;opacity:{(isFiles && !isSelected ? "0.65" : "1")};" };
+            foreach (var act in actsEl.EnumerateArray())
+            {
+                if (act.ValueKind != JsonValueKind.Object) continue;
+                var actId = GetJsonString(act, "id") ?? "";
+                var actIcon = GetJsonString(act, "icon");
+                var actLabel = GetJsonString(act, "label") ?? "";
+                var capturedItemId = itemId;
+                var actBtn = GlobalControls.Button(
+                    string.IsNullOrEmpty(actIcon) ? actLabel : null,
+                    () =>
+                    {
+                        var targetAction = TryGetAction(node, "item_action", out var ia) ? ia : actId;
+                        var p = new Dictionary<string, JsonElement>(StringComparer.Ordinal)
+                        {
+                            ["itemId"] = ToJsonElement(capturedItemId),
+                            ["actionId"] = ToJsonElement(actId)
+                        };
+                        _onAction(targetAction, node.Id, "item_action", p);
+                    },
+                    "ghost",
+                    compact: true,
+                    iconPath: !string.IsNullOrEmpty(actIcon) ? MacExplorer.Controls.PluginUi.PluginIconCatalog.Resolve(actIcon) : null,
+                    iconSize: isFiles ? 11 : 12,
+                    title: actLabel,
+                    isIconOnly: !string.IsNullOrEmpty(actIcon));
+                actWrap.Children.Add(actBtn);
+            }
+            rightStack.Children.Add(actWrap);
+        }
+        row.Children.Add(rightStack);
+        return row;
+    }
+
+    private static Div MakeSoftBadge(string text, string tone, bool isPill)
+    {
+        var (bg, fg, hasBorder) = ResolveSoftBadgeColors(tone, isPill ? "count" : "status");
+        var radius = isPill ? "999px" : "4px";
+        var pad = isPill ? "0 6px" : "0 5px";
+        var borderCss = hasBorder ? "border:1px solid var(--border-color);" : "";
+        var font = isPill ? "font-size:10.5px;font-weight:600;" : "font-family:var(--font-mono);font-size:10.5px;font-weight:600;";
+        var el = new Div { Style = $"display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:{pad};border-radius:{radius};background:{bg};{borderCss}flex-shrink:0;" };
+        el.Children.Add(new Span(text) { Style = $"{font}color:{fg};white-space:nowrap;line-height:1;" });
+        return el;
+    }
+
+    // ── Full Data Table & Excel Mode (`table`) ───────────────────────────────
 
     private sealed record TableColumnSpec(
         string Key,
@@ -175,87 +581,116 @@ public sealed partial class PluginSurfaceRenderer
         string Align,
         PluginUiV2Node? CellTemplate);
 
-    private Control BuildTable(PluginUiV2Node node, PluginRenderScope scope, PluginBindingScope? bindingScope)
+    private Node BuildTable(
+        PluginUiV2Node node,
+        PluginRenderScope scope,
+        MacExplorer.Controls.PluginUi.PluginBindingScope? bindingScope)
     {
-        var columns = ParseTableColumns(node);
-        if (columns.Count == 0 && !TryGetBinding(node, "columns", out _))
-            return new TextBlock { Text = GetString(node, "emptyText", ""), Classes = { "settings-description" } };
+        SubscribeIfBound(node, "columns", scope);
+        SubscribeIfBound(node, "items", scope);
+        SubscribeIfBound(node, "rows", scope);
+        SubscribeIfBound(node, "sortKey", scope);
+        SubscribeIfBound(node, "sortDirection", scope);
+        SubscribeIfBound(node, "selectedId", scope);
 
-        string? sortKeyBound = GetBindingPath(node, "sortKey");
-        string? sortDirBound = GetBindingPath(node, "sortDirection");
-        string? selectedBound = GetBindingPath(node, "selectedId");
-        string sortKey = sortKeyBound != null ? (_model.Get(sortKeyBound, bindingScope)?.GetString() ?? "") : GetString(node, "sortKey", "");
-        string sortDir = sortDirBound != null ? (_model.Get(sortDirBound, bindingScope)?.GetString() ?? "asc") : GetString(node, "sortDirection", "asc");
-        string selectedId = selectedBound != null ? (_model.Get(selectedBound, bindingScope)?.GetString() ?? "") : GetString(node, "selectedId", "");
-
-        string variant = GetString(node, "variant", "");
-        bool isExcel = string.Equals(variant, "excel", StringComparison.OrdinalIgnoreCase);
-        bool selectableText = GetBool(node, "selectableText", isExcel);
-        bool allowHScroll = string.Equals(GetString(node, "horizontalScroll", isExcel ? "auto" : "disabled"), "auto", StringComparison.OrdinalIgnoreCase);
-
-        if (TryGetBinding(node, "columns", out var initColsBind) && initColsBind != null
-            && _model.EvaluateV2Element(initColsBind, bindingScope) is { ValueKind: JsonValueKind.Array } initColsArr)
+        var tableKey = StableNodeKey(node, "table", bindingScope);
+        if (!_tableStates.TryGetValue(tableKey, out var state))
         {
-            columns = ParseTableColumnsFromElement(initColsArr);
+            state = new TableLocalState();
+            _tableStates[tableKey] = state;
         }
 
-        var colDefs = new ColumnDefinitions(columns.Count == 0 ? "*" : string.Join(",", columns.Select(c => c.WidthSpec)));
-        var headerGrid = new Grid
+        var colsRaw = ResolveArray(node, "columns", bindingScope);
+        var columns = ParseTableColumnsFromList(colsRaw);
+        if (columns.Count == 0)
+            return new Span(GetString(node, "emptyText", "")) { Style = "font-size:12px;color:var(--text-muted);" };
+
+        var colSig = string.Join("|", columns.Select(c => c.Key));
+        if (!string.Equals(colSig, state.LastColumnsSignature, StringComparison.Ordinal))
         {
-            ColumnDefinitions = colDefs,
-            Margin = isExcel ? new Thickness(0) : new Thickness(8, 0),
-            HorizontalAlignment = allowHScroll ? HorizontalAlignment.Left : HorizontalAlignment.Stretch
-        };
-        var tableGrid = new Grid { RowDefinitions = new RowDefinitions("Auto,*") };
-        var activeRowGrids = new Dictionary<int, Grid>();
-        double currentViewportWidth = 0;
-        double currentScrollbarReserve = 0;
-        double[] resolvedPixelWidths = [];
-        double currentTotalColsWidth = 0;
-        var customColumnWidths = new Dictionary<string, double>(StringComparer.Ordinal);
-        string lastColumnsSignature = string.Join("|", columns.Select(c => c.Key));
-        var currentRows = new List<JsonElement>();
-        int minDataCol = (columns.Count > 0 && columns[0].Key == "_row") ? 1 : 0;
-        (int Row, int Col)? selAnchor = null;
-        (int Row, int Col)? selEnd = null;
-        bool isDraggingCells = false;
-        bool dragMoved = false;
-        var excelCellMap = new Dictionary<(int Row, int Col), Border>();
-        int contextRow = -1;
-        (int MinR, int MaxR, int MinC, int MaxC)? previousBounds = null;
-        var sortIndicators = new Dictionary<string, TextBlock>(StringComparer.Ordinal);
-        var headerScopes = new List<PluginRenderScope>();
+            state.LastColumnsSignature = colSig;
+            state.CustomColumnWidths.Clear();
+            state.SelAnchor = null;
+            state.SelEnd = null;
+            state.SortKey = "";
+            state.SortDir = "asc";
+        }
+
+        var variant = GetString(node, "variant", "");
+        var isExcel = string.Equals(variant, "excel", StringComparison.OrdinalIgnoreCase);
+        var selectableText = GetBool(node, "selectableText", isExcel);
+        var allowHScroll = string.Equals(GetString(node, "horizontalScroll", isExcel ? "auto" : "disabled"), "auto", StringComparison.OrdinalIgnoreCase);
+        var highlightFirst = GetBool(node, "highlightFirstRow", true);
+        var clientSort = GetBool(node, "clientSort", true);
+        var keyField = GetString(node, "keyField", "id");
+
+        var sortKeyBound = GetBindingPath(node, "sortKey");
+        var sortDirBound = GetBindingPath(node, "sortDirection");
+        var selectedBound = GetBindingPath(node, "selectedId");
+
+        if (sortKeyBound != null) state.SortKey = _model.Get(sortKeyBound, bindingScope)?.GetString() ?? "";
+        else if (string.IsNullOrEmpty(state.SortKey)) state.SortKey = GetString(node, "sortKey", "");
+        if (sortDirBound != null) state.SortDir = _model.Get(sortDirBound, bindingScope)?.GetString() ?? "asc";
+        else if (string.IsNullOrEmpty(state.SortDir)) state.SortDir = GetString(node, "sortDirection", "asc");
+        if (selectedBound != null) state.SelectedId = _model.Get(selectedBound, bindingScope)?.GetString() ?? "";
+        else if (string.IsNullOrEmpty(state.SelectedId)) state.SelectedId = GetString(node, "selectedId", "");
+
+        var rows = ResolveArray(node, "items", bindingScope);
+        if (rows.Count == 0) rows = ResolveArray(node, "rows", bindingScope);
+        rows = rows.Where(it => it.ValueKind == JsonValueKind.Object).ToList();
+
+        if (clientSort && !string.IsNullOrEmpty(state.SortKey))
+        {
+            var sk = state.SortKey;
+            var desc = string.Equals(state.SortDir, "desc", StringComparison.OrdinalIgnoreCase);
+            rows.Sort((a, b) =>
+            {
+                var va = a.TryGetProperty(sk, out var ea) ? FormatJson(ea) : "";
+                var vb = b.TryGetProperty(sk, out var eb) ? FormatJson(eb) : "";
+                if (double.TryParse(va, NumberStyles.Float, CultureInfo.InvariantCulture, out var da) &&
+                    double.TryParse(vb, NumberStyles.Float, CultureInfo.InvariantCulture, out var db))
+                    return desc ? db.CompareTo(da) : da.CompareTo(db);
+                var cmp = string.Compare(va, vb, StringComparison.OrdinalIgnoreCase);
+                return desc ? -cmp : cmp;
+            });
+        }
+
+        state.MinDataCol = (columns.Count > 0 && columns[0].Key == "_row") ? 1 : 0;
+        if (state.SelAnchor is { } sa && sa.Row >= rows.Count) { state.SelAnchor = null; state.SelEnd = null; }
+
+        var widths = ResolveTableColumnPixelWidths(columns, state.ViewportWidth, isExcel ? 64 : 48, state.CustomColumnWidths);
+        state.ResolvedWidths = widths;
+        var gridColsCss = allowHScroll || state.CustomColumnWidths.Count > 0
+            ? string.Join(" ", widths.Select(w => FmtPx(w)))
+            : string.Join(" ", columns.Select(c => ParseTrackSpec(c.WidthSpec)));
+        var totalW = widths.Sum();
 
         (int MinR, int MaxR, int MinC, int MaxC)? GetSelectionBounds()
         {
-            if (!isExcel || selAnchor is not { } a || selEnd is not { } b) return null;
-            if (currentRows.Count == 0 || columns.Count <= minDataCol) return null;
-            int minR = Math.Clamp(Math.Min(a.Row, b.Row), 0, currentRows.Count - 1);
-            int maxR = Math.Clamp(Math.Max(a.Row, b.Row), 0, currentRows.Count - 1);
-            int minC = Math.Clamp(Math.Min(a.Col, b.Col), minDataCol, columns.Count - 1);
-            int maxC = Math.Clamp(Math.Max(a.Col, b.Col), minDataCol, columns.Count - 1);
-            return (minR, maxR, minC, maxC);
+            if (!isExcel || state.SelAnchor is not { } a || state.SelEnd is not { } b) return null;
+            if (rows.Count == 0 || columns.Count <= state.MinDataCol) return null;
+            return (
+                Math.Clamp(Math.Min(a.Row, b.Row), 0, rows.Count - 1),
+                Math.Clamp(Math.Max(a.Row, b.Row), 0, rows.Count - 1),
+                Math.Clamp(Math.Min(a.Col, b.Col), state.MinDataCol, columns.Count - 1),
+                Math.Clamp(Math.Max(a.Col, b.Col), state.MinDataCol, columns.Count - 1));
         }
 
         string GetCellText(int r, int c)
         {
-            if (r < 0 || r >= currentRows.Count || c < 0 || c >= columns.Count) return "";
-            var rowEl = currentRows[r];
-            var colKey = columns[c].Key;
-            return rowEl.TryGetProperty(colKey, out var ve)
-                ? (ve.ValueKind == JsonValueKind.String ? ve.GetString() ?? "" : ve.ToString())
-                : "";
+            if (r < 0 || r >= rows.Count || c < 0 || c >= columns.Count) return "";
+            var rowEl = rows[r];
+            return rowEl.TryGetProperty(columns[c].Key, out var ve) ? FormatJson(ve) : "";
         }
 
         string BuildSelectionTsv(int minR, int maxR, int minC, int maxC)
         {
-            if (minR == maxR && minC == maxC)
-                return GetCellText(minR, minC);
-            var sb = new System.Text.StringBuilder();
-            for (int r = minR; r <= maxR; r++)
+            if (minR == maxR && minC == maxC) return GetCellText(minR, minC);
+            var sb = new StringBuilder();
+            for (var r = minR; r <= maxR; r++)
             {
                 if (r > minR) sb.Append('\n');
-                for (int c = minC; c <= maxC; c++)
+                for (var c = minC; c <= maxC; c++)
                 {
                     if (c > minC) sb.Append('\t');
                     sb.Append(EscapeTsvCell(GetCellText(r, c)));
@@ -266,11 +701,11 @@ public sealed partial class PluginSurfaceRenderer
 
         string BuildSelectionMarkdown(int minR, int maxR, int minC, int maxC)
         {
-            var sb = new System.Text.StringBuilder();
-            for (int r = minR; r <= maxR; r++)
+            var sb = new StringBuilder();
+            for (var r = minR; r <= maxR; r++)
             {
                 sb.Append('|');
-                for (int c = minC; c <= maxC; c++)
+                for (var c = minC; c <= maxC; c++)
                 {
                     var text = GetCellText(r, c).Replace("\r\n", " ").Replace('\n', ' ').Replace('\r', ' ').Replace("|", "\\|");
                     sb.Append(' ').Append(text).Append(" |");
@@ -279,821 +714,407 @@ public sealed partial class PluginSurfaceRenderer
                 if (r == minR)
                 {
                     sb.Append('|');
-                    for (int c = minC; c <= maxC; c++) sb.Append(" --- |");
+                    for (var c = minC; c <= maxC; c++) sb.Append(" --- |");
                     sb.Append('\n');
                 }
             }
             return sb.ToString().TrimEnd();
         }
 
-        void CopySelectionAsTsv()
+        void CopySelectionTsv()
         {
-            if (GetSelectionBounds() is not { } b) return;
-            var tsv = BuildSelectionTsv(b.MinR, b.MaxR, b.MinC, b.MaxC);
-            _onCopyText?.Invoke(tsv);
-        }
-
-        IBrush? FindThemeBrush(string key)
-            => Application.Current?.TryFindResource(key, tableGrid.ActualThemeVariant, out var res) == true && res is IBrush b ? b : null;
-
-        IBrush? cachedDividerBrush = null;
-        IBrush? cachedAccentBrush = null;
-        IBrush? cachedSelectedBrush = null;
-        void InvalidateExcelBrushes()
-        {
-            cachedDividerBrush = null;
-            cachedAccentBrush = null;
-            cachedSelectedBrush = null;
-        }
-        void EnsureExcelBrushes()
-        {
-            cachedDividerBrush ??= FindThemeBrush("WorkspaceDividerBrush") ?? Brushes.LightGray;
-            cachedAccentBrush ??= FindThemeBrush("AccentBrush") ?? Brushes.DodgerBlue;
-            cachedSelectedBrush ??= FindThemeBrush("InteractionSelectedBrush") ?? new SolidColorBrush(Color.FromArgb(40, 0, 122, 255));
-        }
-
-        void UpdateSelectionVisuals(int? realized = null, bool refreshAll = false)
-        {
-            if (!isExcel) return;
-            var bounds = GetSelectionBounds();
-            EnsureExcelBrushes();
-            var dividerBrush = cachedDividerBrush!;
-            var accentBrush = cachedAccentBrush!;
-            var selectedBrush = cachedSelectedBrush!;
-            bool highlightFirst = GetBool(node, "highlightFirstRow", true);
-
-            void ApplyCell(int r, int c, Border border)
-            {
-                bool isFirstHeaderRow = r == 0 && highlightFirst;
-                bool inSel = bounds is { } b && r >= b.MinR && r <= b.MaxR && c >= b.MinC && c <= b.MaxC;
-                if (inSel && bounds is { } sb)
-                {
-                    border.Background = selectedBrush;
-                    border.BorderBrush = accentBrush;
-                    border.BorderThickness = new Thickness(
-                        c == sb.MinC ? 1.5 : 0.5,
-                        r == sb.MinR ? 1.5 : 0.5,
-                        c == sb.MaxC ? 1.5 : 0,
-                        r == sb.MaxR ? 1.5 : 0.5);
-                }
-                else
-                {
-                    border.Background = isFirstHeaderRow ? selectedBrush : Brushes.Transparent;
-                    border.BorderBrush = dividerBrush;
-                    border.BorderThickness = new Thickness(c == 0 ? 0 : 1, 0, 0, 1);
-                }
-            }
-
-            if (realized.HasValue)
-            {
-                int r = realized.Value;
-                for (int c = minDataCol; c < columns.Count; c++)
-                {
-                    if (excelCellMap.TryGetValue((r, c), out var border))
-                        ApplyCell(r, c, border);
-                }
-                return;
-            }
-
-            foreach (var ((r, c), border) in excelCellMap)
-            {
-                if (!refreshAll)
-                {
-                    bool inSel = bounds is { } b && r >= b.MinR && r <= b.MaxR && c >= b.MinC && c <= b.MaxC;
-                    bool inOld = previousBounds is { } old && r >= old.MinR && r <= old.MaxR && c >= old.MinC && c <= old.MaxC;
-                    if (!inSel && !inOld) continue;
-                }
-                ApplyCell(r, c, border);
-            }
-            previousBounds = bounds;
-        }
-
-        ColumnDefinitions CreateSharedRowColumnDefinitions()
-            => allowHScroll && resolvedPixelWidths.Length == columns.Count && columns.Count > 0
-                ? BuildPixelColumnDefinitions(resolvedPixelWidths)
-                : new ColumnDefinitions(colDefs.ToString());
-
-        void ApplyColumnLayout(double viewportWidth, double scrollbarReserve)
-        {
-            if (!allowHScroll || columns.Count == 0) return;
-            currentViewportWidth = Math.Max(0, viewportWidth);
-            currentScrollbarReserve = Math.Max(0, scrollbarReserve);
-            double horizMargin = isExcel ? 0 : 16;
-            double available = Math.Max(0, currentViewportWidth - currentScrollbarReserve - horizMargin);
-            resolvedPixelWidths = ResolveTableColumnPixelWidths(columns, available, isExcel ? 64 : 48, customColumnWidths);
-            currentTotalColsWidth = 0;
-            foreach (var w in resolvedPixelWidths) currentTotalColsWidth += w;
-
-            headerGrid.ColumnDefinitions = BuildPixelColumnDefinitions(resolvedPixelWidths);
-            headerGrid.Width = currentTotalColsWidth;
-            headerGrid.Margin = isExcel
-                ? new Thickness(0, 0, currentScrollbarReserve, 0)
-                : new Thickness(8, 0, 8 + currentScrollbarReserve, 0);
-
-            foreach (var rg in activeRowGrids.Values)
-            {
-                rg.ColumnDefinitions = BuildPixelColumnDefinitions(resolvedPixelWidths);
-                rg.Width = currentTotalColsWidth;
-                rg.HorizontalAlignment = HorizontalAlignment.Left;
-            }
-
-            double targetGridWidth = currentTotalColsWidth + horizMargin + currentScrollbarReserve;
-            if (currentViewportWidth > 0)
-                tableGrid.Width = Math.Max(currentViewportWidth, targetGridWidth);
+            if (GetSelectionBounds() is { } b)
+                _onCopyText?.Invoke(BuildSelectionTsv(b.MinR, b.MaxR, b.MinC, b.MaxC));
         }
 
         double MeasureAutoFitWidth(int colIndex)
         {
             var col = columns[colIndex];
-            bool isRowNumCol = isExcel && colIndex == 0 && col.Key == "_row";
-            var typeface = new Typeface(FontFamily.Default, FontStyle.Normal, FontWeight.SemiBold);
-            double maxW = MeasureTextWidth(col.Title, typeface, 11.5);
-            var bodyNormal = new Typeface(FontFamily.Default, FontStyle.Normal, FontWeight.Normal);
-            bool highlightFirst = GetBool(node, "highlightFirstRow", true);
-            int sampleRows = Math.Min(currentRows.Count, 200);
-            for (int r = 0; r < sampleRows; r++)
-            {
-                var txt = GetCellText(r, colIndex);
-                if (string.IsNullOrEmpty(txt)) continue;
-                var tf = (r == 0 && highlightFirst) ? typeface : bodyNormal;
-                maxW = Math.Max(maxW, MeasureTextWidth(txt, tf, isRowNumCol ? 11 : 12));
-            }
-            double minW = isRowNumCol ? 36 : 48;
-            return Math.Clamp(Math.Ceiling(maxW) + (isRowNumCol ? 16 : 24), minW, 560);
+            var isRowNum = isExcel && colIndex == 0 && col.Key == "_row";
+            var maxChars = EstimateDisplayChars(col.Title);
+            var sample = Math.Min(rows.Count, 200);
+            for (var r = 0; r < sample; r++)
+                maxChars = Math.Max(maxChars, EstimateDisplayChars(GetCellText(r, colIndex)));
+            var est = maxChars * (isRowNum ? 7.0 : 7.8) + (isRowNum ? 16 : 24);
+            return Math.Clamp(Math.Ceiling(est), isRowNum ? 36 : 48, 560);
         }
 
-        bool clientSort = GetBool(node, "clientSort", true);
-
-        void UpdateSortIndicators()
+        // Windowing for huge datasets (e.g., 5,000-row Excel) without losing any rows!
+        const int rowHeight = 26;
+        const int windowRows = 120;
+        state.VScroll ??= new ScrollController();
+        if (rows.Count > windowRows)
         {
-            foreach (var (k, tb) in sortIndicators)
-                tb.Text = string.Equals(k, sortKey, StringComparison.Ordinal) ? (sortDir == "desc" ? "↓" : "↑") : "";
+            var vs = state.VScroll;
+            Action<ScrollEvent> onVScroll = _ =>
+            {
+                var nextStart = Math.Clamp((int)(vs.OffsetY / rowHeight) - 24, 0, Math.Max(0, rows.Count - windowRows));
+                if (Math.Abs(nextStart - state.WindowStart) >= 24)
+                {
+                    state.WindowStart = nextStart;
+                    ScheduleRebuild();
+                }
+            };
+            vs.Scrolled += onVScroll;
+            scope.Add(new DisposableAction(() => vs.Scrolled -= onVScroll));
+        }
+        var winStart = rows.Count > windowRows ? Math.Clamp(state.WindowStart, 0, Math.Max(0, rows.Count - windowRows)) : 0;
+        var winEnd = Math.Min(rows.Count, winStart + windowRows);
+
+        var root = new Div
+        {
+            Ref = state.TableRef,
+            Class = isExcel ? "" : "settings-group",
+            TabIndex = isExcel ? 0 : -1,
+            Style = $"display:flex;flex-direction:column;flex:1;width:100%;min-width:0;min-height:0;overflow:hidden;{(isExcel ? "background:var(--workspace-content-bg);" : "")}"
+        };
+
+        if (isExcel)
+        {
+            root.OnKeyDown = ke =>
+            {
+                var isCopy = (ke.Key is "c" or "C") && (ke.Modifiers.HasFlag(KeyModifiers.Control) || ke.Modifiers.HasFlag(KeyModifiers.Meta));
+                if (isCopy && GetSelectionBounds() != null)
+                {
+                    CopySelectionTsv();
+                    ke.StopPropagation();
+                }
+            };
         }
 
-        void RebuildHeader()
+        var tableInner = new Div
         {
-            foreach (var hs in headerScopes) hs.Dispose();
-            headerScopes.Clear();
-            sortIndicators.Clear();
-            headerGrid.Children.Clear();
-            colDefs = new ColumnDefinitions(columns.Count == 0 ? "*" : string.Join(",", columns.Select(c => c.WidthSpec)));
-            headerGrid.ColumnDefinitions = allowHScroll && resolvedPixelWidths.Length == columns.Count && columns.Count > 0
-                ? BuildPixelColumnDefinitions(resolvedPixelWidths)
-                : colDefs;
+            Style = $"display:flex;flex-direction:column;min-height:0;{(allowHScroll ? $"width:{FmtPx(totalW)};" : "width:100%;")}"
+        };
 
-            for (int i = 0; i < columns.Count; i++)
+        // Header bar
+        var headerBar = new Div
+        {
+            Style = $"display:grid;grid-template-columns:{gridColsCss};height:{(isExcel ? "28px" : "30px")};min-height:{(isExcel ? "28px" : "30px")};border-bottom:1px solid var(--workspace-divider);{(isExcel ? "background:var(--surface-muted);" : "padding:0 8px;")}align-items:center;flex-shrink:0;"
+        };
+        for (var i = 0; i < columns.Count; i++)
+        {
+            var col = columns[i];
+            var isSorted = string.Equals(state.SortKey, col.Key, StringComparison.Ordinal);
+            var arrow = isSorted ? (state.SortDir == "desc" ? " ↓" : " ↑") : "";
+            var capturedColIdx = i;
+            var capturedColKey = col.Key;
+
+            var cell = new Div
             {
-                var col = columns[i];
-                var hScope = scope.CreateChild();
-                headerScopes.Add(hScope);
-                var titleTb = new TextBlock
-                {
-                    Text = col.Title,
-                    FontSize = 11.5,
-                    FontWeight = FontWeight.SemiBold,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    TextTrimming = TextTrimming.CharacterEllipsis
-                };
-                hScope.Add(titleTb.Bind(TextBlock.ForegroundProperty, titleTb.GetResourceObservable("TextMutedBrush")));
-
-                Control headerCell = titleTb;
-                if (col.Sortable)
-                {
-                    var arrow = new TextBlock { FontSize = 10, VerticalAlignment = VerticalAlignment.Center };
-                    hScope.Add(arrow.Bind(TextBlock.ForegroundProperty, arrow.GetResourceObservable("AccentBrush")));
-                    sortIndicators[col.Key] = arrow;
-                    var btn = new AppButton
+                Style = $"position:relative;height:100%;display:flex;flex-direction:row;align-items:center;justify-content:{(isExcel ? "center" : MapFlexAlign(col.Align))};padding:0 {(isExcel ? "6px" : "4px")};{(isExcel && i > 0 ? "border-left:1px solid var(--workspace-divider);" : "")}min-width:0;overflow:hidden;{(col.Sortable ? "cursor:pointer;" : "")}",
+                OnClick = col.Sortable
+                    ? _ =>
                     {
-                        Classes = { "ghost", "compact" },
-                        HorizontalAlignment = isExcel ? HorizontalAlignment.Stretch : ParseHAlign(col.Align),
-                        HorizontalContentAlignment = isExcel ? HorizontalAlignment.Center : ParseHAlign(col.Align),
-                        Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { titleTb, arrow } }
-                    };
-                    var capturedKey = col.Key;
-                    btn.Click += (_, _) =>
-                    {
-                        string nextDir = string.Equals(sortKey, capturedKey, StringComparison.Ordinal) && sortDir == "asc" ? "desc" : "asc";
-                        sortKey = capturedKey;
-                        sortDir = nextDir;
-                        if (sortKeyBound != null) _model.TrySetString(sortKeyBound, sortKey);
-                        if (sortDirBound != null) _model.TrySetString(sortDirBound, sortDir);
-                        UpdateSortIndicators();
-                        if (clientSort && sortKeyBound == null && sortDirBound == null) RebuildRows();
+                        var nextDir = string.Equals(state.SortKey, capturedColKey, StringComparison.Ordinal) && state.SortDir == "asc" ? "desc" : "asc";
+                        state.SortKey = capturedColKey;
+                        state.SortDir = nextDir;
+                        if (sortKeyBound != null) _model.TrySetString(sortKeyBound, capturedColKey);
+                        if (sortDirBound != null) _model.TrySetString(sortDirBound, nextDir);
                         var extra = new Dictionary<string, JsonElement>(StringComparer.Ordinal)
                         {
-                            ["sortColumn"] = JsonSerializer.SerializeToElement(sortKey, PluginJsonContext.Default.String),
-                            ["sortDirection"] = JsonSerializer.SerializeToElement(sortDir, PluginJsonContext.Default.String)
+                            ["sortColumn"] = ToJsonElement(capturedColKey),
+                            ["sortDirection"] = ToJsonElement(nextDir)
                         };
-                        FireEvent(node, "sort", extraPayload: extra, bindingScope: bindingScope);
-                    };
-                    headerCell = btn;
-                }
-                else
-                {
-                    titleTb.HorizontalAlignment = isExcel ? HorizontalAlignment.Center : ParseHAlign(col.Align);
-                }
-                if (isExcel)
-                {
-                    var hdrBorder = new Border
-                    {
-                        BorderThickness = new Thickness(i == 0 ? 0 : 1, 0, 0, 0),
-                        Padding = new Thickness(4, 0),
-                        Child = headerCell
-                    };
-                    hScope.Add(hdrBorder.Bind(Border.BorderBrushProperty, hdrBorder.GetResourceObservable("WorkspaceDividerBrush")));
+                        FireEvent(node, "sort", null, extra, bindingScope);
+                        TriggerRebuildImmediate();
+                    }
+                    : null
+            };
+            cell.Children.Add(new Span(col.Title + arrow)
+            {
+                Style = $"font-size:11.5px;font-weight:600;color:{(isSorted ? "var(--accent)" : "var(--text-muted)")};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"
+            });
 
-                    var resizeLine = new Border
+            if (isExcel)
+            {
+                var resizing = false;
+                var dragPid = -1L;
+                double dragStartX = 0;
+                double dragStartW = widths[capturedColIdx];
+                var handle = new Div
+                {
+                    Style = "position:absolute;top:0;right:0;bottom:0;width:7px;cursor:ew-resize;background:transparent;",
+                    OnPointerDown = e =>
                     {
-                        Width = 2,
-                        HorizontalAlignment = HorizontalAlignment.Right,
-                        VerticalAlignment = VerticalAlignment.Stretch,
-                        Opacity = 0,
-                        IsHitTestVisible = false
-                    };
-                    hScope.Add(resizeLine.Bind(Border.BackgroundProperty, resizeLine.GetResourceObservable("AccentBrush")));
-
-                    var resizeHandle = new Border
-                    {
-                        Width = 7,
-                        HorizontalAlignment = HorizontalAlignment.Right,
-                        VerticalAlignment = VerticalAlignment.Stretch,
-                        Background = Brushes.Transparent,
-                        Cursor = new Cursor(StandardCursorType.SizeWestEast),
-                        Child = resizeLine
-                    };
-                    int capturedColIdx = i;
-                    string capturedColKey = col.Key;
-                    bool resizing = false;
-                    double dragStartX = 0;
-                    double dragStartW = 0;
-                    resizeHandle.PointerEntered += (_, _) => resizeLine.Opacity = 0.85;
-                    resizeHandle.PointerExited += (_, _) => { if (!resizing) resizeLine.Opacity = 0; };
-                    resizeHandle.PointerPressed += (_, e) =>
-                    {
-                        if (!e.GetCurrentPoint(resizeHandle).Properties.IsLeftButtonPressed) return;
-                        e.Handled = true;
+                        if (e.Button != PointerButtons.Left) return;
+                        e.StopPropagation();
                         if (e.ClickCount >= 2)
                         {
-                            customColumnWidths[capturedColKey] = MeasureAutoFitWidth(capturedColIdx);
-                            ApplyColumnLayout(currentViewportWidth, currentScrollbarReserve);
+                            state.CustomColumnWidths[capturedColKey] = MeasureAutoFitWidth(capturedColIdx);
+                            TriggerRebuildImmediate();
                             return;
                         }
                         resizing = true;
-                        resizeLine.Opacity = 1;
-                        dragStartX = e.GetPosition(headerGrid).X;
-                        dragStartW = capturedColIdx < resolvedPixelWidths.Length ? resolvedPixelWidths[capturedColIdx] : 100;
-                        e.Pointer.Capture(resizeHandle);
-                    };
-                    resizeHandle.PointerMoved += (_, e) =>
+                        dragPid = e.PointerId;
+                        dragStartX = e.Position.X;
+                        dragStartW = widths[capturedColIdx];
+                        e.CurrentTarget?.SetPointerCapture(e.PointerId);
+                    },
+                    OnPointerMove = e =>
                     {
-                        if (!resizing) return;
-                        e.Handled = true;
-                        double dx = e.GetPosition(headerGrid).X - dragStartX;
-                        double minW = (capturedColIdx == 0 && capturedColKey == "_row") ? 36 : 48;
-                        customColumnWidths[capturedColKey] = Math.Clamp(Math.Round(dragStartW + dx), minW, 1200);
-                        ApplyColumnLayout(currentViewportWidth, currentScrollbarReserve);
-                    };
-                    resizeHandle.PointerReleased += (_, e) =>
+                        if (!resizing || e.PointerId != dragPid) return;
+                        e.StopPropagation();
+                        var minW = (capturedColIdx == 0 && capturedColKey == "_row") ? 36 : 48;
+                        state.CustomColumnWidths[capturedColKey] = Math.Clamp(Math.Round(dragStartW + (e.Position.X - dragStartX)), minW, 1200);
+                        TriggerRebuildImmediate();
+                    },
+                    OnPointerUp = e =>
                     {
-                        if (!resizing) return;
+                        if (!resizing || e.PointerId != dragPid) return;
                         resizing = false;
-                        resizeLine.Opacity = 0;
-                        e.Pointer.Capture(null);
-                        e.Handled = true;
-                    };
-
-                    var hdrWrap = new Grid { Children = { hdrBorder, resizeHandle } };
-                    headerCell = hdrWrap;
-                }
-                Grid.SetColumn(headerCell, i);
-                headerGrid.Children.Add(headerCell);
+                        dragPid = -1L;
+                        e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
+                        e.StopPropagation();
+                    }
+                };
+                cell.Children.Add(handle);
             }
-            UpdateSortIndicators();
+            headerBar.Children.Add(cell);
         }
-        var headerBar = new Border
+        tableInner.Children.Add(headerBar);
+
+        // Rows container (virtualized window over full row count)
+        var selBounds = GetSelectionBounds();
+        var bodyDiv = new Div
         {
-            Height = isExcel ? 28 : 30,
-            BorderThickness = new Thickness(0, 0, 0, 1),
-            Child = headerGrid
+            Style = "display:flex;flex-direction:column;flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;"
         };
-        if (isExcel)
-            scope.Add(headerBar.Bind(Border.BackgroundProperty, headerBar.GetResourceObservable("SurfaceMutedBrush")));
-        scope.Add(headerBar.Bind(Border.BorderBrushProperty, headerBar.GetResourceObservable("WorkspaceDividerBrush")));
+        if (winStart > 0)
+            bodyDiv.Children.Add(new Div { Style = $"height:{FmtPx(winStart * rowHeight)};flex-shrink:0;" });
 
-        var listBox = new ListBox
+        for (var r = winStart; r < winEnd; r++)
         {
-            Background = Brushes.Transparent,
-            BorderThickness = new Thickness(0),
-            Padding = new Thickness(0)
-        };
-        if (isExcel)
-        {
-            var zeroPad = new Avalonia.Styling.Style(x => x.OfType<ListBoxItem>());
-            zeroPad.Setters.Add(new Avalonia.Styling.Setter(ListBoxItem.PaddingProperty, new Thickness(0)));
-            zeroPad.Setters.Add(new Avalonia.Styling.Setter(ListBoxItem.MarginProperty, new Thickness(0)));
-            zeroPad.Setters.Add(new Avalonia.Styling.Setter(ListBoxItem.MinHeightProperty, 0.0));
-            zeroPad.Setters.Add(new Avalonia.Styling.Setter(ListBoxItem.CornerRadiusProperty, new CornerRadius(0)));
-            zeroPad.Setters.Add(new Avalonia.Styling.Setter(ListBoxItem.BackgroundProperty, Brushes.Transparent));
-            listBox.Styles.Add(zeroPad);
-            var excelHover = new Avalonia.Styling.Style(x => x.OfType<ListBoxItem>().Class(":pointerover"));
-            excelHover.Setters.Add(new Avalonia.Styling.Setter(ListBoxItem.BackgroundProperty, Brushes.Transparent));
-            listBox.Styles.Add(excelHover);
-            var excelSel = new Avalonia.Styling.Style(x => x.OfType<ListBoxItem>().Class(":selected"));
-            excelSel.Setters.Add(new Avalonia.Styling.Setter(ListBoxItem.BackgroundProperty, Brushes.Transparent));
-            listBox.Styles.Add(excelSel);
-            var excelSelCp = new Avalonia.Styling.Style(x => x.OfType<ListBoxItem>().Class(":selected").Template().OfType<ContentPresenter>());
-            excelSelCp.Setters.Add(new Avalonia.Styling.Setter(ContentPresenter.BackgroundProperty, Brushes.Transparent));
-            listBox.Styles.Add(excelSelCp);
-        }
-        ScrollViewer.SetHorizontalScrollBarVisibility(listBox, ScrollBarVisibility.Disabled);
-        ScrollViewer.SetVerticalScrollBarVisibility(listBox, ScrollBarVisibility.Auto);
-        var activeRowScopes = new HashSet<PluginRenderScope>();
-        var activeRowScopesByIndex = new Dictionary<int, PluginRenderScope>();
-        string keyField = GetString(node, "keyField", "id");
-        var rowTemplate = new FuncDataTemplate<int>((r, _) => BuildRow(r));
-        listBox.ItemTemplate = rowTemplate;
-        listBox.ContainerClearing += (_, e) =>
-        {
-            if (e.Container is not ContentControl cc) return;
-            int r = cc.Content is int contentIdx ? contentIdx : (cc.DataContext is int dcIdx ? dcIdx : -1);
-            if (r < 0) return;
-            var clearedGrid = cc.Presenter?.Child as Grid;
-            if (activeRowGrids.TryGetValue(r, out var registered) && (clearedGrid == null || ReferenceEquals(registered, clearedGrid)))
-            {
-                activeRowGrids.Remove(r);
-                if (isExcel)
-                {
-                    for (int col = minDataCol; col < columns.Count; col++)
-                        excelCellMap.Remove((r, col));
-                }
-                if (activeRowScopesByIndex.Remove(r, out var rs))
-                {
-                    activeRowScopes.Remove(rs);
-                    rs.Dispose();
-                }
-            }
-        };
-
-        JsonElement? GetRowsElement()
-        {
-            if (TryGetBinding(node, "items", out var b) && b != null)
-                return _model.EvaluateV2Element(b, bindingScope);
-            if (node.Props != null && node.Props.TryGetValue("items", out var s)) return s;
-            return null;
-        }
-
-        void RebuildRows()
-        {
-            foreach (var rs in activeRowScopes) rs.Dispose();
-            activeRowScopes.Clear();
-            activeRowScopesByIndex.Clear();
-            activeRowGrids.Clear();
-            excelCellMap.Clear();
-            previousBounds = null;
-            contextRow = -1;
-            minDataCol = (columns.Count > 0 && columns[0].Key == "_row") ? 1 : 0;
-            var rows = new List<JsonElement>();
-            if (GetRowsElement() is { ValueKind: JsonValueKind.Array } arr)
-            {
-                foreach (var it in arr.EnumerateArray())
-                    if (it.ValueKind == JsonValueKind.Object) rows.Add(it);
-            }
-
-            if (clientSort && !string.IsNullOrEmpty(sortKey))
-            {
-                rows.Sort((a, b) =>
-                {
-                    var va = a.TryGetProperty(sortKey, out var ea) ? ea.ToString() : "";
-                    var vb = b.TryGetProperty(sortKey, out var eb) ? eb.ToString() : "";
-                    if (double.TryParse(va, out var da) && double.TryParse(vb, out var db))
-                        return sortDir == "desc" ? db.CompareTo(da) : da.CompareTo(db);
-                    int cmp = string.Compare(va, vb, StringComparison.OrdinalIgnoreCase);
-                    return sortDir == "desc" ? -cmp : cmp;
-                });
-            }
-            currentRows = rows;
-            if (selAnchor is { } sa && sa.Row >= rows.Count) { selAnchor = null; selEnd = null; }
-
-            listBox.ItemsSource = null;
-            listBox.ItemsSource = new IndexRangeList(rows.Count);
-            if (!string.IsNullOrEmpty(selectedId))
-                listBox.SelectedIndex = rows.FindIndex(item => GetJsonString(item, keyField) == selectedId);
-        }
-
-        Grid BuildRow(int r)
-        {
-            var rows = currentRows;
             var rowEl = rows[r];
             var rowId = GetJsonString(rowEl, keyField) ?? "";
-            var rowScope = scope.CreateChild();
-            activeRowScopes.Add(rowScope);
-            var dataScope = new PluginBindingScope(rowEl, r, rows.Count, bindingScope, rowId);
+            var rowSelected = !isExcel && !string.IsNullOrEmpty(rowId) && string.Equals(rowId, state.SelectedId, StringComparison.Ordinal);
+            var isFirstHeaderRow = isExcel && r == 0 && highlightFirst;
+            var dataScope = new MacExplorer.Controls.PluginUi.PluginBindingScope(rowEl, r, rows.Count, bindingScope, rowId);
+            var capturedRow = r;
+            var capturedRowId = rowId;
 
-            var rowGrid = new Grid
+            var rowDiv = new Div
             {
-                ColumnDefinitions = CreateSharedRowColumnDefinitions(),
-                Margin = isExcel ? new Thickness(0) : new Thickness(8, 4),
-                MinHeight = isExcel ? 26 : 28,
-                HorizontalAlignment = allowHScroll ? HorizontalAlignment.Left : HorizontalAlignment.Stretch
+                Style = $"display:grid;grid-template-columns:{gridColsCss};min-height:{(isExcel ? "26px" : "28px")};align-items:stretch;flex-shrink:0;{(isExcel ? "" : "padding:0 8px;border-bottom:1px solid var(--dialog-divider);cursor:pointer;")}{(rowSelected ? "background:var(--interaction-selected);" : "")}",
+                OnClick = !isExcel
+                    ? _ =>
+                    {
+                        if (string.Equals(state.SelectedId, capturedRowId, StringComparison.Ordinal)) return;
+                        state.SelectedId = capturedRowId;
+                        if (selectedBound != null) _model.TrySetString(selectedBound, capturedRowId);
+                        var extra = new Dictionary<string, JsonElement>(StringComparer.Ordinal) { ["itemId"] = ToJsonElement(capturedRowId) };
+                        FireEvent(node, "select", ToJsonElement(capturedRowId), extra, dataScope);
+                        TriggerRebuildImmediate();
+                    }
+                    : null
             };
-            if (allowHScroll && currentTotalColsWidth > 0)
-                rowGrid.Width = currentTotalColsWidth;
-            if (activeRowScopesByIndex.Remove(r, out var staleScope))
-            {
-                activeRowScopes.Remove(staleScope);
-                staleScope.Dispose();
-            }
-            activeRowGrids[r] = rowGrid;
-            activeRowScopesByIndex[r] = rowScope;
-            bool isFirstHeaderDataRow = isExcel && r == 0 && GetBool(node, "highlightFirstRow", true);
-            for (int c = 0; c < columns.Count; c++)
+
+            for (var c = 0; c < columns.Count; c++)
             {
                 var col = columns[c];
-                Control cellCtrl;
+                var isRowNumCol = isExcel && c == 0 && col.Key == "_row";
+                var cellText = rowEl.TryGetProperty(col.Key, out var ve) ? FormatJson(ve) : "";
+                var capturedCol = c;
+
+                Node cellContent;
                 if (col.CellTemplate != null && !selectableText)
                 {
-                    cellCtrl = RenderNode(col.CellTemplate, rowScope, dataScope, rowGrid);
+                    cellContent = RenderNode(col.CellTemplate, scope, dataScope, null);
                 }
                 else
                 {
-                    var val = rowEl.TryGetProperty(col.Key, out var ve) ? (ve.ValueKind == JsonValueKind.String ? ve.GetString() ?? "" : ve.ToString()) : "";
-                    bool isRowNumCol = isExcel && c == 0 && col.Key == "_row";
-                    TextBlock tb = !isExcel && selectableText
-                        ? new SelectableTextBlock
-                        {
-                            Text = val,
-                            FontSize = 12,
-                            FontWeight = FontWeight.Normal,
-                            TextWrapping = TextWrapping.NoWrap,
-                            TextTrimming = TextTrimming.CharacterEllipsis,
-                            VerticalAlignment = VerticalAlignment.Center,
-                            HorizontalAlignment = ParseHAlign(col.Align)
-                        }
-                        : new TextBlock
-                        {
-                            Text = val,
-                            FontSize = isRowNumCol ? 11 : 12,
-                            FontWeight = isFirstHeaderDataRow ? FontWeight.SemiBold : FontWeight.Normal,
-                            TextTrimming = TextTrimming.CharacterEllipsis,
-                            VerticalAlignment = VerticalAlignment.Center,
-                            IsHitTestVisible = !isExcel,
-                            HorizontalAlignment = ParseHAlign(isRowNumCol ? "center" : (isFirstHeaderDataRow ? "left" : col.Align)),
-                            Margin = isExcel ? new Thickness(isRowNumCol ? 4 : 8, 0) : new Thickness(0)
-                        };
-                    rowScope.Add(tb.Bind(TextBlock.ForegroundProperty, tb.GetResourceObservable(isRowNumCol ? "TextMutedBrush" : "TextPrimaryBrush")));
-                    if (!string.IsNullOrEmpty(val))
-                        ToolTip.SetTip(tb, val);
-                    cellCtrl = tb;
-                }
-                if (isExcel)
-                {
-                    bool isRowNumCol = c == 0 && col.Key == "_row";
-                    var cellBorder = new Border
+                    cellContent = new Span(cellText)
                     {
-                        BorderThickness = new Thickness(c == 0 ? 0 : 1, 0, 0, 1),
-                        MinHeight = 26,
-                        Background = Brushes.Transparent,
-                        ClipToBounds = true,
-                        Child = cellCtrl
+                        Style = $"font-size:{(isRowNumCol ? "11px" : "12px")};font-weight:{(isFirstHeaderRow ? "600" : "400")};color:{(isRowNumCol ? "var(--text-muted)" : "var(--text-primary)")};text-align:{(isRowNumCol ? "center" : (isFirstHeaderRow ? "left" : MapTextAlignCss(col.Align)))};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;width:100%;{(selectableText && !isExcel ? "user-select:text;" : "")}"
                     };
-                    if (isRowNumCol)
-                    {
-                        rowScope.Add(cellBorder.Bind(Border.BorderBrushProperty, cellBorder.GetResourceObservable("WorkspaceDividerBrush")));
-                        rowScope.Add(cellBorder.Bind(Border.BackgroundProperty, cellBorder.GetResourceObservable("SurfaceMutedBrush")));
-                        int capturedRow = r;
-                        cellBorder.Cursor = new Cursor(StandardCursorType.Hand);
-                        cellBorder.PointerPressed += (_, e) =>
-                        {
-                            if (!e.GetCurrentPoint(cellBorder).Properties.IsLeftButtonPressed) return;
-                            selAnchor = (capturedRow, minDataCol);
-                            selEnd = (capturedRow, Math.Max(minDataCol, columns.Count - 1));
-                            tableGrid.Focus();
-                            UpdateSelectionVisuals();
-                            e.Handled = true;
-                        };
-                    }
-                    else
-                    {
-                        int capturedRow = r;
-                        int capturedCol = c;
-                        var rawVal = rowEl.TryGetProperty(col.Key, out var rve)
-                            ? (rve.ValueKind == JsonValueKind.String ? rve.GetString() ?? "" : rve.ToString())
-                            : "";
-                        if (!string.IsNullOrEmpty(rawVal))
-                            ToolTip.SetTip(cellBorder, rawVal);
-
-                        cellBorder.PointerPressed += (_, e) =>
-                        {
-                            var pt = e.GetCurrentPoint(cellBorder).Properties;
-                            if (pt.IsRightButtonPressed)
-                            {
-                                contextRow = capturedRow;
-                                var b = GetSelectionBounds();
-                                bool inside = b is { } sb && capturedRow >= sb.MinR && capturedRow <= sb.MaxR && capturedCol >= sb.MinC && capturedCol <= sb.MaxC;
-                                if (!inside)
-                                {
-                                    selAnchor = (capturedRow, capturedCol);
-                                    selEnd = (capturedRow, capturedCol);
-                                    UpdateSelectionVisuals();
-                                }
-                                return;
-                            }
-                            if (!pt.IsLeftButtonPressed) return;
-                            if (e.KeyModifiers.HasFlag(KeyModifiers.Shift) && selAnchor != null)
-                            {
-                                selEnd = (capturedRow, capturedCol);
-                                isDraggingCells = false;
-                            }
-                            else
-                            {
-                                selAnchor = (capturedRow, capturedCol);
-                                selEnd = (capturedRow, capturedCol);
-                                isDraggingCells = true;
-                                dragMoved = false;
-                                e.Pointer.Capture(tableGrid);
-                            }
-                            tableGrid.Focus();
-                            UpdateSelectionVisuals();
-                            e.Handled = true;
-                        };
-
-                        excelCellMap[(r, c)] = cellBorder;
-                    }
-                    cellCtrl = cellBorder;
                 }
-                Grid.SetColumn(cellCtrl, c);
-                rowGrid.Children.Add(cellCtrl);
-            }
 
-            if (isExcel) UpdateSelectionVisuals(r);
-            return rowGrid;
-        }
-
-        if (isExcel)
-        {
-            var menu = new ContextMenu();
-            var copy = new MenuItem { Header = LocalizationText.Get("plugin.table.copy"),
-                Icon = new PathIcon { Data = Geometry.Parse(PluginIconCatalog.Resolve("copy")), Width = 12, Height = 12 } };
-            var markdown = new MenuItem { Header = LocalizationText.Get("plugin.table.markdown") };
-            var row = new MenuItem { Header = LocalizationText.Get("plugin.table.row") };
-            copy.Click += (_, _) => CopySelectionAsTsv();
-            markdown.Click += (_, _) =>
-            {
-                if (GetSelectionBounds() is { } b)
-                    _onCopyText?.Invoke(BuildSelectionMarkdown(b.MinR, b.MaxR, b.MinC, b.MaxC));
-            };
-            row.Click += (_, _) =>
-            {
-                if (contextRow >= 0 && contextRow < currentRows.Count && columns.Count > minDataCol)
-                    _onCopyText?.Invoke(BuildSelectionTsv(contextRow, contextRow, minDataCol, columns.Count - 1));
-            };
-            menu.Items.Add(copy);
-            menu.Items.Add(markdown);
-            menu.Items.Add(row);
-            menu.Opening += (_, e) =>
-            {
-                if (GetSelectionBounds() is not { } b) { e.Cancel = true; return; }
-                if (contextRow < b.MinR || contextRow > b.MaxR) contextRow = b.MinR;
-                markdown.IsVisible = b.MaxR > b.MinR || b.MaxC > b.MinC;
-                copy.Header = markdown.IsVisible
-                    ? LocalizationText.Get("plugin.table.cells", b.MaxR - b.MinR + 1, b.MaxC - b.MinC + 1)
-                    : LocalizationText.Get("plugin.table.copy");
-            };
-            listBox.ContextMenu = menu;
-        }
-
-        listBox.SelectionChanged += (_, _) =>
-        {
-            if (listBox.SelectedItem is not int index || index >= currentRows.Count) return;
-            var id = GetJsonString(currentRows[index], keyField) ?? "";
-            if (string.Equals(selectedId, id, StringComparison.Ordinal)) return;
-            selectedId = id;
-            if (selectedBound != null) _model.TrySetString(selectedBound, id);
-            FireEvent(node, "select", JsonSerializer.SerializeToElement(id, PluginJsonContext.Default.String),
-                new Dictionary<string, JsonElement> { ["itemId"] = JsonSerializer.SerializeToElement(id, PluginJsonContext.Default.String) },
-                bindingScope);
-        };
-
-        scope.Add(new DisposableAction(() =>
-        {
-            foreach (var hs in headerScopes) hs.Dispose();
-            headerScopes.Clear();
-            foreach (var rs in activeRowScopes) rs.Dispose();
-            activeRowScopes.Clear();
-            activeRowScopesByIndex.Clear();
-            activeRowGrids.Clear();
-            excelCellMap.Clear();
-        }));
-
-        RebuildHeader();
-        ApplyColumnLayout(currentViewportWidth, currentScrollbarReserve);
-        RebuildRows();
-        if (TryGetBinding(node, "columns", out var colsBind) && colsBind != null)
-        {
-            SubscribeBinding(colsBind, scope, () =>
-            {
-                if (_model.EvaluateV2Element(colsBind, bindingScope) is { ValueKind: JsonValueKind.Array } arr)
+                if (!isExcel)
                 {
-                    columns = ParseTableColumnsFromElement(arr);
-                    var nextSig = string.Join("|", columns.Select(c => c.Key));
-                    if (!string.Equals(nextSig, lastColumnsSignature, StringComparison.Ordinal))
+                    var slot = new Div
                     {
-                        lastColumnsSignature = nextSig;
-                        customColumnWidths.Clear();
-                        selAnchor = null;
-                        selEnd = null;
-                    }
-                    sortKey = "";
-                    sortDir = "asc";
-                    RebuildHeader();
-                    ApplyColumnLayout(currentViewportWidth, currentScrollbarReserve);
-                    RebuildRows();
+                        Style = $"display:flex;align-items:center;justify-content:{MapFlexAlign(col.Align)};padding:0 4px;min-width:0;overflow:hidden;"
+                    };
+                    if (!string.IsNullOrEmpty(cellText)) slot.Attributes["title"] = cellText;
+                    slot.Children.Add(cellContent);
+                    rowDiv.Children.Add(slot);
+                    continue;
                 }
+
+                var inSel = !isRowNumCol && selBounds is { } b && r >= b.MinR && r <= b.MaxR && c >= b.MinC && c <= b.MaxC;
+                string borderCss;
+                string bgCss;
+                if (isRowNumCol)
+                {
+                    bgCss = "background:var(--surface-muted);";
+                    borderCss = "border-bottom:1px solid var(--workspace-divider);";
+                }
+                else if (inSel && selBounds is { } sb)
+                {
+                    bgCss = "background:var(--interaction-selected);";
+                    var bt = r == sb.MinR ? "1.5px" : "0.5px";
+                    var br = c == sb.MaxC ? "1.5px" : "0";
+                    var bb = r == sb.MaxR ? "1.5px" : "0.5px";
+                    var bl = c == sb.MinC ? "1.5px" : "0.5px";
+                    borderCss = $"border-style:solid;border-color:var(--accent);border-width:{bt} {br} {bb} {bl};";
+                }
+                else
+                {
+                    bgCss = isFirstHeaderRow ? "background:var(--interaction-selected);" : "background:transparent;";
+                    borderCss = $"{(c == 0 ? "" : "border-left:1px solid var(--workspace-divider);")}border-bottom:1px solid var(--workspace-divider);";
+                }
+
+                var excelCell = new Div
+                {
+                    Style = $"display:flex;align-items:center;justify-content:{(isRowNumCol ? "center" : MapFlexAlign(isFirstHeaderRow ? "left" : col.Align))};padding:0 {(isRowNumCol ? "4px" : "8px")};min-height:26px;min-width:0;overflow:hidden;box-sizing:border-box;{bgCss}{borderCss}{(isRowNumCol ? "cursor:pointer;" : "")}"
+                };
+                if (!string.IsNullOrEmpty(cellText)) excelCell.Attributes["title"] = cellText;
+                excelCell.Children.Add(cellContent);
+
+                if (isRowNumCol)
+                {
+                    excelCell.OnPointerDown = e =>
+                    {
+                        if (e.Button != PointerButtons.Left) return;
+                        e.StopPropagation();
+                        state.SelAnchor = (capturedRow, state.MinDataCol);
+                        state.SelEnd = (capturedRow, Math.Max(state.MinDataCol, columns.Count - 1));
+                        state.TableRef.Current?.Focus();
+                        TriggerRebuildImmediate();
+                    };
+                }
+                else
+                {
+                    excelCell.OnPointerDown = e =>
+                    {
+                        if (e.Button == PointerButtons.Right)
+                        {
+                            e.StopPropagation();
+                            state.ContextRow = capturedRow;
+                            var b = GetSelectionBounds();
+                            var inside = b is { } sb && capturedRow >= sb.MinR && capturedRow <= sb.MaxR && capturedCol >= sb.MinC && capturedCol <= sb.MaxC;
+                            if (!inside)
+                            {
+                                state.SelAnchor = (capturedRow, capturedCol);
+                                state.SelEnd = (capturedRow, capturedCol);
+                            }
+                            var finalBounds = GetSelectionBounds();
+                            if (finalBounds is { } fb)
+                            {
+                                var multi = fb.MaxR > fb.MinR || fb.MaxC > fb.MinC;
+                                var copyLabel = multi
+                                    ? LocalizationText.Get("plugin.table.cells", fb.MaxR - fb.MinR + 1, fb.MaxC - fb.MinC + 1)
+                                    : LocalizationText.Get("plugin.table.copy");
+                                var entries = new List<ContextMenuEntry>
+                                {
+                                    new(copyLabel, MacExplorer.Controls.PluginUi.PluginIconCatalog.Resolve("copy"), CopySelectionTsv),
+                                };
+                                if (multi)
+                                    entries.Add(new(LocalizationText.Get("plugin.table.markdown"), null, () => _onCopyText?.Invoke(BuildSelectionMarkdown(fb.MinR, fb.MaxR, fb.MinC, fb.MaxC))));
+                                entries.Add(new(LocalizationText.Get("plugin.table.row"), null, () =>
+                                {
+                                    if (state.ContextRow >= 0 && state.ContextRow < rows.Count && columns.Count > state.MinDataCol)
+                                        _onCopyText?.Invoke(BuildSelectionTsv(state.ContextRow, state.ContextRow, state.MinDataCol, columns.Count - 1));
+                                }));
+                                OpenContextMenu(entries, e.Position);
+                            }
+                            return;
+                        }
+
+                        if (e.Button != PointerButtons.Left) return;
+                        e.StopPropagation();
+                        if (e.Modifiers.HasFlag(KeyModifiers.Shift) && state.SelAnchor != null)
+                        {
+                            state.SelEnd = (capturedRow, capturedCol);
+                            state.IsDraggingCells = false;
+                        }
+                        else
+                        {
+                            state.SelAnchor = (capturedRow, capturedCol);
+                            state.SelEnd = (capturedRow, capturedCol);
+                            state.IsDraggingCells = true;
+                            state.DragMoved = false;
+                        }
+                        state.TableRef.Current?.Focus();
+                        TriggerRebuildImmediate();
+                    };
+                    excelCell.OnPointerEnter = _ =>
+                    {
+                        if (!state.IsDraggingCells) return;
+                        var next = (capturedRow, capturedCol);
+                        if (state.SelEnd != next)
+                        {
+                            state.DragMoved = true;
+                            state.SelEnd = next;
+                            TriggerRebuildImmediate();
+                        }
+                    };
+                    excelCell.OnPointerUp = _ =>
+                    {
+                        if (!state.IsDraggingCells) return;
+                        state.IsDraggingCells = false;
+                        if (state.DragMoved && GetSelectionBounds() is { } b && (b.MaxR > b.MinR || b.MaxC > b.MinC))
+                            CopySelectionTsv();
+                    };
+                }
+
+                rowDiv.Children.Add(excelCell);
+            }
+            bodyDiv.Children.Add(rowDiv);
+        }
+
+        if (winEnd < rows.Count)
+            bodyDiv.Children.Add(new Div { Style = $"height:{FmtPx((rows.Count - winEnd) * rowHeight)};flex-shrink:0;" });
+
+        if (rows.Count == 0 && !string.IsNullOrEmpty(GetString(node, "emptyText", "")))
+        {
+            bodyDiv.Children.Add(new Span(GetString(node, "emptyText", ""))
+            {
+                Style = "font-size:12px;color:var(--text-muted);text-align:center;padding:18px 12px;width:100%;"
             });
         }
-        if (TryGetBinding(node, "items", out var ib) && ib != null) SubscribeBinding(ib, scope, RebuildRows);
-        if (sortKeyBound != null) scope.Add(_model.Subscribe(sortKeyBound, el => { sortKey = el?.GetString() ?? ""; RunOnUi(() => { UpdateSortIndicators(); RebuildRows(); }); }));
-        if (sortDirBound != null) scope.Add(_model.Subscribe(sortDirBound, el => { sortDir = el?.GetString() ?? "asc"; RunOnUi(() => { UpdateSortIndicators(); RebuildRows(); }); }));
 
-        if (isExcel)
-        {
-            tableGrid.Focusable = true;
-            tableGrid.ActualThemeVariantChanged += (_, _) =>
-            {
-                InvalidateExcelBrushes();
-                UpdateSelectionVisuals(refreshAll: true);
-            };
-            tableGrid.PointerMoved += (_, e) =>
-            {
-                if (!isDraggingCells || activeRowGrids.Count == 0 || resolvedPixelWidths.Length == 0) return;
-                double hx = e.GetPosition(headerGrid).X;
-                int targetC = minDataCol;
-                double accX = 0;
-                for (int i = 0; i < resolvedPixelWidths.Length; i++)
-                {
-                    accX += resolvedPixelWidths[i];
-                    if (i >= minDataCol)
-                    {
-                        targetC = i;
-                        if (hx < accX) break;
-                    }
-                }
-                double ly = e.GetPosition(listBox).Y;
-                int targetR = selEnd?.Row ?? 0;
-                double bestDist = double.MaxValue;
-                bool matchedRow = false;
-                foreach (var (r, rg) in activeRowGrids)
-                {
-                    var pt = rg.TranslatePoint(default, listBox);
-                    if (pt is not { } p) continue;
-                    double h = Math.Max(1, rg.Bounds.Height);
-                    if (ly >= p.Y && ly <= p.Y + h)
-                    {
-                        targetR = r;
-                        matchedRow = true;
-                        break;
-                    }
-                    double dist = ly < p.Y ? p.Y - ly : ly - (p.Y + h);
-                    if (dist < bestDist)
-                    {
-                        bestDist = dist;
-                        targetR = r;
-                    }
-                }
-                if (!matchedRow && activeRowGrids.Count > 0 && bestDist == double.MaxValue)
-                    return;
-                var nextEnd = (Math.Clamp(targetR, 0, currentRows.Count - 1), Math.Clamp(targetC, minDataCol, columns.Count - 1));
-                if (selEnd != nextEnd)
-                {
-                    dragMoved = true;
-                    selEnd = nextEnd;
-                    UpdateSelectionVisuals();
-                }
-            };
-            tableGrid.PointerReleased += (_, e) =>
-            {
-                if (!isDraggingCells) return;
-                isDraggingCells = false;
-                e.Pointer.Capture(null);
-                if (dragMoved && GetSelectionBounds() is { } b && (b.MaxR > b.MinR || b.MaxC > b.MinC))
-                    CopySelectionAsTsv();
-                e.Handled = true;
-            };
-            tableGrid.KeyDown += (_, e) =>
-            {
-                if (e.Key == Key.C && (e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta)))
-                {
-                    if (GetSelectionBounds() != null)
-                    {
-                        CopySelectionAsTsv();
-                        e.Handled = true;
-                    }
-                }
-            };
-        }
+        tableInner.Children.Add(AppScrollArea.Wrap(bodyDiv, vertical: true, horizontal: false, controller: state.VScroll, key: $"{tableKey}:v"));
 
-        Grid.SetRow(headerBar, 0);
-        Grid.SetRow(listBox, 1);
-        tableGrid.Children.Add(headerBar);
-        tableGrid.Children.Add(listBox);
-
-        Control bodyControl = tableGrid;
         if (allowHScroll)
         {
-            var hScroll = new ScrollViewer
-            {
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                Content = tableGrid
-            };
-            ScrollViewer? attachedInnerSv = null;
-            void SyncScrollbarReserve()
-            {
-                if (attachedInnerSv == null) return;
-                double reserve = attachedInnerSv.Bounds.Width > 0 &&
-                                 attachedInnerSv.Viewport.Width > 0 &&
-                                 attachedInnerSv.Extent.Height > attachedInnerSv.Viewport.Height + 0.5
-                    ? Math.Max(0, attachedInnerSv.Bounds.Width - attachedInnerSv.Viewport.Width)
-                    : 0;
-                if (Math.Abs(reserve - currentScrollbarReserve) >= 0.5)
-                    ApplyColumnLayout(hScroll.Bounds.Width > 0 ? hScroll.Bounds.Width : currentViewportWidth, reserve);
-            }
-            listBox.TemplateApplied += (_, _) =>
-            {
-                Dispatcher.UIThread.Post(() =>
-                {
-                    var sv = listBox.Scroll as ScrollViewer ?? listBox.FindDescendantOfType<ScrollViewer>();
-                    if (sv == null || ReferenceEquals(sv, attachedInnerSv)) return;
-                    attachedInnerSv = sv;
-                    sv.ScrollChanged += (_, _) => SyncScrollbarReserve();
-                    sv.SizeChanged += (_, _) => SyncScrollbarReserve();
-                    SyncScrollbarReserve();
-                }, DispatcherPriority.Loaded);
-            };
-            hScroll.SizeChanged += (_, e) =>
-            {
-                if (e.NewSize.Width > 0)
-                {
-                    ApplyColumnLayout(e.NewSize.Width, currentScrollbarReserve);
-                    Dispatcher.UIThread.Post(SyncScrollbarReserve, DispatcherPriority.Background);
-                }
-            };
-            bodyControl = hScroll;
+            state.HScroll ??= new ScrollController();
+            var hHost = new Div { Style = "flex:1;width:100%;min-width:0;min-height:0;overflow-x:auto;overflow-y:hidden;display:flex;flex-direction:column;" };
+            hHost.Children.Add(tableInner);
+            root.Children.Add(AppScrollArea.Wrap(hHost, vertical: false, horizontal: true, controller: state.HScroll, key: $"{tableKey}:h"));
+        }
+        else
+        {
+            root.Children.Add(tableInner);
         }
 
-        if (isExcel)
-        {
-            var excelWrap = new Border
-            {
-                ClipToBounds = true,
-                Child = bodyControl
-            };
-            scope.Add(excelWrap.Bind(Border.BackgroundProperty, excelWrap.GetResourceObservable("WorkspaceContentBrush")));
-            return excelWrap;
-        }
-
-        var wrapper = new Border
-        {
-            Classes = { "settings-group" },
-            ClipToBounds = true,
-            Child = bodyControl
-        };
-        return wrapper;
+        return root;
     }
 
-    private static ColumnDefinitions BuildPixelColumnDefinitions(double[] widths)
+    private static string MapFlexAlign(string align) => align.ToLowerInvariant() switch
     {
-        var defs = new ColumnDefinitions();
-        foreach (var w in widths)
-            defs.Add(new ColumnDefinition(Math.Max(0, w), GridUnitType.Pixel));
-        return defs;
-    }
+        "center" => "center",
+        "right" or "end" => "flex-end",
+        _ => "flex-start"
+    };
 
     private static string EscapeTsvCell(string text)
-    {
-        if (text.IndexOfAny(['\t', '\r', '\n', '"']) < 0)
-            return text;
-        return "\"" + text.Replace("\"", "\"\"") + "\"";
-    }
+        => text.IndexOfAny(['\t', '\r', '\n', '"']) < 0
+            ? text
+            : "\"" + text.Replace("\"", "\"\"") + "\"";
 
-    private static double MeasureTextWidth(string text, Typeface typeface, double fontSize)
+    private static double EstimateDisplayChars(string s)
     {
-        if (string.IsNullOrEmpty(text)) return 0;
-        var ft = new FormattedText(
-            text,
-            CultureInfo.CurrentCulture,
-            FlowDirection.LeftToRight,
-            typeface,
-            fontSize,
-            Brushes.Black);
-        return ft.WidthIncludingTrailingWhitespace;
+        double count = 0;
+        foreach (var ch in s) count += ch >= '\u2E80' ? 1.8 : 1.0;
+        return count;
     }
 
     private static double[] ResolveTableColumnPixelWidths(
         IReadOnlyList<TableColumnSpec> columns,
         double availableWidth,
         double minStarWidth,
-        IReadOnlyDictionary<string, double>? overrides = null)
+        IReadOnlyDictionary<string, double>? overrides)
     {
         var widths = new double[columns.Count];
         var starWeights = new double[columns.Count];
@@ -1101,7 +1122,7 @@ public sealed partial class PluginSurfaceRenderer
         double starSum = 0;
         int starCount = 0;
 
-        for (int i = 0; i < columns.Count; i++)
+        for (var i = 0; i < columns.Count; i++)
         {
             if (overrides != null && overrides.TryGetValue(columns[i].Key, out var customW) && customW > 0)
             {
@@ -1113,14 +1134,14 @@ public sealed partial class PluginSurfaceRenderer
             if (spec.EndsWith('*'))
             {
                 var weightText = spec[..^1];
-                double weight = string.IsNullOrEmpty(weightText)
+                var weight = string.IsNullOrEmpty(weightText)
                     ? 1.0
                     : (double.TryParse(weightText, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) && parsed > 0 ? parsed : 1.0);
                 starWeights[i] = weight;
                 starSum += weight;
                 starCount++;
             }
-            else if (double.TryParse(spec, NumberStyles.Float, CultureInfo.InvariantCulture, out var px) && px > 0)
+            else if (double.TryParse(spec.EndsWith("px", StringComparison.OrdinalIgnoreCase) ? spec[..^2] : spec, NumberStyles.Float, CultureInfo.InvariantCulture, out var px) && px > 0)
             {
                 widths[i] = Math.Max(24.0, px);
                 fixedSum += widths[i];
@@ -1134,53 +1155,39 @@ public sealed partial class PluginSurfaceRenderer
 
         if (starCount > 0 && starSum > 0)
         {
-            double remaining = Math.Max(0, availableWidth - fixedSum);
-            if (availableWidth <= 0)
+            var remaining = Math.Max(0, availableWidth - fixedSum);
+            if (availableWidth <= 0 || remaining < starCount * minStarWidth)
             {
-                for (int i = 0; i < columns.Count; i++)
+                for (var i = 0; i < columns.Count; i++)
                     if (starWeights[i] > 0)
                         widths[i] = Math.Max(minStarWidth, 120.0 * starWeights[i]);
             }
-            else if (remaining >= starCount * minStarWidth)
+            else
             {
                 double assigned = 0;
-                for (int i = 0; i < columns.Count; i++)
+                for (var i = 0; i < columns.Count; i++)
                 {
                     if (starWeights[i] <= 0) continue;
-                    double w = Math.Floor(remaining * (starWeights[i] / starSum));
+                    var w = Math.Floor(remaining * (starWeights[i] / starSum));
                     widths[i] = w;
                     assigned += w;
                 }
-                double leftover = Math.Floor(remaining - assigned);
-                for (int i = 0; i < columns.Count && leftover >= 1; i++)
+                var leftover = Math.Floor(remaining - assigned);
+                for (var i = 0; i < columns.Count && leftover >= 1; i++)
                 {
                     if (starWeights[i] <= 0) continue;
                     widths[i] += 1;
                     leftover -= 1;
                 }
             }
-            else
-            {
-                for (int i = 0; i < columns.Count; i++)
-                    if (starWeights[i] > 0)
-                        widths[i] = Math.Max(minStarWidth, minStarWidth * starWeights[i]);
-            }
         }
-
         return widths;
     }
 
-    private static List<TableColumnSpec> ParseTableColumns(PluginUiV2Node node)
-    {
-        if (node.Props == null || !node.Props.TryGetValue("columns", out var el) || el.ValueKind != JsonValueKind.Array)
-            return new List<TableColumnSpec>();
-        return ParseTableColumnsFromElement(el);
-    }
-
-    private static List<TableColumnSpec> ParseTableColumnsFromElement(JsonElement el)
+    private static List<TableColumnSpec> ParseTableColumnsFromList(List<JsonElement> rawCols)
     {
         var result = new List<TableColumnSpec>();
-        foreach (var col in el.EnumerateArray())
+        foreach (var col in rawCols)
         {
             if (col.ValueKind != JsonValueKind.Object) continue;
             PluginUiV2Node? cellTemplate = null;
@@ -1190,725 +1197,12 @@ public sealed partial class PluginSurfaceRenderer
             }
             result.Add(new TableColumnSpec(
                 Key: GetJsonString(col, "key") ?? "",
-                Title: GetJsonString(col, "title") ?? "",
+                Title: GetJsonString(col, "title") ?? GetJsonString(col, "label") ?? GetJsonString(col, "key") ?? "",
                 WidthSpec: GetJsonString(col, "width") ?? "*",
                 Sortable: col.TryGetProperty("sortable", out var s) && s.ValueKind == JsonValueKind.True,
                 Align: GetJsonString(col, "align") ?? "left",
                 CellTemplate: cellTemplate));
         }
         return result;
-    }
-
-    // ── Rich Interactive List Primitive (`list` — supports legacy variants & template + virtualization) ──
-
-    private Control BuildList(PluginUiV2Node node, PluginRenderScope scope, PluginBindingScope? bindingScope)
-    {
-        // New A2UI v2 mode: custom template + optional virtualization delegates cleanly to repeat or virtualized ListBox.
-        if (node.Template != null)
-        {
-            bool virtualize = GetBool(node, "virtualized", false);
-            if (!virtualize)
-                return BuildRepeat(node, scope, bindingScope);
-            return BuildVirtualizedTemplateList(node, scope, bindingScope);
-        }
-
-        // Legacy compatible variants: "default", "repos", "files", "history"
-        var variant = (GetString(node, "variant", "default") ?? "default").ToLowerInvariant();
-        bool isFilesVariant = variant == "files";
-        double defaultSpacing = variant switch
-        {
-            "repos" => 2,
-            "files" => 1,
-            "history" => 2,
-            _ => 4
-        };
-        var itemsStack = new StackPanel { Spacing = GetDouble(node, "spacing", defaultSpacing) };
-        var scroller = new ScrollViewer
-        {
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Padding = ParseThickness(node, "padding", variant switch
-            {
-                "repos" => new Thickness(6),
-                "files" => new Thickness(6, 0),
-                "history" => new Thickness(6, 2),
-                _ => default
-            }),
-            Content = itemsStack
-        };
-
-        bool checkable = GetBool(node, "checkable", false);
-        bool collapsibleGroups = GetBool(node, "collapsibleGroups", false);
-        var collapsedGroups = new HashSet<string>(StringComparer.Ordinal);
-        string emptyText = GetString(node, "emptyText", "");
-        string? selectedKey = GetBindingPath(node, "selectedId");
-        string? itemsKey = GetBindingPath(node, "items");
-        string? selectedId = selectedKey != null ? _model.Get(selectedKey, bindingScope)?.GetString() : GetString(node, "selectedId");
-
-        JsonElement? currentItems = TryGetBinding(node, "items", out var ib) && ib != null
-            ? _model.EvaluateV2Element(ib, bindingScope)
-            : (node.Props != null && node.Props.TryGetValue("items", out var staticItems) ? staticItems : null);
-
-        bool loadMoreTriggered = false;
-        var rowSelectionUpdaters = new List<(string Id, Action<bool> SetSelected)>();
-        var rowCache = new Dictionary<string, (JsonElement Item, Border Row, Action<bool> SetSelected)>(StringComparer.Ordinal);
-
-        void ApplySelectionInPlace()
-        {
-            foreach (var (id, setSel) in rowSelectionUpdaters)
-                setSel(!string.IsNullOrEmpty(id) && string.Equals(id, selectedId, StringComparison.Ordinal));
-        }
-
-        if (TryGetAction(node, "load_more", out _))
-        {
-            scroller.ScrollChanged += (_, e) =>
-            {
-                if (e.OffsetDelta.Y <= 0) return;
-                if (scroller.Extent.Height <= scroller.Viewport.Height + 1) return;
-                double remaining = scroller.Extent.Height - (scroller.Offset.Y + scroller.Viewport.Height);
-                if (remaining > 140) { loadMoreTriggered = false; return; }
-                if (remaining <= 80 && !loadMoreTriggered)
-                {
-                    loadMoreTriggered = true;
-                    FireEvent(node, "load_more", bindingScope: bindingScope);
-                }
-            };
-        }
-
-        static (string BgKey, string FgKey, bool HasBorder) ResolveSoftBadgeKeys(string? tone) => (tone ?? "").ToLowerInvariant() switch
-        {
-            "warning" => ("GitWarningBgBrush", "WarningBrush", false),
-            "success" => ("GitSuccessBgBrush", "SuccessBrush", false),
-            "danger" or "error" => ("GitDangerBgBrush", "DangerBrush", false),
-            "accent" => ("InteractionSelectedBrush", "AccentBrush", false),
-            _ => ("SurfaceMutedBrush", "TextMutedBrush", true)
-        };
-
-        void RebuildItems()
-        {
-            loadMoreTriggered = false;
-            rowSelectionUpdaters.Clear();
-            itemsStack.Children.Clear();
-            var nextRowCache = new Dictionary<string, (JsonElement Item, Border Row, Action<bool> SetSelected)>(StringComparer.Ordinal);
-            var seenIds = new Dictionary<string, int>(StringComparer.Ordinal);
-            if (currentItems is not { ValueKind: JsonValueKind.Array } arr || arr.GetArrayLength() == 0)
-            {
-                rowCache = nextRowCache;
-                if (!string.IsNullOrEmpty(emptyText))
-                {
-                    itemsStack.Children.Add(new TextBlock
-                    {
-                        Text = emptyText,
-                        Classes = { "settings-description" },
-                        HorizontalAlignment = HorizontalAlignment.Center,
-                        Margin = new Thickness(12, 20),
-                        TextWrapping = TextWrapping.Wrap
-                    });
-                }
-                return;
-            }
-
-            string? lastGroup = null;
-            var groupCounts = collapsibleGroups ? new Dictionary<string, int>(StringComparer.Ordinal) : null;
-            if (groupCounts != null)
-            {
-                foreach (var it in arr.EnumerateArray())
-                {
-                    if (it.ValueKind != JsonValueKind.Object) continue;
-                    var g = GetJsonString(it, "group");
-                    if (!string.IsNullOrEmpty(g)) groupCounts[g] = groupCounts.GetValueOrDefault(g) + 1;
-                }
-            }
-
-            int itemIndex = 0;
-            foreach (var item in arr.EnumerateArray())
-            {
-                if (item.ValueKind != JsonValueKind.Object) continue;
-                int currentIndex = itemIndex++;
-                var groupName = collapsibleGroups ? GetJsonString(item, "group") : null;
-                if (!string.IsNullOrEmpty(groupName) && !string.Equals(groupName, lastGroup, StringComparison.Ordinal))
-                {
-                    lastGroup = groupName;
-                    bool isCollapsed = collapsedGroups.Contains(groupName);
-                    var count = groupCounts!.GetValueOrDefault(groupName);
-                    var chev = new PathIcon
-                    {
-                        Data = isCollapsed ? MacExplorer.Assets.Icons.ChevronRightGeometry : MacExplorer.Assets.Icons.ChevronDownGeometry,
-                        Width = isFilesVariant ? 9 : 10,
-                        Height = isFilesVariant ? 9 : 10,
-                        VerticalAlignment = VerticalAlignment.Center
-                    };
-                    chev.Bind(PathIcon.ForegroundProperty, chev.GetResourceObservable("TextMutedBrush"));
-                    var groupText = new TextBlock
-                    {
-                        Text = $"{groupName} ({count})",
-                        FontSize = isFilesVariant ? 11 : 11.5,
-                        FontWeight = FontWeight.SemiBold,
-                        VerticalAlignment = VerticalAlignment.Center
-                    };
-                    groupText.Bind(TextBlock.ForegroundProperty, groupText.GetResourceObservable("TextMutedBrush"));
-                    var headerBtn = new AppButton
-                    {
-                        Classes = { "ghost" },
-                        HorizontalAlignment = HorizontalAlignment.Left,
-                        Margin = new Thickness(2, itemsStack.Children.Count == 0 ? (isFilesVariant ? 1 : 2) : (isFilesVariant ? 4 : 8), 0, isFilesVariant ? 1 : 2),
-                        Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { chev, groupText } }
-                    };
-                    headerBtn.Classes.Add(isFilesVariant ? "small" : "compact");
-                    var capturedGroup = groupName;
-                    headerBtn.Click += (_, _) =>
-                    {
-                        if (!collapsedGroups.Add(capturedGroup)) collapsedGroups.Remove(capturedGroup);
-                        RebuildItems();
-                    };
-                    itemsStack.Children.Add(headerBtn);
-                }
-                if (!string.IsNullOrEmpty(groupName) && collapsedGroups.Contains(groupName))
-                    continue;
-
-                var itemId = GetJsonString(item, "id") ?? "";
-                seenIds.TryGetValue(itemId, out var occurrence);
-                seenIds[itemId] = occurrence + 1;
-                var rowKey = string.IsNullOrEmpty(itemId) ? $"index:{currentIndex}" : $"id:{itemId}:{occurrence}";
-                if (rowCache.TryGetValue(rowKey, out var cachedRow) && PluginDataModel.JsonEquals(cachedRow.Item, item))
-                {
-                    nextRowCache[rowKey] = (item, cachedRow.Row, cachedRow.SetSelected);
-                    rowSelectionUpdaters.Add((itemId, cachedRow.SetSelected));
-                    itemsStack.Children.Add(cachedRow.Row);
-                    continue;
-                }
-
-                var title = GetJsonString(item, "title") ?? "";
-                var subtitle = GetJsonString(item, "subtitle");
-                var detail = GetJsonString(item, "detail");
-                var badge = GetJsonString(item, "badge");
-                var badgeTone = GetJsonString(item, "badgeTone");
-                var badgeColor = GetJsonString(item, "badgeColor");
-                var rightText = GetJsonString(item, "rightText");
-                var countBadge = GetJsonString(item, "countBadge");
-                var countTone = GetJsonString(item, "countTone");
-                var iconKey = GetJsonString(item, "icon");
-                var tooltip = GetJsonString(item, "tooltip");
-                bool isChecked = item.TryGetProperty("checked", out var chkEl) && chkEl.ValueKind == JsonValueKind.True;
-                bool isPinned = item.TryGetProperty("pinned", out var pinEl) && pinEl.ValueKind == JsonValueKind.True;
-                bool cleanDot = item.TryGetProperty("cleanDot", out var dotEl) && dotEl.ValueKind == JsonValueKind.True;
-                bool isSelected = !string.IsNullOrEmpty(itemId) && string.Equals(itemId, selectedId, StringComparison.Ordinal);
-
-                Control rowContent;
-                StackPanel? hoverActions = null;
-
-                if (variant == "repos")
-                    rowContent = BuildReposRow(title, subtitle, detail, countBadge, countTone, rightText, iconKey, isPinned, cleanDot, ResolveSoftBadgeKeys);
-                else if (variant == "history")
-                    rowContent = BuildHistoryRow(title, subtitle, badge, rightText);
-                else
-                    (rowContent, hoverActions) = BuildDefaultOrFilesRow(node, item, itemId, title, subtitle, detail, badge, badgeTone, badgeColor, rightText, iconKey, checkable, isChecked, isSelected, isFilesVariant, ResolveSoftBadgeKeys, bindingScope);
-
-                var rowBorder = new Border
-                {
-                    CornerRadius = new CornerRadius(isFilesVariant ? 6 : 8),
-                    MinHeight = isFilesVariant ? 24 : 0,
-                    Padding = variant switch
-                    {
-                        "repos" => new Thickness(10, 8),
-                        "files" => new Thickness(6, 1),
-                        "history" => new Thickness(9, 7),
-                        _ => new Thickness(8, 6)
-                    },
-                    Cursor = new Cursor(StandardCursorType.Hand),
-                    Child = rowContent
-                };
-                if (!string.IsNullOrEmpty(tooltip)) ToolTip.SetTip(rowBorder, tooltip);
-
-                IDisposable? bgSub = null;
-                bool rowSelected = isSelected;
-                bool rowHovered = false;
-                void RefreshRowVisual()
-                {
-                    bgSub?.Dispose();
-                    bgSub = null;
-                    if (rowSelected)
-                        bgSub = rowBorder.Bind(Border.BackgroundProperty, rowBorder.GetResourceObservable("InteractionSelectedBrush"));
-                    else if (rowHovered)
-                        bgSub = rowBorder.Bind(Border.BackgroundProperty, rowBorder.GetResourceObservable("InteractionHoverBrush"));
-                    else
-                        rowBorder.Background = Brushes.Transparent;
-
-                    if (hoverActions != null)
-                        hoverActions.Opacity = (rowHovered || rowSelected) ? 1 : 0;
-                }
-                RefreshRowVisual();
-                Action<bool> updateSelection = nextSel =>
-                {
-                    if (rowSelected == nextSel) return;
-                    rowSelected = nextSel;
-                    RefreshRowVisual();
-                };
-                rowSelectionUpdaters.Add((itemId, updateSelection));
-
-                rowBorder.PointerEntered += (_, _) => { rowHovered = true; RefreshRowVisual(); };
-                rowBorder.PointerExited += (_, _) => { rowHovered = false; RefreshRowVisual(); };
-
-                var capturedRowId = itemId;
-                rowBorder.PointerPressed += (_, e) =>
-                {
-                    if (!e.GetCurrentPoint(rowBorder).Properties.IsLeftButtonPressed) return;
-                    if (string.Equals(selectedId, capturedRowId, StringComparison.Ordinal)) return;
-                    selectedId = capturedRowId;
-                    if (selectedKey != null) _model.TrySetString(selectedKey, capturedRowId);
-                    ApplySelectionInPlace();
-                    FireEvent(node, "select", JsonSerializer.SerializeToElement(capturedRowId, PluginJsonContext.Default.String),
-                        new Dictionary<string, JsonElement> { ["itemId"] = JsonSerializer.SerializeToElement(capturedRowId, PluginJsonContext.Default.String) },
-                        bindingScope);
-                };
-
-                if (node.ContextMenu is { Length: > 0 })
-                {
-                    var menu = new ContextMenu();
-                    foreach (var cm in node.ContextMenu)
-                    {
-                        var mi = new MenuItem { Header = cm.Label, IsEnabled = cm.Enabled };
-                        var cmAction = cm.Id;
-                        var cmPayload = cm.Payload;
-                        mi.Click += (_, _) =>
-                        {
-                            var p = cmPayload != null
-                                ? new Dictionary<string, JsonElement>(cmPayload, StringComparer.Ordinal)
-                                : new Dictionary<string, JsonElement>(StringComparer.Ordinal);
-                            p["itemId"] = JsonSerializer.SerializeToElement(capturedRowId, PluginJsonContext.Default.String);
-                            _onAction(cmAction, node.Id, "context_action", p);
-                        };
-                        menu.Items.Add(mi);
-                    }
-                    rowBorder.ContextMenu = menu;
-                }
-
-                nextRowCache[rowKey] = (item, rowBorder, updateSelection);
-                itemsStack.Children.Add(rowBorder);
-            }
-            rowCache = nextRowCache;
-        }
-
-        RebuildItems();
-
-        if (itemsKey != null && TryGetBinding(node, "items", out var itemsBind) && itemsBind != null)
-        {
-            SubscribeBinding(itemsBind, scope, () =>
-            {
-                currentItems = _model.EvaluateV2Element(itemsBind, bindingScope);
-                RebuildItems();
-            });
-        }
-        if (selectedKey != null)
-        {
-            scope.Add(_model.Subscribe(selectedKey, el =>
-            {
-                var next = el is { ValueKind: JsonValueKind.String } s ? s.GetString() : null;
-                if (string.Equals(next, selectedId, StringComparison.Ordinal)) return;
-                selectedId = next;
-                RunOnUi(ApplySelectionInPlace);
-            }));
-        }
-
-        return scroller;
-    }
-
-    private Control BuildVirtualizedTemplateList(PluginUiV2Node node, PluginRenderScope scope, PluginBindingScope? bindingScope)
-    {
-        var template = node.Template!;
-        string keyField = GetString(node, "keyField", "id");
-        string? selectedKey = GetBindingPath(node, "selectedId");
-        bool selectable = GetBool(node, "selectable", true);
-        var listBox = new ListBox
-        {
-            Background = Brushes.Transparent,
-            BorderThickness = new Thickness(0),
-            Padding = ParseThickness(node, "padding", default),
-            ItemsPanel = new FuncTemplate<Panel?>(() => new VirtualizingStackPanel())
-        };
-        if (!selectable)
-        {
-            var plainItem = new Avalonia.Styling.Style(x => x.OfType<ListBoxItem>());
-            plainItem.Setters.Add(new Avalonia.Styling.Setter(ListBoxItem.PaddingProperty, new Thickness(0)));
-            plainItem.Setters.Add(new Avalonia.Styling.Setter(ListBoxItem.MarginProperty, new Thickness(0)));
-            plainItem.Setters.Add(new Avalonia.Styling.Setter(ListBoxItem.BackgroundProperty, Brushes.Transparent));
-            plainItem.Setters.Add(new Avalonia.Styling.Setter(ListBoxItem.FocusableProperty, false));
-            listBox.Styles.Add(plainItem);
-            var noHoverItem = new Avalonia.Styling.Style(x => x.OfType<ListBoxItem>().Class(":pointerover"));
-            noHoverItem.Setters.Add(new Avalonia.Styling.Setter(ListBoxItem.BackgroundProperty, Brushes.Transparent));
-            listBox.Styles.Add(noHoverItem);
-            var noSelItem = new Avalonia.Styling.Style(x => x.OfType<ListBoxItem>().Class(":selected"));
-            noSelItem.Setters.Add(new Avalonia.Styling.Setter(ListBoxItem.BackgroundProperty, Brushes.Transparent));
-            listBox.Styles.Add(noSelItem);
-            var noHover = new Avalonia.Styling.Style(x => x.OfType<ListBoxItem>().Class(":pointerover").Template().OfType<ContentPresenter>());
-            noHover.Setters.Add(new Avalonia.Styling.Setter(ContentPresenter.BackgroundProperty, Brushes.Transparent));
-            listBox.Styles.Add(noHover);
-            var noSel = new Avalonia.Styling.Style(x => x.OfType<ListBoxItem>().Class(":selected").Template().OfType<ContentPresenter>());
-            noSel.Setters.Add(new Avalonia.Styling.Setter(ContentPresenter.BackgroundProperty, Brushes.Transparent));
-            listBox.Styles.Add(noSel);
-        }
-        ScrollViewer.SetHorizontalScrollBarVisibility(listBox, ScrollBarVisibility.Disabled);
-
-        int count = 0;
-        var currentItems = new List<JsonElement>();
-        string? pendingScrollId = null;
-        int scrollVersion = 0;
-
-        void ScheduleScrollTo(string? targetId)
-        {
-            if (string.IsNullOrWhiteSpace(targetId)) return;
-            pendingScrollId = targetId;
-            int version = ++scrollVersion;
-            Dispatcher.UIThread.Post(() =>
-            {
-                if (_disposed || version != scrollVersion || !listBox.IsEffectivelyVisible) return;
-                int idx = -1;
-                for (int i = 0; i < currentItems.Count; i++)
-                {
-                    if (currentItems[i].ValueKind == JsonValueKind.Object &&
-                        string.Equals(GetJsonString(currentItems[i], keyField), targetId, StringComparison.Ordinal))
-                    {
-                        idx = i;
-                        break;
-                    }
-                }
-                if (idx < 0) return;
-                pendingScrollId = null;
-                listBox.ScrollIntoView(idx);
-                Dispatcher.UIThread.Post(() =>
-                {
-                    if (_disposed || version != scrollVersion || !listBox.IsEffectivelyVisible) return;
-                    var sv = listBox.Scroll as ScrollViewer ?? listBox.FindDescendantOfType<ScrollViewer>();
-                    var container = listBox.ContainerFromIndex(idx);
-                    if (sv?.Content is Visual contentVisual && container != null)
-                    {
-                        var pt = container.TranslatePoint(default, contentVisual);
-                        if (pt.HasValue)
-                        {
-                            double maxY = Math.Max(0, sv.Extent.Height - sv.Viewport.Height);
-                            sv.Offset = new Vector(sv.Offset.X, Math.Clamp(pt.Value.Y, 0, maxY));
-                        }
-                    }
-                }, DispatcherPriority.Loaded);
-            }, DispatcherPriority.Background);
-        }
-
-        listBox.ItemTemplate = new FuncDataTemplate<JsonElement>((item, _) =>
-        {
-            var id = item.ValueKind == JsonValueKind.Object ? GetJsonString(item, keyField) : null;
-            var itemScope = scope.CreateChild();
-            var dataScope = new PluginBindingScope(item, 0, count, bindingScope, id);
-            var ctrl = RenderNode(template, itemScope, dataScope, listBox);
-            ctrl.DetachedFromVisualTree += (_, _) => itemScope.Dispose();
-            return ctrl;
-        });
-
-        void RefreshItems()
-        {
-            JsonElement? el = TryGetBinding(node, "items", out var b) && b != null
-                ? _model.EvaluateV2Element(b, bindingScope)
-                : (node.Props != null && node.Props.TryGetValue("items", out var s) ? s : null);
-            var list = new List<JsonElement>();
-            if (el is { ValueKind: JsonValueKind.Array } arr)
-                foreach (var it in arr.EnumerateArray()) list.Add(it.Clone());
-            currentItems = list;
-            count = list.Count;
-            listBox.ItemsSource = list;
-            if (!string.IsNullOrWhiteSpace(pendingScrollId))
-                ScheduleScrollTo(pendingScrollId);
-        }
-
-        if (selectable)
-        {
-            listBox.SelectionChanged += (_, _) =>
-            {
-                if (listBox.SelectedItem is not JsonElement el) return;
-                var id = el.ValueKind == JsonValueKind.Object ? (GetJsonString(el, keyField) ?? "") : "";
-                if (selectedKey != null) _model.TrySetString(selectedKey, id);
-                FireEvent(node, "select", JsonSerializer.SerializeToElement(id, PluginJsonContext.Default.String),
-                    new Dictionary<string, JsonElement> { ["itemId"] = JsonSerializer.SerializeToElement(id, PluginJsonContext.Default.String) },
-                    bindingScope);
-            };
-        }
-
-        RefreshItems();
-        if (TryGetBinding(node, "items", out var ib) && ib != null) SubscribeBinding(ib, scope, RefreshItems);
-        if (TryGetBinding(node, "scrollSeq", out var scrollSeqBind) && scrollSeqBind != null)
-        {
-            double lastSeq = _model.EvaluateV2Double(scrollSeqBind, 0, bindingScope);
-            SubscribeBinding(scrollSeqBind, scope, () =>
-            {
-                double nextSeq = _model.EvaluateV2Double(scrollSeqBind, 0, bindingScope);
-                if (Math.Abs(nextSeq - lastSeq) < 1e-6) return;
-                lastSeq = nextSeq;
-                var targetId = TryGetBinding(node, "scrollToId", out var tidBind) && tidBind != null
-                    ? _model.EvaluateV2String(tidBind, "", bindingScope)
-                    : pendingScrollId;
-                ScheduleScrollTo(targetId);
-            });
-        }
-        else if (TryGetBinding(node, "scrollToId", out var tidBind) && tidBind != null)
-        {
-            string lastTarget = _model.EvaluateV2String(tidBind, "", bindingScope);
-            SubscribeBinding(tidBind, scope, () =>
-            {
-                string nextTarget = _model.EvaluateV2String(tidBind, "", bindingScope);
-                if (string.IsNullOrWhiteSpace(nextTarget) || string.Equals(nextTarget, lastTarget, StringComparison.Ordinal))
-                    return;
-                lastTarget = nextTarget;
-                ScheduleScrollTo(nextTarget);
-            });
-        }
-        return listBox;
-    }
-
-    private static Control BuildReposRow(
-        string title, string? subtitle, string? detail, string? countBadge, string? countTone, string? rightText,
-        string? iconKey, bool isPinned, bool cleanDot, Func<string?, (string BgKey, string FgKey, bool HasBorder)> resolveSoft)
-    {
-        var topGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 5 };
-        if (isPinned)
-        {
-            var pinIcon = new PathIcon { Data = Geometry.Parse(PluginIconCatalog.Resolve("pin")), Width = 11, Height = 11, VerticalAlignment = VerticalAlignment.Center };
-            pinIcon.Bind(PathIcon.ForegroundProperty, pinIcon.GetResourceObservable("AccentBrush"));
-            Grid.SetColumn(pinIcon, 0);
-            topGrid.Children.Add(pinIcon);
-        }
-        var nameTb = new TextBlock { Text = title, FontSize = 13, FontWeight = FontWeight.Medium, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-        nameTb.Bind(TextBlock.ForegroundProperty, nameTb.GetResourceObservable("TextPrimaryBrush"));
-        Grid.SetColumn(nameTb, 1);
-        topGrid.Children.Add(nameTb);
-
-        var statusStack = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
-        if (!string.IsNullOrEmpty(countBadge))
-        {
-            var (bgKey, fgKey, _) = resolveSoft(countTone ?? "warning");
-            var cntLabel = new TextBlock { Text = countBadge, FontSize = 10.5, FontWeight = FontWeight.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-            cntLabel.Bind(TextBlock.ForegroundProperty, cntLabel.GetResourceObservable(fgKey));
-            var cntPill = new Border { MinWidth = 18, Height = 18, Padding = new Thickness(6, 0), CornerRadius = new CornerRadius(999), VerticalAlignment = VerticalAlignment.Center, Child = cntLabel };
-            cntPill.Bind(Border.BackgroundProperty, cntPill.GetResourceObservable(bgKey));
-            statusStack.Children.Add(cntPill);
-        }
-        else if (cleanDot)
-        {
-            var dot = new Ellipse { Width = 7, Height = 7, Opacity = 0.85, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 2, 0) };
-            dot.Bind(Shape.FillProperty, dot.GetResourceObservable("SuccessBrush"));
-            statusStack.Children.Add(dot);
-        }
-        else if (!string.IsNullOrEmpty(rightText))
-        {
-            var rt = new TextBlock { Text = rightText, FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
-            rt.Bind(TextBlock.ForegroundProperty, rt.GetResourceObservable("TextSubtleBrush"));
-            statusStack.Children.Add(rt);
-        }
-        Grid.SetColumn(statusStack, 2);
-        topGrid.Children.Add(statusStack);
-
-        var vStack = new StackPanel { Spacing = 3, Children = { topGrid } };
-        if (!string.IsNullOrEmpty(subtitle) || !string.IsNullOrEmpty(detail))
-        {
-            var subGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 4 };
-            var branchIcon = new PathIcon { Data = Geometry.Parse(PluginIconCatalog.Resolve(iconKey ?? "git")), Width = 11, Height = 11, VerticalAlignment = VerticalAlignment.Center };
-            branchIcon.Bind(PathIcon.ForegroundProperty, branchIcon.GetResourceObservable("TextMutedBrush"));
-            Grid.SetColumn(branchIcon, 0);
-            subGrid.Children.Add(branchIcon);
-            var subTb = new TextBlock { Text = subtitle ?? "", FontFamily = new FontFamily("Menlo, SF Mono, Consolas, monospace"), FontSize = 11.5, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-            subTb.Bind(TextBlock.ForegroundProperty, subTb.GetResourceObservable("TextMutedBrush"));
-            Grid.SetColumn(subTb, 1);
-            subGrid.Children.Add(subTb);
-            if (!string.IsNullOrEmpty(detail))
-            {
-                var detTb = new TextBlock { Text = detail, FontFamily = new FontFamily("Menlo, SF Mono, Consolas, monospace"), FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
-                detTb.Bind(TextBlock.ForegroundProperty, detTb.GetResourceObservable("TextSubtleBrush"));
-                Grid.SetColumn(detTb, 2);
-                subGrid.Children.Add(detTb);
-            }
-            vStack.Children.Add(subGrid);
-        }
-        return vStack;
-    }
-
-    private static Control BuildHistoryRow(string title, string? subtitle, string? badge, string? rightText)
-    {
-        var topGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 8 };
-        var subjTb = new TextBlock { Text = title, FontSize = 13, FontWeight = FontWeight.Medium, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-        subjTb.Bind(TextBlock.ForegroundProperty, subjTb.GetResourceObservable("TextPrimaryBrush"));
-        Grid.SetColumn(subjTb, 0);
-        topGrid.Children.Add(subjTb);
-
-        var revText = !string.IsNullOrEmpty(badge) ? badge : rightText;
-        if (!string.IsNullOrEmpty(revText))
-        {
-            var revTb = new TextBlock { Text = revText, FontFamily = new FontFamily("Menlo, SF Mono, Consolas, monospace"), FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center };
-            revTb.Bind(TextBlock.ForegroundProperty, revTb.GetResourceObservable("TextSubtleBrush"));
-            Grid.SetColumn(revTb, 1);
-            topGrid.Children.Add(revTb);
-        }
-
-        var vStack = new StackPanel { Spacing = 3, Children = { topGrid } };
-        if (!string.IsNullOrEmpty(subtitle))
-        {
-            var metaTb = new TextBlock { Text = subtitle, FontSize = 11.5, TextTrimming = TextTrimming.CharacterEllipsis };
-            metaTb.Bind(TextBlock.ForegroundProperty, metaTb.GetResourceObservable("TextMutedBrush"));
-            vStack.Children.Add(metaTb);
-        }
-        return vStack;
-    }
-
-    private (Control Row, StackPanel? HoverActions) BuildDefaultOrFilesRow(
-        PluginUiV2Node node, JsonElement item, string itemId, string title, string? subtitle, string? detail,
-        string? badge, string? badgeTone, string? badgeColor, string? rightText, string? iconKey,
-        bool checkable, bool isChecked, bool isSelected, bool isFiles,
-        Func<string?, (string BgKey, string FgKey, bool HasBorder)> resolveSoft, PluginBindingScope? bindingScope)
-    {
-        var rowGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,Auto"), ColumnSpacing = isFiles ? 5 : 7 };
-        StackPanel? hoverActions = null;
-
-        if (checkable)
-        {
-            var cb = new CheckBox { IsChecked = isChecked, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, isFiles ? 0 : 2, 0) };
-            if (isFiles) cb.Classes.Add("compact");
-            var capturedId = itemId;
-            cb.IsCheckedChanged += (_, _) =>
-            {
-                var p = new Dictionary<string, JsonElement>(StringComparer.Ordinal)
-                {
-                    ["itemId"] = JsonSerializer.SerializeToElement(capturedId, PluginJsonContext.Default.String),
-                    ["checked"] = JsonSerializer.SerializeToElement(cb.IsChecked == true, PluginJsonContext.Default.Boolean)
-                };
-                FireEvent(node, "check", extraPayload: p, bindingScope: bindingScope);
-            };
-            Grid.SetColumn(cb, 0);
-            rowGrid.Children.Add(cb);
-        }
-
-        if (!string.IsNullOrEmpty(badge))
-        {
-            bool compactAsciiBadge = isFiles && badge.Length <= 2 && badge.All(c => c < 128);
-            var badgeText = new TextBlock { Text = badge, FontFamily = new FontFamily("Menlo, SF Mono, Consolas, monospace"), FontSize = isFiles ? 10 : 10.5, FontWeight = FontWeight.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-            var badgeBorder = new Border { CornerRadius = new CornerRadius(4), MinWidth = compactAsciiBadge ? 16 : (isFiles ? 20 : 18), Height = isFiles ? 16 : 18, Padding = new Thickness(compactAsciiBadge ? 0 : 5, 0), Width = compactAsciiBadge ? 16 : double.NaN, VerticalAlignment = VerticalAlignment.Center, Child = badgeText };
-            if (!string.IsNullOrEmpty(badgeTone) || isFiles)
-            {
-                var (bgKey, fgKey, hasBorder) = resolveSoft(badgeTone);
-                badgeBorder.Bind(Border.BackgroundProperty, badgeBorder.GetResourceObservable(bgKey));
-                badgeText.Bind(TextBlock.ForegroundProperty, badgeText.GetResourceObservable(fgKey));
-                if (hasBorder) { badgeBorder.BorderThickness = new Thickness(1); badgeBorder.Bind(Border.BorderBrushProperty, badgeBorder.GetResourceObservable("ColorBorderSubtle")); }
-            }
-            else if (TryParseBrush(badgeColor, out var bb)) { badgeBorder.Background = bb; badgeText.Foreground = Brushes.White; }
-            else { badgeBorder.Bind(Border.BackgroundProperty, badgeBorder.GetResourceObservable("SurfaceMutedBrush")); badgeText.Bind(TextBlock.ForegroundProperty, badgeText.GetResourceObservable("TextMutedBrush")); }
-            Grid.SetColumn(badgeBorder, 1);
-            rowGrid.Children.Add(badgeBorder);
-        }
-        else if (!string.IsNullOrEmpty(iconKey))
-        {
-            var icon = new PathIcon { Data = Geometry.Parse(PluginIconCatalog.Resolve(iconKey)), Width = 13, Height = 13, VerticalAlignment = VerticalAlignment.Center };
-            icon.Bind(PathIcon.ForegroundProperty, icon.GetResourceObservable("TextMutedBrush"));
-            Grid.SetColumn(icon, 1);
-            rowGrid.Children.Add(icon);
-        }
-
-        var textCol = new StackPanel { Spacing = isFiles ? 1 : 2, VerticalAlignment = VerticalAlignment.Center };
-        var titleRow = new DockPanel { LastChildFill = true };
-        var titleTb = new TextBlock { Text = title, FontSize = isFiles ? 12.5 : 13, FontWeight = (!isFiles && isSelected) ? FontWeight.SemiBold : FontWeight.Normal, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-        titleTb.Bind(TextBlock.ForegroundProperty, titleTb.GetResourceObservable("TextPrimaryBrush"));
-        DockPanel.SetDock(titleTb, Dock.Left);
-        titleRow.Children.Add(titleTb);
-        if (!string.IsNullOrEmpty(detail))
-        {
-            var detTb = new TextBlock { Text = detail, FontSize = isFiles ? 11 : 11.5, Margin = new Thickness(isFiles ? 5 : 6, 0, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-            detTb.Bind(TextBlock.ForegroundProperty, detTb.GetResourceObservable("TextSubtleBrush"));
-            titleRow.Children.Add(detTb);
-        }
-        textCol.Children.Add(titleRow);
-        if (!string.IsNullOrEmpty(subtitle))
-        {
-            var subTb = new TextBlock { Text = subtitle, FontSize = 11.5, TextTrimming = TextTrimming.CharacterEllipsis };
-            subTb.Bind(TextBlock.ForegroundProperty, subTb.GetResourceObservable("TextMutedBrush"));
-            textCol.Children.Add(subTb);
-        }
-        Grid.SetColumn(textCol, 2);
-        rowGrid.Children.Add(textCol);
-
-        var rightStack = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-        if (!string.IsNullOrEmpty(rightText))
-        {
-            var rt = new Border { CornerRadius = new CornerRadius(5), Padding = new Thickness(6, 1), Child = new TextBlock { Text = rightText, FontSize = 10.5, Classes = { "settings-description" } } };
-            rt.Bind(Border.BackgroundProperty, rt.GetResourceObservable("SurfaceMutedBrush"));
-            rightStack.Children.Add(rt);
-        }
-        if (item.TryGetProperty("actions", out var actsEl) && actsEl.ValueKind == JsonValueKind.Array)
-        {
-            var actWrap = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Opacity = isFiles && !isSelected ? 0 : 1 };
-            if (isFiles) hoverActions = actWrap;
-            foreach (var act in actsEl.EnumerateArray())
-            {
-                if (act.ValueKind != JsonValueKind.Object) continue;
-                var actId = GetJsonString(act, "id") ?? "";
-                var actIcon = GetJsonString(act, "icon");
-                var actLabel = GetJsonString(act, "label") ?? "";
-                var actBtn = new AppButton { Classes = { "ghost", "compact" } };
-                if (!string.IsNullOrEmpty(actIcon))
-                {
-                    actBtn.Classes.Add("icon-action");
-                    actBtn.Classes.Add("small");
-                    actBtn.Content = new PathIcon { Data = Geometry.Parse(PluginIconCatalog.Resolve(actIcon)), Width = isFiles ? 11 : 12, Height = isFiles ? 11 : 12 };
-                    if (!string.IsNullOrEmpty(actLabel)) ToolTip.SetTip(actBtn, actLabel);
-                }
-                else
-                {
-                    actBtn.Content = actLabel;
-                }
-                var capturedItemId = itemId;
-                actBtn.Click += (_, e) =>
-                {
-                    e.Handled = true;
-                    var targetAction = TryGetAction(node, "item_action", out var ia) ? ia : actId;
-                    var p = new Dictionary<string, JsonElement>(StringComparer.Ordinal)
-                    {
-                        ["itemId"] = JsonSerializer.SerializeToElement(capturedItemId, PluginJsonContext.Default.String),
-                        ["actionId"] = JsonSerializer.SerializeToElement(actId, PluginJsonContext.Default.String)
-                    };
-                    _onAction(targetAction, node.Id, "item_action", p);
-                };
-                actWrap.Children.Add(actBtn);
-            }
-            rightStack.Children.Add(actWrap);
-        }
-        Grid.SetColumn(rightStack, 3);
-        rowGrid.Children.Add(rightStack);
-        return (rowGrid, hoverActions);
-    }
-
-    private sealed class IndexRangeList(int count) : IReadOnlyList<int>, IList
-    {
-        public int Count => count;
-        public int this[int index] => (uint)index < (uint)count ? index : throw new ArgumentOutOfRangeException(nameof(index));
-        object? IList.this[int index] { get => this[index]; set => throw new NotSupportedException(); }
-        bool IList.IsFixedSize => true;
-        bool IList.IsReadOnly => true;
-        bool ICollection.IsSynchronized => false;
-        object ICollection.SyncRoot => this;
-        int IList.Add(object? value) => throw new NotSupportedException();
-        void IList.Clear() => throw new NotSupportedException();
-        bool IList.Contains(object? value) => value is int i && (uint)i < (uint)count;
-        int IList.IndexOf(object? value) => value is int i && (uint)i < (uint)count ? i : -1;
-        void IList.Insert(int index, object? value) => throw new NotSupportedException();
-        void IList.Remove(object? value) => throw new NotSupportedException();
-        void IList.RemoveAt(int index) => throw new NotSupportedException();
-        void ICollection.CopyTo(Array array, int index)
-        {
-            for (int i = 0; i < count; i++) array.SetValue(i, index + i);
-        }
-        public IEnumerator<int> GetEnumerator()
-        {
-            for (int i = 0; i < count; i++) yield return i;
-        }
-        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
-    }
-
-    private sealed class DisposableAction(Action dispose) : IDisposable
-    {
-        private Action? _dispose = dispose;
-        public void Dispose() => Interlocked.Exchange(ref _dispose, null)?.Invoke();
     }
 }

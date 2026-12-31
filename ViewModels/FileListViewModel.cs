@@ -100,6 +100,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     private readonly CancellationTokenSource _startupSidebarCts = new();
     private IDisposable? _searchMemoryLease;
     private int _directoryWorkGeneration;
+    private int _activeAiTextSearchWorkGeneration = -1;
     private string? _metadataLoadPath;
     private Task? _metadataLoadTask;
     private int _metadataLoadGeneration;
@@ -548,6 +549,8 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     }
 
     public bool IsRestoringNavigation => ScrollBehaviorAfterLoad == ScrollMode.RestoreNavigation;
+    public string? RestoredNavigationAnchorPath => _navigation.CurrentHistoryEntry?.SelectedEntryPath;
+    public string? RestoredNavigationAnchorName => _navigation.CurrentHistoryEntry?.SelectedEntryName;
     public double? RestoredNavigationAnchorViewportY => _navigation.CurrentHistoryEntry?.SelectedEntryViewportY;
     public double? RestoredNavigationScrollOffsetY => _navigation.CurrentHistoryEntry?.SelectedEntryScrollOffsetY;
     private double? _capturedNavigationAnchorViewportY;
@@ -1469,6 +1472,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         if (e.PropertyName is nameof(AiViewModel.AiViewMode)
             or nameof(AiViewModel.CurrentFaceClusterId)
             or nameof(AiViewModel.CurrentAiContextLabel)
+            or nameof(AiViewModel.CurrentTextSearchQuery)
             or nameof(AiViewModel.IsAiAnalysisEnabled)
             or nameof(AiViewModel.FaceClusters)
             or nameof(AiViewModel.AiCategories)
@@ -1660,30 +1664,35 @@ public partial class FileListViewModel : ObservableObject, IDisposable
 
         if (path == VirtualPath.Disks)
         {
+            if (IsAiView) { CancelDirectoryWork(); _ai.Reset(); }
             NavigateToDisks();
             return;
         }
 
         if (path == VirtualPath.Network)
         {
+            if (IsAiView) { CancelDirectoryWork(); _ai.Reset(); }
             NavigateToNetwork();
             return;
         }
 
         if (path == VirtualPath.Git)
         {
+            if (IsAiView) { CancelDirectoryWork(); _ai.Reset(); }
             NavigateToGitWorkspace();
             return;
         }
 
         if (path == VirtualPath.Settings)
         {
+            if (IsAiView) { CancelDirectoryWork(); _ai.Reset(); }
             NavigateToSettings();
             return;
         }
 
         if (VirtualPath.IsPluginPath(path))
         {
+            if (IsAiView) { CancelDirectoryWork(); _ai.Reset(); }
             NavigateToPluginPage(path);
             return;
         }
@@ -1741,6 +1750,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             && string.IsNullOrEmpty(PendingSelectFileName)
             && !_navigation.IsAiView && !_navigation.IsArchiveView && !_navigation.IsRemoteView && !_navigation.IsSmbHostView) return;
 
+        CancelDirectoryWork();
         CancelQueuedMetadataLoad();
         _metadataLoadGeneration++;
         _metadataLoadPath = null;
@@ -1758,7 +1768,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            if (CurrentPath == path) StatusText = MacExplorer.Services.Impl.LocalizationText.Get("无法访问: {0}", ex.Message);
+            if (CurrentPath == path) StatusText = FormatDirectoryErrorMessage(ex, "无法访问: {0}");
         }
 
         if (!_disposed && !IsSearchMode && string.Equals(_navigation.CurrentPath, path, StringComparison.Ordinal))
@@ -1981,6 +1991,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
                 _navigation.CurrentAiContextLabel = null;
                 _navigation.CurrentRemoteServerId = null;
                 _navigation.CurrentSmbHost = null;
+                CancelDirectoryWork();
                 _ai.Reset();
                 _navigation.UpdateBreadcrumbs();
                 try
@@ -1994,7 +2005,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
                 }
                 catch (Exception ex)
                 {
-                    if (CurrentPath == path) StatusText = MacExplorer.Services.Impl.LocalizationText.Get("无法访问: {0}", ex.Message);
+                    if (CurrentPath == path) StatusText = FormatDirectoryErrorMessage(ex, "无法访问: {0}");
                 }
             }
         }
@@ -2487,18 +2498,33 @@ public partial class FileListViewModel : ObservableObject, IDisposable
                 },
                 msg => { if (IsCurrentDirectoryWork(work)) StatusText = msg; },
                 _ => { },
-                () => { if (IsCurrentDirectoryWork(work)) OnPropertyChanged(nameof(Entries)); });
+                () => { if (IsCurrentDirectoryWork(work)) OnPropertyChanged(nameof(Entries)); },
+                canCommit: () => IsCurrentDirectoryWork(work));
             if (!IsCurrentDirectoryWork(work)) return;
-            if (!applied)
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
             {
-                if (StatusText.StartsWith(LocalizationText.Get("加载 AI 视图失败:"), StringComparison.Ordinal)) ReadErrorMessage = StatusText;
-                ApplyEntries([]);
-            }
-            _navigation.UpdateHistoryForSentinelPath(sentinelPath);
+                if (!IsCurrentDirectoryWork(work)) return;
+                if (!applied)
+                {
+                    if (StatusText.StartsWith(LocalizationText.Get("加载 AI 视图失败:"), StringComparison.Ordinal)) ReadErrorMessage = StatusText;
+                    ApplyEntries([]);
+                }
+                _navigation.UpdateHistoryForSentinelPath(sentinelPath);
+            });
         }
         finally
         {
-            if (IsCurrentDirectoryWork(work)) IsDirectoryLoading = IsLoading = false;
+            if (Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
+            {
+                if (IsCurrentDirectoryWork(work)) IsDirectoryLoading = IsLoading = false;
+            }
+            else
+            {
+                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                {
+                    if (IsCurrentDirectoryWork(work)) IsDirectoryLoading = IsLoading = false;
+                });
+            }
         }
     }
 
@@ -2583,25 +2609,93 @@ public partial class FileListViewModel : ObservableObject, IDisposable
 
         if (IsAiView)
         {
-            IsLoading = true;
-            ScrollBehaviorAfterLoad = ScrollMode.PreservePosition;
+            if (_disposed) return;
+            var info = AiPathHelper.Parse(_navigation.CurrentPath);
+            if (info.IsTopLevel
+                && info.Mode == AiViewMode.TextSearch
+                && _ai.CurrentTextSearchQuery is { } textQuery
+                && !string.IsNullOrWhiteSpace(textQuery))
+            {
+                await SearchAiTagsCoreAsync(textQuery, preserveScroll: true);
+                return;
+            }
+
+            var work = BeginDirectoryWork();
+            await RunOnUiThreadAsync(() =>
+            {
+                if (!IsCurrentDirectoryWork(work)) return;
+                IsLoading = true;
+                ScrollBehaviorAfterLoad = ScrollMode.PreservePosition;
+            });
+            if (!IsCurrentDirectoryWork(work)) return;
+
             try
             {
-                var info = AiPathHelper.Parse(_navigation.CurrentPath);
                 if (info.IsTopLevel)
                 {
-                    if (info.Mode == AiViewMode.TextSearch && _search.SearchQuery != null)
-                        await _ai.SearchAiTagsAsync(_search.SearchQuery, entries => { ApplyEntries(entries); ResolveRealEntries(entries); }, msg => StatusText = msg);
-                    else
-                        await _ai.LoadAiTopLevelAsync(info.Mode, entries => { ApplyEntries(entries); ResolveRealEntries(entries); }, msg => StatusText = msg, () => OnPropertyChanged(nameof(Entries)));
+                    await _ai.LoadAiTopLevelAsync(
+                        info.Mode,
+                        entries =>
+                        {
+                            if (!IsCurrentDirectoryWork(work)) return;
+                            ApplyEntries(entries);
+                            ResolveRealEntries(entries, work);
+                        },
+                        msg => { if (IsCurrentDirectoryWork(work)) StatusText = msg; },
+                        () => { if (IsCurrentDirectoryWork(work)) OnPropertyChanged(nameof(Entries)); },
+                        canCommit: () => IsCurrentDirectoryWork(work));
                 }
                 else if (info.IsFaceDetail)
-                    await _ai.LoadFaceClusterEntriesAsync(info.FaceClusterId!.Value, entries => { ApplyEntries(entries); ResolveRealEntries(entries); }, msg => StatusText = msg);
+                {
+                    await _ai.LoadFaceClusterEntriesAsync(
+                        info.FaceClusterId!.Value,
+                        entries =>
+                        {
+                            if (!IsCurrentDirectoryWork(work)) return;
+                            ApplyEntries(entries);
+                            ResolveRealEntries(entries, work);
+                        },
+                        msg => { if (IsCurrentDirectoryWork(work)) StatusText = msg; });
+                }
                 else
-                    await _ai.LoadAiCategoryEntriesAsync(info.TagType!, info.TagValue!, entries => { ApplyEntries(entries); ResolveRealEntries(entries); }, msg => StatusText = msg);
+                {
+                    await _ai.LoadAiCategoryEntriesAsync(
+                        info.TagType!,
+                        info.TagValue!,
+                        entries =>
+                        {
+                            if (!IsCurrentDirectoryWork(work)) return;
+                            ApplyEntries(entries);
+                            ResolveRealEntries(entries, work);
+                        },
+                        msg => { if (IsCurrentDirectoryWork(work)) StatusText = msg; });
+                }
             }
-            catch (Exception ex) { StatusText = MacExplorer.Services.Impl.LocalizationText.Get("刷新失败: {0}", ex.Message); }
-            finally { IsLoading = false; }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                if (IsCurrentDirectoryWork(work))
+                {
+                    await RunOnUiThreadAsync(() =>
+                    {
+                        if (IsCurrentDirectoryWork(work))
+                            StatusText = MacExplorer.Services.Impl.LocalizationText.Get("刷新失败: {0}", ex.Message);
+                    });
+                }
+            }
+            finally
+            {
+                if (IsCurrentDirectoryWork(work))
+                {
+                    await RunOnUiThreadAsync(() =>
+                    {
+                        if (IsCurrentDirectoryWork(work))
+                            IsLoading = false;
+                    });
+                }
+            }
             return;
         }
 
@@ -2615,7 +2709,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            if (CurrentPath == path) StatusText = MacExplorer.Services.Impl.LocalizationText.Get("刷新失败: {0}", ex.Message);
+            if (CurrentPath == path) StatusText = FormatDirectoryErrorMessage(ex, "刷新失败: {0}");
         }
     }
 
@@ -2844,7 +2938,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
 
     // ── Context Menu ──
 
-    public async Task ShowFileContextMenuAsync(FileSystemEntry entry, double x, double y)
+    internal void PrepareFileContextMenu(FileSystemEntry entry, double x, double y)
     {
         if (IsBrowseOnly) return;
         _ = Task.Run(ActivateAppWindow);
@@ -2853,6 +2947,12 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         _contextGitMenu = BuildGitMenuForEntry(entry);
         ContextMenuX = x;
         ContextMenuY = y;
+    }
+
+    public async Task ShowFileContextMenuAsync(FileSystemEntry entry, double x, double y)
+    {
+        if (IsBrowseOnly) return;
+        PrepareFileContextMenu(entry, x, y);
 
         if (entry.IsVirtual)
         {
@@ -4092,17 +4192,23 @@ public partial class FileListViewModel : ObservableObject, IDisposable
 
     public Task CopyPathAsync() => CopyPathsAsync(SelectedEntries);
 
-    private async Task CopyPathsAsync(IReadOnlyCollection<FileSystemEntry> entries)
+    internal Task<bool> CopyPathAsync(IReadOnlyCollection<FileSystemEntry> entries) => CopyPathsAsync(entries);
+
+    internal static string JoinCopiedPaths(IEnumerable<FileSystemEntry> entries, string newLine)
+        => string.Join(newLine, entries.Select(entry => entry.FullPath));
+
+    private async Task<bool> CopyPathsAsync(IReadOnlyCollection<FileSystemEntry> entries)
     {
-        if (_clipboardService == null) return;
+        if (_clipboardService == null) return false;
 
         var paths = entries.Count == 0
             ? CurrentPath
-            : string.Join(Environment.NewLine, entries.Select(entry => entry.FullPath));
-        if (string.IsNullOrWhiteSpace(paths)) return;
+            : JoinCopiedPaths(entries, Environment.NewLine);
+        if (string.IsNullOrWhiteSpace(paths)) return false;
 
         await _clipboardService.CopyTextAsync(paths);
         StatusText = MacExplorer.Services.Impl.LocalizationText.Get("已复制路径");
+        return true;
     }
 
     [RelayCommand]
@@ -4318,7 +4424,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     // Capture the selection before displaying a dialog or starting any I/O.
     public Task RequestDeleteSelectedAsync() => RequestDeleteEntriesAsync(SelectedEntries);
 
-    private async Task RequestDeleteEntriesAsync(IEnumerable<FileSystemEntry> selection)
+    internal async Task RequestDeleteEntriesAsync(IEnumerable<FileSystemEntry> selection)
     {
         if (IsBrowseOnly || _deleteInProgress || IsDeleteConfirmDialogVisible || (IsArchiveView && !CanModifyArchive)) return;
         var entries = NormalizeTreeOperationEntries(selection.Where(entry => !entry.IsVirtual)).ToArray();
@@ -4657,6 +4763,52 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         );
     }
 
+    public bool RequestCompressForEntries(
+        IReadOnlyList<FileSystemEntry>? entries,
+        string? expectedCurrentPath = null)
+    {
+        if (_disposed || IsBrowseOnly || IsArchiveView || entries == null || entries.Count == 0)
+            return false;
+        if (expectedCurrentPath != null
+            && !string.Equals(CurrentPath, expectedCurrentPath, StringComparison.Ordinal)
+            && !SameArchivePath(CurrentPath, expectedCurrentPath))
+            return false;
+
+        for (var i = 0; i < entries.Count; i++)
+        {
+            var entry = entries[i];
+            if (entry == null
+                || entry.IsVirtual
+                || string.IsNullOrWhiteSpace(entry.FullPath)
+                || VirtualPath.IsRemotePath(entry.FullPath)
+                || ArchivePathHelper.IsArchivePath(entry.FullPath)
+                || !Path.IsPathFullyQualified(entry.FullPath))
+            {
+                return false;
+            }
+        }
+
+        var normalized = NormalizeTreeOperationEntries(entries)
+            .DistinctBy(e => e.FullPath, StringComparer.Ordinal)
+            .ToList();
+        if (normalized.Count == 0)
+            return false;
+        if (ShouldBlockAnyCloudAction(normalized, CloudFileAction.Compress)
+            || normalized.Any(IsEntryDownloadingFromCloud))
+            return false;
+
+        var previousOptions = _archive.PendingCompressOptions;
+        var wasVisible = _archive.IsCompressDialogVisible;
+        _archive.ShowCompressDialog(
+            normalized,
+            contextMenuEntry: null,
+            CurrentTag,
+            ArchivePreferences.ReadFormat(_settingsService));
+        return _archive.IsCompressDialogVisible
+            && _archive.PendingCompressOptions != null
+            && (!wasVisible || !ReferenceEquals(_archive.PendingCompressOptions, previousOptions));
+    }
+
     public void ConfirmCompress(CompressOptions options)
     {
         if (IsBrowseOnly) return;
@@ -4690,6 +4842,16 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             Dispatcher.UIThread.Post(() => StatusText = message);
         else
             StatusText = message;
+    }
+
+    private static Task RunOnUiThreadAsync(Action action)
+    {
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            action();
+            return Task.CompletedTask;
+        }
+        return Dispatcher.UIThread.InvokeAsync(action).GetTask();
     }
 
     private static async Task<T> RunOnUiThreadAsync<T>(Func<Task<T>> action)
@@ -4729,6 +4891,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         var searchRoot = string.IsNullOrEmpty(searchCurrentPath) ? HomeDirectory : searchCurrentPath;
         SearchScopePath = searchRoot;
         CancelDirectoryWork();
+        _ai.Reset();
         _search.EnterSearchMode(wasHomePage);
         _navigation.SetWatchedDirectory(null);
         _navigation.IsHomePage = false;
@@ -4814,6 +4977,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     private async Task RestoreSearchHistoryEntryAsync(NavigationHistoryEntry entry)
     {
         CancelDirectoryWork();
+        _ai.Reset();
         _navigation.SetWatchedDirectory(null);
         _search.RestoreSearchMode(entry.SearchQuery, entry.WasHomePageBeforeSearch);
         SearchScopePath = entry.SearchRootPath ?? entry.Path;
@@ -4967,13 +5131,94 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    public async Task SearchAiTagsAsync(string query)
+    public Task SearchAiTagsAsync(string query)
+        => SearchAiTagsCoreAsync(query, preserveScroll: false);
+
+    private async Task SearchAiTagsCoreAsync(string query, bool preserveScroll)
     {
-        await _ai.SearchAiTagsAsync(query, entries => { ApplyEntries(entries); ResolveRealEntries(entries); }, msg => StatusText = msg);
+        if (_disposed) return;
+        if (!FeatureAccess.TryUse(PremiumFeature.ContentSearch)) return;
+        if (string.IsNullOrWhiteSpace(query)) return;
+
+        var work = BeginDirectoryWork();
+        Volatile.Write(ref _activeAiTextSearchWorkGeneration, work.Generation);
+
+        await RunOnUiThreadAsync(() =>
+        {
+            if (!IsCurrentDirectoryWork(work)) return;
+            if (preserveScroll)
+                ScrollBehaviorAfterLoad = ScrollMode.PreservePosition;
+            IsLoading = true;
+        });
+
+        if (!IsCurrentDirectoryWork(work)) return;
+
+        try
+        {
+            await _ai.SearchAiTagsAsync(
+                query,
+                entries =>
+                {
+                    if (!IsCurrentDirectoryWork(work)) return;
+                    ApplyEntries(entries);
+                    if (SelectedEntries.Count == 0)
+                    {
+                        CancelQueuedMetadataLoad();
+                        _metadataLoadGeneration++;
+                        _metadataLoadPath = null;
+                        _metadataLoadTask = null;
+                        CurrentMetadata = null;
+                    }
+                    ResolveRealEntries(entries, work);
+                },
+                msg =>
+                {
+                    if (!IsCurrentDirectoryWork(work)) return;
+                    StatusText = msg;
+                },
+                canCommit: () => IsCurrentDirectoryWork(work),
+                cancellationToken: work.Token);
+        }
+        finally
+        {
+            if (IsCurrentDirectoryWork(work))
+            {
+                await RunOnUiThreadAsync(() =>
+                {
+                    if (IsCurrentDirectoryWork(work))
+                        IsLoading = false;
+                });
+            }
+        }
     }
 
     public string? CurrentTextSearchQuery => _ai.CurrentTextSearchQuery;
-    public void ClearTextSearchQuery() => _ai.ClearTextSearchQuery();
+
+    public void ClearTextSearchQuery()
+    {
+        if (_disposed) return;
+        var isCurrentAiTextPage = IsAiView && IsAiTextSearchPage;
+        var ownsCurrentDirectoryWork =
+            Volatile.Read(ref _activeAiTextSearchWorkGeneration) == Volatile.Read(ref _directoryWorkGeneration);
+        Volatile.Write(ref _activeAiTextSearchWorkGeneration, -1);
+
+        if (isCurrentAiTextPage || ownsCurrentDirectoryWork)
+            CancelDirectoryWork();
+
+        _ai.ClearTextSearchQuery();
+
+        if (!isCurrentAiTextPage)
+            return;
+
+        CancelQueuedMetadataLoad();
+        _metadataLoadGeneration++;
+        _metadataLoadPath = null;
+        _metadataLoadTask = null;
+        CurrentMetadata = null;
+        ClearSelection();
+        ApplyEntries([]);
+        StatusText = string.Empty;
+    }
 
     // ── Sort/Filter ──
 
@@ -5106,7 +5351,12 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         var wasRecentShown = ShowSidebarRecentFiles;
         ShowSidebarRecentFiles = _settingsService.Get(SidebarShowRecentFilesSettingKey, false);
         if (ShowSidebarRecentFiles && (!wasRecentShown || RecentOpenedFiles.Count == 0))
+        {
+            var history = _homeWorkspaceHistory ?? App.Services?.GetService(typeof(HomeWorkspaceService)) as HomeWorkspaceService;
+            if (history != null)
+                SeedRecentOpenedFilesFromSnapshot(history);
             _ = RefreshRecentOpenedFilesAsync();
+        }
         ShowSidebarMacintoshHd = _settingsService.Get("sidebar_show_macintosh_hd", true);
         ShowSidebarICloud = !OperatingSystem.IsWindows() && _settingsService.Get(SidebarShowICloudSettingKey, true);
         ShowSidebarNetwork = _settingsService.Get(SidebarShowNetworkSettingKey, true);
@@ -5151,18 +5401,25 @@ public partial class FileListViewModel : ObservableObject, IDisposable
 
     private void RefreshExternalVolumes()
     {
-        LocalVolumes.Clear();
-        if (_volumeMonitorService?.LocalVolumes != null)
+        var nextLocal = _volumeMonitorService?.LocalVolumes is { } lv ? lv as IReadOnlyList<VolumeInfo> ?? lv.ToArray() : [];
+        var nextExternal = _volumeMonitorService?.ExternalVolumes is { } ev ? ev as IReadOnlyList<VolumeInfo> ?? ev.ToArray() : [];
+        var changed = false;
+        if (!VolumesEqual(LocalVolumes, nextLocal))
         {
-            foreach (var vol in _volumeMonitorService.LocalVolumes)
+            LocalVolumes.Clear();
+            foreach (var vol in nextLocal)
                 LocalVolumes.Add(vol);
+            changed = true;
         }
-        ExternalVolumes.Clear();
-        if (_volumeMonitorService?.ExternalVolumes != null)
+        if (!VolumesEqual(ExternalVolumes, nextExternal))
         {
-            foreach (var vol in _volumeMonitorService.ExternalVolumes)
+            ExternalVolumes.Clear();
+            foreach (var vol in nextExternal)
                 ExternalVolumes.Add(vol);
+            changed = true;
         }
+        if (!changed && LocalDiskTreeItems.Count > 0)
+            return;
         RefreshLocalDiskTreeItems();
         _sidebarLocations = BuildSidebarLocations();
         OnPropertyChanged(nameof(SidebarLocations));
@@ -5491,7 +5748,9 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         catch (Exception ex)
         {
             if (!IsCurrentDirectoryWork(work)) { operation?.Complete(DiagnosticOutcome.Cancelled); return; }
-            ReadErrorMessage = ex.Message;
+            ReadErrorMessage = IsDirectoryAccessDenied(ex)
+                ? MacExplorer.Services.Impl.LocalizationText.Get("folder.read_denied")
+                : ex.Message;
             if (showPlaceholder) ApplyEntries([]);
             throw;
         }
@@ -5532,6 +5791,24 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         _ = _pinnedFolders.GetRating(_navigation.CurrentPath); // Just to initialize
         operation?.Complete(count: entries.Count);
     }
+
+    private static bool IsDirectoryAccessDenied(Exception ex)
+    {
+        for (Exception? current = ex; current != null; current = current.InnerException)
+        {
+            if (current is UnauthorizedAccessException or System.ComponentModel.Win32Exception { NativeErrorCode: 1 or 13 })
+                return true;
+        }
+        var message = ex.Message;
+        return !string.IsNullOrEmpty(message)
+            && (message.Contains("UnauthorizedAccess_IODenied", StringComparison.OrdinalIgnoreCase)
+                || message.Contains("UnauthorizedAccess", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string FormatDirectoryErrorMessage(Exception ex, string wrapperKey)
+        => IsDirectoryAccessDenied(ex)
+            ? MacExplorer.Services.Impl.LocalizationText.Get("folder.read_denied")
+            : MacExplorer.Services.Impl.LocalizationText.Get(wrapperKey, ex.Message);
 
     private void StartDirectoryBackgroundWork(
         IReadOnlyList<FileSystemEntry> entries,
@@ -5603,6 +5880,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
 
     private void ApplyEntriesCore(IReadOnlyList<FileSystemEntry> entries)
     {
+        SyncActiveCloudDownloadStates(entries);
         _sortFilter.SetRawEntries(entries);
         _sortFilter.ApplySortAndGroup(sortedEntries => Entries = sortedEntries);
     }
@@ -5838,6 +6116,8 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         SelectedEntries.CollectionChanged -= OnSelectedEntriesCollectionChanged;
         _navigation.PropertyChanged -= OnNavigationPropertyChanged;
         _ai.PropertyChanged -= OnAiPropertyChanged;
+        Volatile.Write(ref _activeAiTextSearchWorkGeneration, -1);
+        _ai.Reset();
         _archive.PropertyChanged -= OnArchivePropertyChanged;
         _pinnedFolders.PropertyChanged -= OnPinnedFoldersPropertyChanged;
         _pinnedFolders.Dispose();
@@ -5869,6 +6149,8 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     {
         lock (_directoryWorkLock)
         {
+            if (_disposed)
+                return new DirectoryWork(++_directoryWorkGeneration, new CancellationToken(canceled: true));
             _directoryWorkCts.Cancel();
             _directoryWorkCts.Dispose();
             _directoryWorkCts = new CancellationTokenSource();
@@ -5880,6 +6162,11 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     {
         lock (_directoryWorkLock)
         {
+            if (_disposed)
+            {
+                _directoryWorkGeneration++;
+                return;
+            }
             _directoryWorkCts.Cancel();
             _directoryWorkCts.Dispose();
             _directoryWorkCts = new CancellationTokenSource();
@@ -5891,7 +6178,8 @@ public partial class FileListViewModel : ObservableObject, IDisposable
 
     private bool IsCurrentDirectoryWork(DirectoryWork work)
     {
-        return !work.Token.IsCancellationRequested
+        return !_disposed
+            && !work.Token.IsCancellationRequested
             && Volatile.Read(ref _directoryWorkGeneration) == work.Generation;
     }
 

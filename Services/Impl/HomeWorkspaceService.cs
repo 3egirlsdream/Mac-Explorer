@@ -22,6 +22,9 @@ public sealed class HomeWorkspaceService : IDisposable
     private readonly ILogger<HomeWorkspaceService>? _logger;
     private readonly SemaphoreSlim _databaseGate = new(1, 1);
     private readonly object _preferencesGate = new();
+    private string? _cachedCommandsJson;
+    private IReadOnlyDictionary<string, HomeScriptCommand[]> _cachedCommands =
+        new Dictionary<string, HomeScriptCommand[]>(StringComparer.Ordinal);
     private bool _initialized;
     public event EventHandler? HistoryChanged;
     public event EventHandler? PreferencesChanged;
@@ -88,8 +91,36 @@ public sealed class HomeWorkspaceService : IDisposable
     public IReadOnlyList<HomeScriptCommand> GetCommands(string path)
     {
         var key = NormalizePath(path);
+        return GetAllCommandsSnapshot().GetValueOrDefault(key) ?? [];
+    }
+
+    internal IReadOnlyDictionary<string, HomeScriptCommand[]> GetAllCommandsSnapshot()
+    {
         lock (_preferencesGate)
-            return Read(CommandsKey, AppJsonContext.Default.DictionaryStringHomeScriptCommandArray).GetValueOrDefault(key) ?? [];
+        {
+            var json = _settings.Get(CommandsKey);
+            if (string.IsNullOrEmpty(json))
+            {
+                _cachedCommandsJson = null;
+                if (_cachedCommands.Count != 0)
+                    _cachedCommands = new Dictionary<string, HomeScriptCommand[]>(StringComparer.Ordinal);
+                return _cachedCommands;
+            }
+            if (string.Equals(json, _cachedCommandsJson, StringComparison.Ordinal))
+                return _cachedCommands;
+            try
+            {
+                _cachedCommands = JsonSerializer.Deserialize(json, AppJsonContext.Default.DictionaryStringHomeScriptCommandArray)
+                    ?? new Dictionary<string, HomeScriptCommand[]>(StringComparer.Ordinal);
+            }
+            catch (JsonException ex)
+            {
+                _logger?.LogWarning(ex, "Invalid homepage preference {Key}; using defaults", CommandsKey);
+                _cachedCommands = new Dictionary<string, HomeScriptCommand[]>(StringComparer.Ordinal);
+            }
+            _cachedCommandsJson = json;
+            return _cachedCommands;
+        }
     }
 
     public void SaveCommands(string path, IEnumerable<HomeScriptCommand> commands)
@@ -103,10 +134,15 @@ public sealed class HomeWorkspaceService : IDisposable
             throw new ArgumentException("命令标识无效，请删除重复项后重新添加。");
         lock (_preferencesGate)
         {
-            var stored = Read(CommandsKey, AppJsonContext.Default.DictionaryStringHomeScriptCommandArray);
+            var stored = new Dictionary<string, HomeScriptCommand[]>(
+                GetAllCommandsSnapshot(),
+                StringComparer.Ordinal);
             if (list.Length == 0) stored.Remove(key);
             else stored[key] = list;
-            _settings.Set(CommandsKey, JsonSerializer.Serialize(stored, AppJsonContext.Default.DictionaryStringHomeScriptCommandArray));
+            var json = JsonSerializer.Serialize(stored, AppJsonContext.Default.DictionaryStringHomeScriptCommandArray);
+            _settings.Set(CommandsKey, json);
+            _cachedCommandsJson = json;
+            _cachedCommands = stored;
         }
         PreferencesChanged?.Invoke(this, EventArgs.Empty);
     }
