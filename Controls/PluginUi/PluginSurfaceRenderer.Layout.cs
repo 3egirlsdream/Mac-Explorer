@@ -195,7 +195,7 @@ public sealed partial class PluginSurfaceRenderer
         if (rowGap > 0) sb.Append("row-gap:").Append(FmtPx(rowGap)).Append(';');
         sb.Append("width:100%;min-width:0;");
         if (hasStarRow) sb.Append("flex:1;height:100%;min-height:0;");
-        else sb.Append("align-items:center;");
+        else sb.Append("align-items:stretch;");
 
         var el = new Div { Style = AppendStyle(sb.ToString(), ResolvePaddingCss(node, null)) };
         if (node.Children != null)
@@ -247,8 +247,10 @@ public sealed partial class PluginSurfaceRenderer
                     slotCss.Append(MapAlignSelfCss(vAlign));
                     slotCss.Append(MapFlexMainJustifyCss(vAlign));
                 }
-                else if (!rowIsStar && rowTracks.Length == 0)
+                else if (!rowIsStar && rowTracks.Length == 0
+                    && string.Equals(child.Type, "text", StringComparison.OrdinalIgnoreCase))
                 {
+                    // Legacy Avalonia BuildText defaulted to VerticalAlignment.Center inside Grids.
                     slotCss.Append("justify-content:center;");
                 }
 

@@ -14,6 +14,7 @@ public sealed class BackgroundThemeService : IDisposable, IMemoryDiagnosticSourc
     private readonly ISettingsService _settings;
     private readonly string _directory;
     private readonly HashSet<object> _consumers = [];
+    private readonly HashSet<object> _settingsConsumers = [];
     private static readonly TimeSpan SteadyStateReleaseDelay = TimeSpan.FromSeconds(15);
     private BackgroundThemeArtwork? _artwork;
     private Task? _initialization;
@@ -61,6 +62,18 @@ public sealed class BackgroundThemeService : IDisposable, IMemoryDiagnosticSourc
     internal void UnregisterConsumer(object consumer)
     {
         if (_consumers.Remove(consumer))
+            _lastUsedUtc = DateTime.UtcNow;
+    }
+
+    internal void RegisterSettingsConsumer(object consumer)
+    {
+        _settingsConsumers.Add(consumer);
+        _lastUsedUtc = DateTime.UtcNow;
+    }
+
+    internal void UnregisterSettingsConsumer(object consumer)
+    {
+        if (_settingsConsumers.Remove(consumer))
             _lastUsedUtc = DateTime.UtcNow;
     }
 
@@ -477,6 +490,7 @@ public sealed class BackgroundThemeService : IDisposable, IMemoryDiagnosticSourc
 
     private bool HasSettingsViewListener()
     {
+        if (_settingsConsumers.Count > 0) return true;
         var handlers = Changed;
         if (handlers == null) return false;
         foreach (var handler in handlers.GetInvocationList())
@@ -507,6 +521,7 @@ public sealed class BackgroundThemeService : IDisposable, IMemoryDiagnosticSourc
         CancelPendingLoad();
         CancelSteadyStateRelease();
         _consumers.Clear();
+        _settingsConsumers.Clear();
         _initialization = null;
         _initializationFull = false;
         var old = _artwork; _artwork = null;

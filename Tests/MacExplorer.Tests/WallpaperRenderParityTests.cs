@@ -1,8 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
+using System.Threading.Tasks;
 using MacExplorer.AwAUI.Controls;
 using MacExplorer.AwAUI.Views;
 using MacExplorer.Models;
+using MacExplorer.Services;
 using MacExplorer.Services.Impl;
 using SkiaSharp;
 using Xunit;
@@ -124,6 +127,94 @@ public sealed class WallpaperRenderParityTests
         var painted = strip.PaintSeqForTest;
         strip.AdoptPropsForTest(same);
         Assert.Equal(painted, strip.PaintSeqForTest);
+    }
+
+    [Fact]
+    public void PreparedClampedWallpaperAppliesDirectlyWithoutPngRoundtrip()
+    {
+        var changedCount = 0;
+        void OnChanged() => changedCount++;
+        AwBackdropGlassSurface.WallpaperChanged += OnChanged;
+        try
+        {
+            using var sk = new SKBitmap(new SKImageInfo(120, 80, SKColorType.Bgra8888, SKAlphaType.Premul));
+            sk.Erase(SKColor.Parse("#4A90E2"));
+
+            using var unused = AwBackdropGlassSurface.PrepareClampedWallpaper(sk, dark: false, opacity: 1f, 1200f, 800f);
+            Assert.NotNull(unused);
+
+            using var prepared = AwBackdropGlassSurface.PrepareClampedWallpaper(sk, dark: false, opacity: 1f, 1200f, 800f);
+            Assert.NotNull(prepared);
+            AwBackdropGlassSurface.ApplyPreparedWallpaper(prepared, version: 901);
+
+            var (rawBmp, rawW, rawH, ver) = AwBackdropGlassSurface.GetRawWallpaperBitmap();
+            Assert.NotNull(rawBmp);
+            Assert.Equal(120, rawW);
+            Assert.Equal(80, rawH);
+            Assert.Equal(901, ver);
+            Assert.Equal(1, changedCount);
+        }
+        finally
+        {
+            AwBackdropGlassSurface.WallpaperChanged -= OnChanged;
+            AwBackdropGlassSurface.ClearClampedWallpaper();
+        }
+    }
+
+    [Fact]
+    public async Task TrimMemoryKeepsActiveBackgroundWhileConsumerIsRegistered()
+    {
+        var settings = new InMemorySettings();
+        var consumer = new object();
+        var settingsView = new object();
+
+        using var source = new SKBitmap(new SKImageInfo(16, 16, SKColorType.Bgra8888, SKAlphaType.Premul));
+        source.Erase(SKColor.Parse("#5E81AC"));
+        using var encoded = source.Encode(SKEncodedImageFormat.Png, 90);
+        var tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "mexp-bg-trim-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            using var fileBg = new BackgroundThemeService(settings, tempDir);
+            fileBg.RegisterConsumer(consumer);
+            fileBg.RegisterSettingsConsumer(settingsView);
+            using (var ms = new System.IO.MemoryStream(encoded.ToArray()))
+                await fileBg.ImportAsync(ms, "test.png");
+
+            Assert.True(fileBg.IsActive);
+            Assert.True(fileBg.HasFullArtwork);
+
+            // With settings consumer open, idle trim keeps the full texture.
+            fileBg.TrimMemory(DateTime.UtcNow.AddMinutes(1));
+            Assert.True(fileBg.IsActive);
+            Assert.True(fileBg.HasFullArtwork);
+
+            // Once settings closes, idle trim drops only the raw texture and keeps preview active.
+            fileBg.UnregisterSettingsConsumer(settingsView);
+            fileBg.TrimMemory(DateTime.UtcNow.AddMinutes(1));
+            Assert.True(fileBg.IsActive);
+            Assert.False(fileBg.HasFullArtwork);
+
+            // Once the last window consumer unmounts, idle trim releases everything.
+            fileBg.UnregisterConsumer(consumer);
+            fileBg.TrimMemory(DateTime.UtcNow.AddMinutes(1));
+            Assert.False(fileBg.IsActive);
+        }
+        finally
+        {
+            try { if (System.IO.Directory.Exists(tempDir)) System.IO.Directory.Delete(tempDir, recursive: true); }
+            catch { }
+        }
+    }
+
+    private sealed class InMemorySettings : ISettingsService
+    {
+        private readonly Dictionary<string, string> _values = new(StringComparer.Ordinal);
+        public event Action<string>? SettingChanged;
+        public string? Get(string key) => _values.TryGetValue(key, out var v) ? v : null;
+        public T Get<T>(string key, T defaultValue) => defaultValue;
+        public void Set(string key, string value) { _values[key] = value; SettingChanged?.Invoke(key); }
+        public void Set<T>(string key, T value) => Set(key, value?.ToString() ?? "");
+        public Dictionary<string, string> GetAll() => new(_values);
     }
 
     private static BackgroundThemeArtwork Decode(SKBitmap bitmap)

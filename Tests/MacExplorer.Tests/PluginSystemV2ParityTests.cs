@@ -642,6 +642,39 @@ public sealed class PluginSystemV2ParityTests : IDisposable
     }
 
     [Fact]
+    public void Renderer_GridTopAlignsColumnContainers_WhileCenteringDefaultText()
+    {
+        var model = new PluginDataModel();
+        using var renderer = new AwAUI.Controls.PluginUi.PluginSurfaceRenderer(
+            model, (_, _, _, _) => { }, () => { });
+
+        var kanban = new PluginUiV2Node
+        {
+            Type = "grid",
+            Props = Props(("columns", "*,*,*,*")),
+            Children =
+            [
+                new() { Type = "column", Style = new PluginUiStyle { GridCol = 0, Height = 200 } },
+                new() { Type = "text", Props = Props(("text", "label")), Style = new PluginUiStyle { GridCol = 1 } },
+                new() { Type = "column", Style = new PluginUiStyle { GridCol = 2, Height = 80, VerticalAlignment = "center" } }
+            ]
+        };
+
+        var root = Assert.IsType<global::AwAUI.UI.Div>(renderer.Render(kanban));
+        Assert.Contains("align-items:stretch;", root.Style.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("align-items:center;", root.Style.Text, StringComparison.Ordinal);
+
+        var col0Slot = Assert.IsType<global::AwAUI.UI.Div>(root.Children[0]);
+        Assert.DoesNotContain("justify-content:center;", col0Slot.Style.Text, StringComparison.Ordinal);
+
+        var textSlot = Assert.IsType<global::AwAUI.UI.Div>(root.Children[1]);
+        Assert.Contains("justify-content:center;", textSlot.Style.Text, StringComparison.Ordinal);
+
+        var explicitCenterSlot = Assert.IsType<global::AwAUI.UI.Div>(root.Children[2]);
+        Assert.Contains("justify-content:center;", explicitCenterSlot.Style.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Renderer_BackCompatCtor_PreservesActionParameterOrder()
     {
         var model = new PluginDataModel();

@@ -15,14 +15,31 @@ internal sealed class BackgroundThemeComposition(Bitmap image, Color[] titleColo
     public static BackgroundThemeComposition Create(SKBitmap? texture, BackgroundThemeOptions options,
         Size window, bool dark, double scaling, CancellationToken token)
     {
+        var (frame, composed) = CreateWithComposedBitmap(texture, options, window, dark, scaling, token);
+        composed.Dispose();
+        return frame;
+    }
+
+    internal static (BackgroundThemeComposition Frame, SKBitmap Composed) CreateWithComposedBitmap(
+        SKBitmap? texture, BackgroundThemeOptions options,
+        Size window, bool dark, double scaling, CancellationToken token)
+    {
         var size = BoundedImageDecoder.Fit(Math.Max(1, (int)Math.Ceiling(window.Width * scaling)),
             Math.Max(1, (int)Math.Ceiling(window.Height * scaling)), 2048);
-        using var composed = Render(texture, options, size.Width, size.Height, dark, token);
-        token.ThrowIfCancellationRequested();
-        var titleColors = CreateTitleColors(composed, options, dark, token);
-        token.ThrowIfCancellationRequested();
-        var image = BackgroundThemeArtwork.ToBitmap(composed);
-        return new(image, titleColors);
+        var composed = Render(texture, options, size.Width, size.Height, dark, token);
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            var titleColors = CreateTitleColors(composed, options, dark, token);
+            token.ThrowIfCancellationRequested();
+            var image = BackgroundThemeArtwork.ToBitmap(composed);
+            return (new(image, titleColors), composed);
+        }
+        catch
+        {
+            composed.Dispose();
+            throw;
+        }
     }
 
     internal static Color[] CreateTitleColors(SKBitmap composed, BackgroundThemeOptions options, bool dark, CancellationToken token)

@@ -2522,21 +2522,30 @@ public sealed partial class MainShellView : ReactiveViewComponent
         var bgService = _services.GetService<BackgroundThemeService>();
         if (bgService != null)
         {
+            bgService.RegisterConsumer(this);
             _bgChangedHandler = () => Dispatcher.UIThread.Post(() =>
             {
                 _wallpaperOptionsRevision++;
                 var active = bgService.IsActive;
-                if (ThemeStylesheet.IsThemedBackdrop != active)
-                    ThemeStylesheet.Apply(ThemeStylesheet.IsDark, themedBackdrop: active);
                 if (active)
+                {
+                    // Switch to transparent/frosted CSS only after _wallpaperFrame is ready,
+                    // preventing a premature flash over the unpainted window background.
+                    if (_wallpaperFrame != null && !ThemeStylesheet.IsThemedBackdrop)
+                        ThemeStylesheet.Apply(ThemeStylesheet.IsDark, themedBackdrop: true);
                     ScheduleWallpaperRenderFromRoot();
+                }
                 else
+                {
+                    if (ThemeStylesheet.IsThemedBackdrop)
+                        ThemeStylesheet.Apply(ThemeStylesheet.IsDark, themedBackdrop: false);
                     ClearWallpaperFrame();
+                }
                 Invalidate();
             });
             bgService.Changed += _bgChangedHandler;
             _ = bgService.InitializeForDisplayAsync();
-            if (bgService.IsActive && !ThemeStylesheet.IsThemedBackdrop)
+            if (bgService.IsActive && _wallpaperFrame != null && !ThemeStylesheet.IsThemedBackdrop)
                 ThemeStylesheet.Apply(ThemeStylesheet.IsDark, themedBackdrop: true);
             if (bgService.IsActive)
                 ScheduleWallpaperRenderFromRoot();
@@ -2666,8 +2675,12 @@ public sealed partial class MainShellView : ReactiveViewComponent
         }
         _scrollRestoreVersion++;
         var bgService = _services.GetService<BackgroundThemeService>();
-        if (bgService != null && _bgChangedHandler != null)
-            bgService.Changed -= _bgChangedHandler;
+        if (bgService != null)
+        {
+            bgService.UnregisterConsumer(this);
+            if (_bgChangedHandler != null)
+                bgService.Changed -= _bgChangedHandler;
+        }
         _bgChangedHandler = null;
         CancelWallpaperRender();
         if (_wallpaperHost != null)
@@ -2847,6 +2860,7 @@ public sealed partial class MainShellView : ReactiveViewComponent
     {
         var token = cts.Token;
         BackgroundThemeComposition? composed = null;
+        AwBackdropGlassSurface.PreparedWallpaperCache? preparedGlass = null;
         try
         {
             if (_wallpaperFrame != null)
@@ -2860,21 +2874,25 @@ public sealed partial class MainShellView : ReactiveViewComponent
                 await WallpaperRenderSlots.WaitAsync(token).ConfigureAwait(false);
                 try
                 {
-                    var frame = ComposeWallpaperFrame(artwork, bgService.Options,
-                        key.Width, key.Height, key.Dark, key.Scale, token);
-                    byte[] glassBytes = [];
-                    try
+                    var (frame, skComposed) = BackgroundThemeComposition.CreateWithComposedBitmap(
+                        artwork.Texture, bgService.Options,
+                        new global::Avalonia.Size(key.Width, key.Height), key.Dark, key.Scale, token);
+                    using (skComposed)
                     {
-                        using var stream = new MemoryStream();
-                        frame.Image.Save(stream, 100);
-                        glassBytes = stream.ToArray();
+                        AwBackdropGlassSurface.PreparedWallpaperCache? glass = null;
+                        try
+                        {
+                            glass = AwBackdropGlassSurface.PrepareClampedWallpaper(
+                                skComposed, key.Dark, 1f, (float)key.Width, (float)key.Height);
+                        }
+                        catch { }
+                        return (Frame: frame, Glass: glass);
                     }
-                    catch { }
-                    return (Frame: frame, GlassBytes: glassBytes);
                 }
                 finally { WallpaperRenderSlots.Release(); }
             }, token);
             composed = result.Frame;
+            preparedGlass = result.Glass;
             token.ThrowIfCancellationRequested();
             if (!ReferenceEquals(_wallpaperRenderCts, cts) || !IsMounted || App.IsShuttingDown)
                 return;
@@ -2884,9 +2902,11 @@ public sealed partial class MainShellView : ReactiveViewComponent
             _wallpaperFrameKey = key;
             _wallpaperPendingKey = null;
             _wallpaperRevision++;
-            AwBackdropGlassSurface.SetClampedWallpaper(
-                result.GlassBytes, Interlocked.Increment(ref _wallpaperGlassVersion), key.Dark, 1f,
-                (float)key.Width, (float)key.Height);
+            AwBackdropGlassSurface.ApplyPreparedWallpaper(
+                preparedGlass, Interlocked.Increment(ref _wallpaperGlassVersion));
+            preparedGlass = null;
+            if (bgService.IsActive && !ThemeStylesheet.IsThemedBackdrop)
+                ThemeStylesheet.Apply(ThemeStylesheet.IsDark, themedBackdrop: true);
             Invalidate();
             if (previous != null)
                 RetireWallpaperFrame(previous);
@@ -2899,6 +2919,7 @@ public sealed partial class MainShellView : ReactiveViewComponent
         finally
         {
             composed?.Dispose();
+            preparedGlass?.Dispose();
             if (ReferenceEquals(_wallpaperRenderCts, cts))
             {
                 _wallpaperRenderCts = null;
@@ -3654,11 +3675,12 @@ public sealed partial class MainShellView : ReactiveViewComponent
         var windowRadius = isMac && !isFullScreen ? "border-radius:14px;overflow:hidden;" : "";
         var root = new Div
         {
+            Key = "app-shell-root",
             Class = "app-shell",
             OnKeyUpCapture = e => _shortcutHints?.HandleKeyUp(e),
             Style = hasWallpaper
                 ? $"position:relative;z-index:1;background:transparent;outline:none;{windowRadius}"
-                : $"outline:none;{windowRadius}",
+                : $"position:relative;z-index:1;outline:none;{windowRadius}",
             OnPointerDown = e =>
             {
 #if !WINDOWS
@@ -4026,18 +4048,18 @@ public sealed partial class MainShellView : ReactiveViewComponent
             }
             : null;
 
-        if (!hasWallpaper)
+        // Keep shellWrap -> [wallpaper-frame, app-shell-root] stable across wallpaper transitions
+        // so enabling or clearing the background never unmounts and remounts the entire UI tree.
+        var shellWrap = new Div
         {
-            if (outlineNode != null) root.Children.Add(outlineNode);
-            return root;
-        }
-
-        var shellWrap = new Div { Style = $"position:relative;width:100%;height:100%;overflow:hidden;{windowRadius}" };
+            Key = "shell-wrap",
+            Style = $"position:relative;width:100%;height:100%;overflow:hidden;{windowRadius}"
+        };
         shellWrap.Children.Add(new DrawingSurface
         {
             Key = "wallpaper-frame",
             Style = "position:fixed;inset:0;z-index:0;pointer-events:none;",
-            PaintVersion = _wallpaperRevision,
+            PaintVersion = hasWallpaper ? _wallpaperRevision : 0,
             OnContentBoxChanged = (box, scale) =>
             {
                 if (box.Width > 1f && box.Height > 1f)
@@ -4057,8 +4079,9 @@ public sealed partial class MainShellView : ReactiveViewComponent
             }
         });
         shellWrap.Children.Add(root);
-        shellWrap.Children.Add(CreateWallpaperAlphaBase(
-            () => _wallpaperFrame?.Image.NativeBitmap, _wallpaperRevision));
+        if (hasWallpaper)
+            shellWrap.Children.Add(CreateWallpaperAlphaBase(
+                () => _wallpaperFrame?.Image.NativeBitmap, _wallpaperRevision));
         if (outlineNode != null) shellWrap.Children.Add(outlineNode);
         return shellWrap;
     }

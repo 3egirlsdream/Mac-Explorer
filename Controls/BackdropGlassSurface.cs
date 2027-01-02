@@ -51,6 +51,134 @@ public sealed class AwBackdropGlassSurface : global::AwAUI.UI.Component
         return MathF.Max(0.25f, sigma / MathF.Max(0.01f, coverScale));
     }
 
+    internal sealed class PreparedWallpaperCache(
+        global::AwAUI.Graphics.Bitmap rawWallpaper,
+        SKBitmap rawWallpaperSk,
+        int rawW,
+        int rawH,
+        global::AwAUI.Graphics.Bitmap clampedBlurredWallpaper,
+        int clampedW,
+        int clampedH,
+        bool dark,
+        float opacity) : IDisposable
+    {
+        private bool _applied;
+        private bool _disposed;
+
+        internal global::AwAUI.Graphics.Bitmap RawWallpaper { get; } = rawWallpaper;
+        internal SKBitmap RawWallpaperSk { get; } = rawWallpaperSk;
+        internal int RawW { get; } = rawW;
+        internal int RawH { get; } = rawH;
+        internal global::AwAUI.Graphics.Bitmap ClampedBlurredWallpaper { get; } = clampedBlurredWallpaper;
+        internal int ClampedW { get; } = clampedW;
+        internal int ClampedH { get; } = clampedH;
+        internal bool Dark { get; } = dark;
+        internal float Opacity { get; } = opacity;
+
+        internal void MarkApplied() => _applied = true;
+
+        public void Dispose()
+        {
+            if (_disposed || _applied) return;
+            _disposed = true;
+            RawWallpaper.Dispose();
+            RawWallpaperSk.Dispose();
+            ClampedBlurredWallpaper.Dispose();
+        }
+    }
+
+    internal static PreparedWallpaperCache? PrepareClampedWallpaper(
+        SKBitmap? decoded,
+        bool dark,
+        float opacity = 1f,
+        float logicalWidth = 0f,
+        float logicalHeight = 0f)
+    {
+        if (decoded == null || decoded.Width <= 0 || decoded.Height <= 0)
+            return null;
+
+        var baseColor = dark
+            ? new SKColor(0x17, 0x19, 0x1D, 0xFF) // Dark --window-bg
+            : new SKColor(0xF3, 0xF4, 0xF6, 0xFF); // Light --window-bg
+        var alphaByte = (byte)Math.Clamp((int)MathF.Round(opacity * 255f), 0, 255);
+
+        // Unblurred composited wallpaper (capped at 1920px for crisp HiDPI active-tab continuity).
+        const int rawMaxDim = 1920;
+        var rawScale = MathF.Min(1f, (float)rawMaxDim / Math.Max(decoded.Width, decoded.Height));
+        var rawW = Math.Max(1, (int)MathF.Round(decoded.Width * rawScale));
+        var rawH = Math.Max(1, (int)MathF.Round(decoded.Height * rawScale));
+        var rawInfo = new SKImageInfo(rawW, rawH, SKColorType.Bgra8888, SKAlphaType.Premul);
+        var rawComposited = new SKBitmap(rawInfo);
+        using (var c = new SKCanvas(rawComposited))
+        {
+            c.Clear(baseColor);
+            using var imgPaint = new SKPaint
+            {
+                IsAntialias = true,
+                Color = new SKColor(255, 255, 255, alphaByte)
+            };
+            c.DrawBitmap(decoded, new SKRect(0, 0, rawW, rawH), imgPaint);
+        }
+        rawComposited.SetImmutable();
+        var rawAwBmp = CopyToAwBitmap(rawComposited);
+
+        const int maxDim = 640;
+        var scale = MathF.Min(1f, (float)maxDim / Math.Max(decoded.Width, decoded.Height));
+        var dstW = Math.Max(1, (int)MathF.Round(decoded.Width * scale));
+        var dstH = Math.Max(1, (int)MathF.Round(decoded.Height * scale));
+        var info = new SKImageInfo(dstW, dstH, SKColorType.Bgra8888, SKAlphaType.Premul);
+
+        using var composited = new SKBitmap(info);
+        using (var c = new SKCanvas(composited))
+        {
+            c.Clear(baseColor);
+            using var imgPaint = new SKPaint
+            {
+                IsAntialias = true,
+                Color = new SKColor(255, 255, 255, alphaByte)
+            };
+            c.DrawBitmap(decoded, new SKRect(0, 0, dstW, dstH), imgPaint);
+        }
+
+        var sigma = SizeClampedWallpaperSigma(dark, dstW, dstH, logicalWidth, logicalHeight);
+        using var blurred = new SKBitmap(info);
+        using (var c = new SKCanvas(blurred))
+        {
+            using var filter = SKImageFilter.CreateBlur(sigma, sigma, SKShaderTileMode.Clamp);
+            using var paint = new SKPaint { ImageFilter = filter };
+            c.DrawBitmap(composited, 0, 0, paint);
+        }
+
+        var awBmp = CopyToAwBitmap(blurred);
+        return new PreparedWallpaperCache(
+            rawAwBmp, rawComposited, rawW, rawH,
+            awBmp, dstW, dstH, dark, opacity);
+    }
+
+    internal static void ApplyPreparedWallpaper(PreparedWallpaperCache? cache, int version)
+    {
+        if (cache == null)
+        {
+            ClearClampedWallpaper();
+            return;
+        }
+        lock (WallpaperLock)
+        {
+            _rawWallpaper = cache.RawWallpaper;
+            _rawWallpaperSk = cache.RawWallpaperSk;
+            _rawW = cache.RawW;
+            _rawH = cache.RawH;
+            _clampedBlurredWallpaper = cache.ClampedBlurredWallpaper;
+            _clampedW = cache.ClampedW;
+            _clampedH = cache.ClampedH;
+            _wallpaperVersion = version;
+            _wallpaperDark = cache.Dark;
+            _wallpaperOpacity = cache.Opacity;
+            cache.MarkApplied();
+        }
+        WallpaperChanged?.Invoke();
+    }
+
     public static void SetClampedWallpaper(byte[]? imageBytes, int version, bool dark, float opacity = 1f,
         float logicalWidth = 0f, float logicalHeight = 0f)
     {
@@ -77,74 +205,9 @@ public sealed class AwBackdropGlassSurface : global::AwAUI.UI.Component
             using var decoded = SKBitmap.Decode(imageBytes);
             if (decoded == null || decoded.Width <= 0 || decoded.Height <= 0)
                 return;
-
-            var baseColor = dark
-                ? new SKColor(0x17, 0x19, 0x1D, 0xFF) // Dark --window-bg
-                : new SKColor(0xF3, 0xF4, 0xF6, 0xFF); // Light --window-bg
-            var alphaByte = (byte)Math.Clamp((int)MathF.Round(opacity * 255f), 0, 255);
-
-            // Unblurred composited wallpaper (capped at 1920px for crisp HiDPI active-tab continuity).
-            const int rawMaxDim = 1920;
-            var rawScale = MathF.Min(1f, (float)rawMaxDim / Math.Max(decoded.Width, decoded.Height));
-            var rawW = Math.Max(1, (int)MathF.Round(decoded.Width * rawScale));
-            var rawH = Math.Max(1, (int)MathF.Round(decoded.Height * rawScale));
-            var rawInfo = new SKImageInfo(rawW, rawH, SKColorType.Bgra8888, SKAlphaType.Premul);
-            var rawComposited = new SKBitmap(rawInfo);
-            using (var c = new SKCanvas(rawComposited))
-            {
-                c.Clear(baseColor);
-                using var imgPaint = new SKPaint
-                {
-                    IsAntialias = true,
-                    Color = new SKColor(255, 255, 255, alphaByte)
-                };
-                c.DrawBitmap(decoded, new SKRect(0, 0, rawW, rawH), imgPaint);
-            }
-            rawComposited.SetImmutable();
-            var rawAwBmp = CopyToAwBitmap(rawComposited);
-
-            const int maxDim = 640;
-            var scale = MathF.Min(1f, (float)maxDim / Math.Max(decoded.Width, decoded.Height));
-            var dstW = Math.Max(1, (int)MathF.Round(decoded.Width * scale));
-            var dstH = Math.Max(1, (int)MathF.Round(decoded.Height * scale));
-            var info = new SKImageInfo(dstW, dstH, SKColorType.Bgra8888, SKAlphaType.Premul);
-
-            using var composited = new SKBitmap(info);
-            using (var c = new SKCanvas(composited))
-            {
-                c.Clear(baseColor);
-                using var imgPaint = new SKPaint
-                {
-                    IsAntialias = true,
-                    Color = new SKColor(255, 255, 255, alphaByte)
-                };
-                c.DrawBitmap(decoded, new SKRect(0, 0, dstW, dstH), imgPaint);
-            }
-
-            var sigma = SizeClampedWallpaperSigma(dark, dstW, dstH, logicalWidth, logicalHeight);
-            using var blurred = new SKBitmap(info);
-            using (var c = new SKCanvas(blurred))
-            {
-                using var filter = SKImageFilter.CreateBlur(sigma, sigma, SKShaderTileMode.Clamp);
-                using var paint = new SKPaint { ImageFilter = filter };
-                c.DrawBitmap(composited, 0, 0, paint);
-            }
-
-            var awBmp = CopyToAwBitmap(blurred);
-            lock (WallpaperLock)
-            {
-                _rawWallpaper = rawAwBmp;
-                _rawWallpaperSk = rawComposited;
-                _rawW = rawW;
-                _rawH = rawH;
-                _clampedBlurredWallpaper = awBmp;
-                _clampedW = dstW;
-                _clampedH = dstH;
-                _wallpaperVersion = version;
-                _wallpaperDark = dark;
-                _wallpaperOpacity = opacity;
-            }
-            WallpaperChanged?.Invoke();
+            using var prepared = PrepareClampedWallpaper(decoded, dark, opacity, logicalWidth, logicalHeight);
+            if (prepared != null)
+                ApplyPreparedWallpaper(prepared, version);
         }
         catch
         {

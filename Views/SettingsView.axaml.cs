@@ -880,6 +880,7 @@ public sealed partial class AwSettingsView : ReactiveViewComponent
         var bg = _services.GetService<BackgroundThemeService>();
         if (bg != null)
         {
+            bg.RegisterSettingsConsumer(this);
             _bgChangedHandler = () => Dispatcher.UIThread.Post(() =>
             {
                 if (!IsOwnerActive) return;
@@ -938,8 +939,12 @@ public sealed partial class AwSettingsView : ReactiveViewComponent
         DetachNtfsActionsController();
 
         var bg = _services.GetService<BackgroundThemeService>();
-        if (bg != null && _bgChangedHandler != null)
-            bg.Changed -= _bgChangedHandler;
+        if (bg != null)
+        {
+            bg.UnregisterSettingsConsumer(this);
+            if (_bgChangedHandler != null)
+                bg.Changed -= _bgChangedHandler;
+        }
         _bgChangedHandler = null;
 
         if (_themeChangedHandler != null)

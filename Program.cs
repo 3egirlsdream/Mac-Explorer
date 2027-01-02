@@ -58,6 +58,9 @@ internal static class Program
             return;
         }
 
+        // Start decoding configured background theme artwork before creating the window shell.
+        _ = App.Services.GetRequiredService<BackgroundThemeService>().InitializeAsync();
+
         var verifyInteractions = Array.Exists(args, static a => string.Equals(a, "--verify-interactions", StringComparison.OrdinalIgnoreCase));
         string? captureDir = null;
         for (var i = 0; i < args.Length - 1; i++)
@@ -192,7 +195,7 @@ internal static class Program
                 if (App.Services.GetRequiredService<IThemeService>() is { } themeService)
                 {
                     themeService.ThemeChanged += (_, e) =>
-                        Dispatcher.UIThread.Post(() => ThemeStylesheet.Apply(e.IsDarkMode));
+                        Dispatcher.UIThread.Post(() => ThemeStylesheet.Apply(e.IsDarkMode, ThemeStylesheet.IsThemedBackdrop));
                 }
 #if WINDOWS
                 if (!bypassSingleInstance)
