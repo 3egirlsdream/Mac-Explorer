@@ -166,11 +166,15 @@ public sealed class GlobalSearchOverlayView : global::AwAUI.UI.Component
         // Top floating search bar card
         var searchCardHost = new Div
         {
-            Style = "position:relative;border-radius:10px;overflow:visible;flex-shrink:0;"
+            Style = _scopeMenuOpen
+                ? "position:relative;border-radius:10px;overflow:visible;flex-shrink:0;z-index:300;"
+                : "position:relative;border-radius:10px;overflow:visible;flex-shrink:0;"
         };
         var searchCard = new Div
         {
-            Style = "position:relative;z-index:1;display:flex;flex-direction:row;align-items:center;gap:6px;padding:6px 10px;border-radius:10px;background:var(--overlay-panel-surface);box-sizing:border-box;"
+            Style = _scopeMenuOpen
+                ? "position:relative;z-index:3;display:flex;flex-direction:row;align-items:center;gap:6px;padding:6px 10px;border-radius:10px;background:var(--overlay-panel-surface);box-sizing:border-box;"
+                : "position:relative;z-index:1;display:flex;flex-direction:row;align-items:center;gap:6px;padding:6px 10px;border-radius:10px;background:var(--overlay-panel-surface);box-sizing:border-box;"
         };
         searchCard.Children.Add(FluentIcon.Create(AppIcons.Search, 15, dark ? "#9CA3AF" : "#6B7280"));
         searchCard.Children.Add(new Input
@@ -202,7 +206,12 @@ public sealed class GlobalSearchOverlayView : global::AwAUI.UI.Component
             OnKeyDown = HandleKeyDown
         });
 
-        var scopeWrap = new Div { Style = "position:relative;width:128px;flex-shrink:0;" };
+        var scopeWrap = new Div
+        {
+            Style = _scopeMenuOpen
+                ? "position:relative;width:128px;flex-shrink:0;z-index:300;"
+                : "position:relative;width:128px;flex-shrink:0;"
+        };
         var scopeTrigger = new Div
         {
             Style = "height:28px;width:100%;display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:6px;padding:0 8px;border-radius:7px;background:var(--surface-muted);color:var(--text-primary);font-size:12px;cursor:pointer;box-sizing:border-box;",

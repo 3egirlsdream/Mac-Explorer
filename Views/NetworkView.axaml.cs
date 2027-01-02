@@ -44,6 +44,8 @@ public sealed class NetworkView : global::AwAUI.UI.Component
 
     private readonly Ref<Element> _rootRef = new();
     private readonly ScrollController _listScroll = new();
+    private Action<ScrollEvent>? _listScrollDismissHandler;
+    private readonly Dictionary<string, Ref<Element>> _moreBtnRefs = new(StringComparer.Ordinal);
     private Ref<Element> _selectedRowRef = new();
     private string? _selectedIdentity;
     private string? _moreMenuIdentity;
@@ -232,6 +234,13 @@ public sealed class NetworkView : global::AwAUI.UI.Component
         {
             try { _discoveryLease = _discovery.Acquire(); } catch { }
         }
+        _listScrollDismissHandler = _ =>
+        {
+            if (_moreMenuIdentity == null) return;
+            _moreMenuIdentity = null;
+            RequestInvalidate();
+        };
+        _listScroll.Scrolled += _listScrollDismissHandler;
         SurfaceDiscoveryErrorIfNeeded();
     }
 
@@ -239,6 +248,9 @@ public sealed class NetworkView : global::AwAUI.UI.Component
     {
         Interlocked.Increment(ref _mountGeneration);
         CancelPendingScroll();
+        if (_listScrollDismissHandler != null)
+            _listScroll.Scrolled -= _listScrollDismissHandler;
+        _listScrollDismissHandler = null;
         _listScroll.Stop();
         _selectedRowRef = new Ref<Element>();
 
@@ -518,6 +530,7 @@ public sealed class NetworkView : global::AwAUI.UI.Component
         card.Children.Add(tableHdr);
 
         var body = new Div { Style = "flex:1;overflow-y:auto;padding:4px 0;" };
+        NetworkLocationRow? pendingMoreRow = null;
         var renderedSelectedRow = false;
         if (rows.Count == 0)
         {
@@ -616,7 +629,11 @@ public sealed class NetworkView : global::AwAUI.UI.Component
                 openBtn.Style = "height:22px;padding:0 9px;font-size:11.5px;";
                 actCell.Children.Add(openBtn);
 
-                var moreBtnRef = new Ref<Element>();
+                if (!_moreBtnRefs.TryGetValue(id, out var moreBtnRef))
+                {
+                    moreBtnRef = new Ref<Element>();
+                    _moreBtnRefs[id] = moreBtnRef;
+                }
                 var moreBtn = new Div
                 {
                     Ref = moreBtnRef,
@@ -637,65 +654,7 @@ public sealed class NetworkView : global::AwAUI.UI.Component
                 actCell.Children.Add(moreBtn);
 
                 if (_moreMenuIdentity == id)
-                {
-                    var popHostRef = new Ref<Element>();
-                    var popHost = new Div { Ref = popHostRef, Class = "net-row-popover-host", Style = "z-index:520;", OnClick = e => e.StopPropagation() };
-                    actCell.Children.Add(new LightDismissWatcher
-                    {
-                        Key = $"net-more-dismiss:{id}",
-                        SurfaceGetter = () => popHostRef.Current,
-                        ExcludedElementsGetter = () => [moreBtnRef.Current],
-                        OnDismiss = () =>
-                        {
-                            if (_moreMenuIdentity == null) return;
-                            _moreMenuIdentity = null;
-                            RequestInvalidate();
-                        }
-                    });
-                    var pop = new Div { Class = "net-row-popover" };
-                    pop.Children.Add(PopoverItem(row.ActionText, () =>
-                    {
-                        _moreMenuIdentity = null;
-                        _ = OpenRowAsync(row, edit: false);
-                    }));
-                    if (row.Server != null && !row.Discovered)
-                    {
-                        pop.Children.Add(PopoverItem(LocalizationText.Get("network.edit"), () =>
-                        {
-                            _moreMenuIdentity = null;
-                            _ = OpenRowAsync(row, edit: true);
-                        }));
-                    }
-                    if (row.IsConnected)
-                    {
-                        pop.Children.Add(PopoverItem(LocalizationText.Get("network.disconnect"), () =>
-                        {
-                            _moreMenuIdentity = null;
-                            _ = DisconnectRowAsync(row);
-                        }));
-                    }
-                    if (row.Server != null && !row.Discovered && _remotes != null)
-                    {
-                        var capturedServer = row.Server;
-                        pop.Children.Add(PopoverItem(LocalizationText.Get("network.remove-saved"), () =>
-                        {
-                            _moreMenuIdentity = null;
-                            RemoveSavedServer(capturedServer);
-                        }, enabled: !row.IsConnected));
-                    }
-                    popHost.Children.Add(new AwBackdropGlassSurface
-                    {
-                        CornerRadius = 10f,
-                        IsPopupGlass = true,
-                        ForceLiveBlur = true,
-                        BlurRadius = dark ? 24f : 18f,
-                        OuterShadow = ShadowPreset.PopupGlass,
-                        RimThickness = 0.5f,
-                        InlineStyle = "width:100%;min-width:148px;",
-                        Child = pop
-                    });
-                    actCell.Children.Add(popHost);
-                }
+                    pendingMoreRow = row;
 
                 line.Children.Add(actCell);
                 body.Children.Add(line);
@@ -703,6 +662,9 @@ public sealed class NetworkView : global::AwAUI.UI.Component
         }
         card.Children.Add(AppScrollArea.Wrap(body, controller: _listScroll, key: "network-list-scroll"));
         root.Children.Add(card);
+
+        if (pendingMoreRow is { } menuRow)
+            AppendRowMoreMenuOverlay(root, menuRow, dark);
 
         if (IsMounted
             && renderedSelectedRow
@@ -722,6 +684,90 @@ public sealed class NetworkView : global::AwAUI.UI.Component
         });
 
         return root;
+    }
+
+    private void AppendRowMoreMenuOverlay(Div root, NetworkLocationRow row, bool dark)
+    {
+        var id = row.Identity;
+        var anchor = _moreBtnRefs.TryGetValue(id, out var rf)
+            ? (rf.Current?.GetBoundingClientRect() ?? default)
+            : default;
+        var vp = Root?.ViewportSize ?? default;
+        var vpW = vp.Width > 1f ? vp.Width : 1280f;
+        var vpH = vp.Height > 1f ? vp.Height : 800f;
+
+        string posStyle;
+        if (anchor.Width > 0.5f && anchor.Height > 0.5f)
+        {
+            const float menuW = 156f;
+            const float estH = 140f;
+            var openBelow = anchor.Bottom + 4f + estH <= vpH - 12f || anchor.Top < estH + 16f;
+            var top = openBelow ? anchor.Bottom + 4f : MathF.Max(12f, anchor.Top - estH - 4f);
+            var left = Math.Clamp(anchor.Right - menuW, 12f, MathF.Max(12f, vpW - menuW - 12f));
+            posStyle = $"position:fixed;top:{top:0.##}px;left:{left:0.##}px;right:auto;min-width:148px;z-index:620;";
+        }
+        else
+        {
+            posStyle = "position:fixed;top:120px;right:24px;min-width:148px;z-index:620;";
+        }
+
+        var popHostRef = new Ref<Element>();
+        var popHost = new Div { Ref = popHostRef, Class = "net-row-popover-host", Style = posStyle, OnClick = e => e.StopPropagation() };
+        root.Children.Add(new LightDismissWatcher
+        {
+            Key = $"net-more-dismiss:{id}",
+            SurfaceGetter = () => popHostRef.Current,
+            ExcludedElementsGetter = () => _moreBtnRefs.Values.Select(r => r.Current),
+            OnDismiss = () =>
+            {
+                if (_moreMenuIdentity == null) return;
+                _moreMenuIdentity = null;
+                RequestInvalidate();
+            }
+        });
+        var pop = new Div { Class = "net-row-popover" };
+        pop.Children.Add(PopoverItem(row.ActionText, () =>
+        {
+            _moreMenuIdentity = null;
+            _ = OpenRowAsync(row, edit: false);
+        }));
+        if (row.Server != null && !row.Discovered)
+        {
+            pop.Children.Add(PopoverItem(LocalizationText.Get("network.edit"), () =>
+            {
+                _moreMenuIdentity = null;
+                _ = OpenRowAsync(row, edit: true);
+            }));
+        }
+        if (row.IsConnected)
+        {
+            pop.Children.Add(PopoverItem(LocalizationText.Get("network.disconnect"), () =>
+            {
+                _moreMenuIdentity = null;
+                _ = DisconnectRowAsync(row);
+            }));
+        }
+        if (row.Server != null && !row.Discovered && _remotes != null)
+        {
+            var capturedServer = row.Server;
+            pop.Children.Add(PopoverItem(LocalizationText.Get("network.remove-saved"), () =>
+            {
+                _moreMenuIdentity = null;
+                RemoveSavedServer(capturedServer);
+            }, enabled: !row.IsConnected));
+        }
+        popHost.Children.Add(new AwBackdropGlassSurface
+        {
+            CornerRadius = 10f,
+            IsPopupGlass = true,
+            ForceLiveBlur = true,
+            BlurRadius = dark ? 24f : 18f,
+            OuterShadow = ShadowPreset.PopupGlass,
+            RimThickness = 0.5f,
+            InlineStyle = "width:100%;min-width:148px;",
+            Child = pop
+        });
+        root.Children.Add(popHost);
     }
 
     private void HandleKeyDown(KeyEvent ke, IReadOnlyList<NetworkLocationRow> rows)

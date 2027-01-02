@@ -2439,8 +2439,18 @@ public sealed class HomeDashboardView : ReactiveViewComponent
        ============================================================ */
     private Node BuildWorkgroupsStrip(float width, bool dark)
     {
-        var section = new Div { Style = "display:flex;flex-direction:column;gap:8px;min-width:0;" };
-        var hdr = new Div { Style = "display:flex;flex-direction:row;align-items:center;justify-content:space-between;height:24px;min-height:24px;" };
+        var section = new Div
+        {
+            Style = _showWorkgroupsPopover
+                ? "position:relative;z-index:40;display:flex;flex-direction:column;gap:8px;min-width:0;"
+                : "display:flex;flex-direction:column;gap:8px;min-width:0;"
+        };
+        var hdr = new Div
+        {
+            Style = _showWorkgroupsPopover
+                ? "position:relative;z-index:40;display:flex;flex-direction:row;align-items:center;justify-content:space-between;height:24px;min-height:24px;"
+                : "display:flex;flex-direction:row;align-items:center;justify-content:space-between;height:24px;min-height:24px;"
+        };
         hdr.Children.Add(new Span(Loc("home.section.workgroups", "工作组")) { Style = "font-size:13px;line-height:18px;font-weight:600;color:var(--text-primary);" });
         hdr.Children.Add(BuildWorkgroupsLink(Loc("home.action.manage_workgroups", "管理"), dark));
         section.Children.Add(hdr);
@@ -2609,8 +2619,18 @@ public sealed class HomeDashboardView : ReactiveViewComponent
        ============================================================ */
     private Node BuildFrequentFoldersSection(bool hideWorkgroupsLink, bool dark)
     {
-        var section = new Div { Style = "display:flex;flex-direction:column;gap:8px;min-width:0;" };
-        var hdr = new Div { Style = "display:flex;flex-direction:row;align-items:center;justify-content:space-between;height:26px;min-height:26px;" };
+        var section = new Div
+        {
+            Style = _showWorkgroupsPopover && !hideWorkgroupsLink
+                ? "position:relative;z-index:40;display:flex;flex-direction:column;gap:8px;min-width:0;"
+                : "display:flex;flex-direction:column;gap:8px;min-width:0;"
+        };
+        var hdr = new Div
+        {
+            Style = _showWorkgroupsPopover && !hideWorkgroupsLink
+                ? "position:relative;z-index:40;display:flex;flex-direction:row;align-items:center;justify-content:space-between;height:26px;min-height:26px;"
+                : "display:flex;flex-direction:row;align-items:center;justify-content:space-between;height:26px;min-height:26px;"
+        };
         hdr.Children.Add(new Span(Loc("home.section.frequent_folders", "常用目录")) { Style = "font-size:13px;line-height:18px;font-weight:600;color:var(--text-primary);" });
         if (!hideWorkgroupsLink)
             hdr.Children.Add(BuildWorkgroupsLink(Loc("home.action.workgroups", "工作组"), dark));

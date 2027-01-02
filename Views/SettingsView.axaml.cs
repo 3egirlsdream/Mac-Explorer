@@ -412,11 +412,24 @@ public sealed partial class AwSettingsView : ReactiveViewComponent
     private string? _initialMarketKeywordProp;
     private int _settingsRequestSeqProp;
     private string _section;
+    private readonly record struct OpenDropdownSpec(
+        string Id,
+        IReadOnlyList<(string Value, string Label)> Options,
+        string SelectedValue,
+        Action<string> OnSelect,
+        int Width);
+
     private string? _openDropdownId;
+    private bool _buildingFullRoot;
+    private OpenDropdownSpec? _pendingDropdownSpec;
+    private Div? _pendingOpenWithPicker;
+    private readonly Ref<Element> _openWithAddBtnRef = new();
+    private readonly Ref<Element> _openWithPickerRef = new();
     private readonly Dictionary<string, Ref<Element>> _dropdownTriggerRefs = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Ref<Element>> _navItemRefs = new(StringComparer.Ordinal);
     private readonly ScrollController _navScroll = new();
     private readonly ScrollController _contentScroll = new();
+    private Action<ScrollEvent>? _contentScrollDismissHandler;
     private readonly Ref<Element>[] _folderStyleOptionRefs = Enumerable.Range(0, FolderStyleOptions.Length).Select(_ => new Ref<Element>()).ToArray();
     private CancellationTokenSource? _previewCts;
     private Action? _bgChangedHandler;
@@ -910,6 +923,17 @@ public sealed partial class AwSettingsView : ReactiveViewComponent
         });
         SvgIconCache.FolderStyleChanged += _folderStyleChangedHandler;
 
+        _contentScrollDismissHandler = _ =>
+        {
+            if (_openDropdownId == null && !_showAddAppPopup && _openPalettePresetId == null) return;
+            _openDropdownId = null;
+            _showAddAppPopup = false;
+            if (_openPalettePresetId != null)
+                CloseBackgroundPalette(restoreFocus: false);
+            if (IsMounted) Invalidate();
+        };
+        _contentScroll.Scrolled += _contentScrollDismissHandler;
+
         EnsureShortcutSettings().Attach();
 
         if (_section == "appearance")
@@ -954,6 +978,10 @@ public sealed partial class AwSettingsView : ReactiveViewComponent
         if (_folderStyleChangedHandler != null)
             SvgIconCache.FolderStyleChanged -= _folderStyleChangedHandler;
         _folderStyleChangedHandler = null;
+
+        if (_contentScrollDismissHandler != null)
+            _contentScroll.Scrolled -= _contentScrollDismissHandler;
+        _contentScrollDismissHandler = null;
 
         _shortcutSettings?.Detach();
 
@@ -1548,25 +1576,48 @@ public sealed partial class AwSettingsView : ReactiveViewComponent
         };
         page.Attributes["data-role"] = "settings-page-container";
 
-        page.Children.Add(_section switch
+        _pendingDropdownSpec = null;
+        _pendingOpenWithPicker = null;
+        _buildingFullRoot = true;
+        try
         {
-            "general" => BuildGeneralPage(),
-            "appearance" => BuildAppearancePage(dark),
-            "display" => BuildDisplayPage(dark),
-            "sidebar" => BuildSidebarPage(dark),
-            "files" => BuildFilesPage(),
-            "search" => BuildSearchPage(),
-            "openwith" => BuildOpenWithPage(dark),
-            "integrations" => BuildIntegrationsPage(),
-            "plugins" => BuildPluginsPage(),
-            "copilot" => BuildCopilotPage(),
-            "shortcuts" => BuildShortcutsPage(dark),
-            "about" => BuildAboutPage(),
-            _ => BuildGeneralPage()
-        });
+            page.Children.Add(_section switch
+            {
+                "general" => BuildGeneralPage(),
+                "appearance" => BuildAppearancePage(dark),
+                "display" => BuildDisplayPage(dark),
+                "sidebar" => BuildSidebarPage(dark),
+                "files" => BuildFilesPage(),
+                "search" => BuildSearchPage(),
+                "openwith" => BuildOpenWithPage(dark),
+                "integrations" => BuildIntegrationsPage(),
+                "plugins" => BuildPluginsPage(),
+                "copilot" => BuildCopilotPage(),
+                "shortcuts" => BuildShortcutsPage(dark),
+                "about" => BuildAboutPage(),
+                _ => BuildGeneralPage()
+            });
+        }
+        finally
+        {
+            _buildingFullRoot = false;
+        }
 
         scrollHost.Children.Add(page);
         root.Children.Add(AppScrollArea.Wrap(scrollHost, controller: _contentScroll, key: "settings-content-scroll"));
+
+        if (_pendingDropdownSpec is { } dropdownSpec)
+        {
+            _pendingDropdownSpec = null;
+            AppendDropdownOverlay(root, dropdownSpec);
+        }
+
+        if (_pendingOpenWithPicker != null && string.Equals(_section, "openwith", StringComparison.Ordinal))
+        {
+            var picker = _pendingOpenWithPicker;
+            _pendingOpenWithPicker = null;
+            AppendOpenWithPickerOverlay(root, picker);
+        }
 
         if (_openPalettePresetId != null && string.Equals(_section, "appearance", StringComparison.Ordinal))
             AppendBackgroundPaletteOverlay(root, _services.GetService<BackgroundThemeService>(), _services.GetService<ISettingsService>(), dark);
@@ -1821,55 +1872,148 @@ public sealed partial class AwSettingsView : ReactiveViewComponent
 
         if (isOpen)
         {
-            var menuInnerRef = new Ref<Element>();
-            var menuInner = new Div
+            if (_buildingFullRoot)
             {
-                Ref = menuInnerRef,
-                Style = "position:relative;z-index:1;width:100%;padding:4px;display:flex;flex-direction:column;gap:2px;max-height:240px;overflow-y:auto;box-sizing:border-box;",
-                OnClick = e => e.StopPropagation()
-            };
-            host.Children.Add(new LightDismissWatcher
-            {
-                Key = $"settings-dropdown-dismiss:{id}",
-                SurfaceGetter = () => menuInnerRef.Current,
-                ExcludedElementsGetter = () => _dropdownTriggerRefs.Values.Select(r => r.Current),
-                OnDismiss = () =>
-                {
-                    if (_openDropdownId == null) return;
-                    _openDropdownId = null;
-                    Invalidate();
-                }
-            });
-            foreach (var (val, lbl) in options)
-            {
-                var active = string.Equals(val, selectedValue, StringComparison.Ordinal);
-                var captured = val;
-                var row = new Div
-                {
-                    Style = $"height:28px;padding:0 10px;border-radius:6px;display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;background:{(active ? "var(--interaction-selected)" : "transparent")};color:{(active ? "var(--text-primary)" : "var(--text-secondary)")};font-size:12.5px;font-weight:{(active ? "600" : "400")};",
-                    OnClick = e =>
-                    {
-                        e?.StopPropagation();
-                        _openDropdownId = null;
-                        onSelect(captured);
-                        if (IsMounted) Invalidate();
-                    }
-                };
-                row.Attributes["data-role"] = $"dropdown-option:{id}";
-                row.Attributes["data-value"] = val;
-                row.Attributes["data-label"] = lbl;
-                row.Children.Add(new Span(lbl) { Style = "white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" });
-                if (active)
-                    row.Children.Add(FluentIcon.Create(AppIcons.Checkmark, 13, ThemeStylesheet.IsDark ? "#60A5FA" : "#2463D4"));
-                menuInner.Children.Add(row);
+                _pendingDropdownSpec = new OpenDropdownSpec(id, options, selectedValue, onSelect, width);
             }
-            host.Children.Add(AwBackdropGlassSurface.CreatePopupHost(
-                menuInner,
-                $"position:absolute;top:32px;right:0;min-width:{width}px;z-index:520;",
-                cornerRadius: 10f));
+            else
+            {
+                var (menuInner, watcher) = BuildDropdownPopupContent(id, options, selectedValue, onSelect);
+                host.Children.Add(watcher);
+                host.Children.Add(AwBackdropGlassSurface.CreatePopupHost(
+                    menuInner,
+                    $"position:absolute;top:32px;right:0;min-width:{width}px;z-index:520;",
+                    cornerRadius: 10f));
+            }
         }
 
         return host;
+    }
+
+    private (Div MenuInner, LightDismissWatcher Watcher) BuildDropdownPopupContent(
+        string id,
+        IReadOnlyList<(string Value, string Label)> options,
+        string selectedValue,
+        Action<string> onSelect)
+    {
+        var menuInnerRef = new Ref<Element>();
+        var menuInner = new Div
+        {
+            Ref = menuInnerRef,
+            Style = "position:relative;z-index:1;width:100%;padding:4px;display:flex;flex-direction:column;gap:2px;max-height:240px;overflow-y:auto;box-sizing:border-box;",
+            OnClick = e => e.StopPropagation()
+        };
+        var watcher = new LightDismissWatcher
+        {
+            Key = $"settings-dropdown-dismiss:{id}",
+            SurfaceGetter = () => menuInnerRef.Current,
+            ExcludedElementsGetter = () => _dropdownTriggerRefs.Values.Select(r => r.Current),
+            OnDismiss = () =>
+            {
+                if (_openDropdownId == null) return;
+                _openDropdownId = null;
+                Invalidate();
+            }
+        };
+        foreach (var (val, lbl) in options)
+        {
+            var active = string.Equals(val, selectedValue, StringComparison.Ordinal);
+            var captured = val;
+            var row = new Div
+            {
+                Style = $"height:28px;padding:0 10px;border-radius:6px;display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;background:{(active ? "var(--interaction-selected)" : "transparent")};color:{(active ? "var(--text-primary)" : "var(--text-secondary)")};font-size:12.5px;font-weight:{(active ? "600" : "400")};",
+                OnClick = e =>
+                {
+                    e?.StopPropagation();
+                    _openDropdownId = null;
+                    onSelect(captured);
+                    if (IsMounted) Invalidate();
+                }
+            };
+            row.Attributes["data-role"] = $"dropdown-option:{id}";
+            row.Attributes["data-value"] = val;
+            row.Attributes["data-label"] = lbl;
+            row.Children.Add(new Span(lbl) { Style = "white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" });
+            if (active)
+                row.Children.Add(FluentIcon.Create(AppIcons.Checkmark, 13, ThemeStylesheet.IsDark ? "#60A5FA" : "#2463D4"));
+            menuInner.Children.Add(row);
+        }
+        return (menuInner, watcher);
+    }
+
+    private void AppendDropdownOverlay(Div root, OpenDropdownSpec spec)
+    {
+        var anchor = _dropdownTriggerRefs.TryGetValue(spec.Id, out var rf)
+            ? (rf.Current?.GetBoundingClientRect() ?? default)
+            : default;
+        var vp = Root?.ViewportSize ?? default;
+        var vpW = vp.Width > 1f ? vp.Width : 1280f;
+        var vpH = vp.Height > 1f ? vp.Height : 800f;
+
+        string posStyle;
+        if (anchor.Width > 0.5f && anchor.Height > 0.5f)
+        {
+            var menuW = MathF.Max(spec.Width, anchor.Width);
+            var estH = Math.Min(240f, Math.Max(1, spec.Options.Count) * 30f + 10f);
+            var openBelow = anchor.Bottom + 4f + estH <= vpH - 12f || anchor.Top < estH + 16f;
+            var top = openBelow ? anchor.Bottom + 4f : MathF.Max(12f, anchor.Top - estH - 4f);
+            var left = Math.Clamp(anchor.Right - menuW, 12f, MathF.Max(12f, vpW - menuW - 12f));
+            posStyle = string.Create(
+                CultureInfo.InvariantCulture,
+                $"position:fixed;top:{top:0.##}px;left:{left:0.##}px;min-width:{menuW:0.##}px;z-index:620;");
+        }
+        else
+        {
+            posStyle = string.Create(
+                CultureInfo.InvariantCulture,
+                $"position:fixed;top:48px;right:32px;min-width:{spec.Width}px;z-index:620;");
+        }
+
+        var (menuInner, watcher) = BuildDropdownPopupContent(spec.Id, spec.Options, spec.SelectedValue, spec.OnSelect);
+        root.Children.Add(watcher);
+        root.Children.Add(AwBackdropGlassSurface.CreatePopupHost(menuInner, posStyle, cornerRadius: 10f));
+    }
+
+    private void AppendOpenWithPickerOverlay(Div root, Div menu)
+    {
+        const float pickerWidth = 360f;
+        const float estH = 300f;
+        var anchor = _openWithAddBtnRef.Current?.GetBoundingClientRect() ?? default;
+        var vp = Root?.ViewportSize ?? default;
+        var vpW = vp.Width > 1f ? vp.Width : 1280f;
+        var vpH = vp.Height > 1f ? vp.Height : 800f;
+
+        string posStyle;
+        if (anchor.Width > 0.5f && anchor.Height > 0.5f)
+        {
+            var openBelow = anchor.Bottom + 4f + estH <= vpH - 12f || anchor.Top < estH + 16f;
+            var top = openBelow ? anchor.Bottom + 4f : MathF.Max(12f, anchor.Top - estH - 4f);
+            var left = Math.Clamp(anchor.Right - pickerWidth, 12f, MathF.Max(12f, vpW - pickerWidth - 12f));
+            posStyle = string.Create(
+                CultureInfo.InvariantCulture,
+                $"position:fixed;top:{top:0.##}px;left:{left:0.##}px;width:{pickerWidth:0.##}px;z-index:620;");
+        }
+        else
+        {
+            posStyle = string.Create(
+                CultureInfo.InvariantCulture,
+                $"position:fixed;top:72px;right:32px;width:{pickerWidth:0.##}px;z-index:620;");
+        }
+
+        menu.Ref = _openWithPickerRef;
+        root.Children.Add(new LightDismissWatcher
+        {
+            Key = "openwith-picker-dismiss",
+            SurfaceGetter = () => _openWithPickerRef.Current,
+            ExcludedElementsGetter = () => [_openWithAddBtnRef.Current],
+            OnDismiss = () =>
+            {
+                if (!_showAddAppPopup) return;
+                _showAddAppPopup = false;
+                if (IsMounted) Invalidate();
+            }
+        });
+        root.Children.Add(AwBackdropGlassSurface.CreatePopupHost(menu, posStyle, cornerRadius: 10f));
     }
 
     private static Div BuildPillRow(string label, Node track)
@@ -5889,6 +6033,7 @@ public sealed partial class AwSettingsView : ReactiveViewComponent
             if (_showAddAppPopup && !_installedAppsLoaded) BeginLoadInstalledApps();
             InvalidateIfMounted();
         }
+        add.Ref = _openWithAddBtnRef;
         add.TabIndex = 0;
         add.Attributes["role"] = "button";
         add.Attributes["aria-label"] = Loc("ui.231");
@@ -5986,8 +6131,15 @@ public sealed partial class AwSettingsView : ReactiveViewComponent
             menu.Attributes["data-role"] = "openwith-picker";
             menu.Children.Add(searchRow);
             menu.Children.Add(appList);
-            headerActions.Children.Add(AwBackdropGlassSurface.CreatePopupHost(
-                menu, "position:absolute;top:27px;right:0;width:360px;z-index:521;", cornerRadius: 10f));
+            if (_buildingFullRoot)
+            {
+                _pendingOpenWithPicker = menu;
+            }
+            else
+            {
+                headerActions.Children.Add(AwBackdropGlassSurface.CreatePopupHost(
+                    menu, "position:absolute;top:27px;right:0;width:360px;z-index:521;", cornerRadius: 10f));
+            }
         }
 
         if (_openWithRules.Count == 0)

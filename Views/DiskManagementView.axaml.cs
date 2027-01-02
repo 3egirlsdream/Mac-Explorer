@@ -64,7 +64,12 @@ public sealed class DiskManagementView : global::AwAUI.UI.Component
     private bool _showDetail;
     private readonly Ref<Element> _diskLayoutRef = new();
     private readonly Ref<Element> _backRef = new();
+    private readonly Ref<Element> _moreBtnRef = new();
     private readonly ScrollController _diskListScroll = new();
+    private readonly ScrollController _diskDetailScroll = new();
+    private Action<ScrollEvent>? _diskDetailScrollDismissHandler;
+    private bool _buildingFullRoot;
+    private DiskInfo? _pendingMoreMenuDisk;
     private readonly Ref<Element> _selectedDiskRowRef = new();
     private long _focusRequestVersion;
     private DispatcherTimer? _layoutWatch;
@@ -417,6 +422,13 @@ public sealed class DiskManagementView : global::AwAUI.UI.Component
         _launcherService ??= sp?.GetService<IApplicationLauncherService>();
 
         AttachWindowListeners();
+        _diskDetailScrollDismissHandler = _ =>
+        {
+            if (!_showMoreMenu) return;
+            _showMoreMenu = false;
+            RequestRender();
+        };
+        _diskDetailScroll.Scrolled += _diskDetailScrollDismissHandler;
         UpdateActivity();
         if (!_testMounted)
         {
@@ -432,6 +444,9 @@ public sealed class DiskManagementView : global::AwAUI.UI.Component
         Interlocked.Increment(ref _focusRequestVersion);
         _layoutWatch?.Dispose();
         _layoutWatch = null;
+        if (_diskDetailScrollDismissHandler != null)
+            _diskDetailScroll.Scrolled -= _diskDetailScrollDismissHandler;
+        _diskDetailScrollDismissHandler = null;
         DetachWindowListeners();
         DeactivateListening();
         base.OnUnmount();
@@ -1024,11 +1039,27 @@ public sealed class DiskManagementView : global::AwAUI.UI.Component
 
         if (!_compact || _showDetail)
         {
-            var detail = BuildDetailPane(active, isDisconnected, dark, themed, mutedIcon, accentIcon);
+            _pendingMoreMenuDisk = null;
+            _buildingFullRoot = true;
+            Div detail;
+            try
+            {
+                detail = BuildDetailPane(active, isDisconnected, dark, themed, mutedIcon, accentIcon);
+            }
+            finally
+            {
+                _buildingFullRoot = false;
+            }
             detail.Attributes["data-disk-pane"] = "detail";
-            layout.Children.Add(AppScrollArea.Wrap(detail, key: "disk-detail-scroll-area"));
+            layout.Children.Add(AppScrollArea.Wrap(detail, controller: _diskDetailScroll, key: "disk-detail-scroll-area"));
         }
         root.Children.Add(layout);
+
+        if (_pendingMoreMenuDisk is { } menuDisk)
+        {
+            _pendingMoreMenuDisk = null;
+            AppendMoreMenuOverlay(root, menuDisk);
+        }
         return root;
     }
 
@@ -1274,10 +1305,9 @@ public sealed class DiskManagementView : global::AwAUI.UI.Component
         }
 
         var moreWrap = new Div { Style = "position:relative;display:inline-flex;flex-shrink:0;" };
-        var moreBtnRef = new Ref<Element>();
         var moreBtn = new Div
         {
-            Ref = moreBtnRef,
+            Ref = _moreBtnRef,
             Class = "btn ghost icon-btn",
             Style = "width:28px;height:28px;",
             OnClick = e =>
@@ -1300,46 +1330,16 @@ public sealed class DiskManagementView : global::AwAUI.UI.Component
 
         if (_showMoreMenu)
         {
-            var menuPopRef = new Ref<Element>();
-            var menuInner = new Div
+            if (_buildingFullRoot)
             {
-                Style = "display:flex;flex-direction:column;",
-                OnClick = e => e.StopPropagation()
-            };
-            foreach (var item in BuildMoreMenuItems(active))
-                menuInner.Children.Add(item);
-            moreWrap.Children.Add(new Div
+                _pendingMoreMenuDisk = active;
+            }
+            else
             {
-                Ref = menuPopRef,
-                Class = "disk-more-popover",
-                Style = "z-index:520;",
-                OnClick = e => e.StopPropagation(),
-                Children =
-                {
-                    new AwBackdropGlassSurface
-                    {
-                        CornerRadius = 10f,
-                        IsPopupGlass = true,
-                        ForceLiveBlur = true,
-                        OuterShadow = ShadowPreset.PopupGlass,
-                        RimThickness = 0.5f,
-                        ContentStyle = "padding:6px;",
-                        Child = menuInner
-                    }
-                }
-            });
-            moreWrap.Children.Add(new LightDismissWatcher
-            {
-                Key = "disk-more-menu-dismiss",
-                SurfaceGetter = () => menuPopRef.Current,
-                ExcludedElementsGetter = () => [moreBtnRef.Current],
-                OnDismiss = () =>
-                {
-                    if (!_showMoreMenu) return;
-                    _showMoreMenu = false;
-                    Invalidate();
-                }
-            });
+                var (popover, watcher) = BuildMoreMenuContent(active, "z-index:520;");
+                moreWrap.Children.Add(popover);
+                moreWrap.Children.Add(watcher);
+            }
         }
         actions.Children.Add(moreWrap);
         detail.Children.Add(actions);
@@ -1443,6 +1443,76 @@ public sealed class DiskManagementView : global::AwAUI.UI.Component
         }
 
         return detail;
+    }
+
+    private (Div Popover, LightDismissWatcher Watcher) BuildMoreMenuContent(DiskInfo active, string posStyle)
+    {
+        var menuPopRef = new Ref<Element>();
+        var menuInner = new Div
+        {
+            Style = "display:flex;flex-direction:column;",
+            OnClick = e => e.StopPropagation()
+        };
+        foreach (var item in BuildMoreMenuItems(active))
+            menuInner.Children.Add(item);
+        var popover = new Div
+        {
+            Ref = menuPopRef,
+            Class = "disk-more-popover",
+            Style = posStyle,
+            OnClick = e => e.StopPropagation(),
+            Children =
+            {
+                new AwBackdropGlassSurface
+                {
+                    CornerRadius = 10f,
+                    IsPopupGlass = true,
+                    ForceLiveBlur = true,
+                    OuterShadow = ShadowPreset.PopupGlass,
+                    RimThickness = 0.5f,
+                    ContentStyle = "padding:6px;",
+                    Child = menuInner
+                }
+            }
+        };
+        var watcher = new LightDismissWatcher
+        {
+            Key = "disk-more-menu-dismiss",
+            SurfaceGetter = () => menuPopRef.Current,
+            ExcludedElementsGetter = () => [_moreBtnRef.Current],
+            OnDismiss = () =>
+            {
+                if (!_showMoreMenu) return;
+                _showMoreMenu = false;
+                Invalidate();
+            }
+        };
+        return (popover, watcher);
+    }
+
+    private void AppendMoreMenuOverlay(Div root, DiskInfo active)
+    {
+        var anchor = _moreBtnRef.Current?.GetBoundingClientRect() ?? default;
+        var vp = Root?.ViewportSize ?? default;
+        var vpW = vp.Width > 1f ? vp.Width : 1280f;
+        var vpH = vp.Height > 1f ? vp.Height : 800f;
+        string posStyle;
+        if (anchor.Width > 0.5f && anchor.Height > 0.5f)
+        {
+            const float menuW = 160f;
+            const float estH = 140f;
+            var openBelow = anchor.Bottom + 4f + estH <= vpH - 12f || anchor.Top < estH + 16f;
+            var top = openBelow ? anchor.Bottom + 4f : MathF.Max(12f, anchor.Top - estH - 4f);
+            var left = Math.Clamp(anchor.Left, 12f, MathF.Max(12f, vpW - menuW - 12f));
+            posStyle = $"position:fixed;top:{top:0.##}px;left:{left:0.##}px;right:auto;min-width:148px;z-index:620;";
+        }
+        else
+        {
+            posStyle = "position:fixed;top:120px;left:280px;right:auto;min-width:148px;z-index:620;";
+        }
+        var (popover, watcher) = BuildMoreMenuContent(active, posStyle);
+        root.Children.Add(popover);
+        root.Children.Add(watcher);
     }
 
     private static Div WrapSettingsCard(Div card, bool themed, string? hostStyle = null)

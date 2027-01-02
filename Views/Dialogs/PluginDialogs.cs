@@ -1486,7 +1486,7 @@ public static class AwConversionOptionsDialog
             };
 
             // Target format dropdown
-            var formatGroup = new Div { Class = "settings-group", Style = _formatMenuOpen ? "overflow:visible;position:relative;z-index:20;" : "" };
+            var formatGroup = new Div { Class = "settings-group", Style = _formatMenuOpen ? "overflow:visible;position:relative;z-index:520;" : "" };
             formatGroup.Children.Add(CompactRow(LocalizationText.Get("目标格式"), BuildFormatSelect(), divider: false));
             root.Children.Add(formatGroup);
 
@@ -1686,7 +1686,7 @@ public static class AwConversionOptionsDialog
 
         private Node BuildFormatSelect()
         {
-            var wrapper = new Div { Style = "position:relative;flex:1;min-width:0;" };
+            var wrapper = new Div { Style = _formatMenuOpen ? "position:relative;flex:1;min-width:0;z-index:520;" : "position:relative;flex:1;min-width:0;" };
             var label = _formats.Count > 0 ? FormatDisplayName(_selectedFormat) : LocalizationText.Get("无可用格式");
             var trigger = new Div
             {
