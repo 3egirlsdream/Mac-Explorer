@@ -186,6 +186,25 @@ public sealed class WindowsMilestone3Tests
         Assert.False(string.IsNullOrWhiteSpace(iconBase64));
     }
 
+    [Theory]
+    [InlineData("app.exe")]
+    [InlineData("setup.EXE")]
+    [InlineData("run.cmd")]
+    [InlineData("run.bat")]
+    [InlineData("tool.com")]
+    [InlineData("saver.scr")]
+    [InlineData("dos.pif")]
+    public async Task WindowsContextMenuSkipsSelfExecutingExtensions(string fileName)
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        var service = new MacExplorer.Platforms.Windows.Services.WindowsContextMenuService(null!, null!);
+        var apps = await service.GetApplicationsForFileAsync(Path.Combine(Path.GetTempPath(), fileName));
+
+        Assert.Empty(apps);
+    }
+
     [Fact]
     public void OptionalComponentsExcludeExternalQuickLookAndSupportCleanup()
     {

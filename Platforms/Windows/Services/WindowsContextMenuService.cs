@@ -19,6 +19,11 @@ namespace MacExplorer.Platforms.Windows.Services;
 /// </summary>
 public sealed class WindowsContextMenuService : IContextMenuService
 {
+    private static readonly HashSet<string> SelfExecutingExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".exe", ".com", ".scr", ".bat", ".cmd", ".pif"
+    };
+
     private readonly IApplicationLauncherService _launcher;
     private readonly IOpenWithAppService _openWithService;
     private readonly ConcurrentDictionary<string, IReadOnlyList<RegisteredApp>> _appsByExt = new(StringComparer.OrdinalIgnoreCase);
@@ -49,7 +54,7 @@ public sealed class WindowsContextMenuService : IContextMenuService
             return Task.FromResult<IReadOnlyList<RegisteredApp>>([]);
 
         var ext = Path.GetExtension(filePath);
-        if (string.IsNullOrWhiteSpace(ext))
+        if (string.IsNullOrWhiteSpace(ext) || IsSelfExecutingExtension(ext))
             return Task.FromResult<IReadOnlyList<RegisteredApp>>([]);
 
         if (_appsByExt.TryGetValue(ext, out var cached))
@@ -71,7 +76,7 @@ public sealed class WindowsContextMenuService : IContextMenuService
         var exePaths = await Task.Run(() => filePaths
             .Where(p => !string.IsNullOrWhiteSpace(p) && !Directory.Exists(p))
             .Select(Path.GetExtension)
-            .Where(ext => !string.IsNullOrWhiteSpace(ext))
+            .Where(ext => !string.IsNullOrWhiteSpace(ext) && !IsSelfExecutingExtension(ext))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .Select(ext => WindowsShellNative.GetDefaultAppExePath(ext!))
             .OfType<string>()
@@ -169,6 +174,9 @@ public sealed class WindowsContextMenuService : IContextMenuService
         }
         return actions;
     }
+
+    internal static bool IsSelfExecutingExtension(string? extension)
+        => !string.IsNullOrWhiteSpace(extension) && SelfExecutingExtensions.Contains(extension);
 
     public bool IsAppInstalled(string bundleIdentifier) => ResolveExecutablePath(bundleIdentifier) != null;
 
