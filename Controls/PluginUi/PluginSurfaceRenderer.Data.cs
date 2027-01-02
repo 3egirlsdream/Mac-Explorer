@@ -35,7 +35,7 @@ public sealed partial class PluginSurfaceRenderer
         var emptyText = GetString(node, "emptyText", "");
         var padCss = ResolvePaddingCss(node, null);
         var justifyCss = MapJustifyCss(GetString(node, "justify", "start"));
-        var alignCss = MapAlignItemsCss(GetString(node, "alignItems", layoutMode == "row" ? "center" : "stretch"));
+        var alignCss = MapAlignItemsCss(GetString(node, "alignItems", "stretch"));
         var gapCss = Math.Abs(colGap - rowGap) < 0.01
             ? $"gap:{FmtPx(gap)};"
             : $"column-gap:{FmtPx(colGap)};row-gap:{FmtPx(rowGap)};";

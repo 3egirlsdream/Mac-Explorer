@@ -468,6 +468,7 @@ public sealed partial class MainShellView : ReactiveViewComponent
     private CancellationTokenSource? _wallpaperRenderCts;
     private int _wallpaperOptionsRevision;
     private int _wallpaperRevision;
+    private bool _usingStartupWallpaper;
     private readonly List<(BackgroundThemeComposition Frame, int RetireAtFrame)> _retiredWallpaperFrames = [];
     private global::AwAUI.UI.UIHost? _wallpaperHost;
     private int _wallpaperCompletedFrames;
@@ -2000,11 +2001,16 @@ public sealed partial class MainShellView : ReactiveViewComponent
             {
                 if (!ReferenceEquals(_trackedFileList, sel.FileList))
                 {
-                    if (_trackedFileList != null && _mountedFileListView is { IsMounted: true } prevFlView)
+                    if (_trackedFileList != null)
                     {
                         var prevTab = _vm.Tabs.FirstOrDefault(t => ReferenceEquals(t.FileList, _trackedFileList));
                         if (prevTab != null)
-                            GetOrCreateTabState(prevTab).FileListSnapshot = prevFlView.CaptureTabSnapshot();
+                        {
+                            var prevState = GetOrCreateTabState(prevTab);
+                            prevState.FileListSnapshot = _mountedFileListView is { IsMounted: true } prevFlView
+                                ? prevFlView.CaptureTabSnapshot()
+                                : null;
+                        }
                     }
                     _faceInlineRename = null;
                     _pendingRenamePath = null;
@@ -2523,6 +2529,7 @@ public sealed partial class MainShellView : ReactiveViewComponent
         if (bgService != null)
         {
             bgService.RegisterConsumer(this);
+            TryHydrateStartupWallpaper(bgService);
             _bgChangedHandler = () => Dispatcher.UIThread.Post(() =>
             {
                 _wallpaperOptionsRevision++;
@@ -2805,10 +2812,35 @@ public sealed partial class MainShellView : ReactiveViewComponent
         _wallpaperPendingKey = null;
     }
 
+    private void TryHydrateStartupWallpaper(BackgroundThemeService bgService)
+    {
+        if (_wallpaperFrame != null) return;
+        var dark = ThemeStylesheet.IsDark;
+        using var cached = bgService.TryLoadStartupCacheBitmap(dark);
+        if (cached == null) return;
+        try
+        {
+            var titleColors = BackgroundThemeComposition.CreateTitleColors(
+                cached, bgService.Options, dark, CancellationToken.None);
+            var frame = new BackgroundThemeComposition(BackgroundThemeArtwork.ToBitmap(cached), titleColors);
+            var glass = AwBackdropGlassSurface.PrepareClampedWallpaper(
+                cached, dark, 1f, cached.Width, cached.Height);
+            _wallpaperFrame = frame;
+            _wallpaperRevision++;
+            _usingStartupWallpaper = true;
+            AwBackdropGlassSurface.ApplyPreparedWallpaper(
+                glass, Interlocked.Increment(ref _wallpaperGlassVersion));
+            if (!ThemeStylesheet.IsThemedBackdrop)
+                ThemeStylesheet.Apply(dark, themedBackdrop: true);
+        }
+        catch { }
+    }
+
     private void ClearWallpaperFrame(bool invalidate = true)
     {
         CancelWallpaperRender();
         _wallpaperFrameKey = null;
+        _usingStartupWallpaper = false;
         var previous = _wallpaperFrame;
         _wallpaperFrame = null;
         _wallpaperRevision++;
@@ -2879,6 +2911,11 @@ public sealed partial class MainShellView : ReactiveViewComponent
                         new global::Avalonia.Size(key.Width, key.Height), key.Dark, key.Scale, token);
                     using (skComposed)
                     {
+                        try
+                        {
+                            bgService.SaveStartupCache(skComposed, key.Dark, bgService.Options);
+                        }
+                        catch { }
                         AwBackdropGlassSurface.PreparedWallpaperCache? glass = null;
                         try
                         {
@@ -2899,6 +2936,7 @@ public sealed partial class MainShellView : ReactiveViewComponent
             var previous = _wallpaperFrame;
             _wallpaperFrame = composed;
             composed = null;
+            _usingStartupWallpaper = false;
             _wallpaperFrameKey = key;
             _wallpaperPendingKey = null;
             _wallpaperRevision++;
@@ -3617,7 +3655,7 @@ public sealed partial class MainShellView : ReactiveViewComponent
             state.Page = "Home";
             state.HasReachedVirtualPath = false;
             RunTask(ActiveList.NavigateToAsync(VirtualPath.Home));
-            Invalidate();
+            ScheduleInvalidate();
             return;
         }
         if (string.Equals(path, VirtualPath.Network, StringComparison.OrdinalIgnoreCase))
@@ -3626,7 +3664,7 @@ public sealed partial class MainShellView : ReactiveViewComponent
             state.HasReachedVirtualPath = false;
             if (FeatureAccess.CanUse(PremiumFeature.Network))
                 RunTask(ActiveList.NavigateToAsync(VirtualPath.Network));
-            Invalidate();
+            ScheduleInvalidate();
             return;
         }
         if (string.Equals(path, VirtualPath.Git, StringComparison.OrdinalIgnoreCase))
@@ -3634,7 +3672,7 @@ public sealed partial class MainShellView : ReactiveViewComponent
             state.Page = "Git";
             state.HasReachedVirtualPath = false;
             RunTask(ActiveList.NavigateToAsync(VirtualPath.Git));
-            Invalidate();
+            ScheduleInvalidate();
             return;
         }
         state.Page = "Files";
@@ -3656,7 +3694,8 @@ public sealed partial class MainShellView : ReactiveViewComponent
         var bgService = _services.GetService<BackgroundThemeService>();
         if (bgService?.IsActive == true)
             ScheduleWallpaperRenderFromRoot();
-        var hasWallpaper = bgService?.IsActive == true && _wallpaperFrame != null;
+        var hasWallpaper = _wallpaperFrame != null
+            && (bgService?.IsActive == true || (_usingStartupWallpaper && bgService?.Options.Enabled == true));
         var isMac = OperatingSystem.IsMacOS();
         var isFullScreen = false;
 #if !WINDOWS
@@ -5410,6 +5449,11 @@ public sealed partial class MainShellView : ReactiveViewComponent
                 PendingScrollRestore = pendingRestore,
                 PendingTabSnapshot = tabState.FileListSnapshot,
                 TabSwitchToken = tabState.TabSwitchToken,
+                OnTabSnapshotApplied = token =>
+                {
+                    if (tabState.TabSwitchToken == token)
+                        tabState.FileListSnapshot = null;
+                },
                 IsPaneFocused = isPaneFocused,
                 CutPaths = cutPaths,
                 HiddenColumns = tabState.HiddenColumns,

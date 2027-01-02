@@ -21,6 +21,7 @@ namespace MacExplorer.AwAUI.Views.Dialogs;
 /// </summary>
 public static class CollectionManagerDialog
 {
+    internal static void EnsureStyles() => CollectionManagerContent.EnsureStyles();
     public static long Show(IFileTagService? tagService, Action? onChanged = null)
     {
         return AwModalHost.Show(
@@ -74,7 +75,7 @@ public static class CollectionManagerDialog
             EnsureStyles();
         }
 
-        private static void EnsureStyles()
+        internal static void EnsureStyles()
         {
             if (_stylesRegistered) return;
             _stylesRegistered = true;

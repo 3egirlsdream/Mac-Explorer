@@ -361,7 +361,7 @@ public sealed partial class AwSettingsView : ReactiveViewComponent
 }
 """;
 
-    private static void EnsureSettingsLocalStyleSheet()
+    internal static void EnsureSettingsLocalStyleSheet()
     {
         if (Interlocked.Exchange(ref s_localStyleSheetRegistered, 1) != 0)
             return;

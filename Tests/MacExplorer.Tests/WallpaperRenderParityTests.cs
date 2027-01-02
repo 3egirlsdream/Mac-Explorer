@@ -206,6 +206,39 @@ public sealed class WallpaperRenderParityTests
         }
     }
 
+    [Fact]
+    public async Task StartupWallpaperCacheRoundTripsAndInvalidatesOnDisableOrReset()
+    {
+        var settings = new InMemorySettings();
+        var tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "mexp-bg-cache-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            using var bg = new BackgroundThemeService(settings, tempDir);
+            using var source = new SKBitmap(new SKImageInfo(900, 500, SKColorType.Bgra8888, SKAlphaType.Premul));
+            source.Erase(SKColor.Parse("#3B82F6"));
+            using var encoded = source.Encode(SKEncodedImageFormat.Png, 90);
+            using (var ms = new System.IO.MemoryStream(encoded.ToArray()))
+                await bg.ImportAsync(ms, "wall.png");
+
+            bg.SaveStartupCache(source, dark: false, bg.Options);
+
+            // A brand-new service instance (simulating cold startup before InitializeAsync) loads the cache immediately.
+            using var cold = new BackgroundThemeService(settings, tempDir);
+            using var loaded = cold.TryLoadStartupCacheBitmap(dark: false);
+            Assert.NotNull(loaded);
+            Assert.InRange(Math.Max(loaded!.Width, loaded.Height), 1, 640);
+
+            // Disabling the theme deletes the cache so stale wallpaper never flashes.
+            bg.Update(enabled: false, strength: bg.Options.Strength);
+            Assert.Null(bg.TryLoadStartupCacheBitmap(dark: false));
+        }
+        finally
+        {
+            try { if (System.IO.Directory.Exists(tempDir)) System.IO.Directory.Delete(tempDir, recursive: true); }
+            catch { }
+        }
+    }
+
     private sealed class InMemorySettings : ISettingsService
     {
         private readonly Dictionary<string, string> _values = new(StringComparer.Ordinal);

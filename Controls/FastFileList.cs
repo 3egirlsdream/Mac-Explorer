@@ -239,6 +239,7 @@ public sealed class FastFileListView : global::AwAUI.UI.Component
     internal ScrollRestoreRequest? PendingScrollRestore { get; set; }
     internal TabViewSnapshot? PendingTabSnapshot { get; set; }
     internal int TabSwitchToken { get; set; }
+    internal Action<int>? OnTabSnapshotApplied { get; set; }
     private int _appliedTabSwitchToken = -1;
     public Action<IReadOnlyList<string>, string, bool>? OnDropFiles { get; set; }
     public bool ShowFocusRing { get; set; }
@@ -1268,6 +1269,7 @@ public sealed class FastFileListView : global::AwAUI.UI.Component
             _appliedTabSwitchToken = o.TabSwitchToken;
         PendingTabSnapshot = o.PendingTabSnapshot;
         TabSwitchToken = o.TabSwitchToken;
+        OnTabSnapshotApplied = o.OnTabSnapshotApplied;
         ShowFocusRing = o.ShowFocusRing;
         ForcedHoverIndex = o.ForcedHoverIndex;
         ForceExpandHoveredFolder = o.ForceExpandHoveredFolder;
@@ -1338,6 +1340,8 @@ public sealed class FastFileListView : global::AwAUI.UI.Component
             }
             if (IsMounted && nextCount > 0)
                 ScheduleVisibleUpdate(forceDuringScroll: true);
+            PendingTabSnapshot = null;
+            OnTabSnapshotApplied?.Invoke(o.TabSwitchToken);
         }
         else if (dirChanged)
         {
@@ -1477,7 +1481,7 @@ public sealed class FastFileListView : global::AwAUI.UI.Component
         _treeProbeInflight.Clear();
         while (_treeProbeQueue.TryDequeue(out _)) { }
         Interlocked.Increment(ref _treeCacheGeneration);
-        if (snapshot == null)
+        if (snapshot == null || !SnapshotMatchesCurrentDirectory(snapshot))
         {
             _scrollY = 0f;
             _selectionAnchorPath = null;
@@ -1688,8 +1692,33 @@ public sealed class FastFileListView : global::AwAUI.UI.Component
         };
         ThemeStylesheet.Changed += _themeChangedHandler;
         SyncSurfaceIdentity();
+        ConsumePendingTabSnapshotOnMount();
         ObserveCloudEntries();
         OnBind?.Invoke(this);
+    }
+
+    private bool SnapshotMatchesCurrentDirectory(TabViewSnapshot snapshot)
+        => string.Equals(snapshot.DirectoryPath, CurrentDirectoryPath, StringComparison.Ordinal);
+
+    private void ConsumePendingTabSnapshotOnMount()
+    {
+        if (TabSwitchToken == _appliedTabSwitchToken)
+            return;
+        _appliedTabSwitchToken = TabSwitchToken;
+        if (PendingTabSnapshot is not { } tabSnapshot)
+            return;
+
+        PendingTabSnapshot = null;
+        RestoreTabSnapshot(tabSnapshot);
+        if (HasUnappliedScrollRestoreForCurrentDirectory())
+        {
+            SyncViewportMetricsFromLayout();
+            if (_lastWidth > 1f && _lastHeight > 1f)
+                ApplyPendingScrollRestore(_lastWidth, _lastHeight);
+        }
+        if (Entries.Count > 0)
+            ScheduleVisibleUpdate(forceDuringScroll: true);
+        OnTabSnapshotApplied?.Invoke(TabSwitchToken);
     }
 
     protected override void OnUnmount()

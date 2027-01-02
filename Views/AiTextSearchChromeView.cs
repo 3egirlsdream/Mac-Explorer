@@ -219,7 +219,7 @@ public sealed class AiTextSearchChromeView : global::AwAUI.UI.Component
 }
 """;
 
-    private static void EnsureStyles()
+    internal static void EnsureStyles()
     {
         if (_stylesRegistered) return;
         _stylesRegistered = true;

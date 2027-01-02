@@ -110,7 +110,7 @@ internal sealed class ShortcutSettingsController : IShortcutRecordingOwner
         EnsureStyles();
     }
 
-    private static void EnsureStyles()
+    internal static void EnsureStyles()
     {
         if (_stylesRegistered) return;
         _stylesRegistered = true;

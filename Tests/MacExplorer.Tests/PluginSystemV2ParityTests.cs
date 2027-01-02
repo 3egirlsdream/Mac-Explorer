@@ -675,6 +675,33 @@ public sealed class PluginSystemV2ParityTests : IDisposable
     }
 
     [Fact]
+    public void Renderer_RepeatRowDefaultsToStretchAlignment()
+    {
+        var model = new PluginDataModel();
+        using var renderer = new AwAUI.Controls.PluginUi.PluginSurfaceRenderer(
+            model, (_, _, _, _) => { }, () => { });
+
+        var node = new PluginUiV2Node
+        {
+            Type = "repeat",
+            Props = new Dictionary<string, JsonElement>
+            {
+                ["layout"] = JsonSerializer.SerializeToElement("row"),
+                ["items"] = JsonSerializer.SerializeToElement(new[] { new { id = "a", label = "One" } })
+            },
+            Template = new PluginUiV2Node
+            {
+                Type = "column",
+                Style = new PluginUiStyle { Height = 80 }
+            }
+        };
+
+        var root = Assert.IsType<global::AwAUI.UI.Div>(renderer.Render(node));
+        Assert.Contains("align-items:stretch;", root.Style.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("align-items:center;", root.Style.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Renderer_BackCompatCtor_PreservesActionParameterOrder()
     {
         var model = new PluginDataModel();

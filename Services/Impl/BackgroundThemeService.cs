@@ -11,6 +11,7 @@ namespace MacExplorer.Services.Impl;
 public sealed class BackgroundThemeService : IDisposable, IMemoryDiagnosticSource, IIdleMemoryCache
 {
     internal const string SettingKey = "background_theme";
+    private const string StartupCacheSigFile = "startup_cache.sig";
     private readonly ISettingsService _settings;
     private readonly string _directory;
     private readonly HashSet<object> _consumers = [];
@@ -143,6 +144,108 @@ public sealed class BackgroundThemeService : IDisposable, IMemoryDiagnosticSourc
         catch (ObjectDisposedException) { }
     }
     public bool IsActive => Options.Enabled && _artwork?.Preview != null && Volatile.Read(ref _hasThemeAccess);
+    internal bool HasThemeAccess => Volatile.Read(ref _hasThemeAccess);
+
+    private string StartupCachePath(bool dark)
+        => Path.Combine(_directory, dark ? "startup_cache_dark.png" : "startup_cache_light.png");
+
+    private string StartupCacheSignaturePath => Path.Combine(_directory, StartupCacheSigFile);
+
+    internal static string ComputeStartupCacheSignature(BackgroundThemeOptions options)
+    {
+        var normalized = options.Normalize();
+        var sb = new System.Text.StringBuilder();
+        sb.Append(normalized.PresetId).Append('|')
+            .Append(normalized.ImageFile).Append('|')
+            .Append(normalized.Strength).Append('|')
+            .Append(normalized.TextureStrength);
+        foreach (var entry in normalized.Colors.OrderBy(static kv => kv.Key, StringComparer.Ordinal))
+        {
+            var c = entry.Value.Normalize();
+            sb.Append('|').Append(entry.Key).Append('=').Append(c.PaletteId).Append(':').Append(c.CustomColor);
+        }
+        return sb.ToString();
+    }
+
+    internal SkiaSharp.SKBitmap? TryLoadStartupCacheBitmap(bool dark)
+    {
+        if (_disposed || !Options.Enabled || !HasConfiguredSource || !HasThemeAccess)
+            return null;
+        try
+        {
+            var sigPath = StartupCacheSignaturePath;
+            var imgPath = StartupCachePath(dark);
+            if (!File.Exists(sigPath) || !File.Exists(imgPath))
+                return null;
+            var storedSig = File.ReadAllText(sigPath).Trim();
+            if (!string.Equals(storedSig, ComputeStartupCacheSignature(Options), StringComparison.Ordinal))
+                return null;
+            var bmp = SkiaSharp.SKBitmap.Decode(imgPath);
+            if (bmp == null || bmp.Width <= 0 || bmp.Height <= 0)
+            {
+                bmp?.Dispose();
+                return null;
+            }
+            return bmp;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    internal void SaveStartupCache(SkiaSharp.SKBitmap composed, bool dark, BackgroundThemeOptions options)
+    {
+        if (_disposed || !options.Enabled || !Options.Enabled || !HasConfiguredSource)
+            return;
+        var expectedSig = ComputeStartupCacheSignature(options);
+        if (!string.Equals(expectedSig, ComputeStartupCacheSignature(Options), StringComparison.Ordinal))
+            return;
+        try
+        {
+            Directory.CreateDirectory(_directory);
+            const int maxDim = 640;
+            var size = BoundedImageDecoder.Fit(composed.Width, composed.Height, maxDim);
+            SkiaSharp.SKBitmap target = composed;
+            var ownsTarget = false;
+            if (size.Width < composed.Width || size.Height < composed.Height)
+            {
+                target = composed.Resize(
+                    new SkiaSharp.SKImageInfo(size.Width, size.Height, SkiaSharp.SKColorType.Bgra8888, SkiaSharp.SKAlphaType.Premul),
+                    new SkiaSharp.SKSamplingOptions(SkiaSharp.SKFilterMode.Linear));
+                ownsTarget = true;
+            }
+            try
+            {
+                using var encoded = target.Encode(SkiaSharp.SKEncodedImageFormat.Png, 85);
+                if (encoded == null) return;
+                var imgPath = StartupCachePath(dark);
+                var tmpPath = imgPath + ".tmp";
+                using (var fs = File.Create(tmpPath)) encoded.SaveTo(fs);
+                File.Move(tmpPath, imgPath, overwrite: true);
+
+                var sigPath = StartupCacheSignaturePath;
+                var sigTmp = sigPath + ".tmp";
+                File.WriteAllText(sigTmp, expectedSig);
+                File.Move(sigTmp, sigPath, overwrite: true);
+            }
+            finally
+            {
+                if (ownsTarget) target.Dispose();
+            }
+        }
+        catch { }
+    }
+
+    private void DeleteStartupCache()
+    {
+        foreach (var path in (string[])[StartupCacheSignaturePath, StartupCachePath(false), StartupCachePath(true)])
+        {
+            try { if (File.Exists(path)) File.Delete(path); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
     private readonly FeatureAccessService? _access;
     private bool _hasThemeAccess;
     private void OnAccessChanged()
@@ -289,6 +392,7 @@ public sealed class BackgroundThemeService : IDisposable, IMemoryDiagnosticSourc
             Options = (Options with { Enabled = true, PresetId = "", ImageFile = file, DisplayName = displayName }).Normalize();
             ErrorKey = null;
             Save();
+            DeleteStartupCache();
             old?.Dispose();
             DeleteManagedFile(previous);
         }
@@ -334,6 +438,7 @@ public sealed class BackgroundThemeService : IDisposable, IMemoryDiagnosticSourc
             Options = options;
             ErrorKey = null;
             Save();
+            DeleteStartupCache();
             old?.Dispose();
         }
         finally { artwork?.Dispose(); }
@@ -387,6 +492,7 @@ public sealed class BackgroundThemeService : IDisposable, IMemoryDiagnosticSourc
         _lastUsedUtc = DateTime.UtcNow;
         if (!enabled)
         {
+            DeleteStartupCache();
             ReleaseTexture();
         }
         else if (!wasEnabled && NeedsFullArtwork())
@@ -413,6 +519,7 @@ public sealed class BackgroundThemeService : IDisposable, IMemoryDiagnosticSourc
         var options = Options with { Colors = Options.Colors.SetItem(presetId, selection) };
         _lastUsedUtc = DateTime.UtcNow;
         Options = options;
+        DeleteStartupCache();
         if (_artwork is { IsPreviewOnly: false })
             _artwork.UpdatePreviews(options);
         else if (NeedsFullArtwork() || _artwork is { IsPreviewOnly: true })
@@ -438,6 +545,7 @@ public sealed class BackgroundThemeService : IDisposable, IMemoryDiagnosticSourc
         Options = new();
         ErrorKey = null;
         Save();
+        DeleteStartupCache();
         old?.Dispose();
         DeleteManagedFile(previous);
     }

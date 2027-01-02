@@ -375,6 +375,207 @@ public sealed class NavigationAndInteractionRegressionTests : IDisposable
         Assert.InRange(freshViewportY, savedViewportYBeforeEnter - 1f, savedViewportYBeforeEnter + 1f);
     }
 
+    private sealed class TabSnapshotHostShell : Component
+    {
+        public string CurrentDir { get; set; } = "/Users/me/Downloads";
+        public IReadOnlyList<FileSystemEntry> Entries { get; set; } = [];
+        public string? SelectedPath { get; set; }
+        public FastFileListView.TabViewSnapshot? FileListSnapshot { get; set; }
+        public int TabSwitchToken { get; set; }
+        public FastFileListView? MountedList { get; private set; }
+        public int AppliedToken { get; private set; } = -1;
+
+        public void TriggerInvalidate() => Invalidate();
+
+        protected override Node Build() => new Div
+        {
+            Key = "files-page",
+            Children =
+            {
+                new FastFileListView
+                {
+                    Key = "fl:slot-0",
+                    Entries = Entries,
+                    EntriesVersion = 1,
+                    Mode = ViewMode.List,
+                    CurrentDirectoryPath = CurrentDir,
+                    SelectedPath = SelectedPath,
+                    SelectedPaths = SelectedPath != null ? new HashSet<string>([SelectedPath]) : new HashSet<string>(),
+                    PendingTabSnapshot = FileListSnapshot,
+                    TabSwitchToken = TabSwitchToken,
+                    OnTabSnapshotApplied = token =>
+                    {
+                        AppliedToken = token;
+                        if (TabSwitchToken == token)
+                            FileListSnapshot = null;
+                    },
+                    TopInset = 38f,
+                    OnBind = v => MountedList = v
+                }
+            }
+        };
+    }
+
+    [Fact]
+    public void TabSnapshot_FreshMount_RestoresImmediatelyClearsSnapshotAndDoesNotJumpOnFirstClick()
+    {
+        var dir = Path.Combine(_tempRoot, "Downloads");
+        var entries = Enumerable.Range(0, 80)
+            .Select(i => MakeEntry(Path.Combine(dir, i == 0 ? "app.log" : $"file_{i:D3}.bin")))
+            .ToList();
+
+        var shell = new TabSnapshotHostShell
+        {
+            CurrentDir = dir,
+            Entries = entries,
+            FileListSnapshot = new FastFileListView.TabViewSnapshot(
+                DirectoryPath: dir,
+                ScrollY: 420f,
+                SelectionAnchorPath: entries[10].FullPath,
+                ExpandedTreePaths: [],
+                TreeChildrenCache: new(StringComparer.Ordinal),
+                TreeHasChildrenCache: new(StringComparer.Ordinal)),
+            TabSwitchToken = 2
+        };
+
+        var root = new UIRoot();
+        root.Mount(shell);
+        try
+        {
+            var list = shell.MountedList!;
+            list.PaintCore(new TestTextEngine(), new DrawingContext(512), 800f, 300f);
+
+            // Snapshot restored immediately on mount and cleared from host state.
+            Assert.Equal(420f, list.ScrollOffsetY);
+            Assert.Equal(2, shell.AppliedToken);
+            Assert.Null(shell.FileListSnapshot);
+
+            // User scrolls back to top and clicks app.log -> must stay at top, not snap back.
+            list.ScrollToOffset(0f);
+            shell.SelectedPath = entries[0].FullPath;
+            shell.TriggerInvalidate();
+            root.RunFrame();
+            list.PaintCore(new TestTextEngine(), new DrawingContext(512), 800f, 300f);
+
+            Assert.Equal(0f, list.ScrollOffsetY);
+        }
+        finally
+        {
+            root.Unmount();
+        }
+    }
+
+    [Fact]
+    public void TabSnapshot_MismatchedDirectory_ResetsToTopAndClearsSnapshotOnMount()
+    {
+        var dir = Path.Combine(_tempRoot, "Downloads");
+        var otherDir = Path.Combine(_tempRoot, "OtherHugeFolder");
+        var entries = Enumerable.Range(0, 80)
+            .Select(i => MakeEntry(Path.Combine(dir, i == 0 ? "app.log" : $"file_{i:D3}.bin")))
+            .ToList();
+
+        var shell = new TabSnapshotHostShell
+        {
+            CurrentDir = dir,
+            Entries = entries,
+            FileListSnapshot = new FastFileListView.TabViewSnapshot(
+                DirectoryPath: otherDir,
+                ScrollY: 9999f,
+                SelectionAnchorPath: Path.Combine(otherDir, "old.bin"),
+                ExpandedTreePaths: [],
+                TreeChildrenCache: new(StringComparer.Ordinal),
+                TreeHasChildrenCache: new(StringComparer.Ordinal)),
+            TabSwitchToken = 3
+        };
+
+        var root = new UIRoot();
+        root.Mount(shell);
+        try
+        {
+            var list = shell.MountedList!;
+            list.PaintCore(new TestTextEngine(), new DrawingContext(512), 800f, 300f);
+
+            Assert.Equal(0f, list.ScrollOffsetY);
+            Assert.Equal(3, shell.AppliedToken);
+            Assert.Null(shell.FileListSnapshot);
+
+            // Clicking app.log afterwards must stay at 0.
+            shell.SelectedPath = entries[0].FullPath;
+            shell.TriggerInvalidate();
+            root.RunFrame();
+            list.PaintCore(new TestTextEngine(), new DrawingContext(512), 800f, 300f);
+
+            Assert.Equal(0f, list.ScrollOffsetY);
+        }
+        finally
+        {
+            root.Unmount();
+        }
+    }
+
+    [Fact]
+    public void TabSnapshot_ReusedListAdoptProps_IgnoresMismatchedDirectoryAndInvokesAppliedCallback()
+    {
+        var dir = Path.Combine(_tempRoot, "Downloads");
+        var otherDir = Path.Combine(_tempRoot, "OtherHugeFolder");
+        var entries = Enumerable.Range(0, 80)
+            .Select(i => MakeEntry(Path.Combine(dir, i == 0 ? "app.log" : $"file_{i:D3}.bin")))
+            .ToList();
+
+        var shell = new TabSnapshotHostShell
+        {
+            CurrentDir = dir,
+            Entries = entries,
+            TabSwitchToken = 1
+        };
+
+        var root = new UIRoot();
+        root.Mount(shell);
+        try
+        {
+            var list = shell.MountedList!;
+            list.PaintCore(new TestTextEngine(), new DrawingContext(512), 800f, 300f);
+
+            // Switch token with mismatched snapshot -> must stay at 0 and clear snapshot.
+            shell.FileListSnapshot = new FastFileListView.TabViewSnapshot(
+                DirectoryPath: otherDir,
+                ScrollY: 9999f,
+                SelectionAnchorPath: null,
+                ExpandedTreePaths: [],
+                TreeChildrenCache: new(StringComparer.Ordinal),
+                TreeHasChildrenCache: new(StringComparer.Ordinal));
+            shell.TabSwitchToken = 2;
+            shell.TriggerInvalidate();
+            root.RunFrame();
+            list.PaintCore(new TestTextEngine(), new DrawingContext(512), 800f, 300f);
+
+            Assert.Equal(0f, list.ScrollOffsetY);
+            Assert.Equal(2, shell.AppliedToken);
+            Assert.Null(shell.FileListSnapshot);
+
+            // Switch token with matching snapshot -> restores once and clears snapshot.
+            shell.FileListSnapshot = new FastFileListView.TabViewSnapshot(
+                DirectoryPath: dir,
+                ScrollY: 300f,
+                SelectionAnchorPath: null,
+                ExpandedTreePaths: [],
+                TreeChildrenCache: new(StringComparer.Ordinal),
+                TreeHasChildrenCache: new(StringComparer.Ordinal));
+            shell.TabSwitchToken = 3;
+            shell.TriggerInvalidate();
+            root.RunFrame();
+            list.PaintCore(new TestTextEngine(), new DrawingContext(512), 800f, 300f);
+
+            Assert.Equal(300f, list.ScrollOffsetY);
+            Assert.Equal(3, shell.AppliedToken);
+            Assert.Null(shell.FileListSnapshot);
+        }
+        finally
+        {
+            root.Unmount();
+        }
+    }
+
     private FileListViewModel CreateFileListViewModel()
     {
         var trash = Path.Combine(_tempRoot, ".trash");

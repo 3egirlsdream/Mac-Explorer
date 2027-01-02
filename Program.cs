@@ -37,6 +37,8 @@ internal static class Program
         Dispatcher.SetUiThread();
         StartupProfiler.Start();
 #if WINDOWS
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("AWAUI_D3D11_VSYNC")))
+            Environment.SetEnvironmentVariable("AWAUI_D3D11_VSYNC", "1");
         var bypassSingleInstance = AwAUI.Platform.Windows.WindowsLaunchBridge.ShouldBypassIntegration(args);
         if (!bypassSingleInstance && AwAUI.Platform.Windows.WindowsLaunchBridge.TryHandlePreLaunchArgs(args, false, out var exitCode))
         {
@@ -57,6 +59,12 @@ internal static class Program
             RunDiSmoke();
             return;
         }
+
+        // Pre-apply theme tokens and register all view stylesheets before creating the window
+        // so first paint has complete styles and opening views never forces a mid-session restyle.
+        var initialDark = App.Services.GetRequiredService<IThemeService>().IsDarkMode;
+        ThemeStylesheet.Apply(initialDark);
+        PreloadViewStyleSheets();
 
         // Start decoding configured background theme artwork before creating the window shell.
         _ = App.Services.GetRequiredService<BackgroundThemeService>().InitializeAsync();
@@ -191,11 +199,19 @@ internal static class Program
                     }
 #endif
                 }
-                ThemeStylesheet.Apply(App.Services.GetRequiredService<IThemeService>().IsDarkMode);
+                host.ClearColor = initialDark
+                    ? global::AwAUI.Color.FromRgb(0x1B, 0x1D, 0x21)
+                    : global::AwAUI.Color.White;
                 if (App.Services.GetRequiredService<IThemeService>() is { } themeService)
                 {
                     themeService.ThemeChanged += (_, e) =>
-                        Dispatcher.UIThread.Post(() => ThemeStylesheet.Apply(e.IsDarkMode, ThemeStylesheet.IsThemedBackdrop));
+                        Dispatcher.UIThread.Post(() =>
+                        {
+                            host.ClearColor = e.IsDarkMode
+                                ? global::AwAUI.Color.FromRgb(0x1B, 0x1D, 0x21)
+                                : global::AwAUI.Color.White;
+                            ThemeStylesheet.Apply(e.IsDarkMode, ThemeStylesheet.IsThemedBackdrop);
+                        });
                 }
 #if WINDOWS
                 if (!bypassSingleInstance)
@@ -605,6 +621,25 @@ internal static class Program
     {
         protected override global::AwAUI.UI.Node CreateMainView() => mainView;
         protected override void ConfigureMainWindow(WindowOptions options) => configureOptions(options);
+    }
+
+    private static void PreloadViewStyleSheets()
+    {
+        AwAUI.Controls.VerticalTabBar.EnsureStyles();
+        AwAUI.Views.AiSearchView.EnsureStyles();
+        AwAUI.Views.AiTextSearchChromeView.EnsureStyles();
+        AwAUI.Controls.AwContextMenuView.EnsureStyles();
+        AwAUI.Views.CopilotPanelView.EnsureStyles();
+        AwAUI.Views.Dialogs.CollectionManagerDialog.EnsureStyles();
+        AwAUI.Views.DiskManagementView.EnsureStyles();
+        AwAUI.Views.FileListHeaderView.EnsureStyles();
+        AwAUI.Views.FinderSidebarView.EnsureStyles();
+        AwAUI.Views.GitWorkspaceView.EnsureStyles();
+        AwAUI.Views.InfoPanelView.EnsureStyles();
+        AwAUI.Views.NetworkView.EnsureStyles();
+        AwAUI.Views.ShortcutSettingsController.EnsureStyles();
+        AwAUI.Views.AwSettingsView.EnsureSettingsLocalStyleSheet();
+        AwAUI.Views.WorkspaceStatusBarView.EnsureStyles();
     }
 
     private static void RunDiSmoke()

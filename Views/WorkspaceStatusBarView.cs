@@ -189,7 +189,7 @@ public sealed class WorkspaceStatusBarView : global::AwAUI.UI.Component
     public bool HitTestTaskButton(global::AwAUI.Point windowPos)
         => GlobalControls.IsPointInElement(_taskBtnRef.Current, windowPos);
 
-    private static void EnsureStyles()
+    internal static void EnsureStyles()
     {
         if (_stylesRegistered) return;
         _stylesRegistered = true;

@@ -102,7 +102,7 @@ public sealed class VerticalTabBar : global::AwAUI.UI.Component
         _groupMotion = new TabGroupSlideController(Invalidate, () => IsMounted);
     }
 
-    private static void EnsureStyles()
+    internal static void EnsureStyles()
     {
         if (_stylesRegistered) return;
         _stylesRegistered = true;
